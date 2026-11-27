@@ -16,12 +16,32 @@ from homeassistant.components.persistent_notification import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.translation import async_get_translations
+
+from ..const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
 NOTIF_PREFIX = "roommind_mold_"
 # Per target; a phone push that hangs must not hold back the others or the fallback
 NOTIFY_TIMEOUT_S = 15
+
+
+async def async_notification_text(
+    hass: HomeAssistant, notification: str, *, critical: bool = False, **values: str | float | None
+) -> tuple[str, str]:
+    """Return a notification title and message in the system language."""
+    language = hass.config.language.split("-", 1)[0]
+    translations = await async_get_translations(hass, language, "common", [DOMAIN])
+    prefix = f"component.{DOMAIN}.common.notifications."
+    params = {
+        key: value if value is not None else translations[f"{prefix}not_configured"] for key, value in values.items()
+    }
+    title_key = "critical_title" if critical else "title"
+    return (
+        translations[f"{prefix}{notification}.{title_key}"],
+        translations[f"{prefix}{notification}.message"].format(**params),
+    )
 
 
 class NotificationThrottler:

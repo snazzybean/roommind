@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 from zoneinfo import ZoneInfo
 
 import pytest
+from homeassistant.helpers import translation
 from homeassistant.util import dt as dt_util
 
 from custom_components.roommind.control.mpc_controller import clear_command_cache
@@ -167,10 +169,16 @@ def _clear_command_cache():
 
 
 @pytest.fixture
-def hass():
+def hass(monkeypatch):
     """Return a mocked Home Assistant instance."""
     hass = MagicMock()
     hass.data = {}
+    hass.config.language = "en"
+    integration = MagicMock()
+    integration.name = "RoomMind"
+    integration.file_path = Path(__file__).resolve().parents[1] / "custom_components" / "roommind"
+    integration.has_translations = True
+    monkeypatch.setattr(translation, "async_get_integrations", AsyncMock(return_value={"roommind": integration}))
     hass.config.path = MagicMock(side_effect=lambda *p: "/".join(("/config",) + p))
     hass.config_entries = MagicMock()
     hass.config_entries.async_forward_entry_setups = AsyncMock()

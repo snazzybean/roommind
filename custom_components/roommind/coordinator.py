@@ -146,6 +146,7 @@ from .utils.device_utils import (
     room_contributes_to_group,
 )
 from .utils.history_store import HistoryStore
+from .utils.notification_utils import async_notification_text
 from .utils.presence_utils import PRESENCE_AWAY, PRESENCE_HOME, is_room_vacant, presence_state
 from .utils.price_utils import PriceSignal
 from .utils.schedule_utils import (
@@ -491,7 +492,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # The EKF must not train with a degenerate fallback (e.g. room temp);
         # see _async_process_room where this gates EKF updates.
         self.outdoor_temp_effective, self.outdoor_temp_source = self._resolve_outdoor_temp(settings)
-        self._update_outdoor_unavailable_notification(settings)
+        await self._async_update_outdoor_unavailable_notification(settings)
 
         # Load compressor groups from settings (every cycle, cheap)
         self._compressor_manager.load_groups(settings.get("compressor_groups", []))
@@ -816,7 +817,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         return None, "none"
 
-    def _update_outdoor_unavailable_notification(self, settings: dict) -> None:
+    async def _async_update_outdoor_unavailable_notification(self, settings: dict) -> None:
         """Track consecutive cycles without a valid outdoor temperature.
 
         After OUTDOOR_UNAVAILABLE_NOTIFY_CYCLES (default 60 ≈ 30 min) raise a
@@ -841,15 +842,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if not settings.get("outdoor_unavailable_notify", True):
             return
 
-        sensor_id = settings.get("outdoor_temp_sensor") or "(not configured)"
-        weather_eid = settings.get("weather_entity") or "(not configured)"
-        message = (
-            "RoomMind gets no outdoor temperature, so learning is paused in every "
-            "room until one arrives again.\n\n"
-            f"• Outdoor sensor: `{sensor_id}`\n"
-            f"• Weather entity: `{weather_eid}`\n\n"
-            "Check that the sensor reports values, or set a weather forecast in "
-            "RoomMind under Settings › Sensors & data sources."
+        title, message = await async_notification_text(
+            self.hass,
+            "outdoor_unavailable",
+            sensor=settings.get("outdoor_temp_sensor") or None,
+            weather=settings.get("weather_entity") or None,
         )
         _LOGGER.warning(
             "Outdoor temperature unavailable for %d cycles — EKF learning paused",
@@ -858,7 +855,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         async_create_notification(
             self.hass,
             message,
-            title="RoomMind: no outdoor temperature",
+            title=title,
             notification_id=OUTDOOR_UNAVAILABLE_NOTIFICATION_ID,
         )
         self._outdoor_warning_sent = True
