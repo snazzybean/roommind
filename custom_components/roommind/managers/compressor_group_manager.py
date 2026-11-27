@@ -9,12 +9,13 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from time import monotonic
+from time import monotonic, time
 
 from ..const import (
     DEFAULT_COMPRESSOR_MIN_OFF_MINUTES,
     DEFAULT_COMPRESSOR_MIN_RUN_MINUTES,
     DEFAULT_CONFLICT_RESOLUTION,
+    DEFAULT_OVERHEAT_HOLD_S,
     MASTER_OFF_MODE_OFF,
     UNIFORM_SWITCH_MAX_WAIT_S,
 )
@@ -51,6 +52,10 @@ class CompressorGroupConfig:
     on_temperature: float | None = None
     off_temperature: float | None = None
     off_mode: str = MASTER_OFF_MODE_OFF
+    # Overheat protection (boiler): when the last rooms stop, the master switches off at once (no
+    # run-on) and their valves stay open this long, so the boiler can hand its heat on
+    overheat_protection: bool = False
+    overheat_hold_seconds: float = float(DEFAULT_OVERHEAT_HOLD_S)
 
     @property
     def master_domain(self) -> str:
@@ -85,6 +90,10 @@ class CompressorGroupState:
     # Start delay / run-on: the action the rooms want, and since when (monotonic)
     delay_wanted: str | None = None
     delay_wanted_since: float | None = None
+    # Overheat protection: rooms that stopped while the master heated (valves kept open until the
+    # master decides), and rooms whose valves stay open after it stopped, until (monotonic, wall clock)
+    overheat_pending: set[str] = field(default_factory=set)
+    overheat_hold: dict[str, tuple[float, float]] = field(default_factory=dict)
 
 
 class CompressorGroupManager:
@@ -117,6 +126,8 @@ class CompressorGroupManager:
                 on_temperature=g.get("on_temperature"),
                 off_temperature=g.get("off_temperature"),
                 off_mode=g.get("off_mode", MASTER_OFF_MODE_OFF) or MASTER_OFF_MODE_OFF,
+                overheat_protection=bool(g.get("overheat_protection", False)),
+                overheat_hold_seconds=float(g.get("overheat_hold_seconds", DEFAULT_OVERHEAT_HOLD_S) or 0),
             )
             for eid in g.get("members", []):
                 new_entity_map[eid] = gid
@@ -127,6 +138,9 @@ class CompressorGroupManager:
                 state.active_members &= set(g.get("members", []))
                 for stale in set(state.member_started_at) - state.active_members:
                     del state.member_started_at[stale]
+                if not g.get("overheat_protection", False):
+                    state.overheat_pending.clear()
+                    state.overheat_hold.clear()
         # Remove state for deleted groups
         for old_id in list(self._states):
             if old_id not in new_groups:
@@ -334,6 +348,7 @@ class CompressorGroupManager:
             return
         if not readable:
             state.desired_action = None
+            state.overheat_pending.clear()
             # A start delay or run-on counts only while the master can follow it
             self.clear_delay(group_id)
         state.master_unreadable = not readable and group.enforce_uniform_mode
@@ -364,12 +379,72 @@ class CompressorGroupManager:
         applied = state.master_action
         if applied is None or wanted == applied:
             return wanted, 0.0
-        delay = group.run_on_seconds if wanted == "idle" else group.start_delay_seconds
+        delay = self._delay_seconds(group, wanted)
         since = state.delay_wanted_since if state.delay_wanted_since is not None else now
         left = delay - (now - since)
         if left <= 0:
             return wanted, 0.0
         return applied, left
+
+    @staticmethod
+    def _delay_seconds(group: CompressorGroupConfig, wanted: str) -> float:
+        """Start delay for a switch on, run-on for a switch off; overheat protection replaces the run-on."""
+        if wanted != "idle":
+            return group.start_delay_seconds
+        return 0.0 if group.overheat_protection else group.run_on_seconds
+
+    def overheat_group(self, entity_ids: Iterable[str]) -> str | None:
+        """The group with overheat protection one of these units belongs to, else None."""
+        for eid in entity_ids:
+            gid = self._entity_to_group.get(eid)
+            group = self._groups.get(gid) if gid is not None else None
+            if group is not None and group.overheat_protection:
+                return gid
+        return None
+
+    def room_overheat_hold(self, group_id: str, area_id: str, *, was_heating: bool, heating: bool) -> float | None:
+        """Whether a room's valves in this group stay open this cycle, and until when.
+
+        Returns None when they don't, 0.0 while the room waits for the master's decision (it
+        stopped while the master heated), else the wall-clock end of the hold. A room heating
+        again ends its hold: it runs normally.
+        """
+        group = self._groups.get(group_id)
+        state = self._states.get(group_id)
+        if group is None or state is None or not group.overheat_protection:
+            return None
+        if heating:
+            state.overheat_pending.discard(area_id)
+            state.overheat_hold.pop(area_id, None)
+            return None
+        hold = state.overheat_hold.get(area_id)
+        if hold is not None:
+            if monotonic() < hold[0]:
+                return hold[1]
+            del state.overheat_hold[area_id]
+        if was_heating and state.master_action == "heat":
+            state.overheat_pending.add(area_id)
+        return 0.0 if area_id in state.overheat_pending else None
+
+    def drop_overheat_pending(self, group_id: str) -> None:
+        """The master keeps heating for other rooms (or can't be judged): stopped rooms close as usual."""
+        state = self._states.get(group_id)
+        if state is not None:
+            state.overheat_pending.clear()
+
+    def clear_overheat(self, group_id: str) -> None:
+        """Climate control off: nothing is held open."""
+        state = self._states.get(group_id)
+        if state is not None:
+            state.overheat_pending.clear()
+            state.overheat_hold.clear()
+
+    def overheat_hold_left(self, group_id: str) -> float:
+        """Seconds until the group's next valve hold ends (0 without one)."""
+        state = self._states.get(group_id)
+        if state is None or not state.overheat_hold:
+            return 0.0
+        return max(0.0, min(until for until, _ in state.overheat_hold.values()) - monotonic())
 
     def supply_withheld(self, entity_ids: Iterable[str], action: str) -> bool:
         """Whether rooms needed or a start delay keeps the master from *action* for all these units.
@@ -406,7 +481,7 @@ class CompressorGroupManager:
             return None
         if state.master_action is None or state.delay_wanted == state.master_action:
             return None
-        delay = group.run_on_seconds if state.delay_wanted == "idle" else group.start_delay_seconds
+        delay = self._delay_seconds(group, state.delay_wanted)
         left = delay - (monotonic() - state.delay_wanted_since)
         return (state.delay_wanted, left) if left > 0 else None
 
@@ -463,6 +538,13 @@ class CompressorGroupManager:
         if action in UNIFORM_MODE_CONFLICTS:
             state.last_mode_action = action
             state.master_last_active = action
+        group = self._groups.get(group_id)
+        if prev == "heat" and action == "idle" and group is not None and group.overheat_protection:
+            # The master stopped heating: the rooms that stopped last keep their valves open a while
+            now = monotonic()
+            for area_id in state.overheat_pending:
+                state.overheat_hold[area_id] = (now + group.overheat_hold_seconds, time() + group.overheat_hold_seconds)
+            state.overheat_pending.clear()
         if action != "idle" and (prev is None or prev == "idle"):
             state.master_on_since = monotonic()
             state.master_off_since = None

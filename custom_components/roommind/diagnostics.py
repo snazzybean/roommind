@@ -225,6 +225,12 @@ def _build_compressor_state(coordinator: Any) -> dict[str, Any]:
                 pending = cgm.delay_pending(gid)
                 if pending:
                     entry["delay_pending"] = {"action": pending[0], "left_s": round(pending[1])}
+            if group_cfg.overheat_protection:
+                entry["overheat_hold_s"] = group_cfg.overheat_hold_seconds
+                entry["overheat_pending"] = sorted(state.overheat_pending)
+                entry["overheat_hold_left_s"] = {
+                    area: round(max(0.0, until - now)) for area, (until, _) in state.overheat_hold.items()
+                }
             if group_cfg.on_temperature is not None or group_cfg.off_temperature is not None:
                 entry["on_temperature"] = group_cfg.on_temperature
                 entry["off_temperature"] = group_cfg.off_temperature

@@ -173,6 +173,7 @@ export type RoomHintId =
   | "presence_away"
   | "room_vacant"
   | "mold_prevention"
+  | "overheat_hold"
   | "price_shift"
   | "preheat"
   | "learning_paused"
@@ -219,7 +220,7 @@ export function formatClock(unixS: number, language: string, now = Date.now()): 
 /**
  * Everything worth a hint for a room, most important first: mold risk, air quality, window
  * open, not controlled, override (with end), compressor protection, away / room empty, mold
- * prevention, price shift, setback, pre-heat, learning, room fan on. Rooms without control only get the
+ * prevention, overheat protection (valves held open), price shift, setback, pre-heat, learning, room fan on. Rooms without control only get the
  * measured ones (mold risk, air quality).
  */
 export function roomHints(
@@ -339,6 +340,24 @@ export function roomHints(
         delta: `${formatNumber(ctx.displayDelta(live.mold_prevention_delta), { language: ctx.language })} ${ctx.unit}`,
       },
     });
+  }
+  if (live.overheat_hold_active) {
+    hints.push(
+      live.overheat_hold_until != null
+        ? {
+            id: "overheat_hold",
+            icon: "mdi:radiator",
+            severity: "info",
+            key: "card.hint.overheat_hold_until",
+            params: { time: formatClock(live.overheat_hold_until, ctx.language, ctx.now) },
+          }
+        : {
+            id: "overheat_hold",
+            icon: "mdi:radiator",
+            severity: "info",
+            key: "card.hint.overheat_hold",
+          },
+    );
   }
   const price = priceShiftInfo(config);
   if (price) {

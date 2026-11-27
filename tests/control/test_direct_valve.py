@@ -747,3 +747,40 @@ async def test_the_held_target_follows_a_change_the_position_does_not_need():
     await async_release_valve(hass, TRV, OPEN, CLOSE, area_id="a", hand_back=True)
 
     assert [c["temperature"] for c in _climate_calls(hass, "set_temperature")] == [17.0]
+
+
+@pytest.mark.asyncio
+async def test_overheat_hold_opens_the_valve_fully_although_the_room_is_idle():
+    """Overheat protection of the boiler: idle, eco target, the valve still opens fully, no retarget."""
+    hass = _hass({OPEN: _number(0), CLOSE: _number(100), TRV: _trv("heat")})
+    ctrl = _controller(hass, _valve_room())
+
+    await ctrl.async_apply(
+        MODE_IDLE,
+        TargetTemps(heat=17.0, cool=None),
+        current_temp=21.0,
+        heating_boost_target=30.0,
+        valves_held_open={TRV},
+    )
+
+    assert _number_calls(hass) == [(OPEN, 100.0), (CLOSE, 0.0)]
+    # Already in heat: no mode command; the boost stays just below the TRV's max_temp
+    assert not any(c["hvac_mode"] == "off" for c in _climate_calls(hass, "set_hvac_mode"))
+    assert [c["temperature"] for c in _climate_calls(hass, "set_temperature")] == [29.5]
+
+
+@pytest.mark.asyncio
+async def test_overheat_hold_also_while_the_room_cools():
+    hass = _hass({TRV: _trv("heat")})
+    ctrl = _controller(hass, make_room())
+
+    await ctrl.async_apply(
+        MODE_COOLING,
+        TargetTemps(heat=20.0, cool=24.0),
+        current_temp=26.0,
+        heating_boost_target=30.0,
+        valves_held_open={TRV},
+    )
+
+    assert {"entity_id": TRV, "hvac_mode": "off"} not in _climate_calls(hass, "set_hvac_mode")
+    assert [c["temperature"] for c in _climate_calls(hass, "set_temperature") if c["entity_id"] == TRV] == [29.5]

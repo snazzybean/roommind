@@ -792,3 +792,39 @@ async def test_diagnostics_radiator_room_reports_its_learned_afterglow(hass, moc
     # Other systems keep the profile and show no learned afterglow
     assert calls["hall"][3:] == (1.0, None)
     assert "residual_scale" not in result["rooms"]["hall"]["live"]
+
+
+@pytest.mark.asyncio
+async def test_diagnostics_compressor_overheat_protection(hass, mock_config_entry):
+    """A boiler group with overheat protection shows its hold time, waiting rooms and holds."""
+    from custom_components.roommind.managers.compressor_group_manager import (
+        CompressorGroupConfig,
+        CompressorGroupState,
+    )
+
+    store = MagicMock()
+    store.get_settings.return_value = {}
+    store.get_rooms.return_value = {}
+    now = time.monotonic()
+    group_cfg = CompressorGroupConfig(
+        id="g1",
+        name="Kessel",
+        members=["climate.trv"],
+        min_run_seconds=60,
+        min_off_seconds=60,
+        master_entity="climate.boiler",
+        overheat_protection=True,
+        overheat_hold_seconds=300,
+    )
+    group_state = CompressorGroupState(
+        overheat_pending={"office"}, overheat_hold={"living": (now + 120, time.time() + 120)}
+    )
+    coordinator = _make_coordinator(compressor_groups={"g1": group_cfg}, compressor_states={"g1": group_state})
+    hass.data[DOMAIN] = {"store": store, "coordinator": coordinator}
+
+    result = await async_get_config_entry_diagnostics(hass, mock_config_entry)
+
+    cg = result["compressor_groups"]["g1"]
+    assert cg["overheat_hold_s"] == 300
+    assert cg["overheat_pending"] == ["office"]
+    assert 118 <= cg["overheat_hold_left_s"]["living"] <= 120

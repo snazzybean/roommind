@@ -263,3 +263,38 @@ describe("roomHints room fan (#266)", () => {
     expect(ids(room({ mode: "heating" }))).not.toContain("room_fan");
   });
 });
+
+describe("roomHints overheat protection", () => {
+  const text = (r: RoomConfig, lang = "de") =>
+    hintText(
+      roomHints(r, "controlled", ctx).find((h) => h.id === "overheat_hold")!,
+      lang,
+    );
+
+  test("names when the valves close", () => {
+    expect(text(room({ overheat_hold_active: true, overheat_hold_until: sixAm }))).toBe(
+      "Überhitzungsschutz: Ventile offen bis 06:00",
+    );
+  });
+
+  test("while the boiler still runs there is no end yet", () => {
+    expect(text(room({ overheat_hold_active: true, overheat_hold_until: null }), "en")).toBe(
+      "Overheat protection: valves open",
+    );
+  });
+
+  test("comes right after mold prevention, none without a hold", () => {
+    const ids = (r: RoomConfig) => roomHints(r, "controlled", ctx).map((h) => h.id);
+    expect(
+      ids(
+        room({
+          overheat_hold_active: true,
+          mold_prevention_active: true,
+          mold_prevention_delta: 1,
+          price_shift_heat: -1,
+        }),
+      ),
+    ).toEqual(["mold_prevention", "overheat_hold", "price_shift"]);
+    expect(ids(room({ overheat_hold_active: false }))).not.toContain("overheat_hold");
+  });
+});

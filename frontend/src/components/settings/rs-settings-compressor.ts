@@ -355,17 +355,49 @@ export class RsSettingsCompressor extends RsSettingsBase {
           value: group.start_delay_seconds ?? 0,
           onChange: (v) => this._updateGroup(idx, "start_delay_seconds", v),
         })}
-        ${numberRow({
-          hass: this.hass,
-          label: localize("compressor.run_on", l),
-          info: localize("compressor.run_on_hint", l),
-          unit: "s",
-          min: 0,
-          max: 3600,
-          step: 30,
-          value: group.run_on_seconds ?? 0,
-          onChange: (v) => this._updateGroup(idx, "run_on_seconds", v),
-        })}
+        ${
+          group.overheat_protection
+            ? nothing
+            : numberRow({
+                hass: this.hass,
+                label: localize("compressor.run_on", l),
+                info: localize("compressor.run_on_hint", l),
+                unit: "s",
+                min: 0,
+                max: 3600,
+                step: 30,
+                value: group.run_on_seconds ?? 0,
+                onChange: (v) => this._updateGroup(idx, "run_on_seconds", v),
+              })
+        }
+        <rs-list-row
+          switch
+          wrap
+          .heading=${localize("compressor.overheat_protection", l)}
+          .checked=${!!group.overheat_protection}
+          @toggle-changed=${(e: CustomEvent<boolean>) =>
+            this._updateGroup(idx, "overheat_protection", e.detail)}
+        >
+          <rs-info-icon
+            slot="end"
+            .text=${localize("compressor.overheat_protection_hint", l)}
+          ></rs-info-icon>
+        </rs-list-row>
+        ${
+          group.overheat_protection
+            ? numberRow({
+                hass: this.hass,
+                label: localize("compressor.overheat_hold", l),
+                info: localize("compressor.overheat_hold_hint", l),
+                unit: "s",
+                min: 60,
+                max: 1800,
+                step: 30,
+                value: group.overheat_hold_seconds ?? 300,
+                onChange: (v) => this._updateGroup(idx, "overheat_hold_seconds", v),
+              })
+            : nothing
+        }
         ${
           thermostat
             ? html`
@@ -549,6 +581,8 @@ export class RsSettingsCompressor extends RsSettingsBase {
         on_temperature: null,
         off_temperature: null,
         off_mode: "off",
+        overheat_protection: false,
+        overheat_hold_seconds: 300,
       },
     ]);
   }

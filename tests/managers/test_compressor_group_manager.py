@@ -651,3 +651,98 @@ class TestMasterSupplyWithheld:
         member = _make_group()["members"][0]
         assert mgr.supply_withheld([member, "climate.not_in_a_group"], "heat") is False
         assert mgr.supply_withheld([], "heat") is False
+
+
+def _overheat_group(hold=300, run_on=600, enabled=True):
+    return {
+        **_make_group(members=["climate.trv_a", "climate.trv_b"]),
+        "master_entity": "climate.boiler",
+        "run_on_seconds": run_on,
+        "overheat_protection": enabled,
+        "overheat_hold_seconds": hold,
+    }
+
+
+class TestOverheatProtection:
+    def _mgr(self, monkeypatch, **kw):
+        import custom_components.roommind.managers.compressor_group_manager as mod
+
+        now = [1000.0]
+        monkeypatch.setattr(mod, "monotonic", lambda: now[0])
+        monkeypatch.setattr(mod, "time", lambda: 50_000.0 + now[0])
+        mgr = CompressorGroupManager()
+        mgr.load_groups([_overheat_group(**kw)])
+        mgr.set_master_action("g1", "heat")
+        return mgr, now
+
+    def test_group_lookup(self, monkeypatch):
+        mgr, _ = self._mgr(monkeypatch)
+        assert mgr.overheat_group(["climate.other", "climate.trv_a"]) == "g1"
+        assert mgr.overheat_group(["climate.other"]) is None
+        mgr.load_groups([_overheat_group(enabled=False)])
+        assert mgr.overheat_group(["climate.trv_a"]) is None
+
+    def test_last_room_is_held_after_the_master_stops(self, monkeypatch):
+        mgr, now = self._mgr(monkeypatch, hold=300)
+        # The room stops while the boiler heats: open until the master decides
+        assert mgr.room_overheat_hold("g1", "wz", was_heating=True, heating=False) == 0.0
+        # Next cycle it is still pending (the master could not switch yet)
+        assert mgr.room_overheat_hold("g1", "wz", was_heating=False, heating=False) == 0.0
+        mgr.set_master_action("g1", "idle")
+        until = mgr.room_overheat_hold("g1", "wz", was_heating=False, heating=False)
+        assert until == 50_000.0 + 1000.0 + 300
+        assert mgr.overheat_hold_left("g1") == 300
+        now[0] += 299
+        assert mgr.room_overheat_hold("g1", "wz", was_heating=False, heating=False) == until
+        now[0] += 2
+        assert mgr.room_overheat_hold("g1", "wz", was_heating=False, heating=False) is None
+        assert mgr.overheat_hold_left("g1") == 0.0
+
+    def test_room_that_is_not_last_closes(self, monkeypatch):
+        mgr, _ = self._mgr(monkeypatch)
+        assert mgr.room_overheat_hold("g1", "wz", was_heating=True, heating=False) == 0.0
+        mgr.drop_overheat_pending("g1")  # others keep the boiler heating
+        assert mgr.room_overheat_hold("g1", "wz", was_heating=False, heating=False) is None
+        mgr.set_master_action("g1", "idle")
+        assert mgr.room_overheat_hold("g1", "wz", was_heating=False, heating=False) is None
+
+    def test_heating_again_ends_the_hold(self, monkeypatch):
+        mgr, _ = self._mgr(monkeypatch)
+        mgr.room_overheat_hold("g1", "wz", was_heating=True, heating=False)
+        mgr.set_master_action("g1", "idle")
+        assert mgr.room_overheat_hold("g1", "wz", was_heating=True, heating=True) is None
+        assert mgr.room_overheat_hold("g1", "wz", was_heating=True, heating=False) is None
+
+    def test_nothing_without_a_heating_master(self, monkeypatch):
+        mgr, _ = self._mgr(monkeypatch)
+        mgr.set_master_action("g1", "idle")
+        assert mgr.room_overheat_hold("g1", "wz", was_heating=True, heating=False) is None
+        assert mgr.room_overheat_hold("nope", "wz", was_heating=True, heating=False) is None
+
+    def test_unreadable_master_and_climate_off_drop_it(self, monkeypatch):
+        mgr, _ = self._mgr(monkeypatch)
+        mgr.room_overheat_hold("g1", "wz", was_heating=True, heating=False)
+        mgr.note_master_readable("g1", False)
+        assert mgr.get_state("g1").overheat_pending == set()
+        mgr.room_overheat_hold("g1", "wz", was_heating=True, heating=False)
+        mgr.set_master_action("g1", "idle")
+        mgr.clear_overheat("g1")
+        assert mgr.overheat_hold_left("g1") == 0.0
+        mgr.clear_overheat("nope")
+        mgr.drop_overheat_pending("nope")
+        assert mgr.overheat_hold_left("nope") == 0.0
+
+    def test_switching_the_option_off_forgets_holds(self, monkeypatch):
+        mgr, _ = self._mgr(monkeypatch)
+        mgr.room_overheat_hold("g1", "wz", was_heating=True, heating=False)
+        mgr.load_groups([_overheat_group(enabled=False)])
+        assert mgr.get_state("g1").overheat_pending == set()
+        assert mgr.room_overheat_hold("g1", "wz", was_heating=True, heating=False) is None
+
+    def test_protection_replaces_the_run_on(self, monkeypatch):
+        mgr, _ = self._mgr(monkeypatch, run_on=600)
+        assert mgr.delayed_action("g1", "idle") == ("idle", 0.0)
+        assert mgr.delay_pending("g1") is None
+        mgr.load_groups([_overheat_group(run_on=600, enabled=False)])
+        action, wait = mgr.delayed_action("g1", "idle")
+        assert action == "heat" and wait > 0

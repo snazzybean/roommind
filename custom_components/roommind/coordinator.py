@@ -372,6 +372,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._compressor_manager = CompressorGroupManager()
         # Refresh when a master's start delay or run-on ends (group id -> cancel)
         self._master_delay_timers: dict[str, Callable[[], None]] = {}
+        # Overheat protection: refresh when a group's valve hold ends
+        self._overheat_timers: dict[str, Callable[[], None]] = {}
         # Groups whose master refused a setpoint, warned about once
         self._master_setpoint_warned: set[str] = set()
         # Rooms whose group master held back their heat last cycle (residual heat sees them idle)
@@ -1076,6 +1078,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 "mold_surface_temp": None,
                 "mold_prevention_active": False,
                 "mold_prevention_delta": 0,
+                "overheat_hold_active": False,
+                "overheat_hold_until": None,
                 "shading_factor": 1.0,
                 "n_observations": 0,
                 "blind_position": None,
@@ -1581,6 +1585,32 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         )
         delivered_mode = MODE_IDLE if supply_withheld else mode
 
+        # Overheat protection (boiler): a room that stops while its group's boiler heats keeps its
+        # valves open until the boiler is off and the hold time has passed. The room itself is off
+        # (idle for the plan, the residual heat and the display); window, away and off hold all the same.
+        overheat_held_eids: set[str] = set()
+        overheat_hold_active = False
+        overheat_hold_until: float | None = None
+        trv_eids = get_trv_eids(room.get("devices", []))
+        overheat_gid = self._compressor_manager.overheat_group(trv_eids) if climate_active else None
+        if overheat_gid is not None:
+            held_until = self._compressor_manager.room_overheat_hold(
+                overheat_gid,
+                area_id,
+                was_heating=(
+                    self._previous_modes.get(area_id) == MODE_HEATING and area_id not in self._supply_withheld_rooms
+                ),
+                heating=mode == MODE_HEATING,
+            )
+            if held_until is not None:
+                overheat_held_eids = {
+                    eid
+                    for eid in trv_eids
+                    if self._compressor_manager.get_group_for_entity(eid) == overheat_gid and eid not in cycling_eids
+                }
+                overheat_hold_active = bool(overheat_held_eids)
+                overheat_hold_until = (held_until or None) if overheat_hold_active else None
+
         # --- Residual heat transition tracking ---
         # After compressor constraints may have changed mode to IDLE.
         # The learner runs first: the tracker forgets the stop once heating restarts.
@@ -1731,6 +1761,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     compressor_conflicting_modes=compressor_conflicting_modes or None,
                     compressor_group_modes=compressor_group_modes or None,
                     force_off=force_off,
+                    valves_held_open=overheat_held_eids or None,
                 )
             except Exception:  # noqa: BLE001
                 _LOGGER.warning(
@@ -1847,6 +1878,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             supply_withheld=supply_withheld,
             ac_drying=ac_dry.active or (ac_dry.settling and mode == MODE_IDLE),
             compressor_held=compressor_forced_on,
+            overheat_hold=overheat_hold_active,
         )
 
         room_state = self._build_room_state_dict(
@@ -1881,6 +1913,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             mold_surface_temp=mold_surface_temp,
             mold_prevention_active_room=mold_prevention_active_room,
             mold_prevention_temp_delta=mold_prevention_temp_delta,
+            overheat_hold=(overheat_hold_active, overheat_hold_until),
             target_reason=target_reason,
             mold_boost=mold_boost,
             price_shift=price_shift,
@@ -1985,6 +2018,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         climate_active: bool,
         coil_dry_skip_training: bool = False,
         supply_withheld: bool = False,
+        overheat_hold: bool = False,
         ac_drying: bool = False,
         compressor_held: set[str] | None = None,
     ) -> tuple[str, float]:
@@ -2123,6 +2157,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             and not coil_dry_skip_training
             and not ac_drying
             and hold_running is None
+            # Valves held open after an overheat-protected boiler stop: the boiler water's heat is
+            # an input the model does not know, so those few minutes are left out (resync after)
+            and not overheat_hold
             and current_temp_raw is not None
             and self.outdoor_temp_effective is not None
         ):
@@ -2251,6 +2288,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         mold_prevention_active_room: bool,
         mold_prevention_temp_delta: float,
         shading_factor: float | None,
+        overheat_hold: tuple[bool, float | None] = (False, None),
         target_reason: str = "",
         mold_boost: float = 0.0,
         price_shift: tuple[float, float] = (0.0, 0.0),
@@ -2361,6 +2399,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             "mold_surface_temp": (round(mold_surface_temp, 1) if mold_surface_temp is not None else None),
             "mold_prevention_active": mold_prevention_active_room,
             "mold_prevention_delta": mold_prevention_temp_delta,
+            # Valves held open after an overheat-protected boiler stop; until None while the boiler still runs
+            "overheat_hold_active": overheat_hold[0],
+            "overheat_hold_until": overheat_hold[1],
             "target_reason": target_reason,
             "mold_boost": mold_boost,
             "price_shift_heat": price_shift[0],
@@ -4007,6 +4048,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             for gid in self._compressor_manager.get_groups():
                 self._compressor_manager.set_desired_action(gid, None)
                 self._compressor_manager.clear_delay(gid)
+                self._compressor_manager.clear_overheat(gid)
             return
         for gid, group in self._compressor_manager.get_groups().items():
             if not group.master_entity and not group.action_script and not group.enforce_uniform_mode:
@@ -4049,6 +4091,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 )
 
                 self._compressor_manager.set_desired_action(gid, new_action)
+                if new_action != "idle":
+                    # Others still want the master: rooms that stopped close their valves as usual
+                    self._compressor_manager.drop_overheat_pending(gid)
 
                 # Startup guard: don't idle the master while a member room is
                 # still waiting for its first temperature reading.
@@ -4145,6 +4190,24 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     group.name,
                     exc_info=True,
                 )
+            finally:
+                self._schedule_overheat_refresh(gid)
+
+    def _schedule_overheat_refresh(self, group_id: str) -> None:
+        """Refresh when a group's valve hold after an overheat-protected stop ends, so the valves close then."""
+        left = self._compressor_manager.overheat_hold_left(group_id)
+        if left <= 0:
+            if (old := self._overheat_timers.pop(group_id, None)) is not None:
+                old()
+            return
+        if group_id in self._overheat_timers:
+            return
+
+        async def _due(_now: Any) -> None:
+            self._overheat_timers.pop(group_id, None)
+            await self.async_request_refresh()
+
+        self._overheat_timers[group_id] = async_call_later(self.hass, left + 0.1, _due)
 
     def _master_target(self, group: CompressorGroupConfig, action: str) -> tuple[str, float | None] | None:
         """State the master entity should be in for *action*: (mode or on/off, setpoint or None).
@@ -4316,6 +4379,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         for cancel in self._master_delay_timers.values():
             cancel()
         self._master_delay_timers.clear()
+        for cancel in self._overheat_timers.values():
+            cancel()
+        self._overheat_timers.clear()
 
     async def _call_action_script(
         self,
