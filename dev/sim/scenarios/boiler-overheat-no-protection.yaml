@@ -1,0 +1,21 @@
+name: boiler-overheat-no-protection
+extends: boiler-overheat-protection
+description: >
+  The house of boiler-overheat-protection without the option: when the last person leaves
+  all valves close while the boiler stops (here without run-on), its remaining heat stays
+  in the boiler. Reference for the trips and for the residual heat the held valves add.
+tags: [trv, compressor-group, master, presence]
+roommind:
+  settings:
+    compressor_groups:
+      - id: kessel
+        name: Kessel
+        members: [climate.wz_trv, climate.bu_trv]
+        master_entity: climate.kessel
+        min_run_minutes: 1
+        min_off_minutes: 1
+expect:
+  - {invariant: target_never_empty}
+  - {invariant: no_rejected_commands}
+  - {check: "room.wohnzimmer.overheat_hold_active == false", at: "+0d06h22m", label: no hold without the option}
+  - {check: "dev('climate.wz_trv').valve < 0.5", at: "+0d06h24m", label: valve closes with the boiler}

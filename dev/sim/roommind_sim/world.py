@@ -555,6 +555,11 @@ class World:
                     ),
                     **({"t_slab": round(d.t_slab, 2)} if getattr(d, "t_slab", None) is not None else {}),
                     **({"t_rad": round(d.t_rad, 2)} if getattr(d, "t_rad", None) is not None else {}),
+                    **(
+                        {"t_water": round(d.t_water, 2), "firing_w": round(d.firing_w), "trips": d.overheat_trips}
+                        if isinstance(d, Boiler) and d.spec.params.get("water_capacity_kj_k") is not None
+                        else {}
+                    ),
                 }
                 for e, d in self.devices.items()
             },
