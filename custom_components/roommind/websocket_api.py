@@ -116,6 +116,20 @@ def _number_entity_or_empty(value: object) -> str:
     return value
 
 
+_SETPOINT_OFFSET_VALIDATOR = vol.All(vol.Coerce(float), vol.Range(min=SETPOINT_OFFSET_MIN, max=SETPOINT_OFFSET_MAX))
+
+
+def _normalize_device_setpoint_offsets(device: dict) -> dict:
+    """Populate split heat/cool setpoint offsets, folding any legacy single setpoint_offset."""
+    legacy = device.pop("setpoint_offset", None)
+    fallback = 0.0 if legacy is None else legacy
+    if "setpoint_offset_heat" not in device:
+        device["setpoint_offset_heat"] = fallback
+    if "setpoint_offset_cool" not in device:
+        device["setpoint_offset_cool"] = 0.0 if device.get("type") == "trv" else fallback
+    return device
+
+
 def _validate_device_valve(device: dict) -> dict:
     """Direct valve control (#413) is for TRVs.
 
@@ -569,9 +583,9 @@ async def websocket_list_rooms(
                         None, vol.All(vol.Coerce(float), vol.Range(min=SETBACK_OFFSET_MIN, max=SETBACK_OFFSET_MAX))
                     ),
                     vol.Optional("setpoint_mode", default="proportional"): vol.In(["proportional", "direct"]),
-                    vol.Optional("setpoint_offset", default=0.0): vol.All(
-                        vol.Coerce(float), vol.Range(min=SETPOINT_OFFSET_MIN, max=SETPOINT_OFFSET_MAX)
-                    ),
+                    vol.Optional("setpoint_offset"): _SETPOINT_OFFSET_VALIDATOR,
+                    vol.Optional("setpoint_offset_heat"): _SETPOINT_OFFSET_VALIDATOR,
+                    vol.Optional("setpoint_offset_cool"): _SETPOINT_OFFSET_VALIDATOR,
                     # No default: missing or None = no own limit (#601)
                     vol.Optional("max_boost"): vol.Any(
                         None, vol.All(vol.Coerce(float), vol.Range(min=MAX_BOOST_MIN, max=MAX_BOOST_MAX))
@@ -590,6 +604,7 @@ async def websocket_list_rooms(
                 _validate_device_idle_action,
                 _validate_device_coil_dry,
                 _validate_device_valve,
+                _normalize_device_setpoint_offsets,
             )
         ],
         vol.Optional("temperature_sensor"): str,
