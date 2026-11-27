@@ -151,7 +151,9 @@ export interface DeviceConfig {
   idle_fan_mode?: string; // default "low"
   setback_auto_off?: boolean; // setback ends in off after an hour without demand, default off (#255)
   setpoint_mode?: "proportional" | "direct"; // default "proportional"
-  setpoint_offset?: number; // °C added to the room target in direct mode, default 0
+  setpoint_offset?: number; // legacy single °C offset (migrated to heat/cool)
+  setpoint_offset_heat?: number; // °C added to the heating target in direct mode, default 0
+  setpoint_offset_cool?: number; // °C added to the cooling target in direct mode, default 0
   setback_offset?: number | null; // °C from the target while idle in setback, unset = 2 (0 for a direct TRV with room sensor)
   max_boost?: number | null; // °C a proportional AC may be set past the target, unset/null = no own limit (#601)
   coil_dry?: "inherit" | "on" | "off"; // default "inherit"
