@@ -393,6 +393,8 @@ export function roundToStep(value: number, step: number): number {
 export const PREHEAT_KEY = "preheat";
 export const DEFAULT_PREHEAT_MINUTES = 60;
 export const MAX_PREHEAT_MINUTES = 720;
+/** One plan block: a shorter lead would round down to none. */
+export const MIN_PREHEAT_MINUTES = 5;
 
 /** "room": no key, the room's switch applies; a number limits the lead to that many minutes. */
 export type BlockPreheat = "room" | "on" | "off" | number;
@@ -424,7 +426,11 @@ export function withPreheat(
   if (preheat === "room") delete next[PREHEAT_KEY];
   else if (preheat === "on") next[PREHEAT_KEY] = true;
   else if (preheat === "off") next[PREHEAT_KEY] = false;
-  else next[PREHEAT_KEY] = Math.max(1, Math.min(MAX_PREHEAT_MINUTES, Math.round(preheat)));
+  else
+    next[PREHEAT_KEY] = Math.max(
+      MIN_PREHEAT_MINUTES,
+      Math.min(MAX_PREHEAT_MINUTES, Math.round(preheat)),
+    );
   return Object.keys(next).length > 0 ? next : undefined;
 }
 

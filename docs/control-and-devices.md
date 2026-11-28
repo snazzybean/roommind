@@ -37,7 +37,7 @@ A schedule block can differ from the room's switch. In RoomMind's schedule edito
     preheat: false  # only shortly before the block
 ```
 
-`true` pre-heats even in a room whose switch is off, `false` (or `0`) behaves like the switch turned off for this block, a number limits the lead to that many minutes. The same goes for pre-cooling before a cooler block. Without `preheat` the room's switch applies. The `Priority` slider still limits the lead on top. Like the switch, it applies to rooms in `Intelligent (MPC)` mode and not to the screed pre-heating of underfloor heating.
+`true` pre-heats even in a room whose switch is off, `false` (or `0`) behaves like the switch turned off for this block, a number limits the lead to that many minutes. The same goes for pre-cooling before a cooler block. Without `preheat` the room's switch applies. The `Priority` slider still limits the lead on top. Like the switch, it applies to rooms in `Intelligent (MPC)` mode and not to the screed pre-heating of underfloor heating. The editor shows the choice only when a room using the schedule can start early, and names it after what those rooms do (`Pre-heating`, `Pre-cooling` or both).
 
 This setting does **not** change your schedule targets, overrides, comfort temperature, or eco temperature. It only changes how aggressively MPC tries to reach and hold those targets.
 

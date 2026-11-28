@@ -1,0 +1,50 @@
+import type { ClimateMode, DeviceConfig, RoomConfig } from "../types";
+import { resolveHeatingSystemType } from "./device-utils";
+
+/** Which lead the pre-heat switch controls in a room: none, heating, cooling or both. */
+export type PreheatSides = "" | "heat" | "cool" | "both";
+
+export interface PreheatRoom {
+  controlMode: string;
+  tempSensor: string;
+  /** A schedule or a price shift the room could start early for. */
+  startsEarly: boolean;
+  climateMode: ClimateMode;
+  devices: DeviceConfig[];
+  heatSourceOrchestration: boolean;
+}
+
+/**
+ * Where the pre-heat/pre-cool lead applies: MPC with a room sensor and something to start early
+ * for. Heating: not cool_only; underfloor heating pre-heats through its own control, unless an
+ * orchestrated AC heats the room. Cooling: an AC, not heat_only.
+ */
+export function preheatSides(room: PreheatRoom): PreheatSides {
+  if (!room.startsEarly || room.controlMode !== "mpc" || !room.tempSensor) return "";
+  const hasAc = room.devices.some((d) => d.type === "ac");
+  const acHeats = room.heatSourceOrchestration && hasAc;
+  const heat =
+    room.climateMode !== "cool_only" &&
+    (resolveHeatingSystemType(room.devices) !== "underfloor" || acHeats);
+  const cool = room.climateMode !== "heat_only" && hasAc;
+  return heat && cool ? "both" : heat ? "heat" : cool ? "cool" : "";
+}
+
+/** Sides of a saved room that uses a schedule. */
+export function roomPreheatSides(room: RoomConfig, controlMode: string): PreheatSides {
+  return preheatSides({
+    controlMode,
+    tempSensor: room.temperature_sensor ?? "",
+    startsEarly: true,
+    climateMode: room.climate_mode ?? "auto",
+    devices: room.devices ?? [],
+    heatSourceOrchestration: room.heat_source_orchestration ?? false,
+  });
+}
+
+/** Sides of several rooms sharing one schedule. */
+export function joinPreheatSides(sides: PreheatSides[]): PreheatSides {
+  const heat = sides.some((s) => s === "heat" || s === "both");
+  const cool = sides.some((s) => s === "cool" || s === "both");
+  return heat && cool ? "both" : heat ? "heat" : cool ? "cool" : "";
+}

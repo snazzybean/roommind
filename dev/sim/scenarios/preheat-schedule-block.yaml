@@ -6,6 +6,7 @@ description: >
   allows only 45 minutes of lead (preheat: 45). Radiators get reserve (design_factor 2.5),
   otherwise all three heat from long before the block anyway.
 tags: [mpc, schedule, preheat]
+refs: [521]
 start: 2026-01-12T00:00
 duration: 5d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
