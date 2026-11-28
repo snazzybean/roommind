@@ -273,6 +273,6 @@ describe("block pre-heating", () => {
   test("room without other data leaves no data, minutes are clamped", () => {
     expect(withPreheat({ preheat: true }, "room")).toBeUndefined();
     expect(withPreheat(undefined, 5000)).toEqual({ preheat: 720 });
-    expect(withPreheat(undefined, 0.2)).toEqual({ preheat: 1 });
+    expect(withPreheat(undefined, 0.2)).toEqual({ preheat: 5 });
   });
 });

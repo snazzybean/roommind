@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -437,7 +438,8 @@ def parse_block_preheat(raw: Any) -> Any:
         minutes = float(raw)
     except (TypeError, ValueError):
         return _UNSET
-    if minutes != minutes:  # NaN
+    # inf would overflow the block count and fail the room's whole cycle; the editor reads it as unset too
+    if not math.isfinite(minutes):
         return _UNSET
     return max(0.0, minutes) * 60.0
 

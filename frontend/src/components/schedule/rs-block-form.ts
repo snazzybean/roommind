@@ -17,6 +17,7 @@ import {
   DAY_MINUTES,
   DEFAULT_PREHEAT_MINUTES,
   MAX_PREHEAT_MINUTES,
+  MIN_PREHEAT_MINUTES,
   SNAP_MINUTES,
   blockPosition,
   blockPreheat,
@@ -26,6 +27,7 @@ import {
   type BlockPreheat,
   type ScheduleBlock,
 } from "../../utils/schedule-week";
+import type { PreheatSides } from "../../utils/preheat-sides";
 import "../shared/rs-segmented";
 import "../shared/rs-stepper";
 import "../shared/rs-number-field";
@@ -45,6 +47,12 @@ export interface BlockTempChange {
  * `block-preheat` `{ preheat }` ("room", "on", "off" or a lead limit in minutes).
  * Events bubble but are not composed: the editor listens on the form itself.
  */
+const PREHEAT_TITLES = {
+  heat: "schedule_editor.preheat",
+  cool: "schedule_editor.precool",
+  both: "schedule_editor.preheat_precool",
+} as const;
+
 @customElement("rs-block-form")
 export class RsBlockForm extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
@@ -64,6 +72,8 @@ export class RsBlockForm extends LitElement {
   @property({ type: Boolean }) public cover = false;
   /** Every room uses the cover schedule only to allow shading: the position does not count. */
   @property({ type: Boolean }) public gateOnly = false;
+  /** What the block's pre-heat choice controls in the rooms using it; "" hides it (no room starts early). */
+  @property({ type: String }) public preheatSides: PreheatSides = "heat";
 
   @state() private _start = 0;
   @state() private _end = 60;
@@ -230,7 +240,11 @@ export class RsBlockForm extends LitElement {
             </div>`
           : nothing
       }
-      ${this.cover ? this._renderPosition() : html`${this._renderTemperature()}${this._renderPreheat()}`}
+      ${
+        this.cover
+          ? this._renderPosition()
+          : html`${this._renderTemperature()}${this.preheatSides ? this._renderPreheat() : nothing}`
+      }
       <div class="footer">
         <ha-button variant="danger" appearance="plain" @click=${this._onDelete}>
           <ha-icon slot="start" icon="mdi:delete-outline"></ha-icon>
@@ -261,11 +275,12 @@ export class RsBlockForm extends LitElement {
   private _renderPreheat() {
     const l = this.hass.language;
     const kind = typeof this._preheat === "number" ? "limit" : this._preheat;
+    const title = localize(PREHEAT_TITLES[this.preheatSides || "heat"], l);
     return html`<div class="section">
-      <p class="section-title">${localize("schedule_editor.preheat", l)}</p>
+      <p class="section-title">${title}</p>
       <rs-segmented
         wrap
-        .label=${localize("schedule_editor.preheat", l)}
+        .label=${title}
         .options=${[
           { value: "room", label: localize("schedule_editor.preheat_room", l) },
           { value: "on", label: localize("schedule_editor.preheat_on", l) },
@@ -281,7 +296,7 @@ export class RsBlockForm extends LitElement {
               style="margin-top: var(--rs-space-3)"
               .label=${localize("schedule_editor.preheat_minutes", l)}
               suffix="min"
-              .min=${1}
+              .min=${MIN_PREHEAT_MINUTES}
               .max=${MAX_PREHEAT_MINUTES}
               .step=${5}
               .value=${this._preheatMinutes}
@@ -453,7 +468,10 @@ export class RsBlockForm extends LitElement {
 
   private _onPreheatMinutes(e: CustomEvent<{ value: number | null }>) {
     if (e.detail.value == null || e.detail.value <= 0) return;
-    this._preheatMinutes = Math.min(MAX_PREHEAT_MINUTES, Math.round(e.detail.value));
+    this._preheatMinutes = Math.max(
+      MIN_PREHEAT_MINUTES,
+      Math.min(MAX_PREHEAT_MINUTES, Math.round(e.detail.value)),
+    );
     this._preheat = this._preheatMinutes;
     this._fire("block-preheat", { preheat: this._preheat });
   }

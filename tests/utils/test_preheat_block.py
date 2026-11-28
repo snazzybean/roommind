@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import time
 from datetime import datetime
 from unittest.mock import patch
 
 import pytest
 from homeassistant.util import dt as dt_util
 
+from custom_components.roommind.const import TargetTemps
 from custom_components.roommind.control import analytics_simulator
 from custom_components.roommind.control.mpc_controller import MODE_COOLING, MODE_HEATING, MODE_IDLE, MPCController
-from custom_components.roommind.control.mpc_optimizer import MPCOptimizer, preheat_lead_blocks
+from custom_components.roommind.control.mpc_optimizer import MPCOptimizer, MPCPlan, preheat_lead_blocks
 from custom_components.roommind.control.thermal_model import RCModel, RoomModelManager
 from custom_components.roommind.utils.schedule_utils import (
     _UNSET,
@@ -47,7 +49,7 @@ def test_parse_block_preheat(raw, expected):
     assert parse_block_preheat(raw) == expected
 
 
-@pytest.mark.parametrize("raw", [None, "maybe", float("nan"), [1]])
+@pytest.mark.parametrize("raw", [None, "maybe", float("nan"), float("inf"), "-inf", "1e999", [1]])
 def test_parse_block_preheat_unusable(raw):
     assert parse_block_preheat(raw) is _UNSET
 
@@ -247,3 +249,37 @@ def test_block_lead_limits_the_precool():
     assert _precool(0).actions[0] == MODE_IDLE  # preheat: false
     assert _precool(12).actions[0] == MODE_IDLE  # 1 h lead, block 1.5 h away
     assert _precool(18).actions[0] == MODE_COOLING
+
+
+def test_controller_passes_the_block_leads_to_the_optimizer(monkeypatch):
+    """The lead in force at each plan block's time reaches the optimizer, in plan blocks."""
+    seen: dict = {}
+
+    def fake_optimize(self, **kwargs):
+        seen["leads"] = self.preheat_lead_blocks
+        seen["max_blocks"] = self.preheat_max_blocks
+        n = len(kwargs["heat_target_series"])
+        return MPCPlan(actions=[MODE_IDLE] * n, temperatures=[18.0] * (n + 1), power_fractions=[0.0] * n)
+
+    monkeypatch.setattr(
+        "custom_components.roommind.control.mpc_controller.MPCOptimizer.optimize",
+        fake_optimize,
+    )
+    t0 = time.time()
+    room = make_room(preheat_enabled=False, climate_mode="heat_only")
+    ctrl = MPCController(
+        build_hass(),
+        room,
+        model_manager=RoomModelManager(),
+        outdoor_temp=0.0,
+        settings={"comfort_weight": 70},
+        has_external_sensor=True,
+        target_resolver=lambda ts: TargetTemps(heat=17.0 if ts < t0 + 1650 else 21.0, cool=None),
+        # Eco until 30 min from now (room switch off: lead 0), then a block allowing 45 minutes
+        preheat_lead=lambda ts: 0.0 if ts < t0 + 1650 else 2700.0,
+    )
+    ctrl._evaluate_mpc(18.0, TargetTemps(heat=17.0, cool=None))
+    leads = seen["leads"]
+    assert leads[:6] == [0] * 6
+    assert set(leads[6:]) == {9}
+    assert seen["max_blocks"] is None
