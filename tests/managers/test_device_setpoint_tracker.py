@@ -64,6 +64,19 @@ def test_own_setpoint_reported_late_is_not_a_change():
     assert _observe(tracker, 26.0, echo_tolerance=0.5) == {}
 
 
+@pytest.mark.parametrize("state", ["heat", "off"])
+def test_late_older_send_after_a_newer_confirmation_is_not_manual(state):
+    tracker, clock = _tracker()
+    _observe(tracker, 22.0, state=state)
+    _send(tracker, 16.0)
+    _send(tracker, 25.0)
+    clock.t += 30
+    assert _observe(tracker, 25.0, state=state) == {}
+    clock.t += 90
+    assert _observe(tracker, 16.0, state=state) == {}
+    clock.t += 30
+    assert _observe(tracker, 23.0, state=state) == {"temperature": (16.0, 23.0)}
+
 def test_a_turn_right_after_an_own_setpoint_counts():
     tracker, clock = _tracker()
     _observe(tracker, 28.0)

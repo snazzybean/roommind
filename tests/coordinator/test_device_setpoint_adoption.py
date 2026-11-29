@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -440,3 +441,83 @@ async def test_own_commands_through_the_service_bus_are_never_taken_over(hass, m
         heated = heated or trv.state == "heat"
     assert heated
     store.async_update_room.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("device_min", [8, 16])
+async def test_gree_delayed_idle_setpoint_does_not_replace_the_manual_target(
+    hass, mock_config_entry, freezer, device_min
+):
+    room_cfg = {
+        **FOLLOW_ROOM,
+        "climate_mode": "heat_only",
+        "thermostats": [],
+        "acs": [AC],
+        "devices": [{"entity_id": AC, "type": "ac", "role": "auto"}],
+    }
+    coordinator, store, clock = _setup(hass, mock_config_entry, room_cfg)
+    schedule = room_cfg["schedules"][0]["entity_id"]
+    transition = datetime.now(UTC) + timedelta(minutes=30)
+    attrs = {"min_temp": device_min, "max_temp": 30, "target_temp_step": 1, "hvac_modes": ["off", "heat", "cool"]}
+    reported_mode = "heat"
+    commands = []
+
+    async def record_command(domain, service, data, blocking=False, context=None, **_):
+        if domain != "climate" or data.get("entity_id") != AC or context is None:
+            return
+        if context.parent_id == ROOMMIND_CONTEXT_ID:
+            commands.append((service, data))
+            mode = data.get("hvac_mode")
+            coordinator.device_setpoints.note_command(
+                AC, service, data, switch_to=mode if mode != reported_mode else None
+            )
+
+    async def report(mode, device_target, room_temp, *, schedule_state="on", seconds=30):
+        nonlocal reported_mode
+        reported_mode = mode
+        freezer.tick(timedelta(seconds=seconds))
+        _devices(
+            hass,
+            **{
+                AC: (mode, {**attrs, "temperature": device_target}),
+                room_cfg["temperature_sensor"]: (str(room_temp), {}),
+                schedule: (schedule_state, {"next_event": transition}),
+            },
+        )
+        return await _cycle(coordinator, clock, seconds)
+
+    async def persist_override(area_id, values):
+        assert area_id == AREA
+        room_cfg.update(values)
+
+    store.async_update_room.side_effect = persist_override
+    hass.services.async_call = record_command
+    await report("heat", 21, 20)
+    manual = await report("heat", 22, 20)
+    assert manual["heat_target"] == 22
+    assert manual["override_active"]
+    assert room_cfg["override_until"] == transition.timestamp()
+
+    commands.clear()
+    reached = await report("heat", 22, 24)
+    assert reached["heat_target"] == 22
+    assert any(service == "set_temperature" and data["temperature"] == device_min for service, data in commands)
+    assert any(data.get("hvac_mode") == "off" for _, data in commands)
+    assert (await report("off", 22, 24))["heat_target"] == 22
+
+    commands.clear()
+    assert (await report("off", 22, 19))["heat_target"] == 22
+    assert any(data.get("hvac_mode") == "heat" for _, data in commands)
+    resumed_target = next(data["temperature"] for service, data in reversed(commands) if service == "set_temperature")
+    assert (await report("heat", resumed_target, 19))["heat_target"] == 22
+    # An older idle report arrives after the new target and the mode-settling window.
+    delayed = await report("heat", device_min, 19, seconds=90)
+    assert delayed["heat_target"] == 22
+    assert delayed["override_active"]
+    assert room_cfg["override_until"] == transition.timestamp()
+    store.async_update_room.assert_awaited_once()
+
+    freezer.move_to(transition + timedelta(seconds=1))
+    scheduled = await report("heat", device_min, 19, schedule_state="off")
+    assert scheduled["heat_target"] == room_cfg["eco_heat"]
+    assert not scheduled["override_active"]

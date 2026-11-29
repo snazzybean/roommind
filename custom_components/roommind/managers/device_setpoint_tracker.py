@@ -175,8 +175,8 @@ class DeviceSetpointTracker:
             self._seen[key] = (value, now)
             sent = [s for s in self._sent.get(key, []) if now - s[0] < DEVICE_SETPOINT_ECHO_SECONDS]
             echo = next((i for i in range(len(sent) - 1, -1, -1) if abs(value - sent[i][1]) <= echo_tolerance), None)
-            # A shown send and everything sent before it can no longer explain a later value
-            self._sent[key] = sent if echo is None else sent[echo + 1 :]
+            # A device may report older commands after a newer one. Keep unmatched sends.
+            self._sent[key] = [command for command in sent if abs(value - command[1]) > echo_tolerance]
             rounded = self._rounded.get(key)
             if rounded is not None and abs(value - rounded[1]) > _SAME:
                 del self._rounded[key]
