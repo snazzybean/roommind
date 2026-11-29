@@ -1,6 +1,6 @@
 {
-  "domain": "roommind",
-  "name": "RoomMind",
+  "domain": "roommind_hybrid",
+  "name": "RoomMind Hybrid",
   "after_dependencies": ["automation", "script"],
   "codeowners": ["@snazzybean"],
   "config_flow": true,
