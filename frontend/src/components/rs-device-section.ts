@@ -850,7 +850,7 @@ export class RsDeviceSection extends LitElement {
           : nothing
       }
       ${
-        show && hasValve
+        show && hasValve && single
           ? html`<rs-list-row
               switch
               wrap
@@ -1304,8 +1304,9 @@ export class RsDeviceSection extends LitElement {
         // The default stays unstored, so devices of everyone else keep their saved form
         if (value === "closing_degree") delete updated.valve_closing_mode;
         else updated.valve_closing_mode = value;
-        // A single valve position entity has no second value
+        // A single valve position entity has no second value; only it offers "Thermostat stays off"
         if (value === "single") delete updated.valve_closing_entity;
+        else delete updated.valve_thermostat_off;
         return updated;
       }),
     );
