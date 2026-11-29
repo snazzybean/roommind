@@ -453,3 +453,45 @@ def test_preheat_stops_earlier_with_large_stored_heat():
     heated = learned.actions[:10].count(MODE_HEATING)
     assert heated < plan(1.0).actions[:10].count(MODE_HEATING)
     assert max(learned.temperatures[:13]) < 20.8
+
+
+def _controller_series(scale: float, tau: float, elapsed: float, run: float) -> list[float] | None:
+    ctrl = MPCController(
+        build_hass(),
+        make_room(heating_system_type="radiator"),
+        model_manager=RoomModelManager(),
+        outdoor_temp=8.0,
+        settings={},
+        has_external_sensor=True,
+        heating_system_type="radiator",
+        residual_scale=scale,
+        residual_tau=tau,
+        q_residual=compute_residual_heat(elapsed, "radiator", 1.0, run, scale, tau),
+        q_residual_uncapped=compute_residual_heat(elapsed, "radiator", 1.0, run, scale, tau, capped=False),
+    )
+    return ctrl._build_residual_series(24)
+
+
+def test_controller_series_keeps_the_capped_afterglow():
+    """The cycles after a stop see the curve the stopping plan saw: at the cap until the decay falls below it."""
+    for scale, tau, elapsed, run in ((11.0, 30.0, 0.5, 20.0), (15.0, 40.0, 7.0, 30.0), (3.0, 10.0, 0.5, 10.0)):
+        expected = build_residual_series(elapsed, "radiator", 24, 5.0, 1.0, run, scale, tau)
+        assert _controller_series(scale, tau, elapsed, run) == pytest.approx(expected)
+
+
+def test_a_stop_on_the_afterglow_is_not_undone_in_the_next_cycle():
+    """A run stopped on its afterglow stays stopped 30 s later (it restarted when the next cycle saw a plain decay)."""
+    scale, tau, run = 11.0, 30.0, 20.0
+    opt = MPCOptimizer(
+        REAL_ROOM, can_cool=False, heating_system_type="radiator", residual_scale=scale, residual_tau=tau
+    )
+    kwargs = {
+        "T_outdoor_series": [8.0] * 24,
+        "heat_target_series": [20.0] * 24,
+        "cool_target_series": [24.0] * 24,
+        "dt_minutes": 5,
+    }
+    stop = opt.optimize(T_room=19.2, initial_mode=MODE_HEATING, heat_run=(run, 1.0), **kwargs)
+    assert stop.actions[0] == MODE_IDLE
+    series = _controller_series(scale, tau, 0.5, run)
+    assert opt.optimize(T_room=19.2, initial_mode=MODE_IDLE, residual_series=series, **kwargs).actions[0] == MODE_IDLE

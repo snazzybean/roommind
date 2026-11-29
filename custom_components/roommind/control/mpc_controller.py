@@ -1551,6 +1551,7 @@ class MPCController:
         longitude: float = 0.0,
         cloud_series: list[float | None] | None = None,
         q_residual: float = 0.0,
+        q_residual_uncapped: float | None = None,
         heating_system_type: str = "",
         residual_scale: float = 1.0,
         residual_tau: float | None = None,
@@ -1596,6 +1597,9 @@ class MPCController:
         self._longitude = longitude
         self._cloud_series = cloud_series or []
         self.q_residual = q_residual
+        # The afterglow before its cap (compute_residual_heat): above it, the series ahead
+        # stays at the cap until the plain decay falls below it
+        self._q_residual_uncapped = q_residual if q_residual_uncapped is None else q_residual_uncapped
         self._heating_system_type = heating_system_type
         # Learned multiplier on the residual heat profile, and the heating run in
         # progress as (minutes, power fraction): the plan weighs the heat that
@@ -2358,9 +2362,10 @@ class MPCController:
         tau = profile["tau_minutes"] if self._residual_tau is None else self._residual_tau
         if tau <= 0:
             return None
+        peak = max(self._q_residual_uncapped, self.q_residual)
         series: list[float] = []
         for i in range(n_blocks):
-            q = self.q_residual * math.exp(-i * PLAN_DT_MINUTES / tau)
+            q = min(peak * math.exp(-i * PLAN_DT_MINUTES / tau), self.q_residual)
             series.append(q if q >= RESIDUAL_HEAT_CUTOFF else 0.0)
         return series
 

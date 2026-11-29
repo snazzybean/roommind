@@ -45,6 +45,7 @@ def compute_residual_heat(
     heating_duration_minutes: float = 0.0,
     scale: float = 1.0,
     tau_minutes: float | None = None,
+    capped: bool = True,
 ) -> float:
     """Compute normalised residual heat fraction after heating stopped.
 
@@ -64,6 +65,8 @@ def compute_residual_heat(
             (see ``ResidualHeatLearner``); 1.0 is the profile as is.
         tau_minutes: Learned per-room decay time of the afterglow; None uses the
             profile's ``tau_minutes``. The charge time stays the profile's.
+        capped: Cap the result at *last_power_fraction*; False gives the plain exponential,
+            from which the controller rebuilds the capped curve ahead.
 
     Returns:
         Residual heat fraction in [0, min(initial_fraction * scale, last_power_fraction)].
@@ -87,7 +90,8 @@ def compute_residual_heat(
     # learned scale far above the profile (sensor lagging the radiator) the afterglow came out
     # at up to 3x the heating rate, so stopping looked better than heating: short pulses that
     # ended before the reading moved, and idling below the target while the heat faded.
-    q = min(q, last_power_fraction)
+    if capped:
+        q = min(q, last_power_fraction)
     return q if q >= RESIDUAL_HEAT_CUTOFF else 0.0
 
 
