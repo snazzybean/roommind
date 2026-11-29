@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import math
 import time
@@ -51,8 +50,8 @@ from ..const import (
     VALVE_OVERSHOOT_STOP_K,
     VALVE_PROPORTIONAL_BAND_K,
     TargetTemps,
+    async_device_call,
     is_override_active,
-    make_roommind_context,
 )
 from ..managers.heat_source_orchestrator import evaluate_heat_sources
 from ..utils.device_utils import (
@@ -139,9 +138,6 @@ _CALL_SENT = "sent"  # a command went to the device
 _CALL_CONFIRMED = "confirmed"  # nothing sent: the device state or the sent-command cache already holds the value
 _CALL_SKIPPED = "skipped"  # nothing sent: deadband, unsupported mode or handled elsewhere
 _CALL_FAILED = "failed"  # the service call raised or timed out
-# A device that never answers (a Shelly BLU TRV while its gateway reconnects, #567)
-# must not hold up the other rooms, or Home Assistant startup on the first refresh
-SERVICE_CALL_TIMEOUT_S = 30
 _COOLING_SIDE_STATES = ("cool", "dry")
 # states that cool only on devices which offer "cool" (a TRV in them is a heating device)
 _COOLING_CAPABLE_STATES = ("heat_cool", "auto")
@@ -446,12 +442,11 @@ async def _send_idle_setpoint(
             _setpoint_override_warned.add(entity_id)
 
     try:
-        await hass.services.async_call(
+        await async_device_call(
+            hass,
             "climate",
             "set_temperature",
             {"entity_id": entity_id, "temperature": setpoint},
-            blocking=True,
-            context=make_roommind_context(),
         )
         _remember_command(entity_id, "set_temperature", {"temperature": setpoint})
     except Exception:  # noqa: BLE001
@@ -466,12 +461,11 @@ async def _send_idle_setpoint(
 
 async def _send_off(hass: HomeAssistant, entity_id: str, *, area_id: str) -> bool:
     try:
-        await hass.services.async_call(
+        await async_device_call(
+            hass,
             "climate",
             "set_hvac_mode",
             {"entity_id": entity_id, "hvac_mode": "off"},
-            blocking=True,
-            context=make_roommind_context(),
         )
     except Exception:  # noqa: BLE001
         _LOGGER.warning(
@@ -705,12 +699,11 @@ async def async_turn_off_climate(
         fallback_temp,
     )
     try:
-        await hass.services.async_call(
+        await async_device_call(
+            hass,
             "climate",
             "set_temperature",
             svc_data,
-            blocking=True,
-            context=make_roommind_context(),
         )
         _remember_command(entity_id, "set_temperature", svc_data)
     except Exception:  # noqa: BLE001
@@ -869,12 +862,11 @@ async def async_idle_device(
             ha_t,
         )
         try:
-            await hass.services.async_call(
+            await async_device_call(
+                hass,
                 "climate",
                 "set_temperature",
                 {"entity_id": entity_id, "temperature": ha_t},
-                blocking=True,
-                context=make_roommind_context(),
             )
             _remember_command(entity_id, "set_temperature", {"temperature": ha_t})
         except Exception:  # noqa: BLE001
@@ -932,12 +924,11 @@ async def async_idle_device(
                 return False
 
     try:
-        await hass.services.async_call(
+        await async_device_call(
+            hass,
             "climate",
             "set_hvac_mode",
             {"entity_id": entity_id, "hvac_mode": "fan_only"},
-            blocking=True,
-            context=make_roommind_context(),
         )
         _remember_command(entity_id, "set_hvac_mode", {"hvac_mode": "fan_only"})
         # The device may have come back to fan_only on another speed than last time
@@ -954,12 +945,11 @@ async def async_idle_device(
 
     if fan_mode is not None:
         try:
-            await hass.services.async_call(
+            await async_device_call(
+                hass,
                 "climate",
                 "set_fan_mode",
                 {"entity_id": entity_id, "fan_mode": fan_mode},
-                blocking=True,
-                context=make_roommind_context(),
             )
             _note_applied(entity_id, "set_fan_mode", {"fan_mode": fan_mode})
         except Exception:  # noqa: BLE001
@@ -982,12 +972,11 @@ async def async_climate_command(
     knows the device left its idle state, so an IR unit still gets the idle action afterwards.
     """
     try:
-        await hass.services.async_call(
+        await async_device_call(
+            hass,
             "climate",
             service,
             {"entity_id": entity_id, **data},
-            blocking=True,
-            context=make_roommind_context(),
         )
     except Exception:  # noqa: BLE001
         _LOGGER.warning("Area '%s': climate.%s%s failed on '%s'", area_id, service, data, entity_id, exc_info=True)
@@ -3666,14 +3655,7 @@ class MPCController:
             or (previous is not None and previous.get("service") == "set_hvac_mode")
         )
         try:
-            async with asyncio.timeout(SERVICE_CALL_TIMEOUT_S):
-                await self.hass.services.async_call(
-                    "climate",
-                    service,
-                    data,
-                    blocking=True,
-                    context=make_roommind_context(),
-                )
+            await async_device_call(self.hass, "climate", service, data)
             if eid:
                 _remember_command(eid, service, data)
                 if self._idle_targets is not None:

@@ -66,6 +66,7 @@ from .const import (
     THERMAL_SAVE_CYCLES,
     UPDATE_INTERVAL,
     TargetTemps,
+    async_device_call,
     build_override_live,
     is_override_active,
     is_override_suppressed,
@@ -3960,12 +3961,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return
 
         try:
-            await self.hass.services.async_call(
+            await async_device_call(
+                self.hass,
                 "climate",
                 "set_hvac_mode",
                 {"entity_id": wake_eid, "hvac_mode": "fan_only"},
-                blocking=True,
-                context=make_roommind_context(),
             )
             # Only a room's own cycle reports the zone stopped again; a zone of no room
             # would stay a running member for good and cancel the group's min run
@@ -4001,12 +4001,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if state is None or state.state != "fan_only":
             return
         try:
-            await self.hass.services.async_call(
+            await async_device_call(
+                self.hass,
                 "climate",
                 "set_hvac_mode",
                 {"entity_id": eid, "hvac_mode": "off"},
-                blocking=True,
-                context=make_roommind_context(),
             )
         except Exception:  # noqa: BLE001
             self._woken_zones.setdefault(gid, eid)
@@ -4295,12 +4294,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
     ) -> bool:
         """Call one service on the master; *quiet* warns about a failure only once per group."""
         try:
-            await self.hass.services.async_call(
+            await async_device_call(
+                self.hass,
                 domain,
                 service,
                 {"entity_id": group.master_entity, **data},
-                blocking=True,
-                context=make_roommind_context(),
             )
         except Exception:  # noqa: BLE001
             if not quiet or group.id not in self._master_setpoint_warned:

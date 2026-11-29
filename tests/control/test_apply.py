@@ -1359,9 +1359,11 @@ async def test_call_times_out_on_unresponsive_device(monkeypatch):
     """A service call that never returns fails after the timeout instead of hanging (#567)."""
     import asyncio
 
+    from custom_components.roommind import const
     from custom_components.roommind.control import mpc_controller
 
-    monkeypatch.setattr(mpc_controller, "SERVICE_CALL_TIMEOUT_S", 0.01)
+    monkeypatch.setattr(const, "DEVICE_CALL_TIMEOUT_S", 0.01)
+    _last_commands.pop("climate.unreachable_trv", None)
     hass = build_hass()
     hass.states.get = MagicMock(return_value=None)
 
@@ -1385,6 +1387,29 @@ async def test_call_times_out_on_unresponsive_device(monkeypatch):
     )
     assert result == mpc_controller._CALL_FAILED
     hass.services.async_call.assert_called_once()
+    # Not remembered as sent: the next cycle tries again
+    assert "climate.unreachable_trv" not in _last_commands
+
+
+@pytest.mark.asyncio
+async def test_turn_off_gives_up_on_unresponsive_device(monkeypatch):
+    """The paths outside _call give up as well and leave nothing in the cache (#567)."""
+    import asyncio
+
+    from custom_components.roommind import const
+
+    monkeypatch.setattr(const, "DEVICE_CALL_TIMEOUT_S", 0.01)
+    _last_commands.pop("climate.unreachable_trv", None)
+    hass = build_hass()
+    hass.states.get = MagicMock(return_value=None)
+
+    async def never_returns(*_args, **_kwargs):
+        await asyncio.Event().wait()
+
+    hass.services.async_call = AsyncMock(side_effect=never_returns)
+    await asyncio.wait_for(async_turn_off_climate(hass, "climate.unreachable_trv", area_id="living"), timeout=5)
+    assert hass.services.async_call.call_count >= 1
+    assert "climate.unreachable_trv" not in _last_commands
 
 
 @pytest.mark.asyncio

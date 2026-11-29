@@ -1,10 +1,11 @@
 """Constants for the RoomMind integration."""
 
+import asyncio
 import time
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from homeassistant.const import Platform
-from homeassistant.core import Context
+from homeassistant.core import Context, HomeAssistant
 
 DOMAIN = "roommind"
 VERSION = "2.0.1"
@@ -150,6 +151,23 @@ ROOMMIND_CONTEXT_ID = "roommind"
 def make_roommind_context() -> Context:
     """Create a HA Context tagged as originating from RoomMind."""
     return Context(parent_id=ROOMMIND_CONTEXT_ID)
+
+
+# A device that never answers (a Shelly BLU TRV while its gateway reconnects, #567) must not
+# hold up the cycle of every room, nor Home Assistant's startup on the first refresh
+DEVICE_CALL_TIMEOUT_S = 30
+
+
+async def async_device_call(hass: HomeAssistant, domain: str, service: str, data: dict[str, Any]) -> None:
+    """Call a device service as RoomMind and wait for it, at most ``DEVICE_CALL_TIMEOUT_S``."""
+    timeout = asyncio.timeout(DEVICE_CALL_TIMEOUT_S)
+    try:
+        async with timeout:
+            await hass.services.async_call(domain, service, data, blocking=True, context=make_roommind_context())
+    except TimeoutError:
+        if not timeout.expired():
+            raise
+        raise TimeoutError(f"no answer from the device within {DEVICE_CALL_TIMEOUT_S} s") from None
 
 
 class TargetTemps(NamedTuple):

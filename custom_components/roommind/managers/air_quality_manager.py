@@ -21,7 +21,7 @@ from ..const import (
     AIR_QUALITY_CLEAR_FACTOR,
     MAX_SENSOR_STALENESS,
     VENTILATION_MIN_RUN_MINUTES,
-    make_roommind_context,
+    async_device_call,
 )
 
 if TYPE_CHECKING:
@@ -234,12 +234,11 @@ class VentilationController:
     async def _async_switch(self, entity_id: str, on: bool) -> bool:
         domain = entity_id.split(".", 1)[0]
         try:
-            await self.hass.services.async_call(
+            await async_device_call(
+                self.hass,
                 domain,
                 "turn_on" if on else "turn_off",
                 {"entity_id": entity_id},
-                blocking=True,
-                context=make_roommind_context(),
             )
         except Exception:  # noqa: BLE001
             _LOGGER.warning(
