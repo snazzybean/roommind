@@ -48,6 +48,7 @@ import { errorText } from "../utils/errors";
 import { showToast } from "../utils/toast";
 import { fireSaveStatus } from "../utils/events";
 import { deviceAbilities, modeFits, resolveHeatingSystemType } from "../utils/device-utils";
+import { preheatSides, type PreheatSides } from "../utils/preheat-sides";
 import { DEFAULT_CO2_THRESHOLD, DEFAULT_OCCUPANCY_ECO_DELAY } from "../utils/constants";
 import { NO_OVERRIDE, type EffectiveOverride } from "../utils/override";
 import { tokens } from "../styles/tokens";
@@ -1341,26 +1342,15 @@ export class RsRoomDetail extends LitElement {
     return this.presenceEnabled && !this._ignorePresence && this.presencePersons.length > 0;
   }
 
-  /**
-   * Where the pre-heat/pre-cool lead applies: MPC with a room sensor and a schedule (or price
-   * shift) to start early for. Heating: not cool_only; underfloor heating pre-heats through its
-   * own control, unless an orchestrated AC heats the room. Cooling: an AC, not heat_only.
-   */
-  private _preheatSides(): "" | "heat" | "cool" | "both" {
-    if (
-      (!this._schedules.length && !(this._priceShift > 0)) ||
-      this.controlMode !== "mpc" ||
-      !this._selectedTempSensor
-    ) {
-      return "";
-    }
-    const hasAc = this._devices.some((d) => d.type === "ac");
-    const acHeats = this._heatSourceOrchestration && hasAc;
-    const heat =
-      this._climateMode !== "cool_only" &&
-      (resolveHeatingSystemType(this._devices) !== "underfloor" || acHeats);
-    const cool = this._climateMode !== "heat_only" && hasAc;
-    return heat && cool ? "both" : heat ? "heat" : cool ? "cool" : "";
+  private _preheatSides(): PreheatSides {
+    return preheatSides({
+      controlMode: this.controlMode,
+      tempSensor: this._selectedTempSensor,
+      startsEarly: this._schedules.length > 0 || this._priceShift > 0,
+      climateMode: this._climateMode,
+      devices: this._devices,
+      heatSourceOrchestration: this._heatSourceOrchestration,
+    });
   }
 
   private _onPreheatChanged(e: CustomEvent<{ value: boolean }>) {

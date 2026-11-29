@@ -494,6 +494,7 @@ export class RoomMindPanel extends LitElement {
         .kind=${this._scheduleKind}
         .rooms=${this._rooms}
         .scheduleOffAction=${this._scheduleOffAction}
+        .controlMode=${this._controlMode}
         @schedule-closed=${this._onScheduleClosed}
       ></rs-schedule-editor>`;
     }

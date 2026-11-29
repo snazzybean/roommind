@@ -35,7 +35,9 @@ import {
   hasPositions,
   withPosition,
   withPositions,
+  withPreheat,
   withTemps,
+  type BlockPreheat,
   type ScheduleBlock,
   type Week,
 } from "../../utils/schedule-week";
@@ -61,6 +63,7 @@ import "../shared/rs-menu";
 import "../shared/rs-pill";
 import "../shared/rs-icon-button";
 import "../shared/rs-edit-dialog";
+import { joinPreheatSides, roomPreheatSides } from "../../utils/preheat-sides";
 
 /** Debounce of the auto-save; a drag or a few stepper taps end up in one update. */
 const SAVE_DELAY_MS = 800;
@@ -107,6 +110,8 @@ export class RsScheduleEditor extends LitElement {
   /** "cover" for a cover schedule, "climate" for a room temperature one, "" = from its use. */
   @property({ type: String }) public kind: "" | "climate" | "cover" = "";
   @property({ type: String }) public scheduleOffAction: "eco" | "off" = "eco";
+  /** Global control mode: only MPC rooms pre-heat (block `preheat`). */
+  @property({ type: String }) public controlMode: "mpc" | "bangbang" = "mpc";
 
   @state() private _loaded: LoadedSchedule | null = null;
   @state() private _loadError = "";
@@ -1250,6 +1255,10 @@ export class RsScheduleEditor extends LitElement {
       cool: roundToStep(toDisplay(ref?.comfort_cool ?? 24, this.hass), step),
     };
     const comfortText = modeRooms.length ? this._bandList(modeRooms, "comfort") : "";
+    // Without a room to go by, the block's pre-heat choice stays available as in a heating room
+    const preheatSides = modeRooms.length
+      ? joinPreheatSides(modeRooms.map((r) => roomPreheatSides(r, this.controlMode)))
+      : "heat";
     const form = html`<rs-block-form
       .hass=${this.hass}
       .block=${block}
@@ -1260,8 +1269,10 @@ export class RsScheduleEditor extends LitElement {
       .nextDayName=${names[(open.day + 1) % 7]}
       .blockKey=${open.key}
       .cover=${this._cover}
+      .preheatSides=${preheatSides}
       .gateOnly=${this._cover && users.length > 0 && users.every((u) => u.coverMode === "gate")}
       @block-position=${this._onFormPosition}
+      @block-preheat=${this._onFormPreheat}
       @block-times=${this._onFormTimes}
       @block-split=${this._onFormSplit}
       @block-temps=${this._onFormTemps}
@@ -1458,6 +1469,21 @@ export class RsScheduleEditor extends LitElement {
       end: block.end,
       data: withPosition(block.data, e.detail.position),
     };
+    this._change(
+      this._week.map((day, d) =>
+        d === open.day ? day.map((b, i) => (i === open.index ? nextBlock : b)) : day,
+      ),
+    );
+  }
+
+  private _onFormPreheat(e: CustomEvent<{ preheat: BlockPreheat }>) {
+    const open = this._open;
+    if (!open) return;
+    const block = this._week[open.day][open.index];
+    if (!block) return;
+    const data = withPreheat(block.data, e.detail.preheat);
+    const nextBlock: ScheduleBlock = { start: block.start, end: block.end };
+    if (data) nextBlock.data = data;
     this._change(
       this._week.map((day, d) =>
         d === open.day ? day.map((b, i) => (i === open.index ? nextBlock : b)) : day,
