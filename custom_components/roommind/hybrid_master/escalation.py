@@ -1,0 +1,272 @@
+"""Escalation state machine and target calculation for Hybrid Master."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+
+from . import EconomicBoostConfig, EscalationConfig, SystemMode
+
+
+@dataclass
+class EscalationContext:
+    """Inputs needed to evaluate escalation and master setpoint targets."""
+
+    now: datetime
+    system_mode: SystemMode
+    has_demand: bool
+    highest_secondary_target: float | None
+    current_master_setpoint: float | None
+    outdoor_temp: float | None
+    season: str | None
+    is_home: bool | None
+    escalation_cfg: EscalationConfig
+    economic_cfg: EconomicBoostConfig
+    cop: float | None = None
+    electricity_price_eur_kwh: float | None = None
+    gas_price_raw: float | None = None
+
+
+@dataclass
+class EscalationState:
+    """Mutable state tracked across evaluation cycles."""
+
+    tado_basis: float | None = None
+    last_written_target: float | None = None
+    last_written_at: datetime | None = None
+    demand_active_since: datetime | None = None
+    demand_cleared_since: datetime | None = None
+    home_since: datetime | None = None
+    away_since: datetime | None = None
+    economic_boost_active: bool = False
+
+
+@dataclass
+class EscalationResult:
+    """Calculated escalation decision for the current cycle."""
+
+    active: bool
+    economic_boost_active: bool
+    reason: str
+    step_size: float
+    tado_basis: float | None
+    master_target: float | None
+    hold_master_zone_trvs: bool
+
+
+def _is_gas_cheaper_than_hp(
+    cop: float | None,
+    electricity_price: float | None,
+    gas_price_raw: float | None,
+    cfg: EconomicBoostConfig,
+) -> bool:
+    """Return True when delivered heat from gas is cheaper than from the heat pump."""
+    if cop is None or cop <= 0:
+        return False
+    if electricity_price is None or electricity_price < 0:
+        return False
+    if gas_price_raw is None or gas_price_raw < 0:
+        return False
+
+    hp_cost_per_kwh = electricity_price / cop
+    efficiency = cfg.boiler_efficiency if cfg.boiler_efficiency > 0 else 0.95
+    if cfg.gas_price_unit == "eur_per_kwh":
+        gas_cost_per_kwh = gas_price_raw / efficiency
+    else:
+        kwh_per_m3 = cfg.gas_kwh_per_m3 if cfg.gas_kwh_per_m3 > 0 else 9.77
+        gas_cost_per_kwh = gas_price_raw / (kwh_per_m3 * efficiency)
+
+    return gas_cost_per_kwh < hp_cost_per_kwh
+
+
+def _evaluate_economic_boost(
+    state: EscalationState,
+    ctx: EscalationContext,
+) -> bool:
+    """Determine whether economic gas boost is active (hybrid_heat_pump only)."""
+    ecfg = ctx.economic_cfg
+    if ctx.system_mode != "hybrid_heat_pump" or not ecfg.enabled:
+        state.economic_boost_active = False
+        return False
+
+    if ctx.cop is None or ctx.electricity_price_eur_kwh is None or ctx.gas_price_raw is None:
+        # Missing telemetry: safely fall back to normal step-wise modulation.
+        state.economic_boost_active = False
+        return False
+
+    cheaper_gas = _is_gas_cheaper_than_hp(
+        ctx.cop, ctx.electricity_price_eur_kwh, ctx.gas_price_raw, ecfg
+    )
+    if not cheaper_gas:
+        state.economic_boost_active = False
+        return False
+
+    threshold = ecfg.min_cop_threshold
+    hysteresis = max(0.0, ecfg.cop_hysteresis)
+
+    if state.economic_boost_active:
+        # Stay active until COP recovers above threshold + hysteresis.
+        if ctx.cop > (threshold + hysteresis):
+            state.economic_boost_active = False
+    else:
+        if ctx.cop < threshold:
+            state.economic_boost_active = True
+
+    return state.economic_boost_active
+
+
+def _reconcile_basis(
+    state: EscalationState,
+    ctx: EscalationContext,
+    demand_sustained: bool,
+) -> float | None:
+    """Update tado_basis on new demand or external/schedule thermostat changes."""
+    current = ctx.current_master_setpoint
+    now = ctx.now
+
+    # Ignore echo of our own recent write within a short sync window.
+    is_own_echo = False
+    if (
+        state.last_written_target is not None
+        and state.last_written_at is not None
+        and current is not None
+        and (now - state.last_written_at) <= timedelta(seconds=30)
+        and abs(current - state.last_written_target) <= 0.15
+    ):
+        is_own_echo = True
+
+    if current is not None and not is_own_echo:
+        if state.tado_basis is None:
+            state.tado_basis = current
+        elif abs(current - state.tado_basis) >= 0.15:
+            # External manual dial change or Tado schedule transition.
+            state.tado_basis = current
+
+    if demand_sustained and state.tado_basis is None and current is not None:
+        state.tado_basis = current
+
+    return state.tado_basis
+
+
+def evaluate_escalation(
+    state: EscalationState,
+    ctx: EscalationContext,
+) -> EscalationResult:
+    """Evaluate step-wise or economic-boost target for the master thermostat."""
+    ecfg = ctx.escalation_cfg
+    now = ctx.now
+
+    # Track presence timers (default to True if no presence entity is configured).
+    home_now = True if ctx.is_home is None else bool(ctx.is_home)
+    if home_now:
+        state.home_since = state.home_since or now
+        state.away_since = None
+    else:
+        state.away_since = state.away_since or now
+        state.home_since = None
+
+    home_debounced = (
+        state.home_since is not None
+        and (now - state.home_since) >= timedelta(minutes=max(0, ecfg.presence_home_delay_minutes))
+    )
+    away_debounced = (
+        state.away_since is not None
+        and (now - state.away_since) >= timedelta(minutes=max(0, ecfg.presence_away_delay_minutes))
+    )
+
+    # Track demand start / stop debounce timers.
+    if ctx.has_demand:
+        state.demand_cleared_since = None
+        state.demand_active_since = state.demand_active_since or now
+    else:
+        state.demand_active_since = None
+        state.demand_cleared_since = state.demand_cleared_since or now
+
+    demand_sustained = (
+        state.demand_active_since is not None
+        and (now - state.demand_active_since) >= timedelta(minutes=max(0, ecfg.debounce_start_minutes))
+    )
+    demand_cleared_debounced = (
+        not ctx.has_demand
+        and state.demand_cleared_since is not None
+        and (now - state.demand_cleared_since) >= timedelta(minutes=max(0, ecfg.debounce_stop_minutes))
+    )
+
+    basis = _reconcile_basis(state, ctx, demand_sustained)
+
+    # Determine step size (0.5 -> 1.0 after 30m in frost or 90m in winter).
+    step_size = ecfg.base_step
+    if demand_sustained and state.demand_active_since is not None:
+        elapsed = now - state.demand_active_since
+        is_frost = ctx.outdoor_temp is not None and ctx.outdoor_temp < ecfg.frost_temp_threshold
+        is_winter = (ctx.season or "").strip().lower() == "winter"
+
+        if is_frost and elapsed >= timedelta(minutes=max(0, ecfg.frost_boost_delay_minutes)):
+            step_size = ecfg.boost_step
+        elif is_winter and elapsed >= timedelta(minutes=max(0, ecfg.winter_boost_delay_minutes)):
+            step_size = ecfg.boost_step
+
+    if demand_cleared_debounced:
+        step_size = ecfg.base_step
+        state.economic_boost_active = False
+
+    eco_active = _evaluate_economic_boost(state, ctx) if demand_sustained else False
+
+    # If away is debounced, return master to baseline rather than escalating.
+    if away_debounced:
+        state.economic_boost_active = False
+        return EscalationResult(
+            active=False,
+            economic_boost_active=False,
+            reason="away_reset",
+            step_size=step_size,
+            tado_basis=basis,
+            master_target=basis,
+            hold_master_zone_trvs=False,
+        )
+
+    highest_target = ctx.highest_secondary_target
+    target_above_min = (
+        highest_target is not None and highest_target > ecfg.min_secondary_target
+    )
+
+    if not demand_sustained or not home_debounced or not target_above_min or basis is None:
+        return EscalationResult(
+            active=False,
+            economic_boost_active=False,
+            reason="idle",
+            step_size=step_size,
+            tado_basis=basis,
+            master_target=None,
+            hold_master_zone_trvs=False,
+        )
+
+    if eco_active and highest_target is not None:
+        # Jump directly toward desired secondary target while gas boost is cheaper.
+        raw_target = min(highest_target, ecfg.max_master_target)
+        clamped_target = round(max(basis, raw_target), 1)
+        return EscalationResult(
+            active=True,
+            economic_boost_active=True,
+            reason="economic_gas_boost",
+            step_size=step_size,
+            tado_basis=basis,
+            master_target=clamped_target,
+            hold_master_zone_trvs=True,
+        )
+
+    # Standard step-wise escalation capped by relative offset and absolute max target.
+    stepped = basis + step_size
+    offset_capped = min(stepped, basis + ecfg.max_offset_above_basis)
+    final_target = round(min(offset_capped, ecfg.max_master_target), 1)
+
+    return EscalationResult(
+        active=True,
+        economic_boost_active=False,
+        reason="step_escalation",
+        step_size=step_size,
+        tado_basis=basis,
+        master_target=final_target,
+        hold_master_zone_trvs=True,
+    )
