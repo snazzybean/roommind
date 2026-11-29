@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import DemandGroupConfig
+from .models import DemandGroupConfig
 
 _UNAVAILABLE_STATES = {"unavailable", "unknown", "none", ""}
 
