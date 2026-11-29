@@ -1246,3 +1246,16 @@ def test_valve_only_trv_always_idles_off():
 
     assert get_idle_action([single], TRV)[0] == "low"
     assert get_idle_action([{**single, "valve_thermostat_off": True}], TRV)[0] == "off"
+
+
+@pytest.mark.asyncio
+async def test_switching_the_option_on_while_held_reaches_the_hand_back():
+    """The position stays within the deadband, the hand-back must still switch the TRV on."""
+    hass = _hass({VP: _number(0), TRV: _trv("off")})
+    await async_set_valve(hass, TRV, VP, "", 30, area_id="a", target=21.0)
+    hass.services.async_call.reset_mock()
+
+    await async_set_valve(hass, TRV, VP, "", 31, area_id="a", target=21.0, thermostat_off=True)
+    assert _number_calls(hass) == []
+    assert direct_valve._valve_sent[TRV].thermostat_off
+    assert direct_valve._valve_sent[TRV].target == 21.0
