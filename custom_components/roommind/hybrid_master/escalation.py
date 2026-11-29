@@ -244,7 +244,10 @@ def evaluate_escalation(
 
     if eco_active and highest_target is not None:
         # Jump directly toward desired secondary target while gas boost is cheaper.
-        raw_target = min(highest_target, ecfg.max_master_target)
+        boost_target = highest_target
+        if ctx.economic_cfg.max_economic_boost_target is not None:
+            boost_target = min(boost_target, ctx.economic_cfg.max_economic_boost_target)
+        raw_target = min(boost_target, ecfg.max_master_target)
         clamped_target = round(max(basis, raw_target), 1)
         return EscalationResult(
             active=True,
