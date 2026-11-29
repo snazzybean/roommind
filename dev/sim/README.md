@@ -91,7 +91,8 @@ known_failure: "candidate: ..."    # failing expectations count as XFAIL
 inherited list, `key-: ~` removes an inherited key.
 
 Actions: `window.open/close`, `person.leave/arrive`, `occupancy.set`, `cover.manual`,
-`device.manual`, `entity.unavailable/available/remove`, `weather.set`,
+`device.manual`, `device.hang` (a climate device takes calls but answers none until `for:`
+ends, then fails them), `entity.unavailable/available/remove`, `weather.set`,
 `weather.forecast_unavailable`, `humidity.event`, `roommind.ws`, `ha.service`,
 `ha.restart`, `roommind.reload`, `sim.param`, `clock.speed/pause`, `mark`.
 
