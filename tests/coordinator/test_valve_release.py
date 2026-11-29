@@ -438,3 +438,49 @@ def test_a_switched_off_trv_without_a_held_valve_delivers_nothing_to_observe(has
 
     # No observable device: the commanded power stands, as before
     assert coordinator._delivered_training_power(VALVE_OFF_ROOM, MODE_HEATING, 0.7, None) == 0.7
+
+
+def test_a_two_entity_trv_switched_off_by_hand_delivers_nothing_to_observe(hass, mock_config_entry):
+    """Without valve_thermostat_off, off means off even while RoomMind still holds the valve."""
+    from custom_components.roommind.const import MODE_HEATING
+    from custom_components.roommind.control import direct_valve
+
+    _setup(hass, VALVE_ROOM, {})
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    hass.states.get = MagicMock(side_effect={"climate.living_room": _trv_state("off")}.get)
+    direct_valve._valve_sent["climate.living_room"] = direct_valve._Held(0.0, 40, 21.0, OPEN, CLOSE)
+
+    assert coordinator._delivered_training_power(VALVE_ROOM, MODE_HEATING, 0.7, None) == 0.7
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("room", "counts"), [(VALVE_ROOM, False), (VALVE_OFF_ROOM, True)])
+async def test_compressor_group_counts_an_off_trv_with_a_held_valve_only_with_the_option(
+    hass, mock_config_entry, room, counts
+):
+    """A TRV switched off by hand leaves the group; one kept off by RoomMind heats through its valve (#537)."""
+    from custom_components.roommind.control import direct_valve
+
+    trv = "climate.living_room"
+    group = {"id": "g", "name": "Boiler", "members": [trv], "min_run_minutes": 15, "min_off_minutes": 5}
+    _setup(hass, room, {"compressor_groups": [group]})
+    base = make_mock_states_get(
+        temp="21.5", humidity="55.0", extra={OPEN: ("40", NUMBER_ATTRS), CLOSE: ("60", NUMBER_ATTRS)}
+    )
+    off = _trv_state("off")
+    off.attributes = {"hvac_action": "off", "hvac_modes": ["off", "heat"], "min_temp": 5.0, "max_temp": 30.0}
+    hass.states.get = MagicMock(side_effect=lambda eid: off if eid == trv else base(eid))
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    coordinator._compressor_manager.load_groups([group])
+    coordinator._compressor_manager.update_member(trv, True)
+    kept_off = room is VALVE_OFF_ROOM
+    direct_valve._valve_sent[trv] = direct_valve._Held(0.0, 40, 21.0, OPEN, "" if kept_off else CLOSE, False, kept_off)
+
+    manager = coordinator._compressor_manager
+    with (
+        patch.object(manager, "recently_started", return_value=False),
+        patch.object(manager, "update_member", wraps=manager.update_member) as update,
+    ):
+        await coordinator._async_update_data()
+
+    assert update.call_args_list[-1].args == (trv, counts)

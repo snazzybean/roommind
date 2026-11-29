@@ -72,7 +72,12 @@ from .const import (
     make_roommind_context,
     presence_override_mode,
 )
-from .control.direct_valve import async_release_orphaned_valves, async_release_valve, held_opening
+from .control.direct_valve import (
+    async_release_orphaned_valves,
+    async_release_valve,
+    held_off_opening,
+    held_opening,
+)
 from .control.mpc_controller import (
     DEFAULT_OUTDOOR_TEMP_FALLBACK,
     MPCController,
@@ -1762,7 +1767,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                         )
                         or self._compressor_manager.recently_started(eid, COMPRESSOR_STATE_SETTLE_SECONDS)
                         # A TRV kept off while RoomMind holds its valve open heats all the same (#537)
-                        or bool(held_opening(eid))
+                        or bool(held_off_opening(eid))
                     )
                     self._compressor_manager.update_member(eid, actually_on)
                 elif eid in coil_dry.compressor_active_eids or eid in ac_dry.drying_eids:
@@ -2610,7 +2615,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if state is None or state.state in ("unavailable", "unknown"):
                 continue
             held = held_opening(eid) if eid in valve_eids and mode == MODE_HEATING else None
-            if state.state == "off" and held is None:
+            if state.state == "off" and (held is None or held_off_opening(eid) is None):
                 continue
             action = state.attributes.get("hvac_action")
             if eid in valve_eids and mode == MODE_HEATING:
