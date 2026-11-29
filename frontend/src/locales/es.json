@@ -602,7 +602,7 @@
   "notifications.target_when_label": "Cuándo enviar a {name}",
   "notifications.target_person_missing": "Sin una persona, el mensaje se envía siempre.",
   "notifications.cooldown": "Pausa entre mensajes",
-  "notifications.cooldown_hint": "Por habitación.",
+  "notifications.cooldown_hint": "Por habitación. Un mensaje cuando empieza un riesgo de moho o arranca la calefacción preventiva; mientras dure el riesgo, otra vez solo si se vuelve crítico o una vez al día. Nunca antes de esta pausa desde el último mensaje.",
   "notifications.mold_prevention_notify": "Avisar cuando RoomMind caliente para prevenir el moho",
   "notifications.mold_prevention_notify_hint": "Un mensaje en cuanto se sube el objetivo de calefacción para combatir el moho.",
   "room.section.heat_source": "Fuente de calor",

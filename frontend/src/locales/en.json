@@ -602,7 +602,7 @@
   "notifications.target_when_label": "When to send to {name}",
   "notifications.target_person_missing": "Without a person the message is always sent.",
   "notifications.cooldown": "Pause between messages",
-  "notifications.cooldown_hint": "Per room.",
+  "notifications.cooldown_hint": "Per room. One message when a mold risk starts or mold prevention heating begins; while the risk lasts, again only if it turns critical or once a day. Never sooner than this pause after the last message.",
   "notifications.mold_prevention_notify": "Report when RoomMind heats to prevent mold",
   "notifications.mold_prevention_notify_hint": "A message as soon as the heating target is raised against mold.",
   "room.section.heat_source": "Heat source",

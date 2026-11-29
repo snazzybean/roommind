@@ -514,6 +514,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._humidity_vent_rooms_saved = self._humidity.vented_rooms()
             self._solar_sensors.load_state(settings.get("solar_sensor_state", {}))
             self._room_fans.load_state(settings.get("room_fan_state", {}))
+            self._mold_manager.load_state(settings.get("mold_notify_state", {}))
             self._model_loaded = True
 
         # Initialize history store (once)
@@ -704,6 +705,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         # Against every stored room: a resting room keeps what it learned (#494)
         self._head_offsets.prune(set(build_rooms_devices_map(stored_rooms)))
+        self._mold_manager.prune(set(stored_rooms))
+        if self._mold_manager.dirty:
+            await store.async_save_settings({"mold_notify_state": self._mold_manager.get_state()})
+            self._mold_manager.dirty = False
         self.device_setpoints.prune(set(build_rooms_devices_map(stored_rooms)))
         # Persist learned AC sensor offsets (piggyback on thermal save cycle)
         if self._head_offsets.dirty and self._thermal_save_count == 0:
@@ -3543,6 +3548,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._coil_dry_manager.remove_room(area_id)
         self._room_solar.pop(area_id, None)
         self._ac_dry.remove_room(area_id)
+        self._mold_manager.remove_room(area_id)
 
     def cleanup_orphaned_entities(self) -> None:
         """Remove entities that no longer match any registered entity type.

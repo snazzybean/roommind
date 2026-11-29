@@ -251,7 +251,8 @@ MOLD_SURFACE_RH_WARNING = 70.0  # estimated surface RH % — warning threshold
 MOLD_SURFACE_RH_CRITICAL = 80.0  # estimated surface RH % — critical threshold
 DEFAULT_MOLD_HUMIDITY_THRESHOLD = 70.0  # room air RH % — notification trigger
 DEFAULT_MOLD_SUSTAINED_MINUTES = 30  # minutes risk must persist before notification
-DEFAULT_MOLD_COOLDOWN_MINUTES = 60  # minutes between repeated notifications per room
+DEFAULT_MOLD_COOLDOWN_MINUTES = 60  # minimum minutes between two notifications per room
+MOLD_NOTIFY_REMIND_HOURS = 24  # a lasting risk is reported again after this (or the cooldown if longer)
 MOLD_PREVENTION_DELTAS = {"light": 1.0, "medium": 2.0, "strong": 3.0}
 MOLD_HYSTERESIS = 5.0  # surface RH must drop this much below warning to clear
 # ...and stay there this long: the estimate follows the air, which a heater warms in minutes
