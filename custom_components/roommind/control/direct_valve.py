@@ -184,9 +184,11 @@ async def async_set_valve(
         resend = single and _now() - held.at >= VALVE_SINGLE_RESEND_SECONDS
         if abs(pct - held.pct) < VALVE_DEADBAND_PCT:
             if not resend:
-                if target_moved:
+                if target_moved or held.thermostat_off != thermostat_off:
                     # The position stays, the target it is held for does not (hand_back sends it)
-                    _valve_sent[climate_eid] = held._replace(target=target)
+                    _valve_sent[climate_eid] = held._replace(
+                        target=target if target_moved else held.target, thermostat_off=thermostat_off
+                    )
                 return
             # Below the deadband the valve keeps its position: the resend must not move the motor
             pct = held.pct
@@ -301,8 +303,8 @@ async def async_release_all_valves(hass: HomeAssistant, configured: dict[str, Va
     global _stopped  # noqa: PLW0603
     _stopped = True
     # A held valve goes back through the entities it was written to. The config wins only when
-    # it names the same entities (a changed closing mode alone, #482); other entities in the
-    # config are released as well.
+    # it names the same entities (a changed closing mode alone, #482). Other entities in the
+    # config come after it and count as checked once the held ones are back: never written.
     valves: list[tuple[str, ValveEntities]] = []
     for climate_eid, held in _valve_sent.items():
         current = configured.get(climate_eid)
