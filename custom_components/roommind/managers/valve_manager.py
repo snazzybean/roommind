@@ -14,7 +14,7 @@ from ..const import (
     VALVE_PROTECTION_CHECK_CYCLES,
     VALVE_PROTECTION_CYCLE_DURATION,
     TargetTemps,
-    make_roommind_context,
+    async_device_call,
 )
 from ..control.mpc_controller import async_idle_device, async_turn_off_climate, resolve_hvac_mode
 from ..utils.device_utils import build_rooms_devices_map, get_trv_eids
@@ -172,12 +172,11 @@ class ValveManager:
                             eid,
                         )
                         continue
-                    await self.hass.services.async_call(
+                    await async_device_call(
+                        self.hass,
                         "climate",
                         "set_hvac_mode",
                         {"entity_id": eid, "hvac_mode": vp_resolved},
-                        blocking=True,
-                        context=make_roommind_context(),
                     )
                     boost_temp = celsius_to_ha_temp(self.hass, HEATING_BOOST_TARGET)
                     if eid_state:
@@ -187,7 +186,8 @@ class ValveManager:
                     is_range = eid_state and eid_state.attributes.get("target_temp_low") is not None
                     if is_range:
                         cur_high = eid_state.attributes.get("target_temp_high", boost_temp)
-                        await self.hass.services.async_call(
+                        await async_device_call(
+                            self.hass,
                             "climate",
                             "set_temperature",
                             {
@@ -195,16 +195,13 @@ class ValveManager:
                                 "target_temp_low": boost_temp,
                                 "target_temp_high": max(boost_temp, cur_high),
                             },
-                            blocking=True,
-                            context=make_roommind_context(),
                         )
                     else:
-                        await self.hass.services.async_call(
+                        await async_device_call(
+                            self.hass,
                             "climate",
                             "set_temperature",
                             {"entity_id": eid, "temperature": boost_temp},
-                            blocking=True,
-                            context=make_roommind_context(),
                         )
                     self._cycling[eid] = now
                     idle_days = int((now - last) / 86400) if last else 0
