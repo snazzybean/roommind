@@ -11,6 +11,11 @@ records every climate command RoomMind sends (``EVENT_CALL_SERVICE`` with the
 RoomMind context) and judges by value: a reported setpoint that moved away from
 the last one seen, is no value RoomMind sent and the device has not shown yet,
 and did not come with a mode switch RoomMind sent was changed by someone else.
+
+Some integrations show a written value at once and the device's own value later
+(ZHA caches what it wrote, a TRV keeps 23.9 as 23.5 and reports that a minute
+later, #589). A send the device showed therefore also explains the one different
+value that follows, if it lies within the rounding tolerance.
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ from ..const import (
 SETPOINT_ATTRS = ("temperature", "target_temp_low", "target_temp_high")
 
 _ATTR_SERVICE_DATA = "service_data"
+_SAME = 0.01  # float noise between a sent and a reported value
 
 
 def _as_float(value: Any) -> float | None:
@@ -76,6 +82,10 @@ class DeviceSetpointTracker:
         self._switch: dict[str, _ModeSwitch] = {}
         # {(entity_id, attr): [(time, value), ...]} setpoints RoomMind sent and the device has not shown yet
         self._sent: dict[tuple[str, str], list[tuple[float, float]]] = {}
+        # {(entity_id, attr): (time, value) of the last send the device showed as sent, until it shows another value}
+        self._shown: dict[tuple[str, str], tuple[float, float]] = {}
+        # {(entity_id, attr): (value sent, value the device keeps of it)} while the device shows the latter
+        self._rounded: dict[tuple[str, str], tuple[float, float]] = {}
         # {(entity_id, attr): (value reported at the last observation, its time)}
         self._seen: dict[tuple[str, str], tuple[float, float]] = {}
         # {entity_id: (hvac state at the last observation, when it was first seen)}
@@ -167,15 +177,52 @@ class DeviceSetpointTracker:
             echo = next((i for i in range(len(sent) - 1, -1, -1) if abs(value - sent[i][1]) <= echo_tolerance), None)
             # A shown send and everything sent before it can no longer explain a later value
             self._sent[key] = sent if echo is None else sent[echo + 1 :]
-            if echo is not None or before is None or settling or abs(value - before) <= tolerance:
+            rounded = self._rounded.get(key)
+            if rounded is not None and abs(value - rounded[1]) > _SAME:
+                del self._rounded[key]
+            if echo is not None:
+                self._shown.pop(key, None)
+                if abs(value - sent[echo][1]) <= _SAME:
+                    self._shown[key] = sent[echo]
+                else:
+                    self._rounded[key] = (sent[echo][1], value)
+                continue
+            if self._rounded_by_device(key, value, tolerance, echo_tolerance, now):
+                continue
+            if before is None or settling or abs(value - before) <= tolerance:
                 continue
             changes[attr] = (before, value)
         return changes
 
+    def _rounded_by_device(
+        self, key: tuple[str, str], value: float, tolerance: float, echo_tolerance: float, now: float
+    ) -> bool:
+        """True for the first value after a shown send that is the device's own rounding of it.
+
+        Down strictly within the echo tolerance (a device rounding down keeps 23.9 as 23.5; one
+        step down from a value it kept as sent moves a full default step or more than half a
+        known step), up only within *tolerance*: one step up from the rounded-down value lands
+        less than a full step above the send.
+        """
+        shown = self._shown.get(key)
+        if shown is None or abs(value - shown[1]) <= _SAME:
+            return False
+        del self._shown[key]
+        if now - shown[0] >= DEVICE_SETPOINT_ECHO_SECONDS or not -echo_tolerance < value - shown[1] <= tolerance:
+            return False
+        self._rounded[key] = (shown[1], value)
+        return True
+
+    def rounded_to(self, entity_id: str, attr: str, sent: float) -> float | None:
+        """The value the device keeps of *sent* while it shows it, None if it showed no such rounding."""
+        rounded = self._rounded.get((entity_id, attr))
+        return rounded[1] if rounded is not None and abs(rounded[0] - sent) <= _SAME else None
+
     def forget_readings(self, entity_id: str) -> None:
         """Drop the last readings of a device that went unavailable: it may come back with factory values."""
         for attr in SETPOINT_ATTRS:
-            self._seen.pop((entity_id, attr), None)
+            for readings in (self._seen, self._shown, self._rounded):
+                readings.pop((entity_id, attr), None)
 
     def prune(self, keep: set[str]) -> None:
         """Forget devices no room uses any more."""
@@ -183,3 +230,5 @@ class DeviceSetpointTracker:
         self._state = {eid: s for eid, s in self._state.items() if eid in keep}
         self._sent = {key: s for key, s in self._sent.items() if key[0] in keep}
         self._seen = {key: v for key, v in self._seen.items() if key[0] in keep}
+        self._shown = {key: v for key, v in self._shown.items() if key[0] in keep}
+        self._rounded = {key: v for key, v in self._rounded.items() if key[0] in keep}

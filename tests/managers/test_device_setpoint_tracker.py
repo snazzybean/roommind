@@ -287,3 +287,104 @@ def test_a_mode_switch_resent_every_cycle_keeps_its_start():
         clock.t += 30
         _observe(tracker, 21.0, state="auto")
     assert _observe(tracker, 23.0, state="auto") == {"temperature": (21.0, 23.0)}
+
+
+# A device without target_temp_step: RoomMind sends unrounded values, echo tolerance is a full step
+NO_STEP = 0.5
+
+
+def test_own_value_shown_as_sent_then_rounded_by_the_device_is_no_change():
+    """ZHA shows the written 23.9 at once, the TRVZB reports its own 23.5 a minute later (#589)."""
+    tracker, clock = _tracker()
+    _observe(tracker, 21.0, echo_tolerance=NO_STEP)
+    _send(tracker, 23.9)
+    clock.t += 30
+    assert _observe(tracker, 23.9, echo_tolerance=NO_STEP) == {}
+    clock.t += 30
+    assert _observe(tracker, 23.5, echo_tolerance=NO_STEP) == {}
+    assert tracker.rounded_to(EID, "temperature", 23.9) == 23.5
+    clock.t += 30
+    # A turn after that counts, also one that lands close to the sent value
+    assert _observe(tracker, 24.0, echo_tolerance=NO_STEP) == {"temperature": (23.5, 24.0)}
+    assert tracker.rounded_to(EID, "temperature", 23.9) is None
+
+
+def test_a_send_explains_only_one_rounded_value():
+    tracker, clock = _tracker()
+    _observe(tracker, 21.0, echo_tolerance=NO_STEP)
+    _send(tracker, 23.9)
+    clock.t += 30
+    _observe(tracker, 23.9, echo_tolerance=NO_STEP)
+    clock.t += 30
+    _observe(tracker, 23.5, echo_tolerance=NO_STEP)
+    clock.t += 30
+    assert _observe(tracker, 23.9, echo_tolerance=NO_STEP) == {"temperature": (23.5, 23.9)}
+
+
+def test_one_step_up_before_the_device_reports_its_rounding_counts():
+    tracker, clock = _tracker()
+    _observe(tracker, 21.0, echo_tolerance=NO_STEP)
+    _send(tracker, 23.7)
+    clock.t += 30
+    assert _observe(tracker, 23.7, echo_tolerance=NO_STEP) == {}
+    clock.t += 30
+    # The TRV kept 23.5, one step up is 24.0: less than a full step above the send
+    assert _observe(tracker, 24.0, echo_tolerance=NO_STEP) == {"temperature": (23.7, 24.0)}
+    assert tracker.rounded_to(EID, "temperature", 23.7) is None
+
+
+def test_rounding_up_within_the_tolerance_is_remembered():
+    tracker, clock = _tracker()
+    _observe(tracker, 21.0, echo_tolerance=NO_STEP)
+    _send(tracker, 23.8)
+    clock.t += 30
+    _observe(tracker, 23.8, echo_tolerance=NO_STEP)
+    clock.t += 30
+    assert _observe(tracker, 24.0, echo_tolerance=NO_STEP) == {}
+    assert tracker.rounded_to(EID, "temperature", 23.8) == 24.0
+
+
+def test_one_step_from_a_value_the_device_keeps_as_sent_counts():
+    tracker, clock = _tracker()
+    _observe(tracker, 18.0, echo_tolerance=NO_STEP)
+    _send(tracker, 21.0)
+    clock.t += 30
+    assert _observe(tracker, 21.0, echo_tolerance=NO_STEP) == {}
+    clock.t += 30
+    assert _observe(tracker, 21.5, echo_tolerance=NO_STEP) == {"temperature": (21.0, 21.5)}
+
+
+def test_own_value_reported_rounded_right_away_is_remembered():
+    tracker, clock = _tracker()
+    _observe(tracker, 21.0, echo_tolerance=NO_STEP)
+    _send(tracker, 23.9)
+    clock.t += 30
+    assert _observe(tracker, 23.5, echo_tolerance=NO_STEP) == {}
+    assert tracker.rounded_to(EID, "temperature", 23.9) == 23.5
+    assert tracker.rounded_to(EID, "temperature", 24.0) is None
+    tracker.forget_readings(EID)
+    assert tracker.rounded_to(EID, "temperature", 23.9) is None
+
+
+def test_a_value_shown_as_sent_long_ago_explains_no_later_change():
+    tracker, clock = _tracker()
+    _observe(tracker, 21.0, echo_tolerance=NO_STEP)
+    _send(tracker, 23.9)
+    clock.t += 30
+    _observe(tracker, 23.9, echo_tolerance=NO_STEP)
+    for _ in range(DEVICE_SETPOINT_ECHO_SECONDS // 60):
+        clock.t += 60
+        _observe(tracker, 23.9, echo_tolerance=NO_STEP)
+    assert _observe(tracker, 23.5, echo_tolerance=NO_STEP) == {"temperature": (23.9, 23.5)}
+
+
+def test_fahrenheit_device_rounding_a_shown_value_is_no_change():
+    tracker, clock = _tracker()
+    tracker.observe(EID, "heat", {"temperature": 68.0}, 0.5, 1.0)
+    _send(tracker, 72.7)
+    clock.t += 30
+    assert tracker.observe(EID, "heat", {"temperature": 72.7}, 0.5, 1.0) == {}
+    clock.t += 30
+    assert tracker.observe(EID, "heat", {"temperature": 72.0}, 0.5, 1.0) == {}
+    clock.t += 30
+    assert tracker.observe(EID, "heat", {"temperature": 73.0}, 0.5, 1.0) == {"temperature": (72.0, 73.0)}

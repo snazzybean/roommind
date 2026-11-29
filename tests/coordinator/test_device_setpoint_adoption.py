@@ -124,6 +124,21 @@ async def test_own_command_is_not_taken_over(hass, mock_config_entry):
 
 
 @pytest.mark.asyncio
+async def test_own_command_shown_as_sent_then_rounded_by_the_trv_is_not_taken_over(hass, mock_config_entry):
+    """ZHA shows the written 23.9, the TRVZB reports its own 23.5 later (#589)."""
+    coordinator, store, clock = _setup(hass, mock_config_entry, FOLLOW_ROOM)
+    _devices(hass, **{TRV: ("heat", {"temperature": 21.0})})
+    await _cycle(coordinator, clock)
+    coordinator.device_setpoints.note_command(TRV, "set_temperature", {"entity_id": TRV, "temperature": 23.9})
+    _devices(hass, **{TRV: ("heat", {"temperature": 23.9})})
+    await _cycle(coordinator, clock)
+    _devices(hass, **{TRV: ("heat", {"temperature": 23.5})})
+    await _cycle(coordinator, clock)
+    store.async_update_room.assert_not_awaited()
+    assert coordinator.device_setpoints.rounded_to(TRV, "temperature", 23.9) == 23.5
+
+
+@pytest.mark.asyncio
 async def test_ac_remote_moves_the_cool_side(hass, mock_config_entry):
     room_cfg = {
         **FOLLOW_ROOM,

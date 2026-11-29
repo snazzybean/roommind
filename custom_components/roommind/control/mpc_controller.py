@@ -80,6 +80,7 @@ from .residual_heat import get_min_run_blocks, heat_min_run_blocks, mean_rebound
 from .thermal_model import RoomModelManager
 
 if TYPE_CHECKING:
+    from ..managers.device_setpoint_tracker import DeviceSetpointTracker
     from ..managers.head_offset_tracker import HeadOffsetTracker
     from ..managers.heat_source_orchestrator import HeatSourcePlan
     from ..managers.solar_sensor_manager import RoomSolar
@@ -1565,6 +1566,7 @@ class MPCController:
         head_offsets: HeadOffsetTracker | None = None,
         price_level: str | None = None,
         planning_temp: float | None = None,
+        device_setpoints: DeviceSetpointTracker | None = None,
     ) -> None:
         self.hass = hass
         self.room_config = room_config
@@ -1624,6 +1626,7 @@ class MPCController:
         self.q_rebound = q_rebound
         # Learned AC sensor offsets (device reading - room sensor); None leaves setpoints in the room frame
         self._head_offsets = head_offsets
+        self._device_setpoints = device_setpoints
         self._idle_targets: TargetTemps | None = None
         self._force_off = False
         # Strictest heat / cool target within the MPC guard window (set by _evaluate_mpc)
@@ -3246,6 +3249,17 @@ class MPCController:
         offset = self._direct_offsets.get(eid, 0.0) if self.has_external_sensor else 0.0
         return celsius_to_ha_temp(self.hass, effective_target + offset)
 
+    def _keeps_rounded(self, eid: str | None, desired: Any, current: Any) -> bool:
+        """True when the device answered this very setpoint with *current*, its own rounding (#589).
+
+        A TRV without a reported step keeps 23.9 as 23.5; sending 23.9 again would only
+        repeat that, every cycle, on a battery device.
+        """
+        if self._device_setpoints is None or not eid:
+            return False
+        kept = self._device_setpoints.rounded_to(eid, "temperature", float(desired))
+        return kept is not None and round(kept, 1) == round(float(current), 1)
+
     def _head_offset(self, eid: str, intent: str) -> float:
         """Learned offset (K) of an AC's own sensor from the room sensor in state *intent*.
 
@@ -3589,7 +3603,7 @@ class MPCController:
                             ha_deadband = celsius_delta_to_ha(self.hass, deadband)
                             if abs(float(current) - float(desired)) < ha_deadband:
                                 skip = True
-                        elif round(current, 1) == round(desired, 1):
+                        elif round(current, 1) == round(desired, 1) or self._keeps_rounded(eid, desired, current):
                             skip = confirmed = True
 
         # Fallback: check sent-command cache (for IR devices without state feedback).

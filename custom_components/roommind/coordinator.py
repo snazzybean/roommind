@@ -1322,6 +1322,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             head_offsets=self._head_offsets,
             price_level=self._price_level_for(room),
             planning_temp=planning_temp,
+            device_setpoints=self.device_setpoints,
         )
         mode, power_fraction = await controller.async_evaluate(current_temp, targets)
         if radiator:

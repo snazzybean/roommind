@@ -1327,6 +1327,34 @@ async def test_call_skips_redundant_temperature():
 
 
 @pytest.mark.asyncio
+async def test_call_does_not_resend_a_value_the_device_keeps_rounded():
+    """A TRV that keeps a sent 23.9 as 23.5 does not get 23.9 again every cycle (#589)."""
+    hass = build_hass()
+    state = MagicMock()
+    state.state = "heat"
+    state.attributes = {"hvac_modes": ["heat", "off"], "temperature": 23.5, "min_temp": 4, "max_temp": 35}
+    hass.states.get = MagicMock(return_value=state)
+    tracker = MagicMock()
+    tracker.rounded_to = MagicMock(side_effect=lambda eid, attr, sent: 23.5 if sent == 23.9 else None)
+
+    ctrl = MPCController(
+        hass,
+        make_room(),
+        model_manager=RoomModelManager(),
+        outdoor_temp=5.0,
+        settings={},
+        has_external_sensor=True,
+        device_setpoints=tracker,
+    )
+    assert await ctrl._call("set_temperature", {"entity_id": "climate.living_trv", "temperature": 23.9}) == "confirmed"
+    tracker.rounded_to.assert_called_with("climate.living_trv", "temperature", 23.9)
+    hass.services.async_call.assert_not_called()
+    # Another value, or a hand on the dial (the tracker then knows no rounding), goes out
+    await ctrl._call("set_temperature", {"entity_id": "climate.living_trv", "temperature": 22.4})
+    hass.services.async_call.assert_called_once()
+
+
+@pytest.mark.asyncio
 async def test_call_skips_redundant_hvac_mode():
     """Redundant set_hvac_mode is skipped."""
     hass = build_hass()
