@@ -162,6 +162,11 @@ def load_scenario_dict(data: dict[str, Any]) -> Scenario:
     if "template" in helpers and not isinstance(helpers["template"], list):
         raise ScenarioError("helpers.template must be a list (HA's template YAML)", "helpers")
 
+    notify = [str(e) for e in house.get("notify") or []]
+    for eid in notify:
+        if not re.fullmatch(r"notify\.[a-z0-9_]+", eid):
+            raise ScenarioError(f"{eid!r} is no notify entity id", "house.notify")
+
     weather = {"entity_id": "weather.simhome", "profile": "temperate"} | (data.get("weather") or {})
 
     timeline = []
@@ -200,6 +205,7 @@ def load_scenario_dict(data: dict[str, Any]) -> Scenario:
         expect=expect,
         known_failure=data.get("known_failure"),
         external_entities=list(data.get("external_entities") or []),
+        notify=notify,
         assumptions=list(data.get("assumptions") or []),
         replay=data.get("replay") or {},
         source_path=Path(source) if source else None,

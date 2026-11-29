@@ -131,7 +131,7 @@ def _metric(run: RunData, metrics: dict[str, Any], exp: dict[str, Any]) -> dict[
     elif group == "model":
         scope = metrics["model"].get(exp.get("room", ""), {})
         label += f"[{exp.get('room')}]"
-    elif group in ("appliance", "sensor"):
+    elif group in ("appliance", "sensor", "notification"):
         scope = metrics.get(f"{group}s", {}).get(exp.get("entity_id", ""), {})
         label += f"[{exp.get('entity_id')}]"
     else:
