@@ -35,11 +35,15 @@ class DeviceSpec:
 
         TRVZB: ``*_valve_opening_degree`` / ``*_valve_closing_degree``. With ``valve_idle_position``
         (TRV-ZBT) the second one is the opening while idle: ``*_heating_valve_position`` /
-        ``*_idle_valve_position``, still keyed opening/closing.
+        ``*_idle_valve_position``, still keyed opening/closing. ``valve_single_position: <suffix>``
+        (Bosch BTH-RA ``pi_heating_demand``, Shelly TRV BLE ``valve_position``): one entity, the
+        valve position itself, keyed opening.
         """
         if self.model != "trv" or not self.capabilities.get("valve_numbers"):
             return {}
         object_id = self.entity_id.split(".", 1)[1]
+        if single := self.capabilities.get("valve_single_position"):
+            return {"opening": f"number.{object_id}_{single}"}
         if self.capabilities.get("valve_idle_position"):
             return {
                 "opening": f"number.{object_id}_heating_valve_position",
