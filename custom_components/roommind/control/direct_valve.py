@@ -68,6 +68,12 @@ def held_opening(climate_eid: str) -> float | None:
     return held.pct / 100.0 if held is not None else None
 
 
+def held_off_opening(climate_eid: str) -> float | None:
+    """Like ``held_opening``, but only for a TRV kept off while its valve is held (#537)."""
+    held = _valve_sent.get(climate_eid)
+    return held.pct / 100.0 if held is not None and held.thermostat_off else None
+
+
 def clear_valve_cache() -> None:
     """Forget sent positions (tests, integration setup)."""
     global _stopped  # noqa: PLW0603
