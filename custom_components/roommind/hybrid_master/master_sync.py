@@ -113,9 +113,9 @@ async def async_sync_master_and_trvs(
 
     # Determine desired setpoint for master-zone TRVs (e.g. living room TRVs).
     trv_desired: float | None = None
-    if hold_master_zone_trvs and tado_basis is not None and tado_basis > min_secondary_target:
+    if hold_master_zone_trvs and tado_basis is not None:
         trv_desired = tado_basis
-    elif not hold_master_zone_trvs and master_sp is not None and master_sp > min_secondary_target:
+    elif not hold_master_zone_trvs and master_sp is not None and master_sp > 5.0:
         trv_desired = master_sp
 
     if trv_desired is not None:
