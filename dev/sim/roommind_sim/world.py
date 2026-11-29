@@ -92,6 +92,7 @@ class World:
         self.occupancy_force: dict[str, tuple[int, float | None]] = {}
         self.moisture_events: list[tuple[str, float, float]] = []  # (room, until, kg/s)
         self.marks: list[tuple[float, str]] = []
+        self.hung_until: dict[str, float] = {}  # device -> end of a device.hang
         anchor = scenario.weather.get("anchor_temperature")
         if anchor is not None:
             # Imported setups: keep the profile's shape, but start at the reporter's outdoor temperature.
@@ -372,6 +373,7 @@ class World:
         "occupancy.set",
         "cover.manual",
         "device.manual",
+        "device.hang",
         "entity.unavailable",
         "entity.available",
         "weather.set",
@@ -425,6 +427,13 @@ class World:
             if "fan_mode" in args:
                 dev.fan_mode = args["fan_mode"]
             return {eid}
+        if action == "device.hang":
+            if eid not in self.devices:
+                raise WorldError(f"unknown device {eid!r}")
+            if until is None:
+                raise WorldError("device.hang needs 'for'")
+            self.hung_until[eid] = until
+            return set()
         if action in ("entity.unavailable", "entity.available"):
             down = action == "entity.unavailable"
             self._set_available(eid, not down, until if down else 0.0)
@@ -456,6 +465,10 @@ class World:
             self._set_param(args["path"], args["value"])
             return set()
         raise WorldError(f"unknown world action {action!r}")
+
+    def hang_remaining(self, eid: str, now: float) -> float:
+        """Seconds a hung device (``device.hang``) still leaves a call waiting; 0 when it answers."""
+        return max(0.0, self.hung_until.get(eid, 0.0) - now)
 
     def _window(self, eid: str | None) -> SimWindow:
         if eid not in self.window_sensors:
@@ -592,6 +605,7 @@ class World:
             "moisture_events": [list(e) for e in self.moisture_events],
             "weather_overrides": [[o.start, o.end, o.values] for o in self.weather._overrides],
             "forecast_available": self.weather.forecast_available,
+            **({"hung_until": self.hung_until} if self.hung_until else {}),
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -620,3 +634,4 @@ class World:
         for start, end, values in data.get("weather_overrides", []):
             self.weather.set_override(start, end, values)
         self.weather.forecast_available = data.get("forecast_available", True)
+        self.hung_until = dict(data.get("hung_until", {}))

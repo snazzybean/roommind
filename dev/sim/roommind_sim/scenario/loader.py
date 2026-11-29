@@ -45,6 +45,7 @@ ACTIONS: dict[str, set[str]] = {
     "occupancy.set": {"room", "count"},
     "cover.manual": {"entity_id", "position"},
     "device.manual": {"entity_id"},
+    "device.hang": {"entity_id", "for"},
     "entity.unavailable": {"entity_id"},
     "entity.available": {"entity_id"},
     "entity.remove": {"entity_id"},
