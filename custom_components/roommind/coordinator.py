@@ -103,6 +103,7 @@ from .managers.compressor_group_manager import (
     CompressorGroupState,
     resolve_master_action,
 )
+from .hybrid_master import HybridMasterConfig, HybridMasterManager
 from .managers.cover_orchestrator import CoverOrchestrator, CoverResult
 from .managers.device_setpoint_tracker import DeviceSetpointTracker
 from .managers.ekf_training_manager import EkfTrainingManager
@@ -375,6 +376,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._cover_orchestrator = CoverOrchestrator(hass, self._cover_manager, self._model_manager)
         # Compressor group management (min-run / min-off protection)
         self._compressor_manager = CompressorGroupManager()
+        # Hybrid master / Tado + TRV escalation layer (fork extension)
+        self._hybrid_master = HybridMasterManager(hass)
         # Refresh when a master's start delay or run-on ends (group id -> cancel)
         self._master_delay_timers: dict[str, Callable[[], None]] = {}
         # Groups whose master refused a setpoint, warned about once
@@ -564,6 +567,14 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         # Control master devices based on aggregate room demand
         await self._async_control_master_devices(room_states, rooms, settings)
+        # Evaluate and apply Hybrid Master / Quatt + Tado escalation (fork extension)
+        self._hybrid_master.update_config(HybridMasterConfig.from_dict(settings.get("hybrid_master")))
+        await self._hybrid_master.async_evaluate_and_apply(
+            now=dt_util.now(),
+            fallback_outdoor_temp=self.outdoor_temp_effective,
+            price_signal=self._price_manager.signal,
+            climate_control_active=bool(settings.get("climate_control_active", True)),
+        )
         # Against the live config, not this cycle's snapshot: a save during the cycle released
         # a valve the snapshot may just have pinned again
         try:
