@@ -259,7 +259,7 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
                     "name": "roommind_hybrid-panel",
                     "embed_iframe": False,
                     "trust_external": False,
-                    "js_url": f"/roommind_hybrid/roommind_hybrid-panel.js?v={VERSION}",
+                    "js_url": f"/roommind_hybrid/roommind-panel.js?v={VERSION}",
                 }
             },
         )
