@@ -45,6 +45,7 @@ class EconomicBoostConfig:
     enabled: bool = False
     min_cop_threshold: float = 2.5
     cop_hysteresis: float = 0.2
+    max_economic_boost_target: float | None = None
     cop_sensor: str | None = None
     electricity_price_sensor: str | None = None
     gas_price_sensor: str | None = None
