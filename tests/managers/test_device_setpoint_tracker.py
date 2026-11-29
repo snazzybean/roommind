@@ -77,6 +77,7 @@ def test_late_older_send_after_a_newer_confirmation_is_not_manual(state):
     clock.t += 30
     assert _observe(tracker, 23.0, state=state) == {"temperature": (16.0, 23.0)}
 
+
 def test_a_turn_right_after_an_own_setpoint_counts():
     tracker, clock = _tracker()
     _observe(tracker, 28.0)

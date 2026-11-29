@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from ..const import (
@@ -620,7 +621,11 @@ async def async_turn_off_climate(
             state.state in _COOLING_SIDE_STATES or (state.state in _COOLING_CAPABLE_STATES and "cool" in hvac_modes)
         )
         if state and effective_setpoint is not None and not on_cooling_side:
-            await _send_idle_setpoint(hass, entity_id, state, effective_setpoint, area_id=area_id)
+            entry = er.async_get(hass).async_get(entity_id) if "cool" in hvac_modes else None
+            # Gree accepts OFF directly. Writing its advertised 8 °C floor first
+            # can make it report 16 °C later and overwrite a followed manual target.
+            if entry is None or entry.platform != "gree":
+                await _send_idle_setpoint(hass, entity_id, state, effective_setpoint, area_id=area_id)
 
         if await _send_off(hass, entity_id, area_id=area_id):
             _off_sent[entity_id] = _OffSent(

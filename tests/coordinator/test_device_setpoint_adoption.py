@@ -444,10 +444,18 @@ async def test_own_commands_through_the_service_bus_are_never_taken_over(hass, m
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("device_min", [8, 16])
-async def test_gree_delayed_idle_setpoint_does_not_replace_the_manual_target(
-    hass, mock_config_entry, freezer, device_min
+@pytest.mark.parametrize(
+    ("platform", "device_min", "manual_target"),
+    [("gree", 8, 22), ("gree", 8, 19), ("other", 8, 22), ("other", 16, 22)],
+)
+async def test_ac_off_and_delayed_feedback_preserve_the_manual_target(
+    hass, mock_config_entry, freezer, monkeypatch, platform, device_min, manual_target
 ):
+    registry = MagicMock()
+    registry.async_get.return_value.platform = platform
+    registry_api = MagicMock()
+    registry_api.async_get.return_value = registry
+    monkeypatch.setattr("custom_components.roommind.control.mpc_controller.er", registry_api)
     room_cfg = {
         **FOLLOW_ROOM,
         "climate_mode": "heat_only",
@@ -492,32 +500,36 @@ async def test_gree_delayed_idle_setpoint_does_not_replace_the_manual_target(
 
     store.async_update_room.side_effect = persist_override
     hass.services.async_call = record_command
-    await report("heat", 21, 20)
-    manual = await report("heat", 22, 20)
-    assert manual["heat_target"] == 22
+    await report("heat", 21, 17)
+    manual = await report("heat", manual_target, 17)
+    assert manual["heat_target"] == manual_target
     assert manual["override_active"]
     assert room_cfg["override_until"] == transition.timestamp()
 
     commands.clear()
-    reached = await report("heat", 22, 24)
-    assert reached["heat_target"] == 22
-    assert any(service == "set_temperature" and data["temperature"] == device_min for service, data in commands)
+    reached = await report("heat", manual_target, 24)
+    assert reached["heat_target"] == manual_target
+    idle_write = any(service == "set_temperature" and data["temperature"] == device_min for service, data in commands)
+    assert idle_write == (platform != "gree")
     assert any(data.get("hvac_mode") == "off" for _, data in commands)
-    assert (await report("off", 22, 24))["heat_target"] == 22
+    assert (await report("off", manual_target, 24))["heat_target"] == manual_target
+    if platform == "gree":
+        assert (await report("off", manual_target, 24, seconds=90))["heat_target"] == manual_target
 
     commands.clear()
-    assert (await report("off", 22, 19))["heat_target"] == 22
+    assert (await report("off", manual_target, 16))["heat_target"] == manual_target
     assert any(data.get("hvac_mode") == "heat" for _, data in commands)
     resumed_target = next(data["temperature"] for service, data in reversed(commands) if service == "set_temperature")
-    assert (await report("heat", resumed_target, 19))["heat_target"] == 22
+    assert (await report("heat", resumed_target, 16))["heat_target"] == manual_target
     # An older idle report arrives after the new target and the mode-settling window.
-    delayed = await report("heat", device_min, 19, seconds=90)
-    assert delayed["heat_target"] == 22
+    feedback_target = resumed_target if platform == "gree" else device_min
+    delayed = await report("heat", feedback_target, 16, seconds=90)
+    assert delayed["heat_target"] == manual_target
     assert delayed["override_active"]
     assert room_cfg["override_until"] == transition.timestamp()
     store.async_update_room.assert_awaited_once()
 
     freezer.move_to(transition + timedelta(seconds=1))
-    scheduled = await report("heat", device_min, 19, schedule_state="off")
+    scheduled = await report("heat", feedback_target, 19, schedule_state="off")
     assert scheduled["heat_target"] == room_cfg["eco_heat"]
     assert not scheduled["override_active"]
