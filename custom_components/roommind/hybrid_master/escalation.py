@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from . import EconomicBoostConfig, EscalationConfig, SystemMode
+from .models import EconomicBoostConfig, EscalationConfig, SystemMode
 
 
 @dataclass
