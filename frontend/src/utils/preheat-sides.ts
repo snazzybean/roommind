@@ -66,13 +66,27 @@ export function roomPreheat(enabled: boolean, maxMinutes: number | null | undefi
  * Lead the Priority slider allows (minutes, 0 = none) where it is tighter than the chosen one,
  * else null. The slider limits every lead below its default weight (`preheat_max_blocks`).
  */
-export function sliderPreheatLimit(
-  choice: RoomPreheat | BlockPreheat,
-  comfortWeight: number,
-): number | null {
+export function sliderPreheatLimit(choice: RoomPreheat, comfortWeight: number): number | null {
   if (choice === "off" || comfortWeight >= DEFAULT_COMFORT_WEIGHT) return null;
   const slider = Math.round(preheatLeadHours(comfortWeight) * 60);
   return typeof choice === "number" && choice <= slider ? null : slider;
+}
+
+/**
+ * The same for a schedule block. "Like the room" takes the choices of the rooms using the
+ * schedule: the slider's lead where it is tighter than at least one of them, none without rooms.
+ */
+export function blockSliderPreheatLimit(
+  choice: BlockPreheat,
+  rooms: RoomPreheat[],
+  comfortWeight: number,
+): number | null {
+  if (choice !== "room") return sliderPreheatLimit(choice, comfortWeight);
+  for (const room of rooms) {
+    const limit = sliderPreheatLimit(room, comfortWeight);
+    if (limit !== null) return limit;
+  }
+  return null;
 }
 
 /** Note under a pre-heat choice the slider cuts: "Limited by the Priority slider to 50 min". */

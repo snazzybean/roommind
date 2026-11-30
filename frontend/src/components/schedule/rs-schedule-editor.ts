@@ -63,7 +63,7 @@ import "../shared/rs-menu";
 import "../shared/rs-pill";
 import "../shared/rs-icon-button";
 import "../shared/rs-edit-dialog";
-import { joinPreheatSides, roomPreheatSides } from "../../utils/preheat-sides";
+import { joinPreheatSides, roomPreheat, roomPreheatSides } from "../../utils/preheat-sides";
 
 /** Debounce of the auto-save; a drag or a few stepper taps end up in one update. */
 const SAVE_DELAY_MS = 800;
@@ -1273,6 +1273,9 @@ export class RsScheduleEditor extends LitElement {
       .cover=${this._cover}
       .preheatSides=${preheatSides}
       .comfortWeight=${this.comfortWeight}
+      .roomPreheats=${modeRooms
+        .filter((r) => roomPreheatSides(r, this.controlMode))
+        .map((r) => roomPreheat(r.preheat_enabled ?? true, r.preheat_max_minutes))}
       .gateOnly=${this._cover && users.length > 0 && users.every((u) => u.coverMode === "gate")}
       @block-position=${this._onFormPosition}
       @block-preheat=${this._onFormPreheat}

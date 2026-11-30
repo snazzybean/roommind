@@ -5,6 +5,7 @@ import {
   preheatSides,
   roomPreheat,
   roomPreheatSides,
+  blockSliderPreheatLimit,
   sliderPreheatLimit,
   type PreheatRoom,
 } from "./preheat-sides";
@@ -91,9 +92,8 @@ describe("sliderPreheatLimit", () => {
     expect(sliderPreheatLimit(30, 100)).toBeNull();
   });
 
-  test("on and like the room: the slider's lead", () => {
+  test("on: the slider's lead", () => {
     expect(sliderPreheatLimit("on", 35)).toBe(360);
-    expect(sliderPreheatLimit("room", 35)).toBe(360);
     expect(sliderPreheatLimit("on", 0)).toBe(0);
   });
 
@@ -106,5 +106,22 @@ describe("sliderPreheatLimit", () => {
 
   test("off: nothing to limit", () => {
     expect(sliderPreheatLimit("off", 10)).toBeNull();
+  });
+});
+
+describe("blockSliderPreheatLimit", () => {
+  test("a block's own choice as for a room", () => {
+    expect(blockSliderPreheatLimit("on", ["off"], 35)).toBe(360);
+    expect(blockSliderPreheatLimit(45, ["on"], 35)).toBeNull();
+    expect(blockSliderPreheatLimit("off", ["on"], 35)).toBeNull();
+  });
+
+  test("like the room: from the rooms' choices", () => {
+    expect(blockSliderPreheatLimit("room", [45], 35)).toBeNull(); // the room's 45 min hold
+    expect(blockSliderPreheatLimit("room", ["off"], 35)).toBeNull();
+    expect(blockSliderPreheatLimit("room", ["on"], 35)).toBe(360);
+    expect(blockSliderPreheatLimit("room", [480], 35)).toBe(360);
+    expect(blockSliderPreheatLimit("room", ["off", 45, "on"], 35)).toBe(360); // cuts one of them
+    expect(blockSliderPreheatLimit("room", [], 35)).toBeNull();
   });
 });

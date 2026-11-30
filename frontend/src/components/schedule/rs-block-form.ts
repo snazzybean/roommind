@@ -28,9 +28,10 @@ import {
   type ScheduleBlock,
 } from "../../utils/schedule-week";
 import {
-  sliderPreheatLimit,
+  blockSliderPreheatLimit,
   sliderPreheatText,
   type PreheatSides,
+  type RoomPreheat,
 } from "../../utils/preheat-sides";
 import "../shared/rs-segmented";
 import "../shared/rs-stepper";
@@ -80,6 +81,8 @@ export class RsBlockForm extends LitElement {
   @property({ type: String }) public preheatSides: PreheatSides = "heat";
   /** Priority slider (settings): limits the pre-heat lead below its default. */
   @property({ type: Number }) public comfortWeight = 70;
+  /** Pre-heat choices of the rooms using the schedule, for "Like the room". */
+  @property({ attribute: false }) public roomPreheats: RoomPreheat[] = [];
 
   @state() private _start = 0;
   @state() private _end = 60;
@@ -282,7 +285,7 @@ export class RsBlockForm extends LitElement {
     const l = this.hass.language;
     const kind = typeof this._preheat === "number" ? "limit" : this._preheat;
     const title = localize(PREHEAT_TITLES[this.preheatSides || "heat"], l);
-    const slider = sliderPreheatLimit(this._preheat, this.comfortWeight);
+    const slider = blockSliderPreheatLimit(this._preheat, this.roomPreheats, this.comfortWeight);
     return html`<div class="section">
       <p class="section-title">${title}</p>
       <rs-segmented
