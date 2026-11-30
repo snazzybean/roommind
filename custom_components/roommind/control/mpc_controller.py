@@ -1646,8 +1646,9 @@ class MPCController:
         cw = s.get("comfort_weight", 70)
         self._w_comfort = max(1.0, cw / 10.0)
         self._w_energy = max(1.0, (100 - cw) / 10.0)
-        # With schedule blocks setting ``preheat`` the room's switch comes in per block
-        # through the lead (a block may pre-heat in a room switched off), the slider stays.
+        # With a lead resolver (blocks setting ``preheat`` or a room lead limit) the room's
+        # switch comes in per block through the lead (a block may pre-heat in a room
+        # switched off), the slider stays.
         self._preheat_max_blocks = preheat_max_blocks(
             cw, PLAN_DT_MINUTES, enabled=preheat_lead is not None or room_config.get("preheat_enabled", True)
         )

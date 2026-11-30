@@ -87,6 +87,7 @@ async def test_list_rooms_empty(ws_hass, store, connection):
             "floor_order": [],
             "ha_floor_order": [],
             "control_mode": "mpc",
+            "comfort_weight": 70,
             "climate_control_active": True,
             "presence_enabled": False,
             "price_entity": "",
@@ -3619,6 +3620,27 @@ async def test_save_room_preheat_switch_roundtrip(ws_hass, store, connection):
         ws_hass, connection, {"id": 11, "type": "roommind/rooms/save", "area_id": "bedroom", "preheat_enabled": False}
     )
     assert store.get_room("bedroom")["preheat_enabled"] is False
+
+
+@pytest.mark.asyncio
+async def test_save_room_preheat_max_minutes_roundtrip(ws_hass, store, connection):
+    """The room's own pre-heat lead limit: 5 to 720 minutes, None clears it."""
+    import voluptuous as vol
+
+    schema = websocket_save_room._ws_schema
+    base = {"type": "roommind/rooms/save", "id": 1, "area_id": "bedroom"}
+    assert schema({**base, "preheat_max_minutes": 45})["preheat_max_minutes"] == 45
+    assert schema({**base, "preheat_max_minutes": None})["preheat_max_minutes"] is None
+    for bad in (0, 4, 721, "maybe"):
+        with pytest.raises(vol.Invalid):
+            schema({**base, "preheat_max_minutes": bad})
+
+    await store.async_load()
+    msg = {"id": 12, "type": "roommind/rooms/save", "area_id": "bedroom"}
+    await _save_room(ws_hass, connection, {**msg, "preheat_max_minutes": 45})
+    assert store.get_room("bedroom")["preheat_max_minutes"] == 45
+    await _save_room(ws_hass, connection, {**msg, "preheat_max_minutes": None})
+    assert store.get_room("bedroom")["preheat_max_minutes"] is None
 
 
 def test_setback_auto_off_schema_has_no_default():

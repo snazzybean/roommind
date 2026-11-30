@@ -78,6 +78,9 @@ DEFAULT_ECO_COOL = 27.0
 DEFAULT_OCCUPANCY_ECO_DELAY_MINUTES = 15
 # Shorter delays flip the target on every motion-sensor edge and flood battery TRVs with setpoints
 MIN_OCCUPANCY_ECO_DELAY_MINUTES = 5
+# A room's own pre-heat lead limit (preheat_max_minutes): one plan block up to 12 h
+MIN_PREHEAT_MINUTES = 5
+MAX_PREHEAT_MINUTES = 720
 
 # Air quality (#267). CO2: UBA rates < 1000 ppm harmless, 1000-2000 ppm ventilate more
 DEFAULT_CO2_THRESHOLD = 1000

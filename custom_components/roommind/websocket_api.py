@@ -15,6 +15,7 @@ from .const import (
     CONFLICT_RESOLUTIONS,
     CONTROL_MODE_BANGBANG,
     CONTROL_MODE_MPC,
+    DEFAULT_COMFORT_WEIGHT,
     DEFAULT_COMPRESSOR_MIN_OFF_MINUTES,
     DEFAULT_COMPRESSOR_MIN_RUN_MINUTES,
     DEFAULT_CONFLICT_RESOLUTION,
@@ -32,6 +33,7 @@ from .const import (
     MAX_MASTER_DELAY_S,
     MAX_MASTER_TEMPERATURE,
     MAX_OVERRIDE_DURATION_MINUTES,
+    MAX_PREHEAT_MINUTES,
     MAX_PRICE_SHIFT_K,
     MAX_TARGET_TEMP,
     MIN_CO2_THRESHOLD,
@@ -40,6 +42,7 @@ from .const import (
     MIN_MASTER_TEMPERATURE,
     MIN_OCCUPANCY_ECO_DELAY_MINUTES,
     MIN_OVERRIDE_DURATION_MINUTES,
+    MIN_PREHEAT_MINUTES,
     MIN_TARGET_TEMP,
     OVERRIDE_CUSTOM,
     OVERRIDE_DURATION_MODES,
@@ -147,6 +150,7 @@ _ROOM_SAVE_FIELDS = (
     "occupancy_eco_enabled",
     "occupancy_eco_delay",
     "preheat_enabled",
+    "preheat_max_minutes",
     "price_shift",
     "follow_device_setpoint",
     "climate_mode",
@@ -502,6 +506,8 @@ async def websocket_list_rooms(
             "floor_order": settings.get("floor_order", []),
             "ha_floor_order": ha_floor_order(hass),
             "control_mode": settings.get("control_mode", DEFAULT_CONTROL_MODE),
+            # The room and block pre-heat choices show where the slider limits the lead
+            "comfort_weight": settings.get("comfort_weight", DEFAULT_COMFORT_WEIGHT),
             "climate_control_active": settings.get("climate_control_active", True),
             "presence_enabled": settings.get("presence_enabled", False),
             "price_entity": settings.get("price_entity", ""),
@@ -579,6 +585,10 @@ async def websocket_list_rooms(
             vol.Coerce(int), vol.Range(min=MIN_OCCUPANCY_ECO_DELAY_MINUTES, max=240)
         ),
         vol.Optional("preheat_enabled"): bool,
+        # Longest pre-heat lead while preheat_enabled is on; None = no limit of its own
+        vol.Optional("preheat_max_minutes"): vol.Any(
+            None, vol.All(vol.Coerce(int), vol.Range(min=MIN_PREHEAT_MINUTES, max=MAX_PREHEAT_MINUTES))
+        ),
         vol.Optional("price_shift"): vol.All(vol.Coerce(float), vol.Range(min=0, max=MAX_PRICE_SHIFT_K)),
         vol.Optional("follow_device_setpoint"): bool,
         vol.Optional("climate_mode"): vol.In(CLIMATE_MODES),
