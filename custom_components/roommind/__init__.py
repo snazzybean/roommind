@@ -33,7 +33,7 @@ _LOGGER = logging.getLogger(__name__)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
-CARD_URL = "/roommind/roommind-card.js"
+CARD_URL = "/roommind_hybrid/roommind-card.js"
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -241,7 +241,7 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
 
     try:
         await hass.http.async_register_static_paths(
-            [StaticPathConfig("/roommind/roommind-panel.js", str(panel_js), False)]
+            [StaticPathConfig("/roommind_hybrid/roommind-panel.js", str(panel_js), False)]
         )
     except RuntimeError:
         _LOGGER.debug("RoomMind static path already registered")
@@ -250,16 +250,16 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
         async_register_built_in_panel(
             hass,
             component_name="custom",
-            sidebar_title="RoomMind",
+            sidebar_title="RoomMind Hybrid",
             sidebar_icon="mdi:home-thermometer",
-            frontend_url_path="roommind",
+            frontend_url_path="roommind_hybrid",
             require_admin=True,
             config={
                 "_panel_custom": {
                     "name": "roommind-panel",
                     "embed_iframe": False,
                     "trust_external": False,
-                    "js_url": f"/roommind/roommind-panel.js?v={VERSION}",
+                    "js_url": f"/roommind_hybrid/roommind-panel.js?v={VERSION}",
                 }
             },
         )
