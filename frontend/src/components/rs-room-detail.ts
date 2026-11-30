@@ -1031,6 +1031,7 @@ export class RsRoomDetail extends LitElement {
             .hass=${this.hass}
             .preheat=${roomPreheat(this._preheatEnabled, this._preheatMaxMinutes)}
             .intro=${localize(keys.hint, lang)}
+            .offText=${localize(keys.off, lang)}
             .comfortWeight=${this.comfortWeight}
             @preheat-changed=${this._onPreheatChanged}
           ></rs-room-preheat>

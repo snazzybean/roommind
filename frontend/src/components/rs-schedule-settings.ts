@@ -34,19 +34,22 @@ const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "satur
 /** Texts of the pre-heat setting by the lead it controls. */
 export const PREHEAT_KEYS = {
   heat: {
-    label: "schedule.preheat_label",
+    label: "schedule_editor.preheat",
     sub: "detail.schedule.preheat_sub",
     hint: "schedule.preheat_hint",
+    off: "schedule.preheat_off_hint",
   },
   cool: {
-    label: "schedule.precool_label",
+    label: "schedule_editor.precool",
     sub: "detail.schedule.precool_sub",
     hint: "schedule.precool_hint",
+    off: "schedule.precool_off_hint",
   },
   both: {
-    label: "schedule.preheat_precool_label",
+    label: "schedule_editor.preheat_precool",
     sub: "detail.schedule.preheat_precool_sub",
     hint: "schedule.preheat_precool_hint",
+    off: "schedule.preheat_precool_off_hint",
   },
 } as const;
 
