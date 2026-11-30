@@ -112,6 +112,8 @@ export class RsScheduleEditor extends LitElement {
   @property({ type: String }) public scheduleOffAction: "eco" | "off" = "eco";
   /** Global control mode: only MPC rooms pre-heat (block `preheat`). */
   @property({ type: String }) public controlMode: "mpc" | "bangbang" = "mpc";
+  /** Priority slider (settings): limits the pre-heat lead below its default. */
+  @property({ type: Number }) public comfortWeight = 70;
 
   @state() private _loaded: LoadedSchedule | null = null;
   @state() private _loadError = "";
@@ -1270,6 +1272,7 @@ export class RsScheduleEditor extends LitElement {
       .blockKey=${open.key}
       .cover=${this._cover}
       .preheatSides=${preheatSides}
+      .comfortWeight=${this.comfortWeight}
       .gateOnly=${this._cover && users.length > 0 && users.every((u) => u.coverMode === "gate")}
       @block-position=${this._onFormPosition}
       @block-preheat=${this._onFormPreheat}

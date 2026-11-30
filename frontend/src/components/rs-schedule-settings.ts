@@ -22,6 +22,7 @@ import { inputStyles } from "../styles/input-styles";
 import { priceShiftLabel } from "./room-detail/rs-price-shift";
 import { isAdmin, isEditableSchedule, readWeek } from "../utils/schedule-api";
 import { dayTimes, nowInZone, type Week } from "../utils/schedule-week";
+import type { RoomPreheat } from "../utils/preheat-sides";
 import "./shared/rs-list-row";
 import "./shared/rs-info-icon";
 import "./schedule/rs-schedule-create";
@@ -30,8 +31,8 @@ import "./schedule/rs-day-timeline";
 /** Mirrors _WEEKDAYS in the backend's schedule_utils.py. */
 const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
-/** Texts of the pre-heat switch by the lead it controls. */
-const PREHEAT_KEYS = {
+/** Texts of the pre-heat setting by the lead it controls. */
+export const PREHEAT_KEYS = {
   heat: {
     label: "schedule.preheat_label",
     sub: "detail.schedule.preheat_sub",
@@ -50,7 +51,7 @@ const PREHEAT_KEYS = {
 } as const;
 
 /** Which dialog a row of the card opens (`edit-click` detail `{ part }`). */
-export type ScheduleCardPart = "schedule" | "temperatures" | "price" | "manual";
+export type ScheduleCardPart = "schedule" | "temperatures" | "price" | "manual" | "preheat";
 
 /**
  * The room's "Schedule & temperatures" card. View mode: one row per schedule, comfort, eco,
@@ -81,7 +82,8 @@ export class RsScheduleSettings extends RsScheduleBase {
   @property({ type: Number }) public ecoCool = 27.0;
   @property({ type: String }) public climateMode: ClimateMode = "auto";
   @property({ attribute: false }) public scheduleTempWarnings: ScheduleTempWarning[] = [];
-  @property({ type: Boolean }) public preheatEnabled = true;
+  /** The room's pre-heat choice (on, off or a lead limit in minutes). */
+  @property({ attribute: false }) public preheat: RoomPreheat = "on";
   /** Which lead the pre-heat switch controls here ("" hides it). */
   @property({ type: String }) public preheatSides: "" | "heat" | "cool" | "both" = "";
   @property({ type: Boolean }) public followDeviceSetpoint = false;
@@ -301,20 +303,15 @@ export class RsScheduleSettings extends RsScheduleBase {
       ${
         this.preheatSides
           ? html`<rs-list-row
-              switch
+              clickable
+              chevron
               wrap
               icon="mdi:clock-fast"
               .heading=${localize(PREHEAT_KEYS[this.preheatSides].label, l)}
               .secondary=${localize(PREHEAT_KEYS[this.preheatSides].sub, l)}
-              .checked=${this.preheatEnabled}
-              @toggle-changed=${(e: CustomEvent<boolean>) =>
-                this._fireValue("preheat-changed", e.detail)}
-            >
-              <rs-info-icon
-                slot="end"
-                .text=${localize(PREHEAT_KEYS[this.preheatSides].hint, l)}
-              ></rs-info-icon>
-            </rs-list-row>`
+              .value=${this._preheatValue(l)}
+              @row-click=${open("preheat")}
+            ></rs-list-row>`
           : nothing
       }
       <rs-list-row
@@ -407,6 +404,11 @@ export class RsScheduleSettings extends RsScheduleBase {
     if (!when.length) return localize("detail.schedule.eco_sub_manual", l);
     const list = new Intl.ListFormat(l, { type: "disjunction" }).format(when);
     return localize("detail.schedule.eco_sub", l, { when: list });
+  }
+
+  private _preheatValue(l: string): string {
+    if (typeof this.preheat === "number") return formatMinutes(this.preheat, l);
+    return localize(`schedule_editor.preheat_${this.preheat}`, l);
   }
 
   private _followSubText(l: string): string {

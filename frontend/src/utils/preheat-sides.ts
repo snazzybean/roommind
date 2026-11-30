@@ -1,5 +1,9 @@
 import type { ClimateMode, DeviceConfig, RoomConfig } from "../types";
+import { DEFAULT_COMFORT_WEIGHT, preheatLeadHours } from "./constants";
 import { resolveHeatingSystemType } from "./device-utils";
+import { formatMinutes } from "./format";
+import { localize } from "./localize";
+import type { BlockPreheat } from "./schedule-week";
 
 /** Which lead the pre-heat switch controls in a room: none, heating, cooling or both. */
 export type PreheatSides = "" | "heat" | "cool" | "both";
@@ -47,4 +51,33 @@ export function joinPreheatSides(sides: PreheatSides[]): PreheatSides {
   const heat = sides.some((s) => s === "heat" || s === "both");
   const cool = sides.some((s) => s === "cool" || s === "both");
   return heat && cool ? "both" : heat ? "heat" : cool ? "cool" : "";
+}
+
+/** A room's pre-heat choice: on without a limit of its own, off, or a lead limit in minutes. */
+export type RoomPreheat = "on" | "off" | number;
+
+/** The room's choice from its stored `preheat_enabled` and `preheat_max_minutes`. */
+export function roomPreheat(enabled: boolean, maxMinutes: number | null | undefined): RoomPreheat {
+  if (!enabled) return "off";
+  return maxMinutes != null && maxMinutes > 0 ? maxMinutes : "on";
+}
+
+/**
+ * Lead the Priority slider allows (minutes, 0 = none) where it is tighter than the chosen one,
+ * else null. The slider limits every lead below its default weight (`preheat_max_blocks`).
+ */
+export function sliderPreheatLimit(
+  choice: RoomPreheat | BlockPreheat,
+  comfortWeight: number,
+): number | null {
+  if (choice === "off" || comfortWeight >= DEFAULT_COMFORT_WEIGHT) return null;
+  const slider = Math.round(preheatLeadHours(comfortWeight) * 60);
+  return typeof choice === "number" && choice <= slider ? null : slider;
+}
+
+/** Note under a pre-heat choice the slider cuts: "Limited by the Priority slider to 50 min". */
+export function sliderPreheatText(minutes: number, l: string): string {
+  return minutes > 0
+    ? localize("schedule_editor.preheat_slider", l, { time: formatMinutes(minutes, l) })
+    : localize("schedule_editor.preheat_slider_none", l);
 }
