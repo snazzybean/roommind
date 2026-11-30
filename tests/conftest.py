@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 from zoneinfo import ZoneInfo
 
 import pytest
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from custom_components.roommind.control.mpc_controller import clear_command_cache
@@ -167,10 +168,13 @@ def _clear_command_cache():
 
 
 @pytest.fixture
-def hass():
+def hass(monkeypatch):
     """Return a mocked Home Assistant instance."""
     hass = MagicMock()
     hass.data = {}
+    registry = MagicMock(entities={})
+    registry.async_get.side_effect = registry.entities.get
+    monkeypatch.setattr(er, "async_get", lambda _hass: registry)
     hass.config.path = MagicMock(side_effect=lambda *p: "/".join(("/config",) + p))
     hass.config_entries = MagicMock()
     hass.config_entries.async_forward_entry_setups = AsyncMock()
