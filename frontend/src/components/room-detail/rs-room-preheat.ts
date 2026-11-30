@@ -8,9 +8,14 @@ import {
   MAX_PREHEAT_MINUTES,
   MIN_PREHEAT_MINUTES,
 } from "../../utils/schedule-week";
-import { sliderPreheatLimit, sliderPreheatText, type RoomPreheat } from "../../utils/preheat-sides";
+import {
+  priorityLeadCap,
+  sliderPreheatLimit,
+  sliderPreheatText,
+  type RoomPreheat,
+} from "../../utils/preheat-sides";
 import "../shared/rs-segmented";
-import "../shared/rs-number-field";
+import "../shared/rs-lead-slider";
 
 /**
  * Content of the room's pre-heat dialog: on, limited to a number of minutes, or off, like a
@@ -22,6 +27,8 @@ export class RsRoomPreheat extends LitElement {
   @property({ attribute: false }) public preheat: RoomPreheat = "on";
   /** Intro text for the lead this controls (heating, cooling or both). */
   @property({ type: String }) public intro = "";
+  /** What "Off" does for the lead this controls. */
+  @property({ type: String }) public offText = "";
   /** Priority slider (settings), which limits the lead on top. */
   @property({ type: Number }) public comfortWeight = 70;
 
@@ -73,18 +80,17 @@ export class RsRoomPreheat extends LitElement {
       ></rs-segmented>
       ${
         kind === "limit"
-          ? html`<rs-number-field
+          ? html`<rs-lead-slider
               style="margin-top: var(--rs-space-3)"
               .label=${localize("schedule_editor.preheat_minutes", l)}
-              suffix="min"
-              .min=${MIN_PREHEAT_MINUTES}
-              .max=${MAX_PREHEAT_MINUTES}
-              .step=${5}
+              .language=${l}
               .value=${this._minutes}
+              .cap=${priorityLeadCap(this.comfortWeight)}
               @value-changed=${this._onMinutes}
-            ></rs-number-field>`
+            ></rs-lead-slider>`
           : nothing
       }
+      ${kind === "off" && this.offText ? html`<p class="hint">${this.offText}</p>` : nothing}
       ${slider !== null ? html`<p class="hint">${sliderPreheatText(slider, l)}</p>` : nothing}
     `;
   }

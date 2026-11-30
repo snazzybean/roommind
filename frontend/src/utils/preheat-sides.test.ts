@@ -6,6 +6,7 @@ import {
   roomPreheat,
   roomPreheatSides,
   blockSliderPreheatLimit,
+  priorityLeadCap,
   sliderPreheatLimit,
   type PreheatRoom,
 } from "./preheat-sides";
@@ -123,5 +124,14 @@ describe("blockSliderPreheatLimit", () => {
     expect(blockSliderPreheatLimit("room", [480], 35)).toBe(360);
     expect(blockSliderPreheatLimit("room", ["off", 45, "on"], 35)).toBe(360); // cuts one of them
     expect(blockSliderPreheatLimit("room", [], 35)).toBeNull();
+  });
+});
+
+describe("priorityLeadCap", () => {
+  test("the Priority slider's lead below its default, none from it up", () => {
+    expect(priorityLeadCap(70)).toBeNull();
+    expect(priorityLeadCap(100)).toBeNull();
+    expect(priorityLeadCap(35)).toBe(360);
+    expect(priorityLeadCap(0)).toBe(0);
   });
 });

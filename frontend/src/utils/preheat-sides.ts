@@ -67,9 +67,15 @@ export function roomPreheat(enabled: boolean, maxMinutes: number | null | undefi
  * else null. The slider limits every lead below its default weight (`preheat_max_blocks`).
  */
 export function sliderPreheatLimit(choice: RoomPreheat, comfortWeight: number): number | null {
-  if (choice === "off" || comfortWeight >= DEFAULT_COMFORT_WEIGHT) return null;
-  const slider = Math.round(preheatLeadHours(comfortWeight) * 60);
+  const slider = priorityLeadCap(comfortWeight);
+  if (choice === "off" || slider === null) return null;
   return typeof choice === "number" && choice <= slider ? null : slider;
+}
+
+/** Lead the Priority slider allows (minutes, 0 = none); null from its default weight up. */
+export function priorityLeadCap(comfortWeight: number): number | null {
+  if (comfortWeight >= DEFAULT_COMFORT_WEIGHT) return null;
+  return Math.round(preheatLeadHours(comfortWeight) * 60);
 }
 
 /**
