@@ -6,7 +6,7 @@ from typing import NamedTuple
 from homeassistant.const import Platform
 from homeassistant.core import Context
 
-DOMAIN = "roommind"
+DOMAIN = "roommind_hybrid"
 VERSION = "2.0.1"
 
 # Platforms
