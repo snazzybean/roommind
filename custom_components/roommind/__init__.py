@@ -250,16 +250,16 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
         async_register_built_in_panel(
             hass,
             component_name="custom",
-            sidebar_title="RoomMind Hybrid",
+            sidebar_title="RoomMind",
             sidebar_icon="mdi:home-thermometer",
-            frontend_url_path="roommind_hybrid",
+            frontend_url_path="roommind",
             require_admin=True,
             config={
                 "_panel_custom": {
-                    "name": "roommind_hybrid-panel",
+                    "name": "roommind-panel",
                     "embed_iframe": False,
                     "trust_external": False,
-                    "js_url": f"/roommind_hybrid/roommind-panel.js?v={VERSION}",
+                    "js_url": f"/roommind/roommind-panel.js?v={VERSION}",
                 }
             },
         )
