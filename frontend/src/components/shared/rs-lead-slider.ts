@@ -6,14 +6,18 @@ import {
   PREHEAT_LEAD_STEPS,
   leadAtStep,
   leadFraction,
-  leadStepIndex,
+  leadSliderView,
+  maxLeadStepIndex,
 } from "../../utils/preheat-lead-scale";
+import { localize } from "../../utils/localize";
 
 /**
  * Maximum pre-heat lead in minutes on a slider with finer steps for short leads
  * (`PREHEAT_LEAD_STEPS`), the value as text beside the label. `cap` (minutes) marks the
- * Priority slider's limit: a line at that lead and the track beyond it hatched. Fires
- * `value-changed` `{ value }` (minutes) when the slider is let go.
+ * Priority slider's limit: a line at that lead, the track beyond it hatched, and the slider
+ * stops at the last step within it. A stored lead past the limit is shown with the lead that
+ * applies and left as it is until the slider is moved. Fires `value-changed` `{ value }`
+ * (minutes) when the slider is let go.
  */
 @customElement("rs-lead-slider")
 export class RsLeadSlider extends LitElement {
@@ -61,6 +65,12 @@ export class RsLeadSlider extends LitElement {
         accent-color: var(--primary-color);
       }
 
+      .raise {
+        margin: var(--rs-space-1) 0 0;
+        font-size: var(--rs-font-sm);
+        color: var(--secondary-text-color);
+      }
+
       .beyond,
       .cap {
         position: absolute;
@@ -96,8 +106,17 @@ export class RsLeadSlider extends LitElement {
   }
 
   render() {
-    const shown = this._drag ?? this.value;
-    const text = formatMinutes(shown, this.language);
+    const l = this.language;
+    const view = leadSliderView(this._drag ?? this.value, this.cap);
+    const shown = formatMinutes(this._drag ?? this.value, l);
+    // A stored lead past the limit stays as it is until the slider is moved
+    const text =
+      view.applies === null
+        ? shown
+        : localize("schedule_editor.preheat_applies", l, {
+            value: shown,
+            effective: formatMinutes(view.applies, l),
+          });
     const at =
       this.cap === null
         ? null
@@ -115,7 +134,7 @@ export class RsLeadSlider extends LitElement {
           min="0"
           max=${PREHEAT_LEAD_STEPS.length - 1}
           step="1"
-          .value=${String(leadStepIndex(shown))}
+          .value=${String(view.index)}
           @input=${this._onInput}
           @change=${this._onChange}
         />
@@ -126,15 +145,27 @@ export class RsLeadSlider extends LitElement {
                 <div class="cap" style="left: ${at}"></div>`
         }
       </div>
+      ${
+        this.cap === null
+          ? nothing
+          : html`<p class="raise">${localize("schedule_editor.preheat_raise", l)}</p>`
+      }
     `;
   }
 
+  /** Position the input may take: held at the Priority slider's limit. */
+  private _held(input: HTMLInputElement): number {
+    const index = Math.min(Number(input.value), maxLeadStepIndex(this.cap));
+    if (Number(input.value) !== index) input.value = String(index);
+    return index;
+  }
+
   private _onInput(e: Event) {
-    this._drag = leadAtStep(Number((e.target as HTMLInputElement).value));
+    this._drag = leadAtStep(this._held(e.target as HTMLInputElement));
   }
 
   private _onChange(e: Event) {
-    const value = leadAtStep(Number((e.target as HTMLInputElement).value));
+    const value = leadAtStep(this._held(e.target as HTMLInputElement));
     this._drag = null;
     if (value === this.value) return;
     this.dispatchEvent(

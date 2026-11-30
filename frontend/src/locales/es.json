@@ -1035,6 +1035,8 @@
   "schedule_editor.preheat_hint_off": "Arranca solo poco antes de la franja, sea cual sea el ajuste de la habitación.",
   "schedule_editor.preheat_slider": "El control Prioridad de los ajustes generales limita la antelación a {time}.",
   "schedule_editor.preheat_slider_none": "El control Prioridad de los ajustes generales no permite empezar antes.",
+  "schedule_editor.preheat_applies": "{value} (se aplica {effective})",
+  "schedule_editor.preheat_raise": "Para una antelación más larga, sube el control Prioridad de los ajustes generales.",
   "schedule_editor.own_title": "Temperatura propia",
   "schedule_editor.own_legend": "cuanto más cálida, más intensa",
   "schedule_editor.own_legend_cool": "cuanto más fresca, más intensa",

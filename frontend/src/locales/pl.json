@@ -1035,6 +1035,8 @@
   "schedule_editor.preheat_hint_off": "Zaczyna dopiero krótko przed blokiem, niezależnie od ustawienia pomieszczenia.",
   "schedule_editor.preheat_slider": "Suwak Priorytet w ustawieniach ogólnych ogranicza wyprzedzenie do {time}.",
   "schedule_editor.preheat_slider_none": "Suwak Priorytet w ustawieniach ogólnych nie pozwala na wcześniejszy start.",
+  "schedule_editor.preheat_applies": "{value} (obowiązuje {effective})",
+  "schedule_editor.preheat_raise": "Aby zezwolić na dłuższe wyprzedzenie, przesuń wyżej suwak Priorytet w ustawieniach ogólnych.",
   "schedule_editor.own_title": "Własna temperatura",
   "schedule_editor.own_legend": "im cieplej, tym intensywniej",
   "schedule_editor.own_legend_cool": "im chłodniej, tym intensywniej",

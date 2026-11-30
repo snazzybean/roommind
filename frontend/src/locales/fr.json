@@ -1035,6 +1035,8 @@
   "schedule_editor.preheat_hint_off": "Démarre seulement peu avant la plage, quel que soit le réglage de la pièce.",
   "schedule_editor.preheat_slider": "Le curseur Priorité des réglages généraux limite l'avance à {time}.",
   "schedule_editor.preheat_slider_none": "Le curseur Priorité des réglages généraux ne permet aucun démarrage anticipé.",
+  "schedule_editor.preheat_applies": "{value} (appliqué : {effective})",
+  "schedule_editor.preheat_raise": "Pour une avance plus longue, montez le curseur Priorité des réglages généraux.",
   "schedule_editor.own_title": "Température propre",
   "schedule_editor.own_legend": "plus c'est chaud, plus c'est foncé",
   "schedule_editor.own_legend_cool": "plus c'est frais, plus c'est intense",

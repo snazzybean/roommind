@@ -1035,6 +1035,8 @@
   "schedule_editor.preheat_hint_off": "Parte solo poco prima della fascia, qualunque sia l'impostazione della stanza.",
   "schedule_editor.preheat_slider": "Il cursore Priorità nelle impostazioni generali limita l'anticipo a {time}.",
   "schedule_editor.preheat_slider_none": "Il cursore Priorità nelle impostazioni generali non consente di partire in anticipo.",
+  "schedule_editor.preheat_applies": "{value} (vale {effective})",
+  "schedule_editor.preheat_raise": "Per un anticipo più lungo, alza il cursore Priorità nelle impostazioni generali.",
   "schedule_editor.own_title": "Temperatura propria",
   "schedule_editor.own_legend": "più è calda, più è intensa",
   "schedule_editor.own_legend_cool": "più è fresco, più è intenso",

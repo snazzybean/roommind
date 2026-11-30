@@ -315,7 +315,11 @@ export class RsBlockForm extends LitElement {
           : nothing
       }
       <p class="hint">${localize(`schedule_editor.preheat_hint_${kind}`, l)}</p>
-      ${slider !== null ? html`<p class="hint">${sliderPreheatText(slider, l)}</p>` : nothing}
+      ${
+        slider !== null && kind !== "limit"
+          ? html`<p class="hint">${sliderPreheatText(slider, l)}</p>`
+          : nothing
+      }
     </div>`;
   }
 

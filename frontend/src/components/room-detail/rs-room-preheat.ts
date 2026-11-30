@@ -91,7 +91,11 @@ export class RsRoomPreheat extends LitElement {
           : nothing
       }
       ${kind === "off" && this.offText ? html`<p class="hint">${this.offText}</p>` : nothing}
-      ${slider !== null ? html`<p class="hint">${sliderPreheatText(slider, l)}</p>` : nothing}
+      ${
+        slider !== null && kind !== "limit"
+          ? html`<p class="hint">${sliderPreheatText(slider, l)}</p>`
+          : nothing
+      }
     `;
   }
 

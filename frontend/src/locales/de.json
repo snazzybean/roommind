@@ -1035,6 +1035,8 @@
   "schedule_editor.preheat_hint_off": "Beginnt erst kurz vor dem Block, unabhängig von der Einstellung des Raums.",
   "schedule_editor.preheat_slider": "Der Priorität-Regler in den allgemeinen Einstellungen begrenzt den Vorlauf auf {time}.",
   "schedule_editor.preheat_slider_none": "Der Priorität-Regler in den allgemeinen Einstellungen erlaubt keinen früheren Beginn.",
+  "schedule_editor.preheat_applies": "{value} (gilt: {effective})",
+  "schedule_editor.preheat_raise": "Für einen längeren Vorlauf den Priorität-Regler in den allgemeinen Einstellungen höher stellen.",
   "schedule_editor.own_title": "Eigene Temperatur",
   "schedule_editor.own_legend": "je wärmer, desto kräftiger",
   "schedule_editor.own_legend_cool": "je kühler, desto kräftiger",

@@ -1035,6 +1035,8 @@
   "schedule_editor.preheat_hint_off": "Starts only shortly before the block, whatever the room's setting.",
   "schedule_editor.preheat_slider": "The Priority slider in the general settings caps the lead at {time}.",
   "schedule_editor.preheat_slider_none": "The Priority slider in the general settings allows no early start.",
+  "schedule_editor.preheat_applies": "{value} (applies {effective})",
+  "schedule_editor.preheat_raise": "Raise the Priority slider in the general settings to allow a longer lead.",
   "schedule_editor.own_title": "Own temperature",
   "schedule_editor.own_legend": "the warmer, the stronger",
   "schedule_editor.own_legend_cool": "the cooler, the stronger",

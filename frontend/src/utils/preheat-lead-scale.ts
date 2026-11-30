@@ -39,3 +39,26 @@ export function leadFraction(minutes: number): number {
   while (steps[i + 1] < minutes) i++;
   return (i + (minutes - steps[i]) / (steps[i + 1] - steps[i])) / last;
 }
+
+/**
+ * Highest slider position the Priority slider's limit (minutes) allows: the step at or below
+ * it, the first step when the limit is shorter than that; the last step without a limit.
+ */
+export function maxLeadStepIndex(cap: number | null): number {
+  if (cap === null) return PREHEAT_LEAD_STEPS.length - 1;
+  let i = 0;
+  while (i + 1 < PREHEAT_LEAD_STEPS.length && PREHEAT_LEAD_STEPS[i + 1] <= cap) i++;
+  return i;
+}
+
+/**
+ * What the slider shows for a stored lead: its position (held at the limit) and, for a lead
+ * beyond the limit, the lead that applies. The stored value itself is left as it is.
+ */
+export function leadSliderView(
+  minutes: number,
+  cap: number | null,
+): { index: number; applies: number | null } {
+  const index = Math.min(leadStepIndex(minutes), maxLeadStepIndex(cap));
+  return { index, applies: cap !== null && minutes > cap ? cap : null };
+}
