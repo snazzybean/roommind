@@ -440,3 +440,17 @@ async def test_own_commands_through_the_service_bus_are_never_taken_over(hass, m
         heated = heated or trv.state == "heat"
     assert heated
     store.async_update_room.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_max_temp_report_is_not_adopted(hass, mock_config_entry):
+    """A device reporting its max_temp (e.g. 30 °C) is ignored rather than adopted as an override (#605)."""
+    coordinator, store, clock = _setup(hass, mock_config_entry, FOLLOW_ROOM)
+    _devices(hass, **{TRV: ("heat", {"temperature": 21.0, "max_temp": 30.0, "target_temp_step": 0.5})})
+    await _cycle(coordinator, clock)
+
+    _devices(hass, **{TRV: ("heat", {"temperature": 30.0, "max_temp": 30.0, "target_temp_step": 0.5})})
+    room = await _cycle(coordinator, clock)
+
+    store.async_update_room.assert_not_awaited()
+    assert room["override_active"] is False

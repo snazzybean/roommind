@@ -993,8 +993,15 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if state.state == "dry" and self._ac_dry.is_running(eid):
                 # RoomMind's dry runs to its stop point: the remote moves how far it dries, not the room band
                 continue
+            max_temp = state.attributes.get("max_temp")
+            try:
+                max_temp_f = float(max_temp) if max_temp is not None else None
+            except (TypeError, ValueError):
+                max_temp_f = None
             offset = get_setpoint_offset(devices, eid) if full_control else 0.0
             for attr, (before, after) in changes.items():
+                if max_temp_f is not None and after >= max_temp_f:
+                    continue
                 side = _setpoint_side(attr, state, device.get("type", ""), climate_mode)
                 if side is None:
                     continue
