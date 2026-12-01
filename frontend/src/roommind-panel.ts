@@ -1017,7 +1017,10 @@ export class RoomMindPanel extends LitElement {
 
   /** A new page gets its own history entry, so the browser's back returns to the one before. */
   private _navigate(path: string, { replace = false } = {}) {
-    const url = `/roommind${path}`;
+    const basePath = location.pathname.startsWith("/roommind_hybrid")
+    ? "/roommind_hybrid"
+    : "/roommind";
+    const url = `${basePath}${path}`;
     if (replace || url === location.pathname + location.search)
       history.replaceState(history.state, "", url);
     else history.pushState({ roommindFrom: location.pathname + location.search }, "", url);
