@@ -149,6 +149,17 @@ def test_open_window_blocks_the_fan_and_drops_the_post_run():
     assert _claims(tracker, _room(), {"mode": MODE_IDLE}, 60.0)[0][FAN] is False
 
 
+def test_quiet_hours_block_the_fan_and_drop_the_post_run():
+    tracker = RoomFanTracker()
+    _claims(tracker, _room(), {"mode": MODE_HEATING}, 0.0)
+    wanted, blocked = _claims(tracker, _room(), {"mode": MODE_HEATING, "fan_quiet": True}, 30.0)
+    assert wanted == {} and blocked == {FAN}
+    # Quiet hours over while the room no longer heats: no post-run from before them
+    assert _claims(tracker, _room(), {"mode": MODE_IDLE}, 60.0)[0][FAN] is False
+    # Still heating: the fan is wanted again at once
+    assert _claims(tracker, _room(), {"mode": MODE_HEATING}, 90.0)[0][FAN] is True
+
+
 def test_waiting_for_data_holds_the_fan_as_it_is():
     """After a restart the room idles until its sensors report; the fan RoomMind runs is not cut."""
     rs = {"mode": MODE_IDLE, "waiting_for_data": True}

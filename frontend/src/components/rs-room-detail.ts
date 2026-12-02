@@ -124,6 +124,8 @@ const ROOM_FIELDS: [string, RoomFieldSync][] = [
   ["solar_sensor", plain("_solarSensor", (c) => c?.solar_sensor ?? "")],
   ["room_fan_entity", plain("_roomFanEntity", (c) => c?.room_fan_entity ?? "")],
   ["room_fan_mode", plain("_roomFanMode", (c) => c?.room_fan_mode ?? "both")],
+  ["fan_quiet_start", plain("_fanQuietStart", (c) => c?.fan_quiet_start ?? "")],
+  ["fan_quiet_end", plain("_fanQuietEnd", (c) => c?.fan_quiet_end ?? "")],
   ["ac_dry_enabled", plain("_acDryEnabled", (c) => c?.ac_dry_enabled ?? true)],
   ["preheat_enabled", plain("_preheatEnabled", (c) => c?.preheat_enabled ?? true)],
   ["mold_enabled", plain("_moldEnabled", (c) => c?.mold_enabled ?? true)],
@@ -295,6 +297,8 @@ export class RsRoomDetail extends LitElement {
   @state() private _solarSensor = "";
   @state() private _roomFanEntity = "";
   @state() private _roomFanMode: RoomFanMode = "both";
+  @state() private _fanQuietStart = "";
+  @state() private _fanQuietEnd = "";
   @state() private _acDryEnabled = true;
   @state() private _moldEnabled = true;
   @state() private _moldPreventionIntensity = "";
@@ -848,6 +852,8 @@ export class RsRoomDetail extends LitElement {
         .roomFanEntity=${this._roomFanEntity}
         .roomFanMode=${this._roomFanMode}
         .roomFanChoice=${this._roomFanChoice()}
+        .fanQuietStart=${this._fanQuietStart}
+        .fanQuietEnd=${this._fanQuietEnd}
         .acDryEnabled=${this._acDryEnabled}
         .acDryChoice=${this._acDryChoice()}
         .moldDetectionEnabled=${this.moldDetectionEnabled}
@@ -1118,6 +1124,8 @@ export class RsRoomDetail extends LitElement {
             .roomFanEntity=${this._roomFanEntity}
             .roomFanMode=${this._roomFanMode}
             .roomFanChoice=${this._roomFanChoice()}
+            .fanQuietStart=${this._fanQuietStart}
+            .fanQuietEnd=${this._fanQuietEnd}
             .acDryEnabled=${this._acDryEnabled}
             .acDryChoice=${this._acDryChoice()}
             .moldDetectionEnabled=${this.moldDetectionEnabled}
@@ -1467,6 +1475,10 @@ export class RsRoomDetail extends LitElement {
       this._roomFanEntity = value as string;
     } else if (key === "room_fan_mode") {
       this._roomFanMode = value as RoomFanMode;
+    } else if (key === "fan_quiet_start") {
+      this._fanQuietStart = value as string;
+    } else if (key === "fan_quiet_end") {
+      this._fanQuietEnd = value as string;
     } else if (key === "ac_dry_enabled") {
       this._acDryEnabled = value as boolean;
     } else if (key === "window_sensors") {

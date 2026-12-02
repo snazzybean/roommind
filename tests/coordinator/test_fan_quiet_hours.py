@@ -1,0 +1,145 @@
+"""Fan quiet hours in the coordinator cycle: no ventilation or room fan switched on in them."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from homeassistant.util import dt as dt_util
+
+from custom_components.roommind.const import DOMAIN
+
+from .conftest import SAMPLE_ROOM, _create_coordinator, _make_store_mock, make_mock_states_get
+
+AREA = "living_room_abc12345"
+VENT = "fan.bath"
+ROOM_FAN = "fan.living_ceiling"
+
+
+def _hhmm(offset_hours: int) -> str:
+    return (dt_util.now() + timedelta(hours=offset_hours)).strftime("%H:%M")
+
+
+def _quiet_now() -> dict:
+    """Quiet hours around now, whatever the clock and Home Assistant's time zone say."""
+    return {"fan_quiet_start": _hhmm(-1), "fan_quiet_end": _hhmm(1)}
+
+
+def _quiet_later() -> dict:
+    """Quiet hours that have not started yet."""
+    return {"fan_quiet_start": _hhmm(2), "fan_quiet_end": _hhmm(3)}
+
+
+NOT_QUIET = {"fan_quiet_start": "", "fan_quiet_end": ""}
+
+BATH = {**SAMPLE_ROOM, "ventilation_entity": VENT, "humidity_max": 60}
+LIVING = {**SAMPLE_ROOM, "room_fan_entity": ROOM_FAN}
+
+
+def _setup(hass, mock_config_entry, room, *, temp="21.0", humidity="75", **states):
+    store = _make_store_mock({AREA: room})
+    hass.data = {DOMAIN: {"store": store}}
+    base = make_mock_states_get(temp=temp, humidity=humidity)
+    extra = {VENT: "off", ROOM_FAN: "off", **states}
+
+    def get(eid):
+        if eid in extra:
+            return SimpleNamespace(state=extra[eid], attributes={})
+        return base(eid)
+
+    hass.states.get = get
+    calls = []
+
+    async def _call(domain, service, data, **_kw):
+        eid = data.get("entity_id")
+        calls.append((domain, service, eid))
+        if eid in extra and service in ("turn_on", "turn_off"):
+            extra[eid] = "on" if service == "turn_on" else "off"
+
+    hass.services.async_call = AsyncMock(side_effect=_call)
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    return coordinator, store, extra, calls
+
+
+def _switch_calls(calls, eid):
+    return [c[1] for c in calls if c[2] == eid and c[1] in ("turn_on", "turn_off")]
+
+
+def _set_room(store, room):
+    store.get_rooms.return_value = {AREA: room}
+    store.get_room.return_value = room
+
+
+async def _cycle(coordinator):
+    return (await coordinator._async_update_data())["rooms"][AREA]
+
+
+@pytest.mark.asyncio
+async def test_humid_bathroom_in_quiet_hours_keeps_the_fan_off(hass, mock_config_entry):
+    coordinator, store, _, calls = _setup(hass, mock_config_entry, {**BATH, **_quiet_now()})
+    room = await _cycle(coordinator)
+    assert room["fan_quiet"] is True
+    assert room["humidity_high"] is True
+    assert room["ventilation_active"] is False
+    assert _switch_calls(calls, VENT) == []
+    # Quiet hours over (here: moved later), the room still too humid: the fan starts at once
+    _set_room(store, {**BATH, **_quiet_later()})
+    room = await _cycle(coordinator)
+    assert room["fan_quiet"] is False
+    assert room["ventilation_active"] is True
+    assert _switch_calls(calls, VENT) == ["turn_on"]
+
+
+@pytest.mark.asyncio
+async def test_quiet_hours_switch_the_ventilation_roommind_runs_off_at_once(hass, mock_config_entry):
+    coordinator, store, extra, calls = _setup(hass, mock_config_entry, {**BATH, **_quiet_later()})
+    await _cycle(coordinator)
+    assert extra[VENT] == "on"
+    # Quiet hours start within the minimum run: off anyway
+    _set_room(store, {**BATH, **_quiet_now()})
+    room = await _cycle(coordinator)
+    assert room["ventilation_active"] is False
+    assert extra[VENT] == "off"
+    assert _switch_calls(calls, VENT) == ["turn_on", "turn_off"]
+    store.async_save_settings.assert_any_await({"ventilation_state": {}})
+
+
+@pytest.mark.asyncio
+async def test_quiet_hours_leave_a_ventilation_switched_on_by_hand(hass, mock_config_entry):
+    coordinator, _, extra, calls = _setup(hass, mock_config_entry, {**BATH, **_quiet_now()}, **{VENT: "on"})
+    await _cycle(coordinator)
+    await _cycle(coordinator)
+    assert extra[VENT] == "on"
+    assert _switch_calls(calls, VENT) == []
+
+
+@pytest.mark.asyncio
+async def test_quiet_hours_keep_the_room_fan_off_while_heating(hass, mock_config_entry):
+    coordinator, store, extra, calls = _setup(hass, mock_config_entry, {**LIVING, **_quiet_later()}, temp="18.0")
+    room = await _cycle(coordinator)
+    assert room["mode"] == "heating" and room["room_fan_active"] is True
+    _set_room(store, {**LIVING, **_quiet_now()})
+    room = await _cycle(coordinator)
+    assert room["mode"] == "heating" and room["fan_quiet"] is True
+    assert room["room_fan_active"] is False
+    assert extra[ROOM_FAN] == "off"
+    room = await _cycle(coordinator)
+    assert _switch_calls(calls, ROOM_FAN) == ["turn_on", "turn_off"]
+
+
+@pytest.mark.asyncio
+async def test_without_quiet_hours_nothing_changes(hass, mock_config_entry):
+    coordinator, _, _, calls = _setup(hass, mock_config_entry, {**BATH, **NOT_QUIET})
+    room = await _cycle(coordinator)
+    assert room["fan_quiet"] is False
+    assert room["ventilation_active"] is True
+    assert _switch_calls(calls, VENT) == ["turn_on"]
+
+
+@pytest.mark.asyncio
+async def test_outdoor_room_has_no_quiet_hours(hass, mock_config_entry):
+    coordinator, _, _, _ = _setup(hass, mock_config_entry, {**SAMPLE_ROOM, "is_outdoor": True, **_quiet_now()})
+    room = await _cycle(coordinator)
+    assert room["fan_quiet"] is False

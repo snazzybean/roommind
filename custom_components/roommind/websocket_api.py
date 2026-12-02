@@ -20,6 +20,7 @@ from .const import (
     DEFAULT_CONFLICT_RESOLUTION,
     DEFAULT_CONTROL_MODE,
     DOMAIN,
+    FAN_QUIET_TIME_PATTERN,
     HUMIDITY_DEVICE_DOMAINS,
     HUMIDITY_LIMIT_GAP,
     MASTER_ENTITY_DOMAINS,
@@ -203,6 +204,8 @@ _ROOM_SAVE_FIELDS = (
     "solar_sensor",
     "room_fan_entity",
     "room_fan_mode",
+    "fan_quiet_start",
+    "fan_quiet_end",
     "ac_dry_enabled",
     "override_duration_mode",
     "override_duration_minutes",
@@ -434,6 +437,7 @@ async def websocket_list_rooms(
             "air_quality_reason": live.get("air_quality_reason"),
             "ventilation_active": live.get("ventilation_active", False),
             "room_fan_active": live.get("room_fan_active", False),
+            "fan_quiet": live.get("fan_quiet", False),
             "humidity_high": live.get("humidity_high", False),
             "humidity_low": live.get("humidity_low", False),
             "humidity_ventilate": live.get("humidity_ventilate", False),
@@ -656,6 +660,9 @@ async def websocket_list_rooms(
             "", vol.All(str, vol.Match(rf"^({'|'.join(VENTILATION_DOMAINS)})\.[a-z0-9_]+$"))
         ),
         vol.Optional("room_fan_mode"): vol.In(ROOM_FAN_MODES),
+        # Fan quiet hours: "HH:MM" or "" (none)
+        vol.Optional("fan_quiet_start"): vol.Any("", vol.All(str, vol.Match(FAN_QUIET_TIME_PATTERN))),
+        vol.Optional("fan_quiet_end"): vol.Any("", vol.All(str, vol.Match(FAN_QUIET_TIME_PATTERN))),
         vol.Optional("ac_dry_enabled"): bool,
         vol.Optional("override_duration_mode"): vol.In(OVERRIDE_DURATION_MODES),
         vol.Optional("override_duration_minutes"): vol.All(

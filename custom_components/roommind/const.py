@@ -143,6 +143,11 @@ ROOM_FAN_MIN_OFF_MINUTES = 5
 ROOM_FAN_POST_RUN_MINUTES = 10
 ROOM_FAN_POST_HEAT_MAX_MINUTES = 30
 
+# Fan quiet hours: from fan_quiet_start to fan_quiet_end ("HH:MM", Home Assistant's time zone,
+# over midnight when the end is earlier) RoomMind switches neither the room's ventilation nor its
+# room fan on, and one it runs goes off at once. "" or the same time twice: no quiet hours
+FAN_QUIET_TIME_PATTERN = r"^([01]\d|2[0-3]):[0-5]\d$"
+
 # Context identifier for RoomMind-initiated service calls.
 # Automations can check: trigger.context.parent_id == "roommind"
 ROOMMIND_CONTEXT_ID = "roommind"

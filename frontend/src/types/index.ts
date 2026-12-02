@@ -76,6 +76,8 @@ export interface RoomLiveData {
   solar_sensor?: SolarSensorLive | null;
   /** RoomMind runs the room fan while the room heats or cools (#266). */
   room_fan_active?: boolean;
+  /** The room is in its fan quiet hours: RoomMind switches no ventilation or room fan on. */
+  fan_quiet?: boolean;
   mold_risk_level: "ok" | "warning" | "critical";
   mold_surface_rh: number | null;
   mold_surface_temp: number | null;
@@ -213,6 +215,9 @@ export interface RoomConfig {
   /** fan.*, switch.* or input_boolean.* RoomMind runs while the room heats or cools (#266). */
   room_fan_entity?: string;
   room_fan_mode?: RoomFanMode;
+  /** Fan quiet hours, "HH:MM" (Home Assistant's time zone) or "" for none. */
+  fan_quiet_start?: string;
+  fan_quiet_end?: string;
   /** An AC with `dry` may dry the room past humidity_max (#440); missing = on. */
   ac_dry_enabled?: boolean;
   preheat_enabled?: boolean;

@@ -4384,3 +4384,34 @@ async def test_save_settings_compressor_master_not_roommind_itself(ws_hass, stor
     )
     await _save_settings(ws_hass, connection, validated)
     assert connection.send_error.call_args[0][1] == "invalid_master_entity"
+
+
+@pytest.mark.asyncio
+async def test_save_room_fan_quiet_hours(ws_hass, store, connection):
+    """Fan quiet hours: none for new rooms, stored as sent, cleared with ""."""
+    await store.async_load()
+    msg = {"type": "roommind/rooms/save", "area_id": "living"}
+    await _save_room(ws_hass, connection, {**msg, "id": 2, "comfort_heat": 21.0})
+    assert store.get_room("living")["fan_quiet_start"] == ""
+    assert store.get_room("living")["fan_quiet_end"] == ""
+    await _save_room(ws_hass, connection, {**msg, "id": 3, "fan_quiet_start": "22:00", "fan_quiet_end": "07:00"})
+    connection.send_error.assert_not_called()
+    assert store.get_room("living")["fan_quiet_start"] == "22:00"
+    assert store.get_room("living")["fan_quiet_end"] == "07:00"
+    await _save_room(ws_hass, connection, {**msg, "id": 4, "fan_quiet_start": ""})
+    assert store.get_room("living")["fan_quiet_start"] == ""
+    assert store.get_room("living")["fan_quiet_end"] == "07:00"
+
+
+def test_fan_quiet_hours_schema():
+    """Fan quiet hours: "HH:MM" on a 24 h clock or ""."""
+    import voluptuous as vol
+
+    schema = websocket_save_room._ws_schema
+    base = {"type": "roommind/rooms/save", "id": 1, "area_id": "living"}
+    for field in ("fan_quiet_start", "fan_quiet_end"):
+        for value in ("", "00:00", "07:00", "22:30", "23:59"):
+            assert schema({**base, field: value})[field] == value
+        for bad in ("24:00", "7:00", "22:60", "22:00:00", "late", None, 2200):
+            with pytest.raises(vol.Invalid):
+                schema({**base, field: bad})
