@@ -1,0 +1,62 @@
+# RoomMind Hybrid fork: checks for the fork's own code and its hooks into upstream files.
+# Upstream's ci.yml runs the full suite with a 95 % coverage gate; see docs/fork.md for why
+# that workflow is disabled on the fork.
+name: Fork checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hooks:
+    name: Fork hooks present
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Check fork hooks
+        run: python scripts/check_fork_hooks.py
+
+  backend:
+    name: Hybrid Master tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+      - name: Lint fork code
+        run: |
+          ruff check custom_components/roommind/hybrid_master tests/hybrid_master scripts/check_fork_hooks.py
+          ruff format --check custom_components/roommind/hybrid_master tests/hybrid_master scripts/check_fork_hooks.py
+      - name: Run fork tests
+        run: pytest tests/hybrid_master tests/test_websocket_api.py -k "hybrid or register_websocket" -v
+
+  frontend:
+    name: Frontend lint, test and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      # tsc + both bundles; the built JS is not committed, release.yml puts it in roommind.zip
+      - run: npm run build

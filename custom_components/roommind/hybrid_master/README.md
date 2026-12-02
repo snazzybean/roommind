@@ -20,12 +20,11 @@ Settings → **Hybrid Master** (`frontend/src/components/settings/rs-settings-hy
 
 Frontend pieces: `utils/hybrid-master.ts` (defaults mirroring `models.py`), types in `types/index.ts`, texts under `hybrid.*` in `locales/en.json` and `locales/nl.json`.
 
-## Upstream Sync & Fork Checklist
+## Upstream sync
 
-Whenever merging upstream `snazzybean/roommind` changes or testing side-by-side in Home Assistant:
+How the fork hooks into upstream files, how to merge upstream, build and release: see
+[`docs/fork.md`](../../../docs/fork.md). After every upstream merge run
+`python scripts/check_fork_hooks.py`.
 
-1. **Domain & folder alignment:** Ensure the custom component directory name, `manifest.json` (`"domain"` and `"name"`), and `DOMAIN` in `const.py` match (e.g., `roommind_hybrid` while testing alongside HACS, and aligned before publishing).
-2. **Storage & history isolation:** Check `const.py`, store usage, and `.storage` paths (such as `roommind_history` in `coordinator.py`) if testing alongside another RoomMind instance so state and history do not collide.
-3. **Settings hooks:** Verify in `websocket_api.py` that `"hybrid_master"` is in `_SETTINGS_SAVE_FIELDS` and the save schema, the `normalize_hybrid_master_settings` call in `websocket_save_settings`, and `async_register_hybrid_master_commands(hass)`; in the frontend the `hybrid` entry in `settings-categories.ts` and the `hybrid_master` entry in `rs-settings.ts`.
-4. **Coordinator hook:** Verify `self._hybrid_master` initialization and `self._hybrid_master.async_evaluate_and_apply(...)` in `coordinator.py` remain intact after upstream merges.
-5. **Single active controller:** Disable or pause any other RoomMind instance controlling the same `climate.*` entities before live heating tests.
+Before live heating tests: disable or pause any other RoomMind instance that controls the same
+`climate.*` entities, and start with `dry_run` on.

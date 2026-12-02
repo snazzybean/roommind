@@ -16,6 +16,7 @@ export type SettingsCategoryId =
   | "mold"
   | "valve"
   | "compressor"
+  | "hybrid"
   | "coil_dry"
   | "notifications"
   | "reset";
@@ -94,6 +95,13 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         icon: "mdi:brain",
         title: "settings.learning_title",
         intro: "settings.intro.learning",
+      },
+      {
+        // Fork extension (hybrid_master)
+        id: "hybrid",
+        icon: "mdi:heat-pump",
+        title: "settings.hybrid_title",
+        intro: "settings.intro.hybrid",
       },
       {
         id: "compressor",

@@ -16,6 +16,7 @@ import type {
   RoomWithoutArea,
   PriceStatus,
   PresenceAwayAction,
+  HybridMasterSettings,
 } from "../types";
 import { localize } from "../utils/localize";
 import { errorText } from "../utils/errors";
@@ -50,6 +51,8 @@ import "./settings/rs-settings-notifications";
 import "./settings/rs-settings-learning";
 import "./settings/rs-settings-reset";
 import "./settings/rs-settings-orphans";
+import "./settings/rs-settings-hybrid";
+import { DEFAULT_HYBRID_MASTER, hybridForSave, withHybridDefaults } from "../utils/hybrid-master";
 
 /** Compressor groups the backend would reject (no member yet, conflicts), kept for the session. */
 let compressorDrafts: CompressorGroup[] = [];
@@ -154,6 +157,15 @@ const SETTINGS: [keyof GlobalSettings, SettingSync][] = [
       },
     },
   ],
+  // Fork extension: the whole hybrid_master object goes out together, the backend validates it
+  [
+    "hybrid_master",
+    {
+      fields: ["hybridMaster"],
+      read: (value) => ({ hybridMaster: withHybridDefaults(value) }),
+      write: (v) => hybridForSave(v.hybridMaster as HybridMasterSettings),
+    },
+  ],
   ["coil_dry_enabled", plain("coilDryEnabled", false)],
   ["coil_dry_minutes", plain("coilDryMinutes", 20)],
   ["coil_dry_mode", plain("coilDryMode", "fan_only")],
@@ -233,6 +245,7 @@ export class RsSettings extends LitElement {
   @state() private _moldPreventionIntensity: "light" | "medium" | "strong" = "medium";
   @state() private _moldPreventionNotify = false;
   @state() private _compressorGroups: CompressorGroup[] = [];
+  @state() private _hybridMaster: HybridMasterSettings = DEFAULT_HYBRID_MASTER;
   @state() private _coilDryEnabled = false;
   @state() private _coilDryMinutes = 20;
   @state() private _coilDryMode: "fan_only" | "dry" = "fan_only";
@@ -538,6 +551,12 @@ export class RsSettings extends LitElement {
           .compressorGroups=${this._compressorGroups}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-compressor>`;
+      case "hybrid":
+        return html`<rs-settings-hybrid
+          .hass=${this.hass}
+          .hybridMaster=${this._hybridMaster}
+          @setting-changed=${this._onSettingChanged}
+        ></rs-settings-hybrid>`;
       case "coil_dry":
         return html`<rs-settings-coil-dry
           .hass=${this.hass}
@@ -770,6 +789,17 @@ export class RsSettings extends LitElement {
             ),
           ].join(" · "),
         };
+      }
+      case "hybrid": {
+        const hm = this._hybridMaster;
+        if (!hm.enabled) return { text: off, on: false };
+        if (!hm.master_thermostat) {
+          return { text: localize("settings.summary.hybrid_no_master", l), on: false };
+        }
+        const groups = { count: count(hm.demand_groups.length) };
+        return hm.dry_run
+          ? { text: localize("settings.summary.hybrid_dry_run", l, groups), on: true }
+          : { text: localize("settings.summary.hybrid_on", l, groups), on: true };
       }
       case "coil_dry":
         return this._coilDryEnabled

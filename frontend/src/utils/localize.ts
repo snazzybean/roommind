@@ -4,10 +4,12 @@ import fr from "../locales/fr.json";
 import it from "../locales/it.json";
 import es from "../locales/es.json";
 import pl from "../locales/pl.json";
+// Fork extension: Dutch, only the Hybrid Master texts so far (the rest falls back to English)
+import nl from "../locales/nl.json";
 
 export type TranslationKey = keyof typeof en;
 
-const translations: Record<string, Record<string, string>> = { en, de, fr, it, es, pl };
+const translations: Record<string, Record<string, string>> = { en, de, fr, it, es, pl, nl };
 
 /**
  * HA profile language once the frontend is connected, else the browser language. For
