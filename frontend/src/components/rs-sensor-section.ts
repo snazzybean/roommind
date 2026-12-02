@@ -453,13 +453,14 @@ export class RsSensorSection extends LitElement {
     );
   }
 
-  /** Whether quiet hours are set; they only matter with a ventilation or room fan. */
+  /** Whether both quiet-hour times are filled in; the switch and the time fields follow this. */
+  private get _fanQuietSet(): boolean {
+    return QUIET_TIME.test(this.fanQuietStart) && QUIET_TIME.test(this.fanQuietEnd);
+  }
+
+  /** Whether quiet hours hold at some time; the same time twice means none. */
   private get _hasFanQuiet(): boolean {
-    return (
-      QUIET_TIME.test(this.fanQuietStart) &&
-      QUIET_TIME.test(this.fanQuietEnd) &&
-      this.fanQuietStart !== this.fanQuietEnd
-    );
+    return this._fanQuietSet && this.fanQuietStart !== this.fanQuietEnd;
   }
 
   /** The fan quiet hours and whether they hold now. */
@@ -1024,7 +1025,9 @@ export class RsSensorSection extends LitElement {
   /** Quiet hours for the ventilation and the room fan: nothing switched on from start to end. */
   private _renderFanQuietHours(l: string) {
     if (!this.ventilationEntity && !this.roomFanEntity) return nothing;
-    const on = this._hasFanQuiet;
+    // On while both times are filled in, also the same time twice: changing "From" to the time in
+    // "Until" on the way to a new window must not hide the fields
+    const on = this._fanQuietSet;
     return html`<section class="group" data-kind="fan_quiet">
       <h4 class="group-title">
         <ha-icon icon="mdi:fan-off" aria-hidden="true"></ha-icon>
@@ -1047,7 +1050,12 @@ export class RsSensorSection extends LitElement {
               <div class="pair">
                 ${this._renderQuietTime("fan_quiet_start", this.fanQuietStart, l)}
                 ${this._renderQuietTime("fan_quiet_end", this.fanQuietEnd, l)}
-              </div>`
+              </div>
+              ${
+                this._hasFanQuiet
+                  ? nothing
+                  : html`<p class="note">${localize("sensors.fan_quiet_same", l)}</p>`
+              }`
           : nothing
       }
     </section>`;

@@ -143,3 +143,25 @@ async def test_outdoor_room_has_no_quiet_hours(hass, mock_config_entry):
     coordinator, _, _, _ = _setup(hass, mock_config_entry, {**SAMPLE_ROOM, "is_outdoor": True, **_quiet_now()})
     room = await _cycle(coordinator)
     assert room["fan_quiet"] is False
+
+
+@pytest.mark.asyncio
+async def test_quiet_hours_judge_the_outdoor_air_as_for_a_start(hass, mock_config_entry, monkeypatch):
+    """The fan held off is not running: its looser keep-running margin must not apply."""
+    from custom_components.roommind.managers import humidity_manager
+
+    seen: list[bool] = []
+
+    def _dries(*_args, running=False):
+        seen.append(running)
+        return True
+
+    monkeypatch.setattr(humidity_manager, "outdoor_air_dries", _dries)
+    coordinator, store, _, _ = _setup(hass, mock_config_entry, {**BATH, **_quiet_later()})
+    await _cycle(coordinator)
+    await _cycle(coordinator)
+    assert seen == [False, True]
+    _set_room(store, {**BATH, **_quiet_now()})
+    await _cycle(coordinator)
+    await _cycle(coordinator)
+    assert seen[2:] == [False, False]

@@ -4412,6 +4412,6 @@ def test_fan_quiet_hours_schema():
     for field in ("fan_quiet_start", "fan_quiet_end"):
         for value in ("", "00:00", "07:00", "22:30", "23:59"):
             assert schema({**base, field: value})[field] == value
-        for bad in ("24:00", "7:00", "22:60", "22:00:00", "late", None, 2200):
+        for bad in ("24:00", "7:00", "22:60", "22:00:00", "22:00\n", "late", None, 2200):
             with pytest.raises(vol.Invalid):
                 schema({**base, field: bad})

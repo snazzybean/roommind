@@ -263,3 +263,54 @@ describe("roomHints room fan (#266)", () => {
     expect(ids(room({ mode: "heating" }))).not.toContain("room_fan");
   });
 });
+
+describe("roomHints fan quiet hours", () => {
+  test("too humid with the ventilation held off by quiet hours", () => {
+    const quiet = roomHints(
+      room({
+        current_humidity: 78,
+        humidity_high: true,
+        humidity_ventilate: true,
+        fan_quiet: true,
+      }),
+      "controlled",
+      ctx,
+    );
+    expect(hintText(quiet[0], "de")).toBe("Luftfeuchte 78 %, Lüftung aus wegen Ruhezeit");
+    expect(quiet[0].severity).toBe("warn");
+    const wetter = roomHints(
+      room({
+        current_humidity: 78,
+        humidity_high: true,
+        humidity_vent_blocked: true,
+        fan_quiet: true,
+      }),
+      "controlled",
+      ctx,
+    );
+    expect(hintText(wetter[0], "de")).toBe("Luftfeuchte 78 %, draußen feuchter");
+  });
+
+  test("bad air with the ventilation held off, only for a room with ventilation", () => {
+    const co2 = {
+      co2: 1400,
+      air_quality_bad: true,
+      air_quality_reason: "co2" as const,
+      fan_quiet: true,
+    };
+    const withVent = { ...room(co2), ventilation_entity: "fan.x" } as RoomConfig;
+    expect(hintText(roomHints(withVent, "controlled", ctx)[0], "de")).toBe(
+      "CO₂ 1.400 ppm, Lüftung aus wegen Ruhezeit",
+    );
+    expect(hintText(roomHints(room(co2), "controlled", ctx)[0], "de")).toBe(
+      "CO₂ 1.400 ppm, bitte lüften",
+    );
+    const voc = {
+      ...room({ voc: 300, air_quality_bad: true, air_quality_reason: "voc", fan_quiet: true }),
+      ventilation_entity: "fan.x",
+    } as RoomConfig;
+    expect(hintText(roomHints(voc, "controlled", ctx)[0], "de")).toBe(
+      "Luft belastet, Lüftung aus wegen Ruhezeit",
+    );
+  });
+});

@@ -3195,6 +3195,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         result["humidity_low"] = level == HUMIDITY_LOW
         controlled = control_active and room.get("climate_control_enabled", True)
         if level == HUMIDITY_HIGH and room.get("ventilation_entity") and controlled:
+            if in_fan_quiet_hours(room, dt_util.now()):
+                # Quiet hours keep the fan off: judge the outdoor air as for a start, not a running fan
+                self._humidity.stop_venting(area_id)
             dries = self._humidity.ventilation_dries(
                 area_id, current_temp, current_humidity, self.outdoor_temp_effective, self.outdoor_humidity
             )
