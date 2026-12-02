@@ -148,6 +148,7 @@ class Scenario:
     expect: list[dict[str, Any]]
     known_failure: str | None = None
     external_entities: list[str] = field(default_factory=list)
+    notify: list[str] = field(default_factory=list)  # notify entities that record what they get
     assumptions: list[str] = field(default_factory=list)
     replay: dict[str, Any] = field(default_factory=dict)
     source_path: Path | None = None
@@ -168,6 +169,7 @@ class Scenario:
         ids |= {eid for d in self.all_devices() for eid in d.valve_numbers().values()}
         ids |= {s.entity_id for s in self.all_sensors()}
         ids |= {a.entity_id for a in self.all_appliances()}
+        ids |= set(self.notify)
         for room in self.rooms.values():
             ids |= {w.sensor for w in room.windows if w.sensor}
             ids |= {c.entity_id for c in room.covers}

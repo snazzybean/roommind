@@ -7,8 +7,7 @@ import { formStyles } from "../styles/form-styles";
 import "./shared/rs-icon-button";
 import "./shared/rs-info-icon";
 import "./shared/rs-list-row";
-
-const SETTINGS_PATH = "/roommind/settings/presence";
+import { panelUrl } from "../utils/panel-path";
 
 @customElement("rs-presence-section")
 export class RsPresenceSection extends LitElement {
@@ -125,7 +124,7 @@ export class RsPresenceSection extends LitElement {
 
   private _renderSettingsLink() {
     return html`<rs-list-row
-      href=${SETTINGS_PATH}
+      href=${panelUrl("/settings/presence")}
       chevron
       icon="mdi:cog-outline"
       .heading=${localize("presence.open_settings", this.language)}

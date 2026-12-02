@@ -338,3 +338,41 @@ class LostOff(Quirk):
         self.lost = data.get("lost", 0)
         self.shown = data.get("shown")
         self.since = data.get("since")
+
+
+@register("write_cache")
+class WriteCache(Quirk):
+    """The integration shows a written setpoint as sent while the device keeps it on its own
+    ``device_step`` grid (``rounding`` floor or nearest) and reports that ``report_after_s``
+    later (ZHA: zigpy caches the written value, a SONOFF TRVZB answered 23.9 with 23.5; #589).
+    A turn on the device shows at once."""
+
+    def __init__(self, params: dict[str, Any]) -> None:
+        super().__init__(params)
+        self.shown: float | None = None
+        self.held: float | None = None
+        self.until = 0.0
+
+    def after_command(self, dev, service, data, now, result):  # noqa: ANN001, ANN201
+        if not result.ok or service != "set_temperature" or data.get("temperature") is None:
+            return
+        sent = float(data["temperature"])
+        step = float(self.p.get("device_step", 0.5))
+        cells = sent / step + 1e-9
+        kept = (cells // 1 if self.p.get("rounding", "floor") == "floor" else round(cells)) * step
+        dev.target = round(min(max(kept, dev.min_temp), dev.max_temp), 2)
+        self.shown, self.held = sent, dev.target
+        self.until = now + float(self.p.get("report_after_s", 60))
+
+    def transform_attributes(self, dev, attrs, now):  # noqa: ANN001, ANN201
+        if self.shown is None or now >= self.until or dev.target != self.held:
+            self.shown = None
+            return attrs
+        return {**attrs, "temperature": self.shown}
+
+    def snapshot(self):  # noqa: ANN201
+        return {"shown": self.shown, "held": self.held, "until": self.until}
+
+    def restore(self, data):  # noqa: ANN001, ANN201
+        self.shown, self.held = data.get("shown"), data.get("held")
+        self.until = data.get("until", 0.0)

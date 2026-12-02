@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from . import _fork_domain  # noqa: F401  # fork extension, must stay the first import
+
+# isort: split
+
 import os
 from unittest.mock import AsyncMock, MagicMock
 from zoneinfo import ZoneInfo

@@ -19,6 +19,7 @@ import {
 import "../shared/rs-icon-button";
 import "../shared/rs-confirm-dialog";
 import "../shared/rs-info-icon";
+import { panelUrl } from "../../utils/panel-path";
 
 const STATE_KEYS: Record<LearningState, TranslationKey> = {
   outdoor: "settings.learning_state.outdoor",
@@ -91,7 +92,7 @@ export class RsSettingsLearning extends RsSettingsBase {
         <span class="field-label">${localize("settings.boost_title", l)}</span>
         <p class="note">
           ${localize("settings.boost_hint", l)}
-          <a href="/roommind/settings/reset">${localize("settings.reset_title", l)}</a>
+          <a href=${panelUrl("/settings/reset")}>${localize("settings.reset_title", l)}</a>
         </p>
       </div>
 

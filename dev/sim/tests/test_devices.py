@@ -334,3 +334,36 @@ def test_tado_x_falls_back_to_its_setpoint_after_switching_on():
     d.call("set_temperature", {"temperature": 29}, w.now)
     run(w, 10)
     assert d.target == 29
+
+
+def test_zha_trvzb_shows_the_written_setpoint_then_its_own_589():
+    w, d = _one("sonoff_trvzb_zha")
+    assert d.step_size is None and d.attributes(w.now)["target_temp_step"] is None
+    d.call("set_temperature", {"temperature": 23.9, "hvac_mode": "heat"}, w.now)
+    assert d.target == 23.5 and d.attributes(w.now)["temperature"] == 23.9
+    run(w, 70)
+    assert d.attributes(w.now)["temperature"] == 23.5
+    d.call("set_temperature", {"temperature": 21.0}, w.now)
+    w.apply_action("device.manual", {"entity_id": "climate.d", "temperature": 22.5}, w.now)
+    assert d.attributes(w.now)["temperature"] == 22.5
+
+
+def test_device_hang_lasts_its_duration_and_survives_a_restart_567():
+    w, _ = _one("generic_trv")
+    w.apply_action("device.hang", {"entity_id": "climate.d", "for": 600}, w.now)
+    assert w.hang_remaining("climate.d", w.now) == 600
+    assert w.hang_remaining("climate.d", w.now + 599) == 1
+    assert w.hang_remaining("climate.d", w.now + 600) == 0
+    w2, _ = _one("generic_trv")
+    w2.restore(w.snapshot())
+    assert w2.hang_remaining("climate.d", w.now) == 600
+
+
+def test_device_hang_needs_a_duration_and_a_device_567():
+    from roommind_sim.world import WorldError
+
+    w, _ = _one("generic_trv")
+    with pytest.raises(WorldError):
+        w.apply_action("device.hang", {"entity_id": "climate.d"}, w.now)
+    with pytest.raises(WorldError):
+        w.apply_action("device.hang", {"entity_id": "climate.none", "for": 60}, w.now)

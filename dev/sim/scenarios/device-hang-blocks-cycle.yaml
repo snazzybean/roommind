@@ -1,0 +1,60 @@
+name: device-hang-blocks-cycle
+description: >
+  A thermostat takes calls but never answers them (a Shelly BLU TRV while its gateway
+  reconnects). RoomMind waited for every call without a limit: the cycle stopped at that
+  thermostat, so the office did not start heating for the two hours of the hang. A reload
+  during a second hang waited in the first refresh for the whole hang; at Home Assistant
+  start the same wait ends in the bootstrap stage 2 timeout and "setup failed". The sim
+  shows this with a reload: at its own start the first cycle still waits for the sensors
+  and sends nothing.
+refs: [567]
+tags: [trv, infra, commands]
+start: 2026-01-12T00:00
+duration: 1d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: temperate}
+house:
+  building: bestand_teilsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    wohnzimmer:
+      floor_area_m2: 22
+      initial: {temperature: 20.0}
+      devices: [{entity_id: climate.wz_trv, profile: generic_trv}]
+      sensors: {temperature: {entity_id: sensor.wz_temp}}
+    buero:
+      floor_area_m2: 12
+      initial: {temperature: 18.0}
+      devices: [{entity_id: climate.buero_trv, profile: generic_trv}]
+      sensors: {temperature: {entity_id: sensor.buero_temp}}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+  rooms:
+    wohnzimmer:
+      devices: [{entity_id: climate.wz_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.wz_temp
+      climate_mode: heat_only
+      comfort_temp: 21.0
+    buero:
+      devices: [{entity_id: climate.buero_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.buero_temp
+      climate_mode: heat_only
+      comfort_temp: 12.0
+timeline:
+  # The living room thermostat is turned down by hand, so RoomMind has to send it a setpoint
+  - {at: "+6h", do: device.manual, entity_id: climate.wz_trv, temperature: 5}
+  - {at: "+6h", do: device.hang, entity_id: climate.wz_trv, for: 2h}
+  - {at: "+6h05m", do: roommind.ws, type: roommind/override/set, area_id: buero, override_type: custom, heat: 21.0, duration: 3}
+  - {at: "+14h", do: device.manual, entity_id: climate.wz_trv, temperature: 5}
+  - {at: "+14h", do: device.hang, entity_id: climate.wz_trv, for: 30m}
+  - {at: "+14h01m", do: roommind.reload}
+  - {at: "+14h03m", do: roommind.ws, type: roommind/override/set, area_id: buero, override_type: custom, heat: 21.0, duration: 1}
+expect:
+  - {invariant: no_rejected_commands}
+  - {check: "dev('climate.buero_trv').mode == 'off'", at: "+5h55m", label: the office idles before its override}
+  - {check: "dev('climate.buero_trv').mode == 'heat' and dev('climate.buero_trv').target > 25", at: "+6h15m", label: the office heats for its override while the living room thermostat hangs}
+  - {check: "dev('climate.wz_trv').target > 5", at: "+8h10m", label: the living room thermostat gets its setpoint once it answers again}
+  - {check: "dev('climate.buero_trv').mode == 'off'", at: "+13h55m", label: the office idles again after its override}
+  - {check: "dev('climate.buero_trv').mode == 'heat' and dev('climate.buero_trv').target > 25", at: "+14h15m", label: RoomMind runs again after a reload during the hang}
+  - {check: "dev('climate.wz_trv').target > 5", at: "+14h40m", label: and sends the setpoint once the thermostat answers}

@@ -1,0 +1,41 @@
+# RoomMind Hybrid fork: what upstream's ci.yml does not cover.
+# ci.yml (upstream) runs the full test suite, ruff, mypy and the frontend checks on the fork too;
+# this adds the fork hook check and a full frontend build. See docs/fork.md.
+name: Fork checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hooks:
+    name: Fork hooks present
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Check fork hooks, domain and version
+        run: python scripts/check_fork_hooks.py
+
+  frontend-build:
+    name: Frontend build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "22"
+      - run: npm ci
+      # tsc + both bundles; the built JS is not committed, release.yml puts it in roommind.zip
+      - run: npm run build

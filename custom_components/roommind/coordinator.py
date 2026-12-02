@@ -66,6 +66,7 @@ from .const import (
     THERMAL_SAVE_CYCLES,
     UPDATE_INTERVAL,
     TargetTemps,
+    async_device_call,
     build_override_live,
     is_override_active,
     is_override_suppressed,
@@ -93,6 +94,7 @@ from .control.mpc_controller import (
 from .control.residual_heat import compute_residual_heat, mean_rebound, residual_tau
 from .control.solar import compute_q_solar_norm
 from .control.thermal_model import RoomModelManager
+from .hybrid_master import HybridMasterConfig, HybridMasterManager
 from .managers.ac_coil_dry_manager import AcCoilDryManager, CoilDryRoomResult
 from .managers.ac_dry_manager import AcDryManager, AcDryRoomResult, dry_stop_temp
 from .managers.air_quality_manager import AirQualityTracker, VentilationController
@@ -103,7 +105,6 @@ from .managers.compressor_group_manager import (
     CompressorGroupState,
     resolve_master_action,
 )
-from .hybrid_master import HybridMasterConfig, HybridMasterManager
 from .managers.cover_orchestrator import CoverOrchestrator, CoverResult
 from .managers.device_setpoint_tracker import DeviceSetpointTracker
 from .managers.ekf_training_manager import EkfTrainingManager
@@ -517,11 +518,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._humidity_vent_rooms_saved = self._humidity.vented_rooms()
             self._solar_sensors.load_state(settings.get("solar_sensor_state", {}))
             self._room_fans.load_state(settings.get("room_fan_state", {}))
+            self._mold_manager.load_state(settings.get("mold_notify_state", {}))
             self._model_loaded = True
 
         # Initialize history store (once)
         if self._history_store is None:
-            self._history_store = HistoryStore(self.hass.config.path(".storage/roommind_history"))
+            self._history_store = HistoryStore(self.hass.config.path(f".storage/{DOMAIN}_history"))  # fork extension
 
         room_states: dict[str, dict] = {}
 
@@ -715,6 +717,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         # Against every stored room: a resting room keeps what it learned (#494)
         self._head_offsets.prune(set(build_rooms_devices_map(stored_rooms)))
+        self._mold_manager.prune(set(stored_rooms))
+        if self._mold_manager.dirty:
+            await store.async_save_settings({"mold_notify_state": self._mold_manager.get_state()})
+            self._mold_manager.dirty = False
         self.device_setpoints.prune(set(build_rooms_devices_map(stored_rooms)))
         # Persist learned AC sensor offsets (piggyback on thermal save cycle)
         if self._head_offsets.dirty and self._thermal_save_count == 0:
@@ -1328,6 +1334,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             head_offsets=self._head_offsets,
             price_level=self._price_level_for(room),
             planning_temp=planning_temp,
+            device_setpoints=self.device_setpoints,
         )
         mode, power_fraction = await controller.async_evaluate(current_temp, targets)
         if radiator:
@@ -3554,6 +3561,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._coil_dry_manager.remove_room(area_id)
         self._room_solar.pop(area_id, None)
         self._ac_dry.remove_room(area_id)
+        self._mold_manager.remove_room(area_id)
 
     def cleanup_orphaned_entities(self) -> None:
         """Remove entities that no longer match any registered entity type.
@@ -3964,12 +3972,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return
 
         try:
-            await self.hass.services.async_call(
+            await async_device_call(
+                self.hass,
                 "climate",
                 "set_hvac_mode",
                 {"entity_id": wake_eid, "hvac_mode": "fan_only"},
-                blocking=True,
-                context=make_roommind_context(),
             )
             # Only a room's own cycle reports the zone stopped again; a zone of no room
             # would stay a running member for good and cancel the group's min run
@@ -4005,12 +4012,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if state is None or state.state != "fan_only":
             return
         try:
-            await self.hass.services.async_call(
+            await async_device_call(
+                self.hass,
                 "climate",
                 "set_hvac_mode",
                 {"entity_id": eid, "hvac_mode": "off"},
-                blocking=True,
-                context=make_roommind_context(),
             )
         except Exception:  # noqa: BLE001
             self._woken_zones.setdefault(gid, eid)
@@ -4299,12 +4305,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
     ) -> bool:
         """Call one service on the master; *quiet* warns about a failure only once per group."""
         try:
-            await self.hass.services.async_call(
+            await async_device_call(
+                self.hass,
                 domain,
                 service,
                 {"entity_id": group.master_entity, **data},
-                blocking=True,
-                context=make_roommind_context(),
             )
         except Exception:  # noqa: BLE001
             if not quiet or group.id not in self._master_setpoint_warned:

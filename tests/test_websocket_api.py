@@ -2008,14 +2008,14 @@ async def test_analytics_model_has_occupancy_sensors_false(ws_hass, store, conne
 
 
 def test_register_websocket_commands(hass):
-    """async_register_websocket_commands registers all 13 commands."""
+    """async_register_websocket_commands registers all 13 commands plus the fork's hybrid status."""
     from unittest.mock import patch
 
     from custom_components.roommind.websocket_api import async_register_websocket_commands
 
     with patch("custom_components.roommind.websocket_api.websocket_api.async_register_command") as mock_reg:
         async_register_websocket_commands(hass)
-        assert mock_reg.call_count == 13
+        assert mock_reg.call_count == 14
 
 
 @pytest.mark.asyncio
@@ -4384,3 +4384,34 @@ async def test_save_settings_compressor_master_not_roommind_itself(ws_hass, stor
     )
     await _save_settings(ws_hass, connection, validated)
     assert connection.send_error.call_args[0][1] == "invalid_master_entity"
+
+
+@pytest.mark.asyncio
+async def test_save_settings_hybrid_master_is_validated_and_stored(ws_hass, store, connection):
+    """Fork extension: hybrid_master is normalized before it is stored."""
+    await store.async_load()
+    msg = {
+        "id": 40,
+        "type": "roommind/settings/save",
+        "hybrid_master": {"enabled": True, "master_thermostat": "climate.master_thermostat"},
+    }
+    await _save_settings(ws_hass, connection, msg)
+    stored = store.get_settings()["hybrid_master"]
+    assert stored["enabled"] is True
+    assert stored["dry_run"] is False
+    assert stored["escalation"]["base_step"] == 0.5
+
+
+@pytest.mark.asyncio
+async def test_save_settings_hybrid_master_rejects_invalid(ws_hass, store, connection):
+    """Fork extension: an invalid hybrid_master is not stored."""
+    await store.async_load()
+    msg = {
+        "id": 41,
+        "type": "roommind/settings/save",
+        "hybrid_master": {"master_thermostat": "sensor.not_a_thermostat"},
+    }
+    await _save_settings(ws_hass, connection, msg)
+    connection.send_error.assert_called_once()
+    assert connection.send_error.call_args[0][1] == "invalid_entity"
+    assert "hybrid_master" not in store.get_settings()

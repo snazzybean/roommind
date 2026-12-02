@@ -20,6 +20,7 @@ import { quickMessage, quickOptions, quickValueOf, type QuickValue } from "../..
 import { tokens, srOnly } from "../../styles/tokens";
 import "../shared/rs-segmented";
 import "../shared/rs-hint-chip";
+import { panelUrl } from "../../utils/panel-path";
 
 /** Height of every room card, whatever it shows (design system: the card never grows). */
 export const ROOM_CARD_HEIGHT = 272;
@@ -464,7 +465,7 @@ export class RsRoomCard extends LitElement {
     if (this.preview) return html`<span>${name}</span>`;
     return html`<a
       class="open"
-      href="/roommind/room/${encodeURIComponent(this.area.area_id)}"
+      href=${panelUrl(`/room/${encodeURIComponent(this.area.area_id)}`)}
       @click=${this._onOpen}
       >${name}</a
     >`;

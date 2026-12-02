@@ -286,6 +286,86 @@ export interface PriceStatus {
   history_needed: number;
 }
 
+/** Fork extension: settings of the Hybrid Master layer (hybrid_master/models.py). */
+export type HybridSystemMode = "hybrid_heat_pump" | "heat_pump_only" | "boiler_only";
+export type HybridHeatSourceDriver = "generic" | "quatt_cic" | "openquatt";
+export type HybridGasPriceUnit = "eur_per_m3" | "eur_per_kwh";
+
+export interface HybridDemandGroup {
+  name: string;
+  delta: number;
+  trvs: string[];
+}
+
+export interface HybridEscalation {
+  min_secondary_target: number;
+  debounce_start_minutes: number;
+  debounce_stop_minutes: number;
+  presence_home_delay_minutes: number;
+  presence_away_delay_minutes: number;
+  base_step: number;
+  boost_step: number;
+  frost_temp_threshold: number;
+  frost_boost_delay_minutes: number;
+  winter_boost_delay_minutes: number;
+  max_offset_above_basis: number;
+  max_master_target: number;
+}
+
+export interface HybridEconomicBoost {
+  enabled: boolean;
+  min_cop_threshold: number;
+  cop_hysteresis: number;
+  max_economic_boost_target: number | null;
+  cop_sensor: string | null;
+  electricity_price_sensor: string | null;
+  gas_price_sensor: string | null;
+  gas_price_unit: HybridGasPriceUnit;
+  gas_kwh_per_m3: number;
+  boiler_efficiency: number;
+}
+
+export interface HybridMasterSettings {
+  enabled: boolean;
+  dry_run: boolean;
+  system_mode: HybridSystemMode;
+  heat_pump_capacity_kw: number;
+  heat_source_driver: HybridHeatSourceDriver;
+  master_thermostat: string | null;
+  presence_entity: string | null;
+  outdoor_temp_sensor: string | null;
+  season_sensor: string | null;
+  master_zone_trvs: string[];
+  demand_groups: HybridDemandGroup[];
+  escalation: HybridEscalation;
+  economic_boost: HybridEconomicBoost;
+}
+
+/** Answer of roommind/hybrid_master/status. */
+export interface HybridMasterStatus {
+  running: boolean;
+  decision?: {
+    active: boolean;
+    economic_boost_active: boolean;
+    reason: string;
+    master_target: number | null;
+    master_zone_trv_target: number | null;
+    step_size: number;
+    tado_basis: number | null;
+    highest_secondary_target: number | null;
+    demanding_entities: string[];
+    metadata: { dry_run?: boolean; errors?: string[]; [key: string]: unknown };
+  };
+  state?: {
+    tado_basis: number | null;
+    last_written_target: number | null;
+    last_written_at: string | null;
+    demand_active_since: string | null;
+    demand_cleared_since: string | null;
+    economic_boost_active: boolean;
+  };
+}
+
 export interface GlobalSettings {
   outdoor_temp_sensor: string;
   price_entity?: string;
@@ -332,6 +412,7 @@ export interface GlobalSettings {
   group_by_floor?: boolean;
   floor_order?: string[];
   boost_applied_at?: Record<string, number>;
+  hybrid_master?: Partial<HybridMasterSettings>;
 }
 
 // HA types for panel integration
