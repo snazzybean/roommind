@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from .demand import DemandEvaluationResult, evaluate_trv_demand_groups
@@ -106,7 +106,7 @@ class HybridMasterManager:
             self.last_decision = decision
             return decision
 
-        eval_now = now or datetime.now(timezone.utc)
+        eval_now = now or datetime.now(UTC)
 
         demand: DemandEvaluationResult = evaluate_trv_demand_groups(
             self.hass,
@@ -156,9 +156,11 @@ class HybridMasterManager:
             hold_master_zone_trvs=esc.hold_master_zone_trvs,
             tado_basis=esc.tado_basis,
             min_secondary_target=self.config.escalation.min_secondary_target,
+            dry_run=self.config.dry_run,
         )
 
-        if sync.master_updated and sync.master_target_sent is not None:
+        # In dry-run nothing was written, so there is no own echo to ignore next cycle.
+        if sync.master_updated and sync.master_target_sent is not None and not self.config.dry_run:
             self.state.last_written_target = sync.master_target_sent
             self.state.last_written_at = eval_now
 
@@ -173,6 +175,7 @@ class HybridMasterManager:
             highest_secondary_target=demand.highest_secondary_target,
             demanding_entities=demand.demanding_entities,
             metadata={
+                "dry_run": self.config.dry_run,
                 "system_mode": self.config.system_mode,
                 "heat_pump_capacity_kw": self.config.heat_pump_capacity_kw,
                 "heat_source_driver": self.config.heat_source_driver,
