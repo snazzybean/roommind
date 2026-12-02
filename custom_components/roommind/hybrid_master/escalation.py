@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
 
 from .models import EconomicBoostConfig, EscalationConfig, SystemMode
 
@@ -95,9 +94,7 @@ def _evaluate_economic_boost(
         state.economic_boost_active = False
         return False
 
-    cheaper_gas = _is_gas_cheaper_than_hp(
-        ctx.cop, ctx.electricity_price_eur_kwh, ctx.gas_price_raw, ecfg
-    )
+    cheaper_gas = _is_gas_cheaper_than_hp(ctx.cop, ctx.electricity_price_eur_kwh, ctx.gas_price_raw, ecfg)
     if not cheaper_gas:
         state.economic_boost_active = False
         return False
@@ -166,13 +163,11 @@ def evaluate_escalation(
         state.away_since = state.away_since or now
         state.home_since = None
 
-    home_debounced = (
-        state.home_since is not None
-        and (now - state.home_since) >= timedelta(minutes=max(0, ecfg.presence_home_delay_minutes))
+    home_debounced = state.home_since is not None and (now - state.home_since) >= timedelta(
+        minutes=max(0, ecfg.presence_home_delay_minutes)
     )
-    away_debounced = (
-        state.away_since is not None
-        and (now - state.away_since) >= timedelta(minutes=max(0, ecfg.presence_away_delay_minutes))
+    away_debounced = state.away_since is not None and (now - state.away_since) >= timedelta(
+        minutes=max(0, ecfg.presence_away_delay_minutes)
     )
 
     # Track demand start / stop debounce timers.
@@ -183,9 +178,8 @@ def evaluate_escalation(
         state.demand_active_since = None
         state.demand_cleared_since = state.demand_cleared_since or now
 
-    demand_sustained = (
-        state.demand_active_since is not None
-        and (now - state.demand_active_since) >= timedelta(minutes=max(0, ecfg.debounce_start_minutes))
+    demand_sustained = state.demand_active_since is not None and (now - state.demand_active_since) >= timedelta(
+        minutes=max(0, ecfg.debounce_start_minutes)
     )
     demand_cleared_debounced = (
         not ctx.has_demand
@@ -227,9 +221,7 @@ def evaluate_escalation(
         )
 
     highest_target = ctx.highest_secondary_target
-    target_above_min = (
-        highest_target is not None and highest_target > ecfg.min_secondary_target
-    )
+    target_above_min = highest_target is not None and highest_target > ecfg.min_secondary_target
 
     if not demand_sustained or not home_debounced or not target_above_min or basis is None:
         return EscalationResult(
