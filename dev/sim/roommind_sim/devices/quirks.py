@@ -340,6 +340,46 @@ class LostOff(Quirk):
         self.since = data.get("since")
 
 
+@register("setpoint_limit")
+class SetpointLimit(Quirk):
+    """The device keeps a setpoint within its own ``min``..``max``, narrower than the range the
+    integration reports: a Daikin heats up to 31 while HA shows 7..35 (#620), a Gree takes 8 and
+    keeps 16 (#617). The integration shows the sent value for ``report_after_s`` first (0: it
+    reads the device back at once)."""
+
+    def __init__(self, params: dict[str, Any]) -> None:
+        super().__init__(params)
+        self.shown: float | None = None
+        self.held: float | None = None
+        self.until = 0.0
+
+    def after_command(self, dev, service, data, now, result):  # noqa: ANN001, ANN201
+        if not result.ok or service != "set_temperature" or data.get("temperature") is None:
+            return
+        sent = dev.target
+        kept = min(max(sent, float(self.p.get("min", dev.min_temp))), float(self.p.get("max", dev.max_temp)))
+        self.shown = None
+        if kept == sent:
+            return
+        dev.target = kept
+        if float(self.p.get("report_after_s", 0)) > 0:
+            self.shown, self.held = sent, kept
+            self.until = now + float(self.p["report_after_s"])
+
+    def transform_attributes(self, dev, attrs, now):  # noqa: ANN001, ANN201
+        if self.shown is None or now >= self.until or dev.target != self.held:
+            self.shown = None
+            return attrs
+        return {**attrs, "temperature": self.shown}
+
+    def snapshot(self):  # noqa: ANN201
+        return {"shown": self.shown, "held": self.held, "until": self.until}
+
+    def restore(self, data):  # noqa: ANN001, ANN201
+        self.shown, self.held = data.get("shown"), data.get("held")
+        self.until = data.get("until", 0.0)
+
+
 @register("write_cache")
 class WriteCache(Quirk):
     """The integration shows a written setpoint as sent while the device keeps it on its own

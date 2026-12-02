@@ -348,6 +348,29 @@ def test_zha_trvzb_shows_the_written_setpoint_then_its_own_589():
     assert d.attributes(w.now)["temperature"] == 22.5
 
 
+def test_daikin_reads_back_the_setpoint_it_holds_620():
+    w, d = _one(
+        "generic_split_ac", capabilities={"min_temp": 7, "max_temp": 35}, quirks=[{"type": "setpoint_limit", "max": 31}]
+    )
+    d.call("set_temperature", {"temperature": 34, "hvac_mode": "heat"}, w.now)
+    assert d.target == 31 and d.attributes(w.now)["temperature"] == 31
+    d.call("set_temperature", {"temperature": 24}, w.now)
+    assert d.target == 24
+
+
+def test_gree_shows_the_sent_setpoint_then_the_one_it_keeps_617():
+    w, d = _one(
+        "generic_split_ac",
+        capabilities={"min_temp": 8},
+        quirks=[{"type": "setpoint_limit", "min": 16, "report_after_s": 60}],
+    )
+    d.call("set_temperature", {"temperature": 8}, w.now)
+    d.call("set_hvac_mode", {"hvac_mode": "off"}, w.now)
+    assert d.target == 16 and d.attributes(w.now)["temperature"] == 8
+    run(w, 70)
+    assert d.attributes(w.now)["temperature"] == 16
+
+
 def test_device_hang_lasts_its_duration_and_survives_a_restart_567():
     w, _ = _one("generic_trv")
     w.apply_action("device.hang", {"entity_id": "climate.d", "for": 600}, w.now)
