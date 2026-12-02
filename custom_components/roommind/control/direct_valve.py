@@ -26,7 +26,7 @@ from typing import NamedTuple
 
 from homeassistant.core import HomeAssistant
 
-from ..const import VALVE_DEADBAND_PCT, VALVE_DWELL_SECONDS, VALVE_SINGLE_RESEND_SECONDS, make_roommind_context
+from ..const import VALVE_DEADBAND_PCT, VALVE_DWELL_SECONDS, VALVE_SINGLE_RESEND_SECONDS, async_device_call
 from ..utils.device_utils import ValveEntities
 from ..utils.temp_utils import celsius_to_ha_temp
 
@@ -132,12 +132,11 @@ async def _async_set_number(
     if not force and current is not None and abs(current - value) < limits[2] / 2:
         return False
     try:
-        await hass.services.async_call(
+        await async_device_call(
+            hass,
             "number",
             "set_value",
             {"entity_id": entity_id, "value": value},
-            blocking=True,
-            context=make_roommind_context(),
         )
     except Exception:  # noqa: BLE001
         _LOGGER.warning("Area '%s': number.set_value(%s) failed on '%s'", area_id, value, entity_id, exc_info=True)
@@ -262,7 +261,8 @@ async def async_release_valve(
     _checked[climate_eid] = idle_opening
     if hand_back and held is not None and held.target is not None:
         try:
-            await hass.services.async_call(
+            await async_device_call(
+                hass,
                 "climate",
                 "set_temperature",
                 {
@@ -270,8 +270,6 @@ async def async_release_valve(
                     "temperature": celsius_to_ha_temp(hass, held.target),
                     **({"hvac_mode": "heat"} if held.thermostat_off else {}),
                 },
-                blocking=True,
-                context=make_roommind_context(),
             )
         except Exception:  # noqa: BLE001
             _LOGGER.warning("Area '%s': handing the setpoint back to '%s' failed", area_id, climate_eid, exc_info=True)

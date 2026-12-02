@@ -602,7 +602,7 @@
   "notifications.target_when_label": "Quand envoyer à {name}",
   "notifications.target_person_missing": "Sans personne, le message est toujours envoyé.",
   "notifications.cooldown": "Pause entre les messages",
-  "notifications.cooldown_hint": "Par pièce.",
+  "notifications.cooldown_hint": "Par pièce. Un message quand un risque de moisissure commence ou que le chauffage préventif démarre ; tant que le risque dure, à nouveau seulement s'il devient critique ou une fois par jour. Jamais avant cette pause après le dernier message.",
   "notifications.mold_prevention_notify": "Signaler quand RoomMind chauffe en prévention",
   "notifications.mold_prevention_notify_hint": "Un message dès que la cible de chauffage est relevée contre la moisissure.",
   "room.section.heat_source": "Source de chaleur",

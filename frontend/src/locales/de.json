@@ -602,7 +602,7 @@
   "notifications.target_when_label": "Wann an {name} senden",
   "notifications.target_person_missing": "Ohne Person geht die Meldung immer raus.",
   "notifications.cooldown": "Pause zwischen Meldungen",
-  "notifications.cooldown_hint": "Gilt pro Raum.",
+  "notifications.cooldown_hint": "Gilt pro Raum. Eine Meldung, wenn ein Schimmelrisiko beginnt oder vorbeugend geheizt wird; solange das Risiko anhält, erneut nur, wenn es kritisch wird, oder einmal am Tag. Frühestens diese Pause nach der letzten Meldung.",
   "notifications.mold_prevention_notify": "Melden, wenn RoomMind vorbeugend heizt",
   "notifications.mold_prevention_notify_hint": "Eine Meldung, sobald das Heizziel gegen Schimmel angehoben wird.",
   "room.section.heat_source": "Heizquelle",

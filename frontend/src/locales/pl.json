@@ -602,7 +602,7 @@
   "notifications.target_when_label": "Kiedy wysyłać do {name}",
   "notifications.target_person_missing": "Bez osoby wiadomość jest wysyłana zawsze.",
   "notifications.cooldown": "Pauza między wiadomościami",
-  "notifications.cooldown_hint": "Dla każdego pomieszczenia osobno.",
+  "notifications.cooldown_hint": "Dla każdego pomieszczenia osobno. Jedna wiadomość, gdy zaczyna się ryzyko pleśni lub rusza ogrzewanie zapobiegawcze; dopóki ryzyko trwa, ponownie tylko, gdy stanie się krytyczne, lub raz dziennie. Nigdy wcześniej niż ta pauza od ostatniej wiadomości.",
   "notifications.mold_prevention_notify": "Powiadamiaj, gdy RoomMind grzeje, aby zapobiegać pleśni",
   "notifications.mold_prevention_notify_hint": "Wiadomość od razu po podniesieniu temperatury ogrzewania przeciw pleśni.",
   "room.section.heat_source": "Źródło ciepła",

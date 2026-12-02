@@ -78,7 +78,9 @@ class SimDevice:
         self.fan_modes: list[str] = list(caps.get("fan_modes", []))
         self.min_temp = float(caps.get("min_temp", self.from_c(7)))
         self.max_temp = float(caps.get("max_temp", self.from_c(30)))
-        self.step_size = float(caps.get("target_temp_step", 0.5 if self.unit == "C" else 1.0))
+        step = caps.get("target_temp_step", 0.5 if self.unit == "C" else 1.0)
+        # null: the integration reports no step (ZHA), HA then shows no target_temp_step
+        self.step_size = float(step) if step is not None else None
         self.range_setpoint = bool(caps.get("range_setpoint", False))
         p = self.spec.params
         self.hvac_mode = p.get("initial_mode", "off")

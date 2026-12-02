@@ -602,7 +602,7 @@
   "notifications.target_when_label": "Quando inviare a {name}",
   "notifications.target_person_missing": "Senza persona il messaggio viene sempre inviato.",
   "notifications.cooldown": "Pausa tra i messaggi",
-  "notifications.cooldown_hint": "Per stanza.",
+  "notifications.cooldown_hint": "Per stanza. Un messaggio quando inizia un rischio di muffa o parte il riscaldamento preventivo; finché il rischio dura, di nuovo solo se diventa critico o una volta al giorno. Mai prima di questa pausa dall'ultimo messaggio.",
   "notifications.mold_prevention_notify": "Segnala quando RoomMind riscalda per prevenire",
   "notifications.mold_prevention_notify_hint": "Un messaggio appena l'obiettivo di riscaldamento viene alzato contro la muffa.",
   "room.section.heat_source": "Fonte di calore",
