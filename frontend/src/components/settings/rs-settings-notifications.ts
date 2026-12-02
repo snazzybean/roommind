@@ -14,6 +14,7 @@ import { notifyTargetIcon, notifyTargetName } from "../../utils/notify-target";
 import "../shared/rs-info-icon";
 import "../shared/rs-field";
 import { numberRow } from "../shared/number-row";
+import { panelUrl } from "../../utils/panel-path";
 
 @customElement("rs-settings-notifications")
 export class RsSettingsNotifications extends RsSettingsBase {
@@ -208,7 +209,7 @@ export class RsSettingsNotifications extends RsSettingsBase {
         )}
       </p>
       <rs-list-row
-        href="/roommind/settings/mold"
+        href=${panelUrl("/settings/mold")}
         chevron
         icon="mdi:water-alert"
         .heading=${localize("mold.title", l)}

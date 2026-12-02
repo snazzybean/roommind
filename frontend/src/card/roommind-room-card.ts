@@ -36,6 +36,7 @@ import {
   type RoomTemps,
 } from "../utils/override";
 import { refreshRooms, setFeedHass, subscribeRooms, type RoomsFeed } from "./rooms-feed";
+import { panelBaseFromHass } from "../utils/panel-path";
 
 export interface RoomCardConfig {
   type: string;
@@ -332,7 +333,7 @@ export class RoomMindRoomCard extends LitElement {
   }
 
   private _roomPath(): string {
-    return `/roommind/room/${encodeURIComponent(this._config?.area ?? "")}`;
+    return `${panelBaseFromHass(this.hass)}/room/${encodeURIComponent(this._config?.area ?? "")}`;
   }
 
   private _renderName(area: string, room: RoomConfig | undefined) {

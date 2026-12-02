@@ -53,6 +53,7 @@ import "./settings/rs-settings-reset";
 import "./settings/rs-settings-orphans";
 import "./settings/rs-settings-hybrid";
 import { DEFAULT_HYBRID_MASTER, hybridForSave, withHybridDefaults } from "../utils/hybrid-master";
+import { panelUrl } from "../utils/panel-path";
 
 /** Compressor groups the backend would reject (no member yet, conflicts), kept for the session. */
 let compressorDrafts: CompressorGroup[] = [];
@@ -418,7 +419,7 @@ export class RsSettings extends LitElement {
               const attention = c.id === "orphans";
               return html`<rs-list-row
                 data-id=${c.id}
-                href=${`/roommind/settings/${c.id}`}
+                href=${panelUrl(`/settings/${c.id}`)}
                 single-line
                 .icon=${c.icon}
                 .iconColor=${attention ? "var(--rs-warn)" : ""}

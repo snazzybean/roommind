@@ -28,6 +28,7 @@ import "./components/schedule/rs-schedule-editor";
 import "./components/schedule/rs-schedule-overview";
 import type { RsScheduleEditor } from "./components/schedule/rs-schedule-editor";
 import "./components/shared/rs-icon-button";
+import { panelUrl } from "./utils/panel-path";
 
 type TabId = "areas" | "analytics" | "schedules" | "settings";
 
@@ -463,7 +464,7 @@ export class RoomMindPanel extends LitElement {
                   (tab) => html`
                     <a
                       class="tab"
-                      href=${tab === "areas" ? "/roommind" : `/roommind/${tab}`}
+                      href=${panelUrl(tab === "areas" ? "" : `/${tab}`)}
                       aria-current=${this._activeTab === tab ? "page" : nothing}
                       @click=${(e: MouseEvent) => {
                         if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
@@ -1017,10 +1018,7 @@ export class RoomMindPanel extends LitElement {
 
   /** A new page gets its own history entry, so the browser's back returns to the one before. */
   private _navigate(path: string, { replace = false } = {}) {
-    const basePath = location.pathname.startsWith("/roommind_hybrid")
-    ? "/roommind_hybrid"
-    : "/roommind";
-    const url = `${basePath}${path}`;
+    const url = panelUrl(path);
     if (replace || url === location.pathname + location.search)
       history.replaceState(history.state, "", url);
     else history.pushState({ roommindFrom: location.pathname + location.search }, "", url);
@@ -1032,7 +1030,7 @@ export class RoomMindPanel extends LitElement {
    * in place of the current entry (a link opened straight into a room must not pile up pages).
    */
   private _navigateBack(path: string) {
-    if ((history.state as { roommindFrom?: string } | null)?.roommindFrom === `/roommind${path}`) {
+    if ((history.state as { roommindFrom?: string } | null)?.roommindFrom === panelUrl(path)) {
       history.back();
       return;
     }
