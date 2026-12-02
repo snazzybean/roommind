@@ -158,7 +158,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Remove panel if no entries remain
     if not hass.data[DOMAIN]:
-        async_remove_panel(hass, "roommind")
+        async_remove_panel(hass, DOMAIN)  # fork extension: not a fixed "roommind"
 
     return unload_ok
 

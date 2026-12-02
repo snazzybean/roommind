@@ -40,6 +40,12 @@ HOOKS: tuple[Hook, ...] = (
     Hook("custom_components/roommind/__init__.py", 'CARD_URL = f"/{DOMAIN}/roommind-card.js"', "card URL"),
     Hook("custom_components/roommind/__init__.py", 'f"/{DOMAIN}/roommind-panel.js', "panel URL"),
     Hook("custom_components/roommind/__init__.py", "frontend_url_path=DOMAIN,", "panel path"),
+    Hook("custom_components/roommind/__init__.py", "async_remove_panel(hass, DOMAIN)", "removes its own panel"),
+    Hook(
+        "custom_components/roommind/coordinator.py",
+        'f".storage/{DOMAIN}_history"',
+        "own history folder",
+    ),
     Hook("frontend/src/roommind-panel.ts", "const url = panelUrl(path);", "panel navigation"),
     Hook("frontend/src/card/roommind-room-card.ts", "panelBaseFromHass(this.hass)", "card link"),
     Hook("tests/conftest.py", "from . import _fork_domain", "upstream tests run as roommind"),
