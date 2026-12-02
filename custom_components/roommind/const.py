@@ -417,6 +417,9 @@ DEVICE_SETPOINT_SETTLE_SECONDS = 300
 DEVICE_SETPOINT_MODE_REPORT_SECONDS = 60
 # A setpoint RoomMind sent this recently is its own echo when the device reports it late (sleepy TRVs).
 DEVICE_SETPOINT_ECHO_SECONDS = 900
+# A value between the device's last one and a setpoint RoomMind sent this recently is the device holding the
+# send short of its own limit (#620, #617), not a turn: integrations read back at once or with their next poll.
+DEVICE_SETPOINT_CLAMP_SECONDS = 180
 # A device reading older than this (room resting, processing skipped) says nothing about a change since.
 DEVICE_SETPOINT_GAP_SECONDS = 300
 # A resolved target that moved by more than this since the last active command is a deliberate change (°C)

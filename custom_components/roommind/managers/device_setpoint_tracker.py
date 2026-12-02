@@ -16,6 +16,14 @@ Some integrations show a written value at once and the device's own value later
 (ZHA caches what it wrote, a TRV keeps 23.9 as 23.5 and reports that a minute
 later, #589). A send the device showed therefore also explains the one different
 value that follows, if it lies within the rounding tolerance.
+
+Devices also change a setpoint by themselves. One with a narrower range than it
+reports holds a send at the edge of that range short (a Daikin heats up to 31
+while HA shows 7..35, #620; a Gree takes 8 and keeps 16, #617): a value between
+the one before and such a send, reported soon after, is its answer. One that
+jumps to its own minimum or maximum (#605) shows a value nobody would want as a
+room target. Neither counts; a real turn of that kind is lost, which is the
+lesser harm than an override that holds for hours.
 """
 
 from __future__ import annotations
@@ -27,6 +35,7 @@ from homeassistant.const import ATTR_DOMAIN, ATTR_SERVICE, EVENT_CALL_SERVICE
 from homeassistant.core import Event, HomeAssistant, callback
 
 from ..const import (
+    DEVICE_SETPOINT_CLAMP_SECONDS,
     DEVICE_SETPOINT_ECHO_SECONDS,
     DEVICE_SETPOINT_GAP_SECONDS,
     DEVICE_SETPOINT_MODE_REPORT_SECONDS,
@@ -45,6 +54,28 @@ def _as_float(value: Any) -> float | None:
         return float(value) if value is not None else None
     except (TypeError, ValueError):
         return None
+
+
+_Send = tuple[float, float, float | None]  # (time, value sent, value seen before it)
+
+
+def _at_limit(attributes: Mapping[str, Any], value: float, margin: float = 0.0) -> bool:
+    """True for a value at (within *margin* of) the device's reported min_temp or max_temp."""
+    low, high = _as_float(attributes.get("min_temp")), _as_float(attributes.get("max_temp"))
+    reach = margin + _SAME
+    return (low is not None and value <= low + reach) or (high is not None and value >= high - reach)
+
+
+def _held_short(
+    value: float, sends: list[_Send], attributes: Mapping[str, Any], step: float, now: float
+) -> _Send | None:
+    """The recent send at the edge of the reported range that *value* holds short of, if any."""
+    for at, sent, prior in reversed(sends):
+        if prior is None or now - at >= DEVICE_SETPOINT_CLAMP_SECONDS or not _at_limit(attributes, sent, step):
+            continue
+        if min(prior, sent) <= value <= max(prior, sent):
+            return at, sent, prior
+    return None
 
 
 _ANY_ON = "*on"  # turn_on: any mode but off
@@ -80,10 +111,11 @@ class DeviceSetpointTracker:
         self._now = now
         # {entity_id: last mode switch RoomMind sent}
         self._switch: dict[str, _ModeSwitch] = {}
-        # {(entity_id, attr): [(time, value), ...]} setpoints RoomMind sent and the device has not shown yet
-        self._sent: dict[tuple[str, str], list[tuple[float, float]]] = {}
-        # {(entity_id, attr): (time, value) of the last send the device showed as sent, until it shows another value}
-        self._shown: dict[tuple[str, str], tuple[float, float]] = {}
+        # {(entity_id, attr): [(time, value, value seen before), ...]} setpoints RoomMind sent and the device
+        # has not shown yet
+        self._sent: dict[tuple[str, str], list[_Send]] = {}
+        # {(entity_id, attr): the last send the device showed as sent, until it shows another value}
+        self._shown: dict[tuple[str, str], _Send] = {}
         # {(entity_id, attr): (value sent, value the device keeps of it)} while the device shows the latter
         self._rounded: dict[tuple[str, str], tuple[float, float]] = {}
         # {(entity_id, attr): (value reported at the last observation, its time)}
@@ -127,8 +159,10 @@ class DeviceSetpointTracker:
         for attr in SETPOINT_ATTRS:
             value = _as_float(data.get(attr))
             if value is not None:
-                recent = [s for s in self._sent.get((entity_id, attr), []) if now - s[0] < DEVICE_SETPOINT_ECHO_SECONDS]
-                self._sent[(entity_id, attr)] = [*recent, (now, value)]
+                key = (entity_id, attr)
+                recent = [s for s in self._sent.get(key, []) if now - s[0] < DEVICE_SETPOINT_ECHO_SECONDS]
+                seen = self._seen.get(key)
+                self._sent[key] = [*recent, (now, value, seen[0] if seen is not None else None)]
 
     def _settling(self, entity_id: str, hvac_state: str, now: float) -> bool:
         """True while a setpoint report may still be the device's answer to a mode switch RoomMind sent.
@@ -156,11 +190,14 @@ class DeviceSetpointTracker:
         attributes: Mapping[str, Any],
         tolerance: float,
         echo_tolerance: float,
+        narrower_range: bool = False,
     ) -> dict[str, tuple[float, float]]:
         """Fold in the device's reported state; returns ``{attr: (before, after)}`` changed on the device.
 
         Values are in the device's unit. *tolerance* is the smallest change that counts,
-        *echo_tolerance* how far the device may round a value RoomMind sent.
+        *echo_tolerance* how far the device may round a value RoomMind sent. *narrower_range*:
+        the device may hold a send at the edge of its reported range short (ACs; a TRV gets
+        RoomMind's boost and idle values there on every run, which would hide real turns).
         """
         now = self._now()
         settling = self._settling(entity_id, hvac_state, now)
@@ -187,9 +224,20 @@ class DeviceSetpointTracker:
                 else:
                     self._rounded[key] = (sent[echo][1], value)
                 continue
+            shown = self._shown.get(key)
             if self._rounded_by_device(key, value, tolerance, echo_tolerance, now):
                 continue
             if before is None or settling or abs(value - before) <= tolerance:
+                continue
+            sends = sent if shown is None else [shown, *sent]
+            held = _held_short(value, sends, attributes, 2 * tolerance, now) if narrower_range else None
+            if held is not None:
+                # Answered like a shown send: it and everything sent before it explain no later value
+                self._sent[key] = [s for s in sent if s[0] > held[0]]
+                continue
+            if _at_limit(attributes, value):
+                # Compared with the value before the jump: the device going back to it is no turn either
+                self._seen[key] = (before, now)
                 continue
             changes[attr] = (before, value)
         return changes

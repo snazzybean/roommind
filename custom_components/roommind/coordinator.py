@@ -988,7 +988,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 self.device_setpoints.forget_readings(eid)
                 continue
             changes = self.device_setpoints.observe(
-                eid, state.state, state.attributes, *self._setpoint_tolerances(state)
+                eid,
+                state.state,
+                state.attributes,
+                *self._setpoint_tolerances(state),
+                narrower_range=device.get("type") == "ac",
             )
             if state.state == "dry" and self._ac_dry.is_running(eid):
                 # RoomMind's dry runs to its stop point: the remote moves how far it dries, not the room band
