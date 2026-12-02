@@ -50,6 +50,8 @@ from .const import (
     is_override_suppressed,
 )
 from .control.direct_valve import async_release_valve
+from .hybrid_master.schema import HybridMasterSettingsError, normalize_hybrid_master_settings
+from .hybrid_master.websocket import async_register_hybrid_master_commands
 from .services.analytics_service import (
     _compute_target_forecast,  # noqa: F401 - re-exported for tests
     _csv_to_points,  # noqa: F401 - re-exported for tests
@@ -228,6 +230,7 @@ _USER_ROOM_FIELDS = frozenset(
 )
 
 _SETTINGS_SAVE_FIELDS = (
+    "hybrid_master",
     "outdoor_temp_sensor",
     "price_entity",
     "outdoor_humidity_sensor",
@@ -991,6 +994,8 @@ async def websocket_get_settings(
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "roommind/settings/save",
+        # Fork extension: validated in full by hybrid_master/schema.py below
+        vol.Optional("hybrid_master"): dict,
         vol.Optional("outdoor_temp_sensor"): str,
         vol.Optional("price_entity"): str,
         vol.Optional("outdoor_humidity_sensor"): str,
@@ -1093,6 +1098,14 @@ async def websocket_save_settings(
     for key in _SETTINGS_SAVE_FIELDS:
         if key in msg:
             changes[key] = msg[key]
+
+    # Fork extension: Hybrid Master settings are replaced as a whole after validation
+    if "hybrid_master" in changes:
+        try:
+            changes["hybrid_master"] = normalize_hybrid_master_settings(changes["hybrid_master"])
+        except HybridMasterSettingsError as err:
+            connection.send_error(msg["id"], err.code, str(err))
+            return
 
     # Validate compressor groups
     groups = changes.get("compressor_groups")
@@ -1411,3 +1424,4 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_boost_learning)
     websocket_api.async_register_command(hass, websocket_get_diagnostics)
     websocket_api.async_register_command(hass, websocket_covers_clear_override)
+    async_register_hybrid_master_commands(hass)
