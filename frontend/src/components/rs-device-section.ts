@@ -17,6 +17,7 @@ import "./shared/rs-number-field";
 import "./shared/rs-info-icon";
 import "./shared/rs-list-row";
 import "./shared/rs-segmented";
+import { hybridWrittenEntities, loadHybridWritten } from "../utils/hybrid-master";
 
 // Mirrors DEFAULT_IDLE_SETBACK_OFFSET in utils/device_utils.py.
 const IDLE_SETBACK_OFFSET_C = 2;
@@ -74,6 +75,8 @@ export class RsDeviceSection extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
+    // Fork extension: devices Hybrid Master drives are not offered here
+    if (this.hass) void loadHybridWritten(this.hass).then(() => this.requestUpdate());
     this._resize = new ResizeObserver((entries) => {
       const width = entries[0]?.contentRect.width ?? 0;
       const narrow = width > 0 && width < NARROW_PX;
@@ -437,7 +440,9 @@ export class RsDeviceSection extends LitElement {
   private _renderList() {
     const l = this.hass.language;
     const inRoom = new Set(this.devices.map((d) => d.entity_id));
-    const suggestions = this._areaClimateIds().filter((id) => !inRoom.has(id));
+    const hybrid = hybridWrittenEntities(); // fork extension
+    const hybridHere = this._areaClimateIds().filter((id) => hybrid.has(id));
+    const suggestions = this._areaClimateIds().filter((id) => !inRoom.has(id) && !hybrid.has(id));
     return html`<div class="list">
       ${
         this.devices.length
@@ -454,6 +459,17 @@ export class RsDeviceSection extends LitElement {
       ${
         !this.devices.length && !suggestions.length
           ? html`<p class="note">${localize("devices.no_climate", l)}</p>`
+          : nothing
+      }
+      ${
+        hybridHere.length
+          ? html`<p class="note">
+              ${localize("hybrid.room_devices_note", l, {
+                names: hybridHere
+                  .map((id) => (this.hass.states[id]?.attributes?.friendly_name as string) || id)
+                  .join(", "),
+              })}
+            </p>`
           : nothing
       }
       <ha-entity-picker
@@ -1335,6 +1351,7 @@ export class RsDeviceSection extends LitElement {
     const idAfterDot = id.substring(id.indexOf(".") + 1);
     if (idAfterDot.startsWith("roommind_")) return false;
     if (this.devices.some((d) => d.entity_id === id)) return false;
+    if (hybridWrittenEntities().has(id)) return false; // fork extension
     return id.startsWith("climate.");
   };
 

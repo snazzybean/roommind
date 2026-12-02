@@ -72,7 +72,7 @@ HOOKS: tuple[Hook, ...] = (
     ),
     Hook(
         "custom_components/roommind/websocket_api.py",
-        'normalize_hybrid_master_settings(changes["hybrid_master"])',
+        'changes["hybrid_master"] = normalize_hybrid_master_settings(',
         "hybrid_master validated before save",
     ),
     Hook(
@@ -80,12 +80,32 @@ HOOKS: tuple[Hook, ...] = (
         "async_register_hybrid_master_commands(hass)",
         "status command registered",
     ),
+    Hook(
+        "custom_components/roommind/websocket_api.py",
+        'room_conflict_message(config, store.get_settings().get("hybrid_master"))',
+        "room save refuses Hybrid Master devices",
+    ),
+    Hook(
+        "custom_components/roommind/websocket_api.py",
+        "rooms=store.get_rooms()",
+        "Hybrid Master save refuses room devices",
+    ),
     # --- frontend hooks ---------------------------------------------------------------------
     Hook("frontend/src/components/settings/settings-categories.ts", 'id: "hybrid"', "settings category"),
     Hook("frontend/src/components/rs-settings.ts", 'import "./settings/rs-settings-hybrid";', "component import"),
     Hook("frontend/src/components/rs-settings.ts", '"hybrid_master",', "setting load/save entry"),
     Hook("frontend/src/components/rs-settings.ts", "<rs-settings-hybrid", "category rendered"),
     Hook("frontend/src/components/rs-settings.ts", 'case "hybrid": {', "category summary"),
+    Hook(
+        "frontend/src/components/rs-settings.ts", "setHybridSettings(settings.hybrid_master)", "room pages see changes"
+    ),
+    Hook("frontend/src/components/rs-device-section.ts", "loadHybridWritten(this.hass)", "room devices: load"),
+    Hook(
+        "frontend/src/components/rs-device-section.ts",
+        "if (hybridWrittenEntities().has(id)) return false;",
+        "room devices: not offered",
+    ),
+    Hook("frontend/src/components/rs-device-section.ts", '"hybrid.room_devices_note"', "room devices: note"),
     Hook("frontend/src/types/index.ts", "hybrid_master?: Partial<HybridMasterSettings>;", "settings type"),
     Hook("frontend/src/utils/localize.ts", 'import nl from "../locales/nl.json";', "Dutch texts"),
     Hook("frontend/src/locales/en.json", '"settings.hybrid_title"', "English texts"),
@@ -96,6 +116,7 @@ FORK_FILES: tuple[str, ...] = (
     "custom_components/roommind/hybrid_master/__init__.py",
     "custom_components/roommind/hybrid_master/schema.py",
     "custom_components/roommind/hybrid_master/websocket.py",
+    "custom_components/roommind/hybrid_master/conflicts.py",
     "frontend/src/components/settings/rs-settings-hybrid.ts",
     "frontend/src/utils/hybrid-master.ts",
     "frontend/src/locales/nl.json",

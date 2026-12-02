@@ -12,12 +12,14 @@ from typing import Any
 
 import voluptuous as vol
 
+from .conflicts import hybrid_conflict_message
 from .models import HybridMasterConfig
 from .storage import serialize_hybrid_master_config
 
 SYSTEM_MODES = ("hybrid_heat_pump", "heat_pump_only", "boiler_only")
 HEAT_SOURCE_DRIVERS = ("generic", "quatt_cic", "openquatt")
 GAS_PRICE_UNITS = ("eur_per_m3", "eur_per_kwh")
+TARGET_MODES = ("basis_step", "measured_step")
 
 CLIMATE_DOMAINS = ("climate",)
 PRESENCE_DOMAINS = ("person", "device_tracker", "binary_sensor", "input_boolean", "group")
@@ -66,6 +68,9 @@ _ESCALATION = vol.Schema(
         vol.Optional("winter_boost_delay_minutes"): _range(int, 0, 480),
         vol.Optional("max_offset_above_basis"): _range(float, 0.0, 10.0),
         vol.Optional("max_master_target"): _range(float, 10.0, 30.0),
+        vol.Optional("target_mode"): vol.In(TARGET_MODES),
+        vol.Optional("return_to_basis"): bool,
+        vol.Optional("max_room_target"): _range(float, 15.0, 35.0),
     }
 )
 
@@ -144,11 +149,12 @@ def _check_roles(config: HybridMasterConfig) -> None:
             claim(trv, f"demand group '{group.name}'")
 
 
-def normalize_hybrid_master_settings(raw: Any) -> dict[str, Any]:
+def normalize_hybrid_master_settings(raw: Any, rooms: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """Validate raw settings from the frontend and return the dict to store.
 
     Unknown keys are rejected, missing keys get their defaults, empty entity strings become
-    ``None``. Raises ``HybridMasterSettingsError`` on anything invalid.
+    ``None``. Raises ``HybridMasterSettingsError`` on anything invalid. With ``rooms``, an enabled
+    config may not drive a device that a RoomMind room already uses (see conflicts.py).
     """
     try:
         cleaned = HYBRID_MASTER_SCHEMA(raw if raw is not None else {})
@@ -172,4 +178,8 @@ def normalize_hybrid_master_settings(raw: Any) -> dict[str, Any]:
             _check_entity(trv, CLIMATE_DOMAINS, f"demand group '{group.name}'")
     _check_roles(config)
 
-    return serialize_hybrid_master_config(config)
+    normalized = serialize_hybrid_master_config(config)
+    clash = hybrid_conflict_message(normalized, rooms or {})
+    if clash:
+        raise HybridMasterSettingsError("room_conflict", clash)
+    return normalized

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from .models import EconomicBoostConfig, EscalationConfig, SystemMode
@@ -25,6 +26,8 @@ class EscalationContext:
     cop: float | None = None
     electricity_price_eur_kwh: float | None = None
     gas_price_raw: float | None = None
+    # Measured temperature at the master thermostat (for target_mode "measured_step").
+    measured_temp: float | None = None
 
 
 @dataclass
@@ -39,6 +42,13 @@ class EscalationState:
     home_since: datetime | None = None
     away_since: datetime | None = None
     economic_boost_active: bool = False
+    # Setpoints this layer wrote since the last return to basis. A master setpoint equal to one of
+    # them is our own (possibly late-arriving) value, never a new basis.
+    written_targets: list[float] = field(default_factory=list)
+    # The master is (or was, until it is back on basis) raised by this layer.
+    escalated: bool = False
+    # Last escalation target, kept during the stop delay and for the measured_step ratchet.
+    last_target: float | None = None
 
 
 @dataclass
@@ -113,37 +123,78 @@ def _evaluate_economic_boost(
     return state.economic_boost_active
 
 
+_SETPOINT_TOLERANCE = 0.15
+_MAX_REMEMBERED_WRITES = 20
+# measured_step: a lower target is only taken once the previous one is this much above step.
+_MEASURED_DROP_MARGIN = 0.5
+
+
+def _is_own_value(state: EscalationState, current: float) -> bool:
+    """True when `current` is a setpoint this layer wrote (thermostats report it with a delay)."""
+    return any(abs(current - written) <= _SETPOINT_TOLERANCE for written in state.written_targets)
+
+
+def remember_written_target(state: EscalationState, target: float) -> None:
+    """Record a setpoint written to the master, so its echo is not taken for a new basis."""
+    state.written_targets.append(target)
+    del state.written_targets[:-_MAX_REMEMBERED_WRITES]
+
+
 def _reconcile_basis(
     state: EscalationState,
     ctx: EscalationContext,
     demand_sustained: bool,
 ) -> float | None:
-    """Update tado_basis on new demand or external/schedule thermostat changes."""
+    """Track the master's own (schedule / manual) setpoint as basis.
+
+    A setpoint that differs from the basis is a new basis (schedule step, manual dial), unless
+    this layer wrote it: a raised setpoint read back one or several cycles later (slow cloud
+    thermostats such as Tado) must not become the basis, or every step would build on the last.
+    """
     current = ctx.current_master_setpoint
-    now = ctx.now
-
-    # Ignore echo of our own recent write within a short sync window.
-    is_own_echo = False
-    if (
-        state.last_written_target is not None
-        and state.last_written_at is not None
-        and current is not None
-        and (now - state.last_written_at) <= timedelta(seconds=30)
-        and abs(current - state.last_written_target) <= 0.15
-    ):
-        is_own_echo = True
-
-    if current is not None and not is_own_echo:
-        if state.tado_basis is None:
-            state.tado_basis = current
-        elif abs(current - state.tado_basis) >= 0.15:
-            # External manual dial change or Tado schedule transition.
+    if current is not None and not _is_own_value(state, current):
+        if state.tado_basis is None or abs(current - state.tado_basis) >= _SETPOINT_TOLERANCE:
             state.tado_basis = current
 
     if demand_sustained and state.tado_basis is None and current is not None:
         state.tado_basis = current
 
     return state.tado_basis
+
+
+def _round_half(value: float) -> float:
+    """Round to 0.5, halves up (like Jinja's round on value * 2 / 2)."""
+    return math.floor(value * 2 + 0.5) / 2
+
+
+def _step_target(
+    state: EscalationState,
+    ctx: EscalationContext,
+    basis: float,
+    step_size: float,
+) -> tuple[float, str]:
+    """Escalation target for the configured target mode, capped and never below basis."""
+    ecfg = ctx.escalation_cfg
+    cap = min(ecfg.max_master_target, basis + ecfg.max_offset_above_basis)
+    measured = ctx.measured_temp
+
+    if ecfg.target_mode == "measured_step" and measured is not None:
+        new = _round_half(min(measured + step_size, cap))
+        previous = state.last_target
+        if previous is not None and new < previous and (previous - measured) <= step_size + _MEASURED_DROP_MARGIN:
+            new = previous  # ratchet: hold the higher target while the room is still close to it
+        target, reason = new, "measured_step"
+    else:
+        target = basis + step_size
+        reason = "step_escalation" if ecfg.target_mode == "basis_step" else "step_escalation_no_measurement"
+
+    return round(max(basis, min(target, cap)), 1), reason
+
+
+def _back_on_basis(state: EscalationState, ctx: EscalationContext, basis: float | None) -> bool:
+    """The master shows its basis again (or there is nothing to compare)."""
+    current = ctx.current_master_setpoint
+    return basis is None or current is None or abs(current - basis) < _SETPOINT_TOLERANCE
 
 
 def evaluate_escalation(
@@ -207,32 +258,64 @@ def evaluate_escalation(
 
     eco_active = _evaluate_economic_boost(state, ctx) if demand_sustained else False
 
-    # If away is debounced, return master to baseline rather than escalating.
-    if away_debounced:
+    def finish(result: EscalationResult) -> EscalationResult:
+        """Remember what the master is set to, so the next cycle can hold or ratchet it."""
+        if result.active:
+            state.escalated = True
+            state.last_target = result.master_target
+        return result
+
+    def back_to_basis(reason: str) -> EscalationResult:
+        """Put the master back on its basis; done once the thermostat reports it."""
         state.economic_boost_active = False
+        state.last_target = None
+        if _back_on_basis(state, ctx, basis):
+            state.escalated = False
+            state.written_targets.clear()
         return EscalationResult(
             active=False,
             economic_boost_active=False,
-            reason="away_reset",
+            reason=reason,
             step_size=step_size,
             tado_basis=basis,
             master_target=basis,
             hold_master_zone_trvs=False,
         )
 
-    highest_target = ctx.highest_secondary_target
-    target_above_min = highest_target is not None and highest_target > ecfg.min_secondary_target
-
-    if not demand_sustained or not home_debounced or not target_above_min or basis is None:
+    def idle(reason: str = "idle") -> EscalationResult:
+        state.last_target = None
         return EscalationResult(
             active=False,
             economic_boost_active=False,
-            reason="idle",
+            reason=reason,
             step_size=step_size,
             tado_basis=basis,
             master_target=None,
             hold_master_zone_trvs=False,
         )
+
+    # If away is debounced, return master to baseline rather than escalating.
+    if away_debounced:
+        return back_to_basis("away_reset")
+
+    highest_target = ctx.highest_secondary_target
+    target_above_min = highest_target is not None and highest_target > ecfg.min_secondary_target
+
+    if not demand_sustained or not home_debounced or not target_above_min or basis is None:
+        if state.escalated and not demand_cleared_debounced and ctx.has_demand is False and state.last_target:
+            # Demand just stopped: keep the raised target until the stop delay has passed.
+            return EscalationResult(
+                active=True,
+                economic_boost_active=False,
+                reason="stop_delay",
+                step_size=step_size,
+                tado_basis=basis,
+                master_target=state.last_target,
+                hold_master_zone_trvs=True,
+            )
+        if state.escalated and ecfg.return_to_basis and basis is not None:
+            return back_to_basis("return_to_basis")
+        return idle()
 
     if eco_active and highest_target is not None:
         # Jump directly toward desired secondary target while gas boost is cheaper.
@@ -241,27 +324,27 @@ def evaluate_escalation(
             boost_target = min(boost_target, ctx.economic_cfg.max_economic_boost_target)
         raw_target = min(boost_target, ecfg.max_master_target)
         clamped_target = round(max(basis, raw_target), 1)
-        return EscalationResult(
-            active=True,
-            economic_boost_active=True,
-            reason="economic_gas_boost",
-            step_size=step_size,
-            tado_basis=basis,
-            master_target=clamped_target,
-            hold_master_zone_trvs=True,
+        return finish(
+            EscalationResult(
+                active=True,
+                economic_boost_active=True,
+                reason="economic_gas_boost",
+                step_size=step_size,
+                tado_basis=basis,
+                master_target=clamped_target,
+                hold_master_zone_trvs=True,
+            )
         )
 
-    # Standard step-wise escalation capped by relative offset and absolute max target.
-    stepped = basis + step_size
-    offset_capped = min(stepped, basis + ecfg.max_offset_above_basis)
-    final_target = round(min(offset_capped, ecfg.max_master_target), 1)
-
-    return EscalationResult(
-        active=True,
-        economic_boost_active=False,
-        reason="step_escalation",
-        step_size=step_size,
-        tado_basis=basis,
-        master_target=final_target,
-        hold_master_zone_trvs=True,
+    final_target, reason = _step_target(state, ctx, basis, step_size)
+    return finish(
+        EscalationResult(
+            active=True,
+            economic_boost_active=False,
+            reason=reason,
+            step_size=step_size,
+            tado_basis=basis,
+            master_target=final_target,
+            hold_master_zone_trvs=True,
+        )
     )

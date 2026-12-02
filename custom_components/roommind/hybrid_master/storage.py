@@ -45,6 +45,9 @@ def serialize_hybrid_master_config(config: HybridMasterConfig) -> dict[str, Any]
             "winter_boost_delay_minutes": int(config.escalation.winter_boost_delay_minutes),
             "max_offset_above_basis": float(config.escalation.max_offset_above_basis),
             "max_master_target": float(config.escalation.max_master_target),
+            "target_mode": config.escalation.target_mode,
+            "return_to_basis": bool(config.escalation.return_to_basis),
+            "max_room_target": float(config.escalation.max_room_target),
         },
         "economic_boost": {
             "enabled": bool(config.economic_boost.enabled),

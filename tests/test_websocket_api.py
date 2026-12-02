@@ -4415,3 +4415,27 @@ async def test_save_settings_hybrid_master_rejects_invalid(ws_hass, store, conne
     connection.send_error.assert_called_once()
     assert connection.send_error.call_args[0][1] == "invalid_entity"
     assert "hybrid_master" not in store.get_settings()
+
+
+@pytest.mark.asyncio
+async def test_save_room_rejects_a_hybrid_master_device(ws_hass, store, connection):
+    """Fork extension: a TRV Hybrid Master drives cannot also be a room device."""
+    await store.async_load()
+    await store.async_save_settings(
+        {
+            "hybrid_master": {
+                "enabled": True,
+                "master_thermostat": "climate.master",
+                "master_zone_trvs": ["climate.zone"],
+            }
+        }
+    )
+    msg = {
+        "id": 42,
+        "type": "roommind/rooms/save",
+        "area_id": "living_room",
+        "devices": [{"entity_id": "climate.zone", "type": "trv"}],
+    }
+    await _save_room(ws_hass, connection, msg)
+    connection.send_error.assert_called_once()
+    assert connection.send_error.call_args[0][1] == "hybrid_master_entity"

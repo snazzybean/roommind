@@ -41,6 +41,10 @@ predictable job.
    (section 4).
 8. **Safety:** every action that writes to a device supports dry-run (`hybrid_master.dry_run`)
    and logs target, value and previous value.
+9. **One controller per device:** Hybrid Master *writes* the master thermostat and the
+   master-zone TRVs; a RoomMind room may not drive them as well. The backend refuses both
+   directions (`hybrid_master/conflicts.py`), the room's device list does not offer them.
+   Demand-group TRVs are only *read* and stay normal room devices.
 
 ## 2. Touch points
 
@@ -52,9 +56,10 @@ Upstream files the fork changes. `scripts/check_fork_hooks.py` checks each of th
 | `custom_components/roommind/manifest.json` | `domain`, `name` | Same |
 | `custom_components/roommind/__init__.py` | Card/panel URLs `f"/{DOMAIN}/…"`, `frontend_url_path=DOMAIN`, sidebar title by domain, `async_remove_panel(hass, DOMAIN)` | Works under any domain; upstream had `"roommind"` fixed |
 | `custom_components/roommind/coordinator.py` | Hybrid Master import, `self._hybrid_master = HybridMasterManager(hass)`, `async_evaluate_and_apply(...)` each cycle; history in `f".storage/{DOMAIN}_history"` | Runs the layer; own history folder |
-| `custom_components/roommind/websocket_api.py` | Imports; `"hybrid_master"` in `_SETTINGS_SAVE_FIELDS` and the save schema; `normalize_hybrid_master_settings` call in `websocket_save_settings`; `async_register_hybrid_master_commands(hass)` | Saves the settings page, status command |
+| `custom_components/roommind/websocket_api.py` | Imports; `"hybrid_master"` in `_SETTINGS_SAVE_FIELDS` and the save schema; `normalize_hybrid_master_settings(..., rooms=...)` in `websocket_save_settings`; `room_conflict_message(...)` in `websocket_save_room`; `async_register_hybrid_master_commands(hass)` | Saves the settings page, status command, one controller per device |
 | `frontend/src/roommind-panel.ts` | Tab links, `_navigate`, `_navigateBack` use `panelUrl()` | Works under any domain |
-| `frontend/src/components/rs-settings.ts` | Category links via `panelUrl()`; import, `hybrid_master` entry in `SETTINGS`, `_hybridMaster` state, render case, summary case | Same; settings page wiring |
+| `frontend/src/components/rs-settings.ts` | Category links via `panelUrl()`; import, `hybrid_master` entry in `SETTINGS`, `_hybridMaster` state, render case (with `.rooms`), summary case, `setHybridSettings(...)` in `_adopt` | Same; settings page wiring; room pages see changes |
+| `frontend/src/components/rs-device-section.ts` | `loadHybridWritten()` in `connectedCallback`; Hybrid Master devices left out of suggestions and picker; note `hybrid.room_devices_note` | One controller per device |
 | `frontend/src/components/dashboard/rs-room-card.ts`, `rs-presence-section.ts`, `settings/rs-settings-learning.ts`, `settings/rs-settings-notifications.ts` | Links via `panelUrl()` | Works under any domain |
 | `frontend/src/card/roommind-room-card.ts` | Room link via `panelBaseFromHass(this.hass)` | The dashboard card finds the panel's path in `hass.panels` |
 | `frontend/src/components/settings/settings-categories.ts` | `"hybrid"` category id and entry | Settings page entry |
@@ -93,10 +98,15 @@ Assistant. Mold notifications also share their IDs.
 integration, so the whole upstream suite runs unchanged. The fork's own domain setup is checked
 by `scripts/check_fork_hooks.py` instead.
 
-**Upstream CI checks that need domain = folder name:** `hassfest` and `HACS validation` in
-`ci.yml` fail while the domain is `roommind_hybrid` and the folder in the repository is
-`custom_components/roommind`. Renaming the folder would move every file and make each upstream
-merge much harder, so the fork accepts these two red checks. With domain `roommind` they pass.
+**Upstream CI check that needs domain = folder name:** `hassfest` in `ci.yml` fails while the
+domain is `roommind_hybrid` and the folder in the repository is `custom_components/roommind`.
+Renaming the folder would move every file and make each upstream merge much harder, so the fork
+accepts this red check. With domain `roommind` it passes.
+
+**HACS validation** checks the GitHub repository itself: Issues must be enabled
+(*Settings → General → Features → Issues*) and the repository needs topics (*About* ⚙ on the
+repository page, e.g. `home-assistant`, `hacs`, `homeassistant-integration`). A fork starts
+with Issues off and no topics.
 
 ## 4. Build and deploy
 
@@ -173,10 +183,30 @@ in the changelog below.
 - One topic per commit, message says what and why.
 - Releases are tagged from `main` (section 4).
 
+## 6a. Hybrid Master behaviour
+
+- **Demand:** a TRV in a demand group asks for heat when `current <= setpoint - threshold`.
+  TRVs that are unavailable, report no temperature, or have a setpoint above *Maximum room
+  target* (boost / fully open, e.g. 35 °C) are ignored.
+- **Basis:** the master's own setpoint (schedule or manual). Setpoints Hybrid Master wrote are
+  remembered, so a slow cloud thermostat reporting them late is never taken for a new basis.
+- **Target mode**
+  - *Basis + step*: basis + step (0.5, or the boost step after the frost/winter delay).
+  - *Measured + step*: temperature measured by the master + step, rounded to 0.5 °C, capped by
+    *Maximum master setpoint* and basis + *Maximum raise above basis*, never below basis.
+    Ratchet: it rises freely and only drops once it is more than step + 0.5 °C above the
+    measurement. Equivalent to the template
+    `min(measured + step, cap)` rounded to 0.5 with that hysteresis.
+- **Stop:** when demand stops the raised target is held for the stop delay, then (with *Back to
+  basis when demand stops*) the master returns to its basis and the master-zone TRVs follow.
+- **Away** (presence off for the away delay): back to basis.
+- **Dry-run** evaluates and logs even while RoomMind's climate control is off.
+
 ## 7. CI on the fork
 
 - **CI** (`ci.yml`, upstream): full test suite with 95 % coverage, ruff, mypy, frontend type
-  check/lint/tests. Passes on the fork, except `hassfest` and `HACS validation` (section 3).
+  check/lint/tests. Passes on the fork, except `hassfest` (domain ≠ folder) and, until Issues
+  and topics are set, `HACS validation` (section 3).
 - **Fork checks** (`fork-checks.yml`): hook check and a full frontend build.
 - **Release** (`release.yml`, upstream): produces `roommind.zip`.
 - Upstream's project-maintenance workflows (`mutation.yml`, `release-feedback.yml`,
@@ -186,12 +216,32 @@ in the changelog below.
 
 ## 8. Known issues
 
-- **Test coverage of the Hybrid Master core** is low: `escalation.py` ~31 %, `demand.py` ~35 %,
-  `master_sync.py` ~20 % (`schema.py` 100 %). The total stays above 95 % thanks to upstream.
-- **hassfest / HACS validation** fail while the domain differs from the folder name (section 3).
+- **Switching RoomMind's climate control off during an escalation** leaves the master on its
+  raised setpoint (live mode stops evaluating); it returns at the next schedule change.
+- **Coverage of the Hybrid Master core:** `escalation.py` 80 %, `demand.py` 88 %,
+  `master_sync.py` 72 %, `schema.py`/`conflicts.py` 100 %.
+- **hassfest** fails while the domain differs from the folder name (section 3).
 - **Side by side with upstream** only one may be active (section 3).
 
 ## 9. Changelog (fork)
+
+### 2026-12-02 – Measured + step, return to basis, one controller per device
+- Fixed: the escalation took its own raised setpoint for a new basis once it was read back
+  more than 30 s later, so every cycle added another step up to the maximum. Written setpoints
+  are now remembered.
+- New target mode *Measured + step* (master's measured temperature + step, 0.5 rounding,
+  ratchet), next to *Basis + step*.
+- *Back to basis when demand stops* (default on), after the stop delay; the stop delay now
+  holds the raised target instead of dropping it at once.
+- *Maximum room target* (default 25 °C): boost / fully-open TRVs no longer ask for heat forever.
+- Dry-run evaluates while RoomMind's climate control is off; status shows readable reasons,
+  the measured temperature and ignored TRVs.
+- One controller per device: rooms cannot use the master thermostat or master-zone TRVs, and
+  the reverse; the Hybrid Master page suggests TRVs in the master's area.
+- Tests for escalation, demand and conflicts (`tests/hybrid_master/`).
+
+### 2026-12-02 – Docs: HACS validation
+- HACS validation fails on repository settings (Issues off, no topics), not on the domain.
 
 ### 2026-12-02 – Domain-independent, upstream 2.1.0
 - Merged upstream **2.1.0** (one conflict: `const.py` `DOMAIN`/`VERSION`).

@@ -8,7 +8,13 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .demand import DemandEvaluationResult, evaluate_trv_demand_groups
-from .escalation import EscalationContext, EscalationResult, EscalationState, evaluate_escalation
+from .escalation import (
+    EscalationContext,
+    EscalationResult,
+    EscalationState,
+    evaluate_escalation,
+    remember_written_target,
+)
 from .master_sync import SyncResult, async_sync_master_and_trvs
 from .models import (
     DemandGroupConfig,
@@ -92,6 +98,15 @@ class HybridMasterManager:
             return sp
         return parse_float(attrs.get("target_temp_low"))
 
+    def _read_master_measured_temp(self) -> float | None:
+        """Read the temperature measured by the master thermostat (`current_temperature`)."""
+        if not self.config.master_thermostat or self.hass is None:
+            return None
+        st = self.hass.states.get(self.config.master_thermostat)
+        if st is None or str(getattr(st, "state", "")).lower() in _UNAVAILABLE_STATES:
+            return None
+        return parse_float((getattr(st, "attributes", {}) or {}).get("current_temperature"))
+
     async def async_evaluate_and_apply(
         self,
         *,
@@ -101,8 +116,17 @@ class HybridMasterManager:
         climate_control_active: bool = True,
     ) -> HybridMasterDecision:
         """Evaluate secondary demand, compute escalation/boost, and sync actuators."""
-        if not self.config.enabled or not self.config.master_thermostat or not climate_control_active:
-            decision = HybridMasterDecision(active=False, reason="disabled")
+        # Dry-run writes nothing, so it also runs while RoomMind's climate control is off
+        # (evaluation mode): that is exactly when you want to compare it with your setup.
+        skip_reason = None
+        if not self.config.enabled:
+            skip_reason = "disabled"
+        elif not self.config.master_thermostat:
+            skip_reason = "no_master_thermostat"
+        elif not climate_control_active and not self.config.dry_run:
+            skip_reason = "climate_control_off"
+        if skip_reason:
+            decision = HybridMasterDecision(active=False, reason=skip_reason)
             self.last_decision = decision
             return decision
 
@@ -111,6 +135,7 @@ class HybridMasterManager:
         demand: DemandEvaluationResult = evaluate_trv_demand_groups(
             self.hass,
             self.config.demand_groups,
+            max_room_target=self.config.escalation.max_room_target,
         )
 
         outdoor_temp = self._read_numeric_entity(self.config.outdoor_temp_sensor)
@@ -145,6 +170,7 @@ class HybridMasterManager:
             cop=cop,
             electricity_price_eur_kwh=elec_price,
             gas_price_raw=gas_price,
+            measured_temp=self._read_master_measured_temp(),
         )
         esc: EscalationResult = evaluate_escalation(self.state, ctx)
 
@@ -163,6 +189,7 @@ class HybridMasterManager:
         if sync.master_updated and sync.master_target_sent is not None and not self.config.dry_run:
             self.state.last_written_target = sync.master_target_sent
             self.state.last_written_at = eval_now
+            remember_written_target(self.state, sync.master_target_sent)
 
         decision = HybridMasterDecision(
             active=esc.active,
@@ -180,6 +207,9 @@ class HybridMasterManager:
                 "heat_pump_capacity_kw": self.config.heat_pump_capacity_kw,
                 "heat_source_driver": self.config.heat_source_driver,
                 "active_groups": demand.active_group_names,
+                "ignored_entities": demand.ignored_entities,
+                "measured_temp": ctx.measured_temp,
+                "target_mode": self.config.escalation.target_mode,
                 "master_updated": sync.master_updated,
                 "trvs_updated": sync.trvs_updated,
                 "errors": sync.errors,

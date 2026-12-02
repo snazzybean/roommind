@@ -310,6 +310,9 @@ export interface HybridEscalation {
   winter_boost_delay_minutes: number;
   max_offset_above_basis: number;
   max_master_target: number;
+  target_mode: "basis_step" | "measured_step";
+  return_to_basis: boolean;
+  max_room_target: number;
 }
 
 export interface HybridEconomicBoost {

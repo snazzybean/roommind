@@ -50,6 +50,7 @@ from .const import (
     is_override_suppressed,
 )
 from .control.direct_valve import async_release_valve
+from .hybrid_master.conflicts import room_conflict_message
 from .hybrid_master.schema import HybridMasterSettingsError, normalize_hybrid_master_settings
 from .hybrid_master.websocket import async_register_hybrid_master_commands
 from .services.analytics_service import (
@@ -701,6 +702,11 @@ async def websocket_save_room(
     if err:
         connection.send_error(msg["id"], "duplicate_entity", err)
         return
+    # Fork extension: a device Hybrid Master drives cannot also be driven by this room
+    err = room_conflict_message(config, store.get_settings().get("hybrid_master"))
+    if err:
+        connection.send_error(msg["id"], "hybrid_master_entity", err)
+        return
     humidity_err = _validate_humidity_control(
         hass, area_id, {**(store.get_room(area_id) or {}), **config}, config, store.get_rooms()
     )
@@ -1102,7 +1108,9 @@ async def websocket_save_settings(
     # Fork extension: Hybrid Master settings are replaced as a whole after validation
     if "hybrid_master" in changes:
         try:
-            changes["hybrid_master"] = normalize_hybrid_master_settings(changes["hybrid_master"])
+            changes["hybrid_master"] = normalize_hybrid_master_settings(
+                changes["hybrid_master"], rooms=store.get_rooms()
+            )
         except HybridMasterSettingsError as err:
             connection.send_error(msg["id"], err.code, str(err))
             return

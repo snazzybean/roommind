@@ -52,7 +52,12 @@ import "./settings/rs-settings-learning";
 import "./settings/rs-settings-reset";
 import "./settings/rs-settings-orphans";
 import "./settings/rs-settings-hybrid";
-import { DEFAULT_HYBRID_MASTER, hybridForSave, withHybridDefaults } from "../utils/hybrid-master";
+import {
+  DEFAULT_HYBRID_MASTER,
+  hybridForSave,
+  setHybridSettings,
+  withHybridDefaults,
+} from "../utils/hybrid-master";
 import { panelUrl } from "../utils/panel-path";
 
 /** Compressor groups the backend would reject (no member yet, conflicts), kept for the session. */
@@ -339,6 +344,7 @@ export class RsSettings extends LitElement {
       }
     }
     this._stored = settings;
+    setHybridSettings(settings.hybrid_master); // fork extension: rooms see what Hybrid Master drives
   }
 
   private _fields(): FieldValues {
@@ -556,6 +562,7 @@ export class RsSettings extends LitElement {
         return html`<rs-settings-hybrid
           .hass=${this.hass}
           .hybridMaster=${this._hybridMaster}
+          .rooms=${this.rooms}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-hybrid>`;
       case "coil_dry":

@@ -8,6 +8,10 @@ from typing import Any, Literal
 SystemMode = Literal["hybrid_heat_pump", "heat_pump_only", "boiler_only"]
 HeatSourceDriver = Literal["generic", "quatt_cic", "openquatt"]
 GasPriceUnit = Literal["eur_per_m3", "eur_per_kwh"]
+# basis_step: master target = basis setpoint + step.
+# measured_step: master target = measured master-zone temperature + step, rounded to 0.5 and
+# ratcheting (rises freely, falls only when it is more than step + 0.5 above the measurement).
+TargetMode = Literal["basis_step", "measured_step"]
 
 
 def parse_float(value: Any) -> float | None:
@@ -48,6 +52,11 @@ class EscalationConfig:
     winter_boost_delay_minutes: int = 90
     max_offset_above_basis: float = 2.0
     max_master_target: float = 22.5
+    target_mode: TargetMode = "basis_step"
+    # Put the master back on its basis setpoint once demand has stopped (after the stop delay).
+    return_to_basis: bool = True
+    # TRV setpoints above this (boost / fully open, e.g. 35 °C) are ignored for demand.
+    max_room_target: float = 25.0
 
 
 @dataclass
@@ -117,6 +126,9 @@ class HybridMasterConfig:
             winter_boost_delay_minutes=int(esc_raw.get("winter_boost_delay_minutes", 90)),
             max_offset_above_basis=float(esc_raw.get("max_offset_above_basis", 2.0)),
             max_master_target=float(esc_raw.get("max_master_target", 22.5)),
+            target_mode=esc_raw.get("target_mode", "basis_step"),
+            return_to_basis=bool(esc_raw.get("return_to_basis", True)),
+            max_room_target=float(esc_raw.get("max_room_target", 25.0)),
         )
 
         max_eco_target = parse_float(eco_raw.get("max_economic_boost_target"))
