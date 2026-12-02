@@ -97,6 +97,13 @@ async def async_sync_master_and_trvs(
         if _needs_setpoint_update(master_sp, clamped_master):
             result.master_updated = True
             result.master_target_sent = clamped_master
+            _LOGGER.info(
+                "%sset_temperature %s -> %s (was %s)",
+                "[dry-run] " if dry_run else "",
+                master_thermostat,
+                clamped_master,
+                master_sp,
+            )
             if not dry_run:
                 try:
                     await hass.services.async_call(
@@ -129,6 +136,13 @@ async def async_sync_master_and_trvs(
             current_trv_sp = _current_setpoint(trv_state)
             if _needs_setpoint_update(current_trv_sp, clamped_trv):
                 result.trvs_updated.append(trv_eid)
+                _LOGGER.info(
+                    "%sset_temperature %s -> %s (was %s)",
+                    "[dry-run] " if dry_run else "",
+                    trv_eid,
+                    clamped_trv,
+                    current_trv_sp,
+                )
                 if not dry_run:
                     try:
                         await hass.services.async_call(
