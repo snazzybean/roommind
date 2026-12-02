@@ -5,9 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 from .models import (
-    DemandGroupConfig,
-    EconomicBoostConfig,
-    EscalationConfig,
     HybridMasterConfig,
 )
 
@@ -18,6 +15,7 @@ def serialize_hybrid_master_config(config: HybridMasterConfig) -> dict[str, Any]
     """Serialize a HybridMasterConfig dataclass into a JSON-safe dict for HA Store."""
     return {
         "enabled": bool(config.enabled),
+        "dry_run": bool(config.dry_run),
         "system_mode": config.system_mode,
         "heat_pump_capacity_kw": float(config.heat_pump_capacity_kw),
         "heat_source_driver": config.heat_source_driver,
