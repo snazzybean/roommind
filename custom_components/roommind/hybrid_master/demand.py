@@ -99,11 +99,7 @@ def evaluate_trv_demand_groups(
             if target_temp is not None:
                 targets_for_max.append(target_temp)
 
-            demanding = (
-                current_temp is not None
-                and target_temp is not None
-                and current_temp <= (target_temp - delta)
-            )
+            demanding = current_temp is not None and target_temp is not None and current_temp <= (target_temp - delta)
 
             result.readings.append(
                 TrvDemandReading(
