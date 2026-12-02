@@ -95,6 +95,7 @@ from .control.residual_heat import compute_residual_heat, mean_rebound, residual
 from .control.solar import compute_q_solar_norm
 from .control.thermal_model import RoomModelManager
 from .hybrid_master import HybridMasterConfig, HybridMasterManager
+from .hybrid_master.sensor import ensure_hybrid_master_sensors
 from .managers.ac_coil_dry_manager import AcCoilDryManager, CoilDryRoomResult
 from .managers.ac_dry_manager import AcDryManager, AcDryRoomResult, dry_stop_temp
 from .managers.air_quality_manager import AirQualityTracker, VentilationController
@@ -577,6 +578,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             price_signal=self._price_manager.signal,
             climate_control_active=bool(settings.get("climate_control_active", True)),
         )
+        ensure_hybrid_master_sensors(self)  # fork extension: status sensors, added once
         # Against the live config, not this cycle's snapshot: a save during the cycle released
         # a valve the snapshot may just have pinned again
         try:

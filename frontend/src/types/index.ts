@@ -313,6 +313,7 @@ export interface HybridEscalation {
   target_mode: "basis_step" | "measured_step";
   return_to_basis: boolean;
   max_room_target: number;
+  min_change_minutes: number;
 }
 
 export interface HybridEconomicBoost {
@@ -338,6 +339,7 @@ export interface HybridMasterSettings {
   presence_entity: string | null;
   outdoor_temp_sensor: string | null;
   season_sensor: string | null;
+  compare_entity: string | null;
   master_zone_trvs: string[];
   demand_groups: HybridDemandGroup[];
   escalation: HybridEscalation;

@@ -49,6 +49,8 @@ class EscalationState:
     escalated: bool = False
     # Last escalation target, kept during the stop delay and for the measured_step ratchet.
     last_target: float | None = None
+    # When the escalation target last changed (minimum time between changes).
+    last_change_at: datetime | None = None
 
 
 @dataclass
@@ -62,6 +64,8 @@ class EscalationResult:
     tado_basis: float | None
     master_target: float | None
     hold_master_zone_trvs: bool
+    # The new target was held back by the minimum time between changes.
+    throttled: bool = False
 
 
 def _is_gas_cheaper_than_hp(
@@ -261,6 +265,20 @@ def evaluate_escalation(
     def finish(result: EscalationResult) -> EscalationResult:
         """Remember what the master is set to, so the next cycle can hold or ratchet it."""
         if result.active:
+            previous = state.last_target
+            changed = previous is None or result.master_target is None or abs(result.master_target - previous) >= 0.05
+            min_gap = timedelta(minutes=max(0, ecfg.min_change_minutes))
+            if (
+                changed
+                and previous is not None
+                and state.last_change_at is not None
+                and now - state.last_change_at < min_gap
+            ):
+                # Too soon after the last change: keep the previous target for now.
+                result.master_target = previous
+                result.throttled = True
+            elif changed:
+                state.last_change_at = now
             state.escalated = True
             state.last_target = result.master_target
         return result

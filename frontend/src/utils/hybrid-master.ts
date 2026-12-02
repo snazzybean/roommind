@@ -14,6 +14,7 @@ export const DEFAULT_HYBRID_MASTER: HybridMasterSettings = {
   presence_entity: null,
   outdoor_temp_sensor: null,
   season_sensor: null,
+  compare_entity: null,
   master_zone_trvs: [],
   demand_groups: [],
   escalation: {
@@ -32,6 +33,7 @@ export const DEFAULT_HYBRID_MASTER: HybridMasterSettings = {
     target_mode: "basis_step",
     return_to_basis: true,
     max_room_target: 25,
+    min_change_minutes: 5,
   },
   economic_boost: {
     enabled: false,
@@ -80,6 +82,7 @@ export function hybridForSave(cfg: HybridMasterSettings): HybridMasterSettings {
     presence_entity: ent(cfg.presence_entity),
     outdoor_temp_sensor: ent(cfg.outdoor_temp_sensor),
     season_sensor: ent(cfg.season_sensor),
+    compare_entity: ent(cfg.compare_entity),
     master_zone_trvs: cfg.master_zone_trvs.filter((t) => t),
     demand_groups: cfg.demand_groups.map((g) => ({ ...g, trvs: g.trvs.filter((t) => t) })),
     economic_boost: {
@@ -97,6 +100,7 @@ export function hybridForSave(cfg: HybridMasterSettings): HybridMasterSettings {
 // do not load the global settings, so this keeps a small cache of what Hybrid Master writes.
 
 let written: ReadonlySet<string> = new Set();
+let current: HybridMasterSettings = DEFAULT_HYBRID_MASTER;
 let loading: Promise<void> | null = null;
 
 /** Entities an enabled Hybrid Master writes to, from (partial) stored settings. */
@@ -111,6 +115,12 @@ export function hybridWrittenFrom(raw: unknown): Set<string> {
 /** Update the cache from settings the page already has (settings page load/save). */
 export function setHybridSettings(raw: unknown): void {
   written = hybridWrittenFrom(raw);
+  current = withHybridDefaults(raw);
+}
+
+/** Hybrid Master settings from the cache (defaults until loaded). */
+export function hybridSettings(): HybridMasterSettings {
+  return current;
 }
 
 /** Current cache; empty until `loadHybridWritten` or `setHybridSettings` ran. */

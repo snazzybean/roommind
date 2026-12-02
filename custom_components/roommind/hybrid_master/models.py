@@ -57,6 +57,8 @@ class EscalationConfig:
     return_to_basis: bool = True
     # TRV setpoints above this (boost / fully open, e.g. 35 °C) are ignored for demand.
     max_room_target: float = 25.0
+    # Minimum minutes between two changes of the raised target (return to basis is immediate).
+    min_change_minutes: int = 5
 
 
 @dataclass
@@ -88,6 +90,8 @@ class HybridMasterConfig:
     presence_entity: str | None = None
     outdoor_temp_sensor: str | None = None
     season_sensor: str | None = None
+    # Shown next to Hybrid Master in the Analytics chart (e.g. the template helper it replaces).
+    compare_entity: str | None = None
     master_zone_trvs: list[str] = field(default_factory=list)
     demand_groups: list[DemandGroupConfig] = field(default_factory=list)
     escalation: EscalationConfig = field(default_factory=EscalationConfig)
@@ -129,6 +133,7 @@ class HybridMasterConfig:
             target_mode=esc_raw.get("target_mode", "basis_step"),
             return_to_basis=bool(esc_raw.get("return_to_basis", True)),
             max_room_target=float(esc_raw.get("max_room_target", 25.0)),
+            min_change_minutes=int(esc_raw.get("min_change_minutes", 5)),
         )
 
         max_eco_target = parse_float(eco_raw.get("max_economic_boost_target"))
@@ -155,6 +160,7 @@ class HybridMasterConfig:
             presence_entity=raw.get("presence_entity") or None,
             outdoor_temp_sensor=raw.get("outdoor_temp_sensor") or None,
             season_sensor=raw.get("season_sensor") or None,
+            compare_entity=raw.get("compare_entity") or None,
             master_zone_trvs=[str(t) for t in (raw.get("master_zone_trvs") or []) if t],
             demand_groups=demand_groups,
             escalation=escalation,

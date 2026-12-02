@@ -1327,5 +1327,20 @@
   "hybrid.esc.return_to_basis": "Back to basis when demand stops",
   "hybrid.esc.return_to_basis_hint": "After the stop delay the master goes back to its own (schedule) setpoint, and the master-zone TRVs follow it. Off: the master keeps the raised setpoint until its schedule changes.",
   "hybrid.esc.max_room_target": "Maximum room target",
-  "hybrid.esc.max_room_target_hint": "TRVs with a higher setpoint (boost or fully open, e.g. 35 °C) are ignored: they would ask for heat forever."
+  "hybrid.esc.max_room_target_hint": "TRVs with a higher setpoint (boost or fully open, e.g. 35 °C) are ignored: they would ask for heat forever.",
+  "hybrid.esc.min_change_minutes": "Minimum time between changes",
+  "hybrid.esc.min_change_minutes_hint": "A raised target changes at most once per this many minutes, so the master is not adjusted every cycle. The first raise and going back to basis are immediate.",
+  "hybrid.section_analytics": "Analytics",
+  "hybrid.analytics_intro": "Hybrid Master's status is recorded as sensors (target, basis, status, demand) and drawn in the Analytics tab together with the master thermostat.",
+  "hybrid.compare_entity": "Compare with",
+  "hybrid.compare_entity_hint": "Optional. A sensor drawn as a dashed line next to Hybrid Master in the Analytics chart, e.g. the template helper Hybrid Master replaces.",
+  "hybrid.analytics.title": "Hybrid Master",
+  "hybrid.analytics.info": "The master thermostat's real setpoint and measured temperature, Hybrid Master's target and basis, and the comparison sensor if set. In dry-run the target shows what Hybrid Master would have set.",
+  "hybrid.analytics.error": "The history could not be loaded.",
+  "hybrid.analytics.no_data": "No history in this period yet.",
+  "hybrid.analytics.setpoint": "Master setpoint",
+  "hybrid.analytics.measured": "Measured at master",
+  "hybrid.analytics.target": "Hybrid Master target",
+  "hybrid.analytics.basis": "Basis",
+  "hybrid.analytics.compare": "Comparison"
 }

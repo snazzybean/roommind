@@ -55,13 +55,14 @@ Upstream files the fork changes. `scripts/check_fork_hooks.py` checks each of th
 | `custom_components/roommind/const.py` | `DOMAIN = "roommind_hybrid"` | Own domain (section 3) |
 | `custom_components/roommind/manifest.json` | `domain`, `name` | Same |
 | `custom_components/roommind/__init__.py` | Card/panel URLs `f"/{DOMAIN}/…"`, `frontend_url_path=DOMAIN`, sidebar title by domain, `async_remove_panel(hass, DOMAIN)` | Works under any domain; upstream had `"roommind"` fixed |
-| `custom_components/roommind/coordinator.py` | Hybrid Master import, `self._hybrid_master = HybridMasterManager(hass)`, `async_evaluate_and_apply(...)` each cycle; history in `f".storage/{DOMAIN}_history"` | Runs the layer; own history folder |
+| `custom_components/roommind/coordinator.py` | Hybrid Master imports, `self._hybrid_master = HybridMasterManager(hass)`, `async_evaluate_and_apply(...)` and `ensure_hybrid_master_sensors(self)` each cycle; history in `f".storage/{DOMAIN}_history"` | Runs the layer, adds its sensors once; own history folder |
 | `custom_components/roommind/websocket_api.py` | Imports; `"hybrid_master"` in `_SETTINGS_SAVE_FIELDS` and the save schema; `normalize_hybrid_master_settings(..., rooms=...)` in `websocket_save_settings`; `room_conflict_message(...)` in `websocket_save_room`; `async_register_hybrid_master_commands(hass)` | Saves the settings page, status command, one controller per device |
 | `frontend/src/roommind-panel.ts` | Tab links, `_navigate`, `_navigateBack` use `panelUrl()` | Works under any domain |
 | `frontend/src/components/rs-settings.ts` | Category links via `panelUrl()`; import, `hybrid_master` entry in `SETTINGS`, `_hybridMaster` state, render case (with `.rooms`), summary case, `setHybridSettings(...)` in `_adopt` | Same; settings page wiring; room pages see changes |
 | `frontend/src/components/rs-device-section.ts` | `loadHybridWritten()` in `connectedCallback`; Hybrid Master devices left out of suggestions and picker; note `hybrid.room_devices_note` | One controller per device |
 | `frontend/src/components/dashboard/rs-room-card.ts`, `rs-presence-section.ts`, `settings/rs-settings-learning.ts`, `settings/rs-settings-notifications.ts` | Links via `panelUrl()` | Works under any domain |
 | `frontend/src/card/roommind-room-card.ts` | Room link via `panelBaseFromHass(this.hass)` | The dashboard card finds the panel's path in `hass.panels` |
+| `frontend/src/components/rs-analytics.ts` | Import and `<rs-analytics-hybrid>` below the room charts | Hybrid Master card in Analytics |
 | `frontend/src/components/settings/settings-categories.ts` | `"hybrid"` category id and entry | Settings page entry |
 | `frontend/src/types/index.ts` | `HybridMaster*` types, `GlobalSettings.hybrid_master` | Types |
 | `frontend/src/utils/localize.ts` | `nl` import and registration | Dutch texts |
@@ -201,6 +202,18 @@ in the changelog below.
   basis when demand stops*) the master returns to its basis and the master-zone TRVs follow.
 - **Away** (presence off for the away delay): back to basis.
 - **Dry-run** evaluates and logs even while RoomMind's climate control is off.
+- **Minimum time between changes** (default 5 min): a raised target changes at most that often;
+  the first raise and going back to basis are immediate. Applies in dry-run too.
+- **Restarts:** basis, written setpoints and timers are kept in
+  `.storage/<domain>_hybrid_master_state` (`persistence.py`), so a restart while raised does not
+  turn the raised setpoint into the basis.
+- **Sensors:** `sensor.<domain>_hybrid_master_target`, `_basis`, `_status` (reason; details as
+  attributes) and `_demand`, added once from the coordinator via RoomMind's dynamic entity
+  callback (no change to `sensor.py`), unavailable while Hybrid Master is off. Recorded by Home
+  Assistant like any sensor.
+- **Analytics:** while Hybrid Master is on, the Analytics tab shows a card with the master's real
+  setpoint and measured temperature, Hybrid Master's target and basis, and an optional
+  *Compare with* entity, from Home Assistant's history.
 
 ## 7. CI on the fork
 
@@ -223,7 +236,30 @@ in the changelog below.
 - **hassfest** fails while the domain differs from the folder name (section 3).
 - **Side by side with upstream** only one may be active (section 3).
 
-## 9. Changelog (fork)
+## 9. Backlog
+
+Agreed next steps, in this order.
+
+1. **Woonkamer as RoomMind room.** The master-zone TRVs become devices of the living-room room
+   (proportional valve control on the room target); Hybrid Master only drives the master
+   thermostat. *Master-zone TRVs* stays for setups without a RoomMind room there.
+2. **Demand from RoomMind rooms.** A TRV whose room RoomMind controls counts as demanding when
+   that room is heating (MPC, also ahead of time); other TRVs keep the threshold rule. Works in a
+   mixed setup, room by room.
+3. **Economic gas boost stays** for setups without a Quatt CiC (OpenQuatt, generic). With a CiC
+   leave it off: the CiC already chooses heat pump or boiler on price.
+4. **Offer generic fixes upstream** (fixed `/roommind` links, `async_remove_panel`, history path)
+   as a pull request to snazzybean/roommind; each one taken over removes a touch point.
+5. **Simpler release flow:** git on the own computer (or GitHub Desktop) instead of
+   bundle → Codespace; direct pushes once a GitHub account can be linked.
+
+## 10. Changelog (fork)
+
+### 2026-12-02 – Status sensors, Analytics card, restarts, minimum interval
+- Sensors for target, basis, status and demand; a Hybrid Master card in Analytics with the
+  master's setpoint and measurement and an optional comparison entity.
+- Escalation state kept across restarts (`persistence.py`).
+- Minimum time between target changes (default 5 min).
 
 ### 2026-12-02 – Measured + step, return to basis, one controller per device
 - Fixed: the escalation took its own raised setpoint for a new basis once it was read back

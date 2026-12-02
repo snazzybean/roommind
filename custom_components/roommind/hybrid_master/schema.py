@@ -71,6 +71,7 @@ _ESCALATION = vol.Schema(
         vol.Optional("target_mode"): vol.In(TARGET_MODES),
         vol.Optional("return_to_basis"): bool,
         vol.Optional("max_room_target"): _range(float, 15.0, 35.0),
+        vol.Optional("min_change_minutes"): _range(int, 0, 60),
     }
 )
 
@@ -100,6 +101,7 @@ HYBRID_MASTER_SCHEMA = vol.Schema(
         vol.Optional("presence_entity"): _ENTITY,
         vol.Optional("outdoor_temp_sensor"): _ENTITY,
         vol.Optional("season_sensor"): _ENTITY,
+        vol.Optional("compare_entity"): _ENTITY,
         vol.Optional("master_zone_trvs"): [str],
         vol.Optional("demand_groups"): vol.All([_DEMAND_GROUP], vol.Length(max=MAX_DEMAND_GROUPS)),
         vol.Optional("escalation"): _ESCALATION,
@@ -168,6 +170,7 @@ def normalize_hybrid_master_settings(raw: Any, rooms: dict[str, dict[str, Any]] 
     _check_entity(config.presence_entity, PRESENCE_DOMAINS, "presence_entity")
     _check_entity(config.outdoor_temp_sensor, NUMERIC_DOMAINS, "outdoor_temp_sensor")
     _check_entity(config.season_sensor, SEASON_DOMAINS, "season_sensor")
+    _check_entity(config.compare_entity, NUMERIC_DOMAINS, "compare_entity")
     _check_entity(eco.cop_sensor, NUMERIC_DOMAINS, "cop_sensor")
     _check_entity(eco.electricity_price_sensor, NUMERIC_DOMAINS, "electricity_price_sensor")
     _check_entity(eco.gas_price_sensor, NUMERIC_DOMAINS, "gas_price_sensor")

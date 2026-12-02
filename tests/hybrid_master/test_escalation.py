@@ -40,7 +40,9 @@ def _ctx(minute: float, **kw) -> EscalationContext:
         "outdoor_temp": 5.0,
         "season": "autumn",
         "is_home": True,
-        "escalation_cfg": EscalationConfig(debounce_start_minutes=0, presence_home_delay_minutes=0),
+        "escalation_cfg": EscalationConfig(
+            debounce_start_minutes=0, presence_home_delay_minutes=0, min_change_minutes=0
+        ),
         "economic_cfg": EconomicBoostConfig(),
     }
     base.update(kw)
@@ -87,6 +89,7 @@ def _measured_cfg(**kw) -> EscalationConfig:
         target_mode="measured_step",
         max_offset_above_basis=5.0,
         max_master_target=24.0,
+        min_change_minutes=0,
     )
     return replace(cfg, **kw)
 
@@ -250,3 +253,27 @@ async def test_live_mode_writes_and_remembers_its_target():
         "climate", "set_temperature", {"entity_id": MASTER, "temperature": 19.5}, blocking=False
     )
     assert manager.state.written_targets == [19.5]
+
+
+# --- minimum time between changes ------------------------------------------------------------
+
+
+def test_target_changes_wait_for_the_minimum_interval():
+    cfg = _measured_cfg(min_change_minutes=5)
+    state = EscalationState()
+    assert _run(state, 0, escalation_cfg=cfg, measured_temp=19.2).master_target == 19.5
+    held = _run(state, 2, escalation_cfg=cfg, measured_temp=19.8)
+    assert held.master_target == 19.5 and held.throttled
+    later = _run(state, 6, escalation_cfg=cfg, measured_temp=19.8)
+    assert later.master_target == 20.5 and not later.throttled
+
+
+def test_return_to_basis_is_not_throttled():
+    cfg = EscalationConfig(
+        debounce_start_minutes=0, debounce_stop_minutes=0, presence_home_delay_minutes=0, min_change_minutes=30
+    )
+    state = EscalationState()
+    _run(state, 0, escalation_cfg=cfg)
+    remember_written_target(state, 19.5)
+    back = _run(state, 1, escalation_cfg=cfg, has_demand=False, current_master_setpoint=19.5)
+    assert back.reason == "return_to_basis" and back.master_target == 19.0

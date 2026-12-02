@@ -19,6 +19,7 @@ import "./analytics/rs-analytics-summary";
 import "./analytics/rs-analytics-chart";
 import "./analytics/rs-analytics-rhythm";
 import "./analytics/rs-analytics-model";
+import "./analytics/rs-analytics-hybrid";
 
 /** What a room can show: the summary, rhythm, chart and model card use the same flags. */
 function roomFlags(room: RoomConfig | undefined) {
@@ -189,6 +190,12 @@ export class RsAnalytics extends LitElement {
               </div>
             `
       }
+      <!-- Fork extension: Hybrid Master card, shown while Hybrid Master is on -->
+      <rs-analytics-hybrid
+        .hass=${this.hass}
+        .rangeStart=${this._rangeStart}
+        .rangeEnd=${this._rangeEnd}
+      ></rs-analytics-hybrid>
     `;
   }
 

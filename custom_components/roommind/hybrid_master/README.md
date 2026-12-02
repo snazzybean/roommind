@@ -9,6 +9,8 @@ Modular extension layer for RoomMind that coordinates secondary TRV demand, step
 - `escalation.py` — Handles debounce/presence timers, `tado_basis` reconciliation, `0.5 °C` -> `1.0 °C` step escalation (frost `< threshold` after delay or `winter` after delay), and optional `hybrid_heat_pump` economic gas boost (`COP < min_cop_threshold` and gas cheaper per kWh_th).
 - `master_sync.py` — Applies setpoint updates to `master_thermostat` and synchronizes `master_zone_trvs`.
 - `storage.py` — Serializes and loads `hybrid_master` settings in RoomMind's store.
+- `persistence.py` — Keeps the escalation state (basis, written setpoints, timers) across restarts in `.storage/<domain>_hybrid_master_state`.
+- `sensor.py` — Status sensors (target, basis, status, demand), added once via the coordinator's dynamic entity callback.
 - `conflicts.py` — One controller per device: an enabled Hybrid Master's master thermostat and master-zone TRVs may not be RoomMind room devices (checked on room save and on settings save).
 - `schema.py` — Validates and normalizes `hybrid_master` settings sent by the frontend (types, ranges, entity domains, one role per entity, no RoomMind-owned entities). No Home Assistant imports, so it is unit-testable on its own.
 - `websocket.py` — Read-only `roommind/hybrid_master/status` command (last decision + escalation timers) for the settings page.

@@ -33,7 +33,12 @@ import "../shared/rs-segmented";
 const STATUS_POLL_MS = 10000;
 const NUMERIC_DOMAINS = ["sensor", "input_number"];
 
-type EntityKey = "master_thermostat" | "presence_entity" | "outdoor_temp_sensor" | "season_sensor";
+type EntityKey =
+  | "master_thermostat"
+  | "presence_entity"
+  | "outdoor_temp_sensor"
+  | "season_sensor"
+  | "compare_entity";
 type EcoEntityKey = "cop_sensor" | "electricity_price_sensor" | "gas_price_sensor";
 type NumericEscalationKey = Exclude<keyof HybridEscalation, "target_mode" | "return_to_basis">;
 
@@ -163,6 +168,7 @@ export class RsSettingsHybrid extends RsSettingsBase {
       ${this._renderInstallation(l)} ${this._renderMaster(l)} ${this._renderGroups(l)}
       ${this._renderSensors(l)} ${this._renderEscalation(l)}
       ${cfg.system_mode === "hybrid_heat_pump" ? this._renderEconomic(l) : nothing}
+      ${this._renderAnalytics(l)}
     `;
   }
 
@@ -405,6 +411,22 @@ export class RsSettingsHybrid extends RsSettingsBase {
     </div>`;
   }
 
+  private _renderAnalytics(l: string) {
+    return html`<div class="settings-section">
+      <h3 class="section-title">${localize("hybrid.section_analytics", l)}</h3>
+      <p class="note">${localize("hybrid.analytics_intro", l)}</p>
+      <div class="stack">
+        ${this._entityPicker(
+          l,
+          "compare_entity",
+          "hybrid.compare_entity",
+          "hybrid.compare_entity_hint",
+          NUMERIC_DOMAINS,
+        )}
+      </div>
+    </div>`;
+  }
+
   private _renderSensors(l: string) {
     return html`<div class="settings-section">
       <h3 class="section-title">${localize("hybrid.section_sensors", l)}</h3>
@@ -483,6 +505,7 @@ export class RsSettingsHybrid extends RsSettingsBase {
       ${row("frost_temp_threshold", -20, 10, { kind: "temperature" })}
       ${row("frost_boost_delay_minutes", 0, 480, { unit: minutes, step: 5 })}
       ${row("winter_boost_delay_minutes", 0, 480, { unit: minutes, step: 5 })}
+      ${row("min_change_minutes", 0, 60, { unit: minutes })}
       ${row("debounce_start_minutes", 0, 120, { unit: minutes })}
       ${row("debounce_stop_minutes", 0, 120, { unit: minutes })}
       ${

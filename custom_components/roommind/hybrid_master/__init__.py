@@ -7,6 +7,9 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
+from homeassistant.core import HomeAssistant
+
+from ..const import DOMAIN
 from .demand import DemandEvaluationResult, evaluate_trv_demand_groups
 from .escalation import (
     EscalationContext,
@@ -27,6 +30,7 @@ from .models import (
     SystemMode,
     parse_float,
 )
+from .persistence import EscalationStateStore
 
 _LOGGER = logging.getLogger(__name__)
 _UNAVAILABLE_STATES = {"unavailable", "unknown", "none", ""}
@@ -47,11 +51,29 @@ __all__ = [
 class HybridMasterManager:
     """Coordinates demand evaluation, escalation state, and master/TRV sync."""
 
-    def __init__(self, hass: Any, config: HybridMasterConfig | None = None) -> None:
+    def __init__(
+        self,
+        hass: Any,
+        config: HybridMasterConfig | None = None,
+        state_store: Any | None = None,
+    ) -> None:
         self.hass = hass
         self.config = config or HybridMasterConfig(enabled=False)
         self.state = EscalationState()
         self.last_decision: HybridMasterDecision = HybridMasterDecision()
+        # Escalation state survives restarts (persistence.py); only with a real Home Assistant.
+        self._state_store = state_store
+        if self._state_store is None and isinstance(hass, HomeAssistant):
+            self._state_store = EscalationStateStore(hass, DOMAIN)
+        self._state_restored = False
+
+    async def _async_restore_state(self) -> None:
+        """Load the saved escalation state once, before the first evaluation."""
+        if self._state_restored:
+            return
+        self._state_restored = True
+        if self._state_store is not None:
+            self.state = await self._state_store.async_load()
 
     def update_config(self, config: HybridMasterConfig) -> None:
         """Hot-reload configuration from RoomMind settings without losing state."""
@@ -116,6 +138,7 @@ class HybridMasterManager:
         climate_control_active: bool = True,
     ) -> HybridMasterDecision:
         """Evaluate secondary demand, compute escalation/boost, and sync actuators."""
+        await self._async_restore_state()
         # Dry-run writes nothing, so it also runs while RoomMind's climate control is off
         # (evaluation mode): that is exactly when you want to compare it with your setup.
         skip_reason = None
@@ -210,10 +233,13 @@ class HybridMasterManager:
                 "ignored_entities": demand.ignored_entities,
                 "measured_temp": ctx.measured_temp,
                 "target_mode": self.config.escalation.target_mode,
+                "throttled": esc.throttled,
                 "master_updated": sync.master_updated,
                 "trvs_updated": sync.trvs_updated,
                 "errors": sync.errors,
             },
         )
         self.last_decision = decision
+        if self._state_store is not None:
+            self._state_store.schedule_save(self.state)
         return decision

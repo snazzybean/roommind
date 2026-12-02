@@ -23,6 +23,7 @@ def serialize_hybrid_master_config(config: HybridMasterConfig) -> dict[str, Any]
         "presence_entity": config.presence_entity,
         "outdoor_temp_sensor": config.outdoor_temp_sensor,
         "season_sensor": config.season_sensor,
+        "compare_entity": config.compare_entity,
         "master_zone_trvs": list(config.master_zone_trvs),
         "demand_groups": [
             {
@@ -48,6 +49,7 @@ def serialize_hybrid_master_config(config: HybridMasterConfig) -> dict[str, Any]
             "target_mode": config.escalation.target_mode,
             "return_to_basis": bool(config.escalation.return_to_basis),
             "max_room_target": float(config.escalation.max_room_target),
+            "min_change_minutes": int(config.escalation.min_change_minutes),
         },
         "economic_boost": {
             "enabled": bool(config.economic_boost.enabled),

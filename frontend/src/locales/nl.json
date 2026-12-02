@@ -122,5 +122,20 @@
   "hybrid.esc.return_to_basis": "Terug naar basis als de vraag stopt",
   "hybrid.esc.return_to_basis_hint": "Na de stopvertraging gaat de hoofdthermostaat terug naar zijn eigen (schema)setpoint en volgen de TRV's in de hoofdzone hem. Uit: hij houdt het verhoogde setpoint tot zijn schema verandert.",
   "hybrid.esc.max_room_target": "Maximaal kamerdoel",
-  "hybrid.esc.max_room_target_hint": "TRV's met een hoger setpoint (boost of volledig open, bijv. 35 °C) worden genegeerd: die zouden eindeloos warmte vragen."
+  "hybrid.esc.max_room_target_hint": "TRV's met een hoger setpoint (boost of volledig open, bijv. 35 °C) worden genegeerd: die zouden eindeloos warmte vragen.",
+  "hybrid.esc.min_change_minutes": "Minimale tijd tussen wijzigingen",
+  "hybrid.esc.min_change_minutes_hint": "Een verhoogd doel verandert hooguit eens per zoveel minuten, zodat de hoofdthermostaat niet elke cyclus wordt bijgesteld. De eerste verhoging en terug naar basis gaan direct.",
+  "hybrid.section_analytics": "Analytics",
+  "hybrid.analytics_intro": "De status van Hybrid Master wordt vastgelegd als sensoren (doel, basis, status, vraag) en in het tabblad Analytics getekend, samen met de hoofdthermostaat.",
+  "hybrid.compare_entity": "Vergelijken met",
+  "hybrid.compare_entity_hint": "Optioneel. Een sensor die als stippellijn naast Hybrid Master in de Analytics-grafiek staat, bijv. de template-helper die Hybrid Master vervangt.",
+  "hybrid.analytics.title": "Hybrid Master",
+  "hybrid.analytics.info": "Het echte setpoint en de gemeten temperatuur van de hoofdthermostaat, het doel en de basis van Hybrid Master, en de vergelijkingssensor als die is ingesteld. In dry-run toont het doel wat Hybrid Master zou hebben ingesteld.",
+  "hybrid.analytics.error": "De geschiedenis kon niet worden geladen.",
+  "hybrid.analytics.no_data": "Nog geen geschiedenis in deze periode.",
+  "hybrid.analytics.setpoint": "Setpoint hoofdthermostaat",
+  "hybrid.analytics.measured": "Gemeten bij hoofdthermostaat",
+  "hybrid.analytics.target": "Doel Hybrid Master",
+  "hybrid.analytics.basis": "Basis",
+  "hybrid.analytics.compare": "Vergelijking"
 }
