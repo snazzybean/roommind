@@ -71,6 +71,7 @@ class HybridMasterConfig:
     """Top-level configuration for the Hybrid Master layer."""
 
     enabled: bool = False
+    dry_run: bool = False
     system_mode: SystemMode = "hybrid_heat_pump"
     heat_pump_capacity_kw: float = 8.0
     heat_source_driver: HeatSourceDriver = "quatt_cic"
@@ -134,6 +135,7 @@ class HybridMasterConfig:
 
         return cls(
             enabled=bool(raw.get("enabled", False)),
+            dry_run=bool(raw.get("dry_run", False)),
             system_mode=raw.get("system_mode", "hybrid_heat_pump"),
             heat_pump_capacity_kw=float(raw.get("heat_pump_capacity_kw", 8.0)),
             heat_source_driver=raw.get("heat_source_driver", "quatt_cic"),
