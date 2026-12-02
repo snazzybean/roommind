@@ -20,6 +20,7 @@ class TrvDemandReading:
     current_temp: float | None
     target_temp: float | None
     demanding: bool
+    ignored: bool = False
 
 
 @dataclass
@@ -31,6 +32,7 @@ class DemandEvaluationResult:
     highest_secondary_target: float | None = None
     active_group_names: list[str] = field(default_factory=list)
     demanding_entities: list[str] = field(default_factory=list)
+    ignored_entities: list[str] = field(default_factory=list)
     readings: list[TrvDemandReading] = field(default_factory=list)
 
 
@@ -60,12 +62,17 @@ def evaluate_trv_demand_groups(
     demand_groups: list[DemandGroupConfig],
     *,
     fast_group_names: set[str] | None = None,
+    max_room_target: float | None = None,
 ) -> DemandEvaluationResult:
     """Evaluate all configured TRV demand groups against Home Assistant states.
 
     Mirrors the TRV demand logic (`current <= setpoint - delta`, fallback from
     `temperature` to `target_temp_low`, and safe skipping on missing/unavailable
     temperatures or setpoints) while tracking `highest_secondary_target`.
+
+    A setpoint above `max_room_target` (a TRV in boost or forced fully open, e.g. 35 °C) is not
+    a comfort target: such a TRV is ignored for demand and for the highest target, otherwise
+    it would ask for heat forever.
     """
     fast_names = fast_group_names if fast_group_names is not None else {"precision_rooms"}
     result = DemandEvaluationResult()
@@ -95,6 +102,22 @@ def evaluate_trv_demand_groups(
             attrs = getattr(state, "attributes", {}) or {}
             current_temp = _safe_float(attrs.get("current_temperature"))
             target_temp = _resolve_trv_setpoint(attrs)
+
+            if target_temp is not None and max_room_target is not None and target_temp > max_room_target:
+                result.readings.append(
+                    TrvDemandReading(
+                        entity_id=entity_id,
+                        group_name=group.name,
+                        delta=delta,
+                        current_temp=current_temp,
+                        target_temp=target_temp,
+                        demanding=False,
+                        ignored=True,
+                    )
+                )
+                if entity_id not in result.ignored_entities:
+                    result.ignored_entities.append(entity_id)
+                continue
 
             if target_temp is not None:
                 targets_for_max.append(target_temp)

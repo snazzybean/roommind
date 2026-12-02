@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_HYBRID_MASTER,
+  climateInSameArea,
   hybridForSave,
+  hybridWrittenEntities,
+  hybridWrittenFrom,
+  setHybridSettings,
   usedHybridEntities,
   withHybridDefaults,
 } from "./hybrid-master";
@@ -42,5 +46,30 @@ describe("usedHybridEntities / hybridForSave", () => {
     expect(out.master_zone_trvs).toEqual(["climate.living"]);
     expect(out.demand_groups[0].trvs).toEqual(["climate.bed"]);
     expect(out.outdoor_temp_sensor).toBeNull();
+  });
+});
+
+describe("one controller per device", () => {
+  it("lists master and zone TRVs only while enabled", () => {
+    const raw = { enabled: true, master_thermostat: "climate.m", master_zone_trvs: ["climate.z"] };
+    expect([...hybridWrittenFrom(raw)].sort()).toEqual(["climate.m", "climate.z"]);
+    expect(hybridWrittenFrom({ ...raw, enabled: false }).size).toBe(0);
+    setHybridSettings(raw);
+    expect(hybridWrittenEntities().has("climate.z")).toBe(true);
+    setHybridSettings(undefined);
+    expect(hybridWrittenEntities().size).toBe(0);
+  });
+
+  it("finds climate entities in the master's area via entity or device", () => {
+    const entities = {
+      "climate.m": { area_id: "living" },
+      "climate.a": { area_id: null, device_id: "d1" },
+      "climate.b": { area_id: "bedroom" },
+      "sensor.x": { area_id: "living" },
+      "climate.roommind_living": { area_id: "living" },
+    };
+    const devices = { d1: { area_id: "living" } };
+    expect(climateInSameArea("climate.m", entities, devices)).toEqual(["climate.a"]);
+    expect(climateInSameArea("climate.none", entities, devices)).toEqual([]);
   });
 });

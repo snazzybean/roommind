@@ -2,7 +2,7 @@
  * Fork extension: defaults and helpers for the Hybrid Master settings. The defaults mirror
  * hybrid_master/models.py; the backend fills in and validates everything again on save.
  */
-import type { HybridMasterSettings } from "../types";
+import type { HybridMasterSettings, RoomConfig } from "../types";
 
 export const DEFAULT_HYBRID_MASTER: HybridMasterSettings = {
   enabled: false,
@@ -29,6 +29,9 @@ export const DEFAULT_HYBRID_MASTER: HybridMasterSettings = {
     winter_boost_delay_minutes: 90,
     max_offset_above_basis: 2,
     max_master_target: 22.5,
+    target_mode: "basis_step",
+    return_to_basis: true,
+    max_room_target: 25,
   },
   economic_boost: {
     enabled: false,
@@ -86,4 +89,78 @@ export function hybridForSave(cfg: HybridMasterSettings): HybridMasterSettings {
       gas_price_sensor: ent(cfg.economic_boost.gas_price_sensor),
     },
   };
+}
+
+// ---- one controller per device ------------------------------------------------------------
+// Hybrid Master writes the master thermostat and the master-zone TRVs; a RoomMind room must not
+// drive them as well (the backend refuses it too, hybrid_master/conflicts.py). The room pages
+// do not load the global settings, so this keeps a small cache of what Hybrid Master writes.
+
+let written: ReadonlySet<string> = new Set();
+let loading: Promise<void> | null = null;
+
+/** Entities an enabled Hybrid Master writes to, from (partial) stored settings. */
+export function hybridWrittenFrom(raw: unknown): Set<string> {
+  const cfg = withHybridDefaults(raw);
+  if (!cfg.enabled) return new Set();
+  const ids = new Set(cfg.master_zone_trvs.filter((t) => t));
+  if (cfg.master_thermostat) ids.add(cfg.master_thermostat);
+  return ids;
+}
+
+/** Update the cache from settings the page already has (settings page load/save). */
+export function setHybridSettings(raw: unknown): void {
+  written = hybridWrittenFrom(raw);
+}
+
+/** Current cache; empty until `loadHybridWritten` or `setHybridSettings` ran. */
+export function hybridWrittenEntities(): ReadonlySet<string> {
+  return written;
+}
+
+/** Load the cache once per page load (shared by every caller). */
+export function loadHybridWritten(hass: {
+  callWS: <T>(msg: Record<string, unknown>) => Promise<T>;
+}): Promise<void> {
+  loading ??= hass
+    .callWS<{ settings: { hybrid_master?: unknown } }>({ type: "roommind/settings/get" })
+    .then((r) => setHybridSettings(r.settings?.hybrid_master))
+    .catch((err: unknown) => {
+      loading = null; // try again next time
+      // eslint-disable-next-line no-console
+      console.debug("[RoomMind Hybrid] settings:", err);
+    });
+  return loading;
+}
+
+/** Every entity a RoomMind room drives (mirrors hybrid_master/conflicts.py). */
+export function roomDeviceEntities(rooms: Record<string, RoomConfig>): Set<string> {
+  const ids = new Set<string>();
+  for (const room of Object.values(rooms ?? {})) {
+    for (const d of room.devices ?? []) if (d.entity_id) ids.add(d.entity_id);
+    const legacy = room as { thermostats?: string[]; acs?: string[] };
+    for (const e of [...(legacy.thermostats ?? []), ...(legacy.acs ?? [])]) if (e) ids.add(e);
+  }
+  return ids;
+}
+
+/** Climate entities in the same Home Assistant area as `entityId` (via entity or device area). */
+export function climateInSameArea(
+  entityId: string,
+  entities: Record<string, { area_id?: string | null; device_id?: string | null }> | undefined,
+  devices: Record<string, { area_id?: string | null }> | undefined,
+): string[] {
+  const areaOf = (id: string) => {
+    const e = entities?.[id];
+    if (!e) return null;
+    return e.area_id ?? (e.device_id ? (devices?.[e.device_id]?.area_id ?? null) : null);
+  };
+  const area = areaOf(entityId);
+  if (!area) return [];
+  return Object.keys(entities ?? {})
+    .filter(
+      (id) => id !== entityId && id.startsWith("climate.") && !id.startsWith("climate.roommind"),
+    )
+    .filter((id) => areaOf(id) === area)
+    .sort();
 }

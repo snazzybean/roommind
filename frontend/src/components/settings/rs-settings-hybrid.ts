@@ -14,10 +14,15 @@ import type {
   HybridEscalation,
   HybridMasterSettings,
   HybridMasterStatus,
+  RoomConfig,
 } from "../../types";
 import { localize, type TranslationKey } from "../../utils/localize";
 import { formatTempLocale, tempUnit } from "../../utils/temperature";
-import { usedHybridEntities } from "../../utils/hybrid-master";
+import {
+  climateInSameArea,
+  roomDeviceEntities,
+  usedHybridEntities,
+} from "../../utils/hybrid-master";
 import { numberRow } from "../shared/number-row";
 import "../shared/rs-field";
 import "../shared/rs-info-icon";
@@ -30,11 +35,14 @@ const NUMERIC_DOMAINS = ["sensor", "input_number"];
 
 type EntityKey = "master_thermostat" | "presence_entity" | "outdoor_temp_sensor" | "season_sensor";
 type EcoEntityKey = "cop_sensor" | "electricity_price_sensor" | "gas_price_sensor";
+type NumericEscalationKey = Exclude<keyof HybridEscalation, "target_mode" | "return_to_basis">;
 
 @customElement("rs-settings-hybrid")
 export class RsSettingsHybrid extends RsSettingsBase {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ attribute: false }) public hybridMaster!: HybridMasterSettings;
+  /** RoomMind rooms: a device a room drives cannot be driven by Hybrid Master as well. */
+  @property({ attribute: false }) public rooms: Record<string, RoomConfig> = {};
   @state() private _status: HybridMasterStatus | null = null;
   @state() private _statusError = false;
 
@@ -105,6 +113,19 @@ export class RsSettingsHybrid extends RsSettingsBase {
     !usedHybridEntities(this.hybridMaster).has(entity.entity_id) &&
     !entity.entity_id.startsWith("climate.roommind");
 
+  /** For the entities Hybrid Master writes: also not a device of a RoomMind room. */
+  private _freeForWriting = (entity: { entity_id: string }) =>
+    this._freeClimate(entity) && !roomDeviceEntities(this.rooms).has(entity.entity_id);
+
+  /** TRVs in the master thermostat's area that could be master-zone TRVs (the "voorzet"). */
+  private _zoneSuggestions(): string[] {
+    const master = this.hybridMaster.master_thermostat;
+    if (!master) return [];
+    return climateInSameArea(master, this.hass.entities, this.hass.devices).filter((id) =>
+      this._freeForWriting({ entity_id: id }),
+    );
+  }
+
   // ---- render -------------------------------------------------------------------------------
 
   render() {
@@ -158,6 +179,7 @@ export class RsSettingsHybrid extends RsSettingsBase {
         ? "–"
         : `${formatTempLocale(v, this.hass)}\u00a0${tempUnit(this.hass)}`;
     const errors = d.metadata?.errors ?? [];
+    const ignored = (d.metadata?.ignored_entities as string[] | undefined) ?? [];
     return html`<div class="status" role="status">
       <div class="status-head">
         <strong>${localize(d.active ? "hybrid.status_active" : "hybrid.status_idle", l)}</strong>
@@ -170,7 +192,9 @@ export class RsSettingsHybrid extends RsSettingsBase {
       </div>
       <dl>
         <dt>${localize("hybrid.status_reason", l)}</dt>
-        <dd>${d.reason}</dd>
+        <dd>${this._reasonLabel(d.reason, l)}</dd>
+        <dt>${localize("hybrid.status_measured", l)}</dt>
+        <dd>${temp(d.metadata?.measured_temp as number | null | undefined)}</dd>
         <dt>${localize("hybrid.status_basis", l)}</dt>
         <dd>${temp(d.tado_basis)}</dd>
         <dt>${localize("hybrid.status_master_target", l)}</dt>
@@ -182,8 +206,56 @@ export class RsSettingsHybrid extends RsSettingsBase {
           ${d.demanding_entities.length ? d.demanding_entities.map((e) => this._name(e)).join(", ") : "–"}
         </dd>
       </dl>
+      ${
+        ignored.length
+          ? html`<p class="note">
+              ${localize("hybrid.status_ignored", l, {
+                names: ignored.map((e) => this._name(e)).join(", "),
+              })}
+            </p>`
+          : nothing
+      }
       ${errors.length ? html`<p class="warn">${errors.join(" · ")}</p>` : nothing}
     </div>`;
+  }
+
+  private _renderZoneSuggestions(l: string) {
+    const suggestions = this._zoneSuggestions();
+    if (!suggestions.length) return nothing;
+    const add = (ids: string[]) =>
+      this._update({ master_zone_trvs: [...this.hybridMaster.master_zone_trvs, ...ids] });
+    return html`<div class="suggestions">
+      <p class="note">${localize("hybrid.zone_suggestions", l)}</p>
+      ${suggestions.map(
+        (id) =>
+          html`<rs-list-row
+            clickable
+            plain-icon
+            variant="primary"
+            icon="mdi:plus"
+            .heading=${this._name(id)}
+            @row-click=${() => add([id])}
+          ></rs-list-row>`,
+      )}
+      ${
+        suggestions.length > 1
+          ? html`<rs-list-row
+              clickable
+              plain-icon
+              variant="primary"
+              icon="mdi:playlist-plus"
+              .heading=${localize("hybrid.zone_suggestions_all", l)}
+              @row-click=${() => add(suggestions)}
+            ></rs-list-row>`
+          : nothing
+      }
+    </div>`;
+  }
+
+  private _reasonLabel(reason: string, l: string): string {
+    const key = `hybrid.reason.${reason}` as TranslationKey;
+    const text = localize(key, l);
+    return text === key ? reason : text;
   }
 
   private _renderInstallation(l: string) {
@@ -258,7 +330,7 @@ export class RsSettingsHybrid extends RsSettingsBase {
     return html`<div class="settings-section">
       <h3 class="section-title">${localize("hybrid.section_master", l)}</h3>
       <div class="stack">
-        ${this._entityPicker(l, "master_thermostat", "hybrid.master_thermostat", "hybrid.master_thermostat_hint", ["climate"], this._freeClimateOrSelf(cfg.master_thermostat))}
+        ${this._entityPicker(l, "master_thermostat", "hybrid.master_thermostat", "hybrid.master_thermostat_hint", ["climate"], this._freeForWritingOrSelf(cfg.master_thermostat))}
         <rs-field
           .label=${localize("hybrid.master_zone_trvs", l)}
           .info=${localize("hybrid.master_zone_trvs_hint", l)}
@@ -268,7 +340,9 @@ export class RsSettingsHybrid extends RsSettingsBase {
             cfg.master_zone_trvs,
             (list) => this._update({ master_zone_trvs: list }),
             "hybrid.add_trv",
+            this._freeForWriting,
           )}
+          ${this._renderZoneSuggestions(l)}
         </rs-field>
       </div>
     </div>`;
@@ -346,7 +420,7 @@ export class RsSettingsHybrid extends RsSettingsBase {
     const esc = this.hybridMaster.escalation;
     const minutes = localize("hybrid.unit_minutes", l);
     const row = (
-      key: keyof HybridEscalation,
+      key: NumericEscalationKey,
       min: number,
       max: number,
       opts: { kind?: "temperature" | "temperature-delta"; step?: number; unit?: string } = {},
@@ -363,7 +437,45 @@ export class RsSettingsHybrid extends RsSettingsBase {
       });
     return html`<div class="settings-section">
       <h3 class="section-title">${localize("hybrid.section_escalation", l)}</h3>
+      <rs-field
+        .label=${localize("hybrid.esc.target_mode", l)}
+        .info=${localize("hybrid.esc.target_mode_hint", l)}
+      >
+        <rs-segmented
+          wrap
+          .label=${localize("hybrid.esc.target_mode", l)}
+          .options=${[
+            {
+              value: "measured_step",
+              label: localize("hybrid.esc.mode_measured", l),
+              icon: "mdi:thermometer-chevron-up",
+            },
+            {
+              value: "basis_step",
+              label: localize("hybrid.esc.mode_basis", l),
+              icon: "mdi:stairs-up",
+            },
+          ]}
+          .value=${esc.target_mode}
+          @value-changed=${(e: CustomEvent<{ value: string }>) =>
+            e.detail.value !== esc.target_mode &&
+            this._updateEsc("target_mode", e.detail.value as HybridEscalation["target_mode"])}
+        ></rs-segmented>
+      </rs-field>
+      <rs-list-row
+        switch
+        wrap
+        .heading=${localize("hybrid.esc.return_to_basis", l)}
+        .checked=${esc.return_to_basis}
+        @toggle-changed=${(e: CustomEvent<boolean>) => this._updateEsc("return_to_basis", e.detail)}
+      >
+        <rs-info-icon
+          slot="end"
+          .text=${localize("hybrid.esc.return_to_basis_hint", l)}
+        ></rs-info-icon>
+      </rs-list-row>
       ${row("min_secondary_target", 5, 30, { kind: "temperature" })}
+      ${row("max_room_target", 15, 35, { kind: "temperature" })}
       ${row("max_master_target", 10, 30, { kind: "temperature" })}
       ${row("max_offset_above_basis", 0, 10, { kind: "temperature-delta" })}
       ${row("base_step", 0.1, 3, { kind: "temperature-delta", step: 0.1 })}
@@ -501,9 +613,9 @@ export class RsSettingsHybrid extends RsSettingsBase {
 
   // ---- building blocks ----------------------------------------------------------------------
 
-  private _freeClimateOrSelf(self: string | null) {
+  private _freeForWritingOrSelf(self: string | null) {
     return (entity: { entity_id: string }) =>
-      entity.entity_id === self || this._freeClimate(entity);
+      entity.entity_id === self || this._freeForWriting(entity);
   }
 
   private _entityPicker(
@@ -552,6 +664,7 @@ export class RsSettingsHybrid extends RsSettingsBase {
     list: string[],
     onChange: (list: string[]) => void,
     addLabel: TranslationKey,
+    filter: (entity: { entity_id: string }) => boolean = this._freeClimate,
   ) {
     return html`
       ${
@@ -577,7 +690,7 @@ export class RsSettingsHybrid extends RsSettingsBase {
         .hass=${this.hass}
         .value=${""}
         .includeDomains=${["climate"]}
-        .entityFilter=${this._freeClimate}
+        .entityFilter=${filter}
         .label=${localize(addLabel, l)}
         @value-changed=${(e: CustomEvent) => {
           const v = e.detail?.value as string;
@@ -652,6 +765,9 @@ export class RsSettingsHybrid extends RsSettingsBase {
       }
       .group-head ha-textfield {
         flex: 1;
+      }
+      .suggestions {
+        margin-top: var(--rs-space-2);
       }
       .entity-list {
         display: flex;
