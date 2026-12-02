@@ -20,22 +20,26 @@ Everything added to the fork follows these rules, so that an upstream merge stay
 predictable job.
 
 1. **Fork code lives in fork-owned files.** Python under `custom_components/roommind/hybrid_master/`,
-   frontend in new files (`rs-settings-hybrid.ts`, `utils/hybrid-master.ts`, `locales/nl.json`),
-   tests under `tests/hybrid_master/` and `frontend/src/**/hybrid-*.test.ts`.
+   frontend in new files (`rs-settings-hybrid.ts`, `utils/hybrid-master.ts`, `utils/panel-path.ts`,
+   `locales/nl.json`), tests under `tests/hybrid_master/`, `tests/_fork_domain.py` and
+   `frontend/src/utils/*.test.ts` next to the fork utils.
 2. **Upstream files get hooks, not logic.** A hook is an import, a registration or a one-line
    call into fork code. Mark it with a `Fork extension` comment where the language allows it.
 3. **Every hook is listed** in the [touch points](#2-touch-points) table below **and** in
    `HOOKS` in `scripts/check_fork_hooks.py`. A hook that is in neither will get lost in a merge.
-4. **Reuse upstream mechanisms** instead of adding parallel ones: settings go through
+4. **The domain is written in two places only:** `DOMAIN` in `const.py` and `domain` in
+   `manifest.json`. Everything else derives it (section 3). The hook check fails on a repeated
+   domain or a fixed `/roommind…` panel path in the frontend.
+5. **Reuse upstream mechanisms** instead of adding parallel ones: settings go through
    `roommind/settings/save` (validated by `hybrid_master/schema.py`), the settings page uses
    upstream's category list, `numberRow`, `rs-list-row` and `rs-segmented`.
-5. **Texts:** new keys are only *added* to `locales/en.json` (all under `hybrid.*` or
+6. **Texts:** new keys are only *added* to `locales/en.json` (all under `hybrid.*` or
    `settings.*hybrid*`); other upstream locales are left alone and fall back to English. Dutch
    texts live in the fork-owned `locales/nl.json`.
-6. **Built frontend bundles are never committed.** `custom_components/roommind/frontend/*.js`
-   is in upstream's `.gitignore`; bundles come from `npm run build` locally or from the release
-   workflow (section 3).
-7. **Safety:** every action that writes to a device supports dry-run (`hybrid_master.dry_run`)
+7. **Built frontend bundles are never committed.** `custom_components/roommind/frontend/*.js`
+   is in upstream's `.gitignore`; bundles come from `npm run build` locally or from a release
+   (section 4).
+8. **Safety:** every action that writes to a device supports dry-run (`hybrid_master.dry_run`)
    and logs target, value and previous value.
 
 ## 2. Touch points
@@ -44,59 +48,96 @@ Upstream files the fork changes. `scripts/check_fork_hooks.py` checks each of th
 
 | Upstream file | What the fork changes | Why |
 |---|---|---|
-| `custom_components/roommind/const.py` | `DOMAIN = "roommind_hybrid"` | Run beside upstream RoomMind without collisions |
+| `custom_components/roommind/const.py` | `DOMAIN = "roommind_hybrid"` | Own domain (section 3) |
 | `custom_components/roommind/manifest.json` | `domain`, `name` | Same |
-| `custom_components/roommind/__init__.py` | Panel/card URLs `/roommind_hybrid/…`, sidebar title | Same |
-| `frontend/src/roommind-panel.ts` | Base path `/roommind_hybrid` | Same |
-| `custom_components/roommind/coordinator.py` | Import, `self._hybrid_master = HybridMasterManager(hass)`, `async_evaluate_and_apply(...)` each cycle | Runs the layer |
+| `custom_components/roommind/__init__.py` | Card/panel URLs `f"/{DOMAIN}/…"`, `frontend_url_path=DOMAIN`, sidebar title by domain, `async_remove_panel(hass, DOMAIN)` | Works under any domain; upstream had `"roommind"` fixed |
+| `custom_components/roommind/coordinator.py` | Hybrid Master import, `self._hybrid_master = HybridMasterManager(hass)`, `async_evaluate_and_apply(...)` each cycle; history in `f".storage/{DOMAIN}_history"` | Runs the layer; own history folder |
 | `custom_components/roommind/websocket_api.py` | Imports; `"hybrid_master"` in `_SETTINGS_SAVE_FIELDS` and the save schema; `normalize_hybrid_master_settings` call in `websocket_save_settings`; `async_register_hybrid_master_commands(hass)` | Saves the settings page, status command |
+| `frontend/src/roommind-panel.ts` | Tab links, `_navigate`, `_navigateBack` use `panelUrl()` | Works under any domain |
+| `frontend/src/components/rs-settings.ts` | Category links via `panelUrl()`; import, `hybrid_master` entry in `SETTINGS`, `_hybridMaster` state, render case, summary case | Same; settings page wiring |
+| `frontend/src/components/dashboard/rs-room-card.ts`, `rs-presence-section.ts`, `settings/rs-settings-learning.ts`, `settings/rs-settings-notifications.ts` | Links via `panelUrl()` | Works under any domain |
+| `frontend/src/card/roommind-room-card.ts` | Room link via `panelBaseFromHass(this.hass)` | The dashboard card finds the panel's path in `hass.panels` |
 | `frontend/src/components/settings/settings-categories.ts` | `"hybrid"` category id and entry | Settings page entry |
-| `frontend/src/components/rs-settings.ts` | Import, `hybrid_master` entry in `SETTINGS`, `_hybridMaster` state, render case, summary case | Settings page wiring |
 | `frontend/src/types/index.ts` | `HybridMaster*` types, `GlobalSettings.hybrid_master` | Types |
 | `frontend/src/utils/localize.ts` | `nl` import and registration | Dutch texts |
 | `frontend/src/locales/en.json` | Added `hybrid.*` keys | English texts |
+| `tests/conftest.py` | `from . import _fork_domain` as first import | Upstream tests run as `roommind` (section 3) |
 | `tests/test_websocket_api.py` | Registered command count 13 → 14; two `hybrid_master` save tests | Tests |
 
-## 3. Build and deploy
+Several of these (the fixed `"roommind"` in `__init__.py`, the history path, the frontend
+links) are generic improvements. Offering them upstream as a pull request would remove them
+from this table.
 
-### Local test on Home Assistant
+## 3. The domain
 
-```bash
-cd frontend
-npm ci            # once
-npm run build     # writes custom_components/roommind/frontend/roommind-{panel,card}.js
-```
+The fork uses `roommind_hybrid` so it does not get in the way of upstream RoomMind and you can
+switch back. Possible later: back to `roommind`.
 
-Copy the *whole* `custom_components/roommind/` folder (with the two built `.js` files) to
-`<config>/custom_components/roommind_hybrid/` on Home Assistant, so the folder name matches the
-domain. Then:
+**Switching the domain** takes two lines: `DOMAIN` in `const.py` and `domain` in
+`manifest.json` (plus the folder name on Home Assistant, below). Panel URL, card URL, panel
+path, settings store (`.storage/<domain>`) and history folder (`.storage/<domain>_history`)
+follow automatically. A new domain starts with empty settings and history: copy
+`.storage/<old>` to `.storage/<new>` and change its `"key"` field if you want to keep them.
 
-- Python or WebSocket schema changes: restart Home Assistant.
-- Frontend only: hard-refresh the browser (the panel URL carries `?v=<VERSION>`, so a cached
-  bundle stays until the version changes or you hard-refresh).
+**Folder on Home Assistant:** `<config>/custom_components/<domain>/`. Home Assistant expects
+the folder name to match the domain.
 
-Upstream's `deploy.sh` does build + copy over SSH, but deploys to `custom_components/roommind`
-and turns off SSH host key checking (`StrictHostKeyChecking=no`); it is not used for the fork.
+**Beside upstream RoomMind:** both can be *installed* at the same time, but only one may be
+*active*. They register the same WebSocket commands (`roommind/…`) and the same panel element
+(`roommind-panel`), so with both loaded one panel talks to the other's backend. To switch:
+disable the other integration (Settings → Devices & services → ⋮ → Disable) and restart Home
+Assistant. Mold notifications also share their IDs.
 
-### Release (recommended way to get the frontend bundles onto Home Assistant)
+**Tests:** upstream's tests write `"roommind"` literally in about 45 files.
+`tests/_fork_domain.py` loads `const.py` with `DOMAIN = "roommind"` before anything imports the
+integration, so the whole upstream suite runs unchanged. The fork's own domain setup is checked
+by `scripts/check_fork_hooks.py` instead.
+
+**Upstream CI checks that need domain = folder name:** `hassfest` and `HACS validation` in
+`ci.yml` fail while the domain is `roommind_hybrid` and the folder in the repository is
+`custom_components/roommind`. Renaming the folder would move every file and make each upstream
+merge much harder, so the fork accepts these two red checks. With domain `roommind` they pass.
+
+## 4. Build and deploy
+
+### Release (recommended)
 
 Upstream's `.github/workflows/release.yml` works unchanged on the fork: publishing a GitHub
 Release builds the frontend and attaches `roommind.zip`, the complete integration **including
 the built bundles**.
 
-1. Make sure `VERSION` in `const.py` equals `version` in `manifest.json` (the hook check
-   enforces this).
-2. On GitHub: *Releases → Draft a new release*, tag e.g. `v2.1.0-hybrid.1` (upstream version +
-   fork counter), publish.
-3. Download `roommind.zip` from the release and unpack it into
-   `<config>/custom_components/roommind_hybrid/`. Restart Home Assistant.
+1. `VERSION` in `const.py` must equal `version` in `manifest.json` (the hook check enforces
+   this).
+2. On GitHub: *Releases → Draft a new release → Choose a tag*, type a new tag such as
+   `v2.1.0-hybrid.1` (upstream version + fork counter), target `main`, *Generate release notes*,
+   *Publish release*. Mark it *pre-release* while testing.
+3. The *Release* workflow runs (Actions tab, ~1 minute) and adds `roommind.zip` to the release.
+4. On Home Assistant: empty `<config>/custom_components/roommind_hybrid/`, unpack `roommind.zip`
+   into it, restart Home Assistant, hard-refresh the browser.
 
-## 4. Merging upstream
+Requires GitHub Actions to be enabled on the fork (*Actions* tab; forks start with workflows
+disabled).
+
+### Local test build
+
+```bash
+cd frontend
+npm ci            # once, or after package-lock.json changed
+npm run build     # writes custom_components/roommind/frontend/roommind-{panel,card}.js
+```
+
+Copy the whole `custom_components/roommind/` folder to `<config>/custom_components/roommind_hybrid/`.
+Python or WebSocket schema changes need a restart; frontend-only changes a hard refresh.
+
+Upstream's `deploy.sh` (build + copy over SSH) deploys to `custom_components/roommind` and turns
+off SSH host key checking; it is not used for the fork.
+
+## 5. Merging upstream
 
 ```bash
 git remote add upstream https://github.com/snazzybean/roommind.git   # once
 git fetch upstream
-git checkout -b sync/upstream-<version>
+git checkout -b sync/upstream-<version> main
 git merge upstream/main
 ```
 
@@ -104,46 +145,65 @@ Expected conflicts and how to resolve them:
 
 | File | Resolution |
 |---|---|
-| `const.py` (`DOMAIN`, `VERSION`) | Keep `DOMAIN = "roommind_hybrid"`, take upstream's `VERSION` |
+| `const.py` (`DOMAIN`, `VERSION`) | Keep the fork's `DOMAIN`, take upstream's `VERSION` |
 | `manifest.json` | Keep fork `domain`/`name`, take upstream's `version` |
 | Any file in the touch points table | Keep upstream's change **and** the fork hook |
 
-Then, before merging the branch into `main`:
+Before merging the branch into `main`:
 
 ```bash
-python scripts/check_fork_hooks.py                      # all hooks present, versions aligned, no markers
-pytest tests/hybrid_master tests/test_websocket_api.py -k "hybrid or register_websocket"
-cd frontend && npm ci && npm run lint && npm test && npm run build
+python scripts/check_fork_hooks.py     # hooks, domain/version aligned, no fixed names, no markers
+pytest tests/ --cov=custom_components/roommind --cov-fail-under=95
+ruff check custom_components tests scripts && mypy custom_components/roommind/
+cd frontend && npm ci && npx tsc --noEmit && npm run lint && npm test && npm run build
 ```
+
+Merge the sync branch with a **merge commit**, never squash: the merge commit records which
+upstream commits are already in the fork, so the next sync only brings the new ones.
 
 If upstream changed something the layer depends on (coordinator cycle, settings save, the
 settings page structure), fix the hook, update the touch points table and `HOOKS`, and note it
 in the changelog below.
 
-Last trial merge: upstream **2.1.0** onto the fork (2026-12-02). One conflict (`const.py`
-`DOMAIN`/`VERSION`); after resolving it the hook check, fork tests, 119 frontend tests and the
-build pass.
+## 6. Working on the fork (git workflow)
 
-## 5. CI on the fork
+- `main` is what runs at home and what releases are made from.
+- Changes go on a branch (`hybrid/<topic>`, `sync/upstream-<version>`), as a pull request into
+  `main`, so CI runs before anything lands on `main`.
+- One topic per commit, message says what and why.
+- Releases are tagged from `main` (section 4).
 
-- **Fork checks** (`fork-checks.yml`): hook check, ruff + tests for the fork code, frontend
-  lint/test/build. Runs on push and pull requests to `main`.
-- **Release** (`release.yml`, upstream): keep enabled, it produces `roommind.zip`.
-- Upstream's other workflows (`ci.yml`, `mutation.yml`, `release-feedback.yml`, `stale-issues.yml`,
-  issue/discussion bots, dependabot auto-merge) serve the upstream project. Disable them on the
-  fork under *Actions → <workflow> → ⋯ → Disable workflow* rather than editing them, so they do
-  not become touch points. `ci.yml` in particular fails on the fork, see below.
+## 7. CI on the fork
 
-## 6. Known issues
+- **CI** (`ci.yml`, upstream): full test suite with 95 % coverage, ruff, mypy, frontend type
+  check/lint/tests. Passes on the fork, except `hassfest` and `HACS validation` (section 3).
+- **Fork checks** (`fork-checks.yml`): hook check and a full frontend build.
+- **Release** (`release.yml`, upstream): produces `roommind.zip`.
+- Upstream's project-maintenance workflows (`mutation.yml`, `release-feedback.yml`,
+  `stale-issues.yml`, issue/discussion bots, dependabot auto-merge) are not needed on the fork:
+  disable them under *Actions → <workflow> → ⋯ → Disable workflow* rather than editing them, so
+  they do not become touch points.
 
-- **Upstream tests and the renamed domain.** With `DOMAIN = "roommind_hybrid"`, 614 upstream
-  tests fail (e.g. the "rejects RoomMind's own entities" tests still expect the `roommind_`
-  prefix). They failed before the Hybrid Master settings work as well; the fork's own tests pass.
-  To be solved separately, preferably by deriving the prefix from `DOMAIN` in one place.
-- **Ruff on upstream files** reports an import-order issue in `coordinator.py` caused by the
-  fork import; harmless, left as is to keep the hook a single line.
+## 8. Known issues
 
-## 7. Changelog (fork)
+- **Test coverage of the Hybrid Master core** is low: `escalation.py` ~31 %, `demand.py` ~35 %,
+  `master_sync.py` ~20 % (`schema.py` 100 %). The total stays above 95 % thanks to upstream.
+- **hassfest / HACS validation** fail while the domain differs from the folder name (section 3).
+- **Side by side with upstream** only one may be active (section 3).
+
+## 9. Changelog (fork)
+
+### 2026-12-02 – Domain-independent, upstream 2.1.0
+- Merged upstream **2.1.0** (one conflict: `const.py` `DOMAIN`/`VERSION`).
+- Domain written only in `const.py` and `manifest.json`; panel/card URLs, panel path, panel
+  removal, history folder and all frontend links derive it (`utils/panel-path.ts`).
+- Fixed: unloading the fork removed upstream's `roommind` panel; history was shared with
+  upstream in `.storage/roommind_history`, now `.storage/<domain>_history` (fork history
+  starts fresh).
+- Upstream test suite runs on the fork (`tests/_fork_domain.py`): 4444 passed, coverage 96 %
+  (was: 614 failures).
+- `check_fork_hooks.py` reads the domain from `manifest.json` and flags fixed panel paths and
+  repeated domain names.
 
 ### 2026-12-02 – Hybrid Master settings page
 - Settings → Control → **Hybrid Master**: enable, dry-run, live status, installation, master
