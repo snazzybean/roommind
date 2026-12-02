@@ -132,6 +132,8 @@ const SETTINGS: [keyof GlobalSettings, SettingSync][] = [
   ["presence_clears_override", plain("presenceClearsOverride", false)],
   ["presence_ends_override", plain("presenceEndsOverride", false)],
   ["schedule_off_action", plain("scheduleOffAction", "eco")],
+  ["fan_quiet_start", plain("fanQuietStart", "22:00")],
+  ["fan_quiet_end", plain("fanQuietEnd", "07:00")],
   ["valve_protection_enabled", plain("valveProtectionEnabled", false)],
   ["valve_protection_interval_days", plain("valveProtectionInterval", 7)],
   [
@@ -220,6 +222,8 @@ export class RsSettings extends LitElement {
   @state() private _presenceClearsOverride = false;
   @state() private _presenceEndsOverride = false;
   @state() private _scheduleOffAction: "eco" | "off" = "eco";
+  @state() private _fanQuietStart = "22:00";
+  @state() private _fanQuietEnd = "07:00";
   @state() private _valveProtectionEnabled = false;
   @state() private _valveProtectionInterval = 7;
   @state() private _moldDetectionEnabled = false;
@@ -505,6 +509,8 @@ export class RsSettings extends LitElement {
           .outdoorHeatingMax=${this._outdoorHeatingMax}
           .predictionEnabled=${this._predictionEnabled}
           .scheduleOffAction=${this._scheduleOffAction}
+          .fanQuietStart=${this._fanQuietStart}
+          .fanQuietEnd=${this._fanQuietEnd}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-control>`;
       case "presence":

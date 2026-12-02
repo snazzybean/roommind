@@ -316,6 +316,9 @@ class RoomMindStore:
             "solar_sensor": config.get("solar_sensor", ""),
             "room_fan_entity": config.get("room_fan_entity", ""),
             "room_fan_mode": config.get("room_fan_mode", DEFAULT_ROOM_FAN_MODE),
+            # Fan quiet hours: off by default; the general times unless the room has its own
+            "fan_quiet_enabled": config.get("fan_quiet_enabled", False),
+            "fan_quiet_custom": config.get("fan_quiet_custom", False),
             "fan_quiet_start": config.get("fan_quiet_start", ""),
             "fan_quiet_end": config.get("fan_quiet_end", ""),
             "ac_dry_enabled": config.get("ac_dry_enabled", True),

@@ -215,7 +215,11 @@ export interface RoomConfig {
   /** fan.*, switch.* or input_boolean.* RoomMind runs while the room heats or cools (#266). */
   room_fan_entity?: string;
   room_fan_mode?: RoomFanMode;
-  /** Fan quiet hours, "HH:MM" (Home Assistant's time zone) or "" for none. */
+  /** Fan quiet hours switched on for this room; missing = off. */
+  fan_quiet_enabled?: boolean;
+  /** The room's own times instead of the general ones of the settings; missing = general. */
+  fan_quiet_custom?: boolean;
+  /** The room's own quiet hours, "HH:MM" (Home Assistant's time zone) or "" not set; kept while unused. */
   fan_quiet_start?: string;
   fan_quiet_end?: string;
   /** An AC with `dry` may dry the room past humidity_max (#440); missing = on. */
@@ -332,6 +336,9 @@ export interface GlobalSettings {
   mold_prevention_intensity?: "light" | "medium" | "strong";
   mold_prevention_notify_enabled?: boolean;
   mold_prevention_notify_targets?: NotificationTarget[];
+  /** General fan quiet hours, "HH:MM", for rooms without times of their own. */
+  fan_quiet_start?: string;
+  fan_quiet_end?: string;
   compressor_groups?: CompressorGroup[];
   room_order?: string[];
   group_by_floor?: boolean;

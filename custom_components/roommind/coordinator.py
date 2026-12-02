@@ -1116,8 +1116,15 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             }
 
         air_quality = self._evaluate_air_quality(area_id, room)
+        # The room's fans stay off in its quiet hours: read by the ventilation and room fan reconcile
+        fan_quiet = in_fan_quiet_hours(room, settings, dt_util.now())
         humidity_control = self._evaluate_humidity(
-            area_id, room, current_temp, current_humidity, settings.get("climate_control_active", True)
+            area_id,
+            room,
+            current_temp,
+            current_humidity,
+            settings.get("climate_control_active", True),
+            fan_quiet=fan_quiet,
         )
 
         if has_external_sensor:
@@ -1948,8 +1955,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             room_state["managed_follows_group"] = True
         room_state.update(air_quality)
         room_state.update(humidity_control)
-        # The room's fans stay off in its quiet hours: read by the ventilation and room fan reconcile
-        room_state["fan_quiet"] = in_fan_quiet_hours(room, dt_util.now())
+        room_state["fan_quiet"] = fan_quiet
         if waiting_for_data:
             room_state["waiting_for_data"] = True
         return room_state
@@ -3163,6 +3169,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         current_temp: float | None,
         current_humidity: float | None,
         control_active: bool,
+        *,
+        fan_quiet: bool = False,
     ) -> dict[str, Any]:
         """Whether the room is past its humidity limits, with hysteresis (#518, #526).
 
@@ -3195,7 +3203,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         result["humidity_low"] = level == HUMIDITY_LOW
         controlled = control_active and room.get("climate_control_enabled", True)
         if level == HUMIDITY_HIGH and room.get("ventilation_entity") and controlled:
-            if in_fan_quiet_hours(room, dt_util.now()):
+            if fan_quiet:
                 # Quiet hours keep the fan off: judge the outdoor air as for a start, not a running fan
                 self._humidity.stop_venting(area_id)
             dries = self._humidity.ventilation_dries(

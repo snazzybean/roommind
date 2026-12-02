@@ -90,6 +90,8 @@ export class RoomMindPanel extends LitElement {
   @state() private _moldDetectionEnabled = false;
   @state() private _moldPreventionEnabled = false;
   @state() private _moldPreventionIntensity = "medium";
+  @state() private _fanQuietStart = "22:00";
+  @state() private _fanQuietEnd = "07:00";
   @state() private _anyoneHome = true;
   @state() private _presencePersons: string[] = [];
   @state() private _presenceAwayAction: PresenceAwayAction = "eco";
@@ -564,6 +566,8 @@ export class RoomMindPanel extends LitElement {
             .moldDetectionEnabled=${this._moldDetectionEnabled}
             .moldPreventionEnabled=${this._moldPreventionEnabled}
             .moldPreventionIntensityGlobal=${this._moldPreventionIntensity}
+            .fanQuietStartGlobal=${this._fanQuietStart}
+            .fanQuietEndGlobal=${this._fanQuietEnd}
             @room-updated=${this._onRoomUpdated}
             @room-deleted=${this._onRoomDeleted}
             @open-analytics=${this._onGoToAnalytics}
@@ -717,6 +721,8 @@ export class RoomMindPanel extends LitElement {
         mold_detection_enabled: boolean;
         mold_prevention_enabled: boolean;
         mold_prevention_intensity: string;
+        fan_quiet_start?: string;
+        fan_quiet_end?: string;
       }>({
         type: "roommind/rooms/list",
       });
@@ -750,6 +756,8 @@ export class RoomMindPanel extends LitElement {
       this._moldDetectionEnabled = result.mold_detection_enabled ?? false;
       this._moldPreventionEnabled = result.mold_prevention_enabled ?? false;
       this._moldPreventionIntensity = result.mold_prevention_intensity ?? "medium";
+      this._fanQuietStart = result.fan_quiet_start ?? "22:00";
+      this._fanQuietEnd = result.fan_quiet_end ?? "07:00";
       this._anyoneHome = result.anyone_home ?? true;
       this._presencePersons = result.presence_persons ?? [];
       this._presenceAwayAction = result.presence_away_action ?? "eco";

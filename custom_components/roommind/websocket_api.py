@@ -19,6 +19,8 @@ from .const import (
     DEFAULT_COMPRESSOR_MIN_RUN_MINUTES,
     DEFAULT_CONFLICT_RESOLUTION,
     DEFAULT_CONTROL_MODE,
+    DEFAULT_FAN_QUIET_END,
+    DEFAULT_FAN_QUIET_START,
     DOMAIN,
     FAN_QUIET_TIME_PATTERN,
     HUMIDITY_DEVICE_DOMAINS,
@@ -204,6 +206,8 @@ _ROOM_SAVE_FIELDS = (
     "solar_sensor",
     "room_fan_entity",
     "room_fan_mode",
+    "fan_quiet_enabled",
+    "fan_quiet_custom",
     "fan_quiet_start",
     "fan_quiet_end",
     "ac_dry_enabled",
@@ -271,6 +275,8 @@ _SETTINGS_SAVE_FIELDS = (
     "mold_prevention_intensity",
     "mold_prevention_notify_enabled",
     "mold_prevention_notify_targets",
+    "fan_quiet_start",
+    "fan_quiet_end",
     "room_order",
     "group_by_floor",
     "floor_order",
@@ -529,6 +535,8 @@ async def websocket_list_rooms(
             "mold_detection_enabled": settings.get("mold_detection_enabled", False),
             "mold_prevention_enabled": settings.get("mold_prevention_enabled", False),
             "mold_prevention_intensity": settings.get("mold_prevention_intensity", "medium"),
+            "fan_quiet_start": settings.get("fan_quiet_start", DEFAULT_FAN_QUIET_START),
+            "fan_quiet_end": settings.get("fan_quiet_end", DEFAULT_FAN_QUIET_END),
         },
     )
 
@@ -660,7 +668,9 @@ async def websocket_list_rooms(
             "", vol.All(str, vol.Match(rf"^({'|'.join(VENTILATION_DOMAINS)})\.[a-z0-9_]+$"))
         ),
         vol.Optional("room_fan_mode"): vol.In(ROOM_FAN_MODES),
-        # Fan quiet hours: "HH:MM" or "" (none)
+        # Fan quiet hours: on/off, the general times or the room's own ("HH:MM", "" not set)
+        vol.Optional("fan_quiet_enabled"): bool,
+        vol.Optional("fan_quiet_custom"): bool,
         vol.Optional("fan_quiet_start"): vol.Any("", vol.All(str, vol.Match(FAN_QUIET_TIME_PATTERN))),
         vol.Optional("fan_quiet_end"): vol.Any("", vol.All(str, vol.Match(FAN_QUIET_TIME_PATTERN))),
         vol.Optional("ac_dry_enabled"): bool,
@@ -1050,6 +1060,9 @@ async def websocket_get_settings(
                 vol.Optional("notify_when", default="always"): vol.In(["always", "home_only"]),
             }
         ],
+        # General fan quiet hours, for rooms that switch them on without times of their own
+        vol.Optional("fan_quiet_start"): vol.All(str, vol.Match(FAN_QUIET_TIME_PATTERN)),
+        vol.Optional("fan_quiet_end"): vol.All(str, vol.Match(FAN_QUIET_TIME_PATTERN)),
         vol.Optional("room_order"): [str],
         vol.Optional("group_by_floor"): bool,
         vol.Optional("floor_order"): [str],

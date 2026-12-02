@@ -2,8 +2,8 @@ name: fan-quiet-hours-bathroom
 description: >
   Fan quiet hours keep a bathroom exhaust fan off at night. The two bathrooms of
   humidity-bathroom-fan-control (upper limit 60 %, the exhaust fan as ventilation entity, an
-  outdoor humidity sensor); Bad 1 with quiet hours 22:00-07:00 (HA time zone Europe/Berlin),
-  Bad 2 without them as reference. Both start at 60 %: at 00:01 only Bad 2's fan runs. Day 0
+  outdoor humidity sensor); Bad 1 with the general quiet hours (22:00-07:00 by default, HA
+  time zone Europe/Berlin), Bad 2 without them as reference. Both start at 60 %: at 00:01 only Bad 2's fan runs. Day 0
   a shower at 06:30, inside Bad 1's quiet hours: Bad 2's fan runs, Bad 1's waits and starts at
   07:00 because the room is still too humid. Day 0 a shower at 21:40 starts both fans; at 22:00
   Bad 1's goes off at once, within its 15 min minimum run, while the room is still too humid.
@@ -15,7 +15,7 @@ duration: 2d
 # milder than the base (-12 °C) so the shower passes the limit; still dry outdoor air
 weather: {profile: temperate}
 timeline:
-  - {at: "+0d00h01m", do: roommind.ws, type: roommind/rooms/save, area_id: bad, humidity_max: 60, ventilation_entity: fan.bad_luefter, fan_quiet_start: "22:00", fan_quiet_end: "07:00"}
+  - {at: "+0d00h01m", do: roommind.ws, type: roommind/rooms/save, area_id: bad, humidity_max: 60, ventilation_entity: fan.bad_luefter, fan_quiet_enabled: true}
   - {at: "+0d00h01m30s", do: roommind.ws, type: roommind/rooms/save, area_id: bad2, humidity_max: 60, ventilation_entity: switch.bad2_luefter}
   - {at: "+0d06h30m", do: humidity.event, room: bad, grams: 450, for: 15m}
   - {at: "+0d06h30m30s", do: humidity.event, room: bad2, grams: 450, for: 15m}

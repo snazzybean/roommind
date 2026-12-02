@@ -28,6 +28,13 @@ import "./shared/rs-field";
 import "./shared/rs-number-field";
 import "./shared/rs-icon-button";
 import "./shared/rs-info-icon";
+import {
+  DEFAULT_FAN_QUIET_END,
+  DEFAULT_FAN_QUIET_START,
+  QUIET_TIME,
+  quietTimeField,
+  quietWindow,
+} from "./shared/quiet-time-field";
 import "./shared/rs-list-row";
 import "./shared/rs-segmented";
 
@@ -82,10 +89,8 @@ const EMPTY_KEYS: Partial<Record<SensorKind, TranslationKey>> = {
   room_fan: "sensors.no_room_fan",
 };
 
-/** Fan quiet hours: "HH:MM" on a 24 h clock, as the backend takes them. */
-const QUIET_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
-const DEFAULT_FAN_QUIET_START = "22:00";
-const DEFAULT_FAN_QUIET_END = "07:00";
+/** The general quiet hours in the settings (opened in place by the panel). */
+const QUIET_SETTINGS_PATH = "/roommind/settings/control";
 
 const ROOM_FAN_MODES: { value: RoomFanMode; key: TranslationKey }[] = [
   { value: "heat", key: "sensors.room_fan_heat" },
@@ -122,9 +127,16 @@ export class RsSensorSection extends LitElement {
   @property({ type: String }) public roomFanMode: RoomFanMode = "both";
   /** The room can heat and cool: the fan's heat/cool/both choice is offered. */
   @property({ type: Boolean }) public roomFanChoice = false;
-  /** Fan quiet hours, "HH:MM" or "": RoomMind switches neither the ventilation nor the room fan on. */
+  /** Fan quiet hours: RoomMind switches neither the ventilation nor the room fan on in them. */
+  @property({ type: Boolean }) public fanQuietEnabled = false;
+  /** The room's own times instead of the general ones; the own ones stay stored either way. */
+  @property({ type: Boolean }) public fanQuietCustom = false;
+  /** The room's own times, "HH:MM" or "" (not set). */
   @property({ type: String }) public fanQuietStart = "";
   @property({ type: String }) public fanQuietEnd = "";
+  /** The general times of the settings. */
+  @property({ type: String }) public fanQuietStartGlobal = DEFAULT_FAN_QUIET_START;
+  @property({ type: String }) public fanQuietEndGlobal = DEFAULT_FAN_QUIET_END;
   /** An AC may dry the room past the upper humidity limit (#440). */
   @property({ type: Boolean }) public acDryEnabled = true;
   /** The room has an AC that can dry (see rs-room-detail `_acDryChoice`): the switch is offered. */
@@ -453,26 +465,34 @@ export class RsSensorSection extends LitElement {
     );
   }
 
-  /** Whether both quiet-hour times are filled in; the switch and the time fields follow this. */
-  private get _fanQuietSet(): boolean {
+  /** Whether the room's own times are both filled in. */
+  private get _ownQuietSet(): boolean {
     return QUIET_TIME.test(this.fanQuietStart) && QUIET_TIME.test(this.fanQuietEnd);
   }
 
-  /** Whether quiet hours hold at some time; the same time twice means none. */
+  /** The times in force: the room's own while it uses them (and has them), else the general ones. */
+  private get _quietTimes(): [string, string] {
+    return this.fanQuietCustom && this._ownQuietSet
+      ? [this.fanQuietStart, this.fanQuietEnd]
+      : [this.fanQuietStartGlobal, this.fanQuietEndGlobal];
+  }
+
+  /** Whether quiet hours hold at some time: switched on, times apart. */
   private get _hasFanQuiet(): boolean {
-    return this._fanQuietSet && this.fanQuietStart !== this.fanQuietEnd;
+    return this.fanQuietEnabled && quietWindow(...this._quietTimes);
   }
 
   /** The fan quiet hours and whether they hold now. */
   private _renderFanQuietRow() {
     if (!this._hasFanQuiet || !(this.ventilationEntity || this.roomFanEntity)) return nothing;
     const l = this.hass.language;
+    const [start, end] = this._quietTimes;
     return html`<rs-list-row
       clickable
       chevron
       icon="mdi:fan-off"
       .heading=${localize("sensors.fan_quiet", l)}
-      .secondary=${`${this.fanQuietStart}–${this.fanQuietEnd}`}
+      .secondary=${`${start}–${end}`}
       .value=${this.live?.fan_quiet ? localize("sensors.fan_quiet_active", l) : ""}
       @row-click=${this._fireEdit}
     ></rs-list-row>`;
@@ -1022,12 +1042,15 @@ export class RsSensorSection extends LitElement {
     </rs-field>`;
   }
 
-  /** Quiet hours for the ventilation and the room fan: nothing switched on from start to end. */
+  /**
+   * Quiet hours for the ventilation and the room fan: nothing switched on from start to end. The
+   * switch and the general/own choice only set flags, so the room's own times come back with them.
+   */
   private _renderFanQuietHours(l: string) {
     if (!this.ventilationEntity && !this.roomFanEntity) return nothing;
-    // On while both times are filled in, also the same time twice: changing "From" to the time in
-    // "Until" on the way to a new window must not hide the fields
-    const on = this._fanQuietSet;
+    const on = this.fanQuietEnabled;
+    const general = `${this.fanQuietStartGlobal}–${this.fanQuietEndGlobal}`;
+    const [start, end] = this._quietTimes;
     return html`<section class="group" data-kind="fan_quiet">
       <h4 class="group-title">
         <ha-icon icon="mdi:fan-off" aria-hidden="true"></ha-icon>
@@ -1039,61 +1062,94 @@ export class RsSensorSection extends LitElement {
         wrap
         .heading=${localize("sensors.fan_quiet_switch", l)}
         .checked=${on}
-        @toggle-changed=${(e: CustomEvent<boolean>) => {
-          this._fireSensorChanged("fan_quiet_start", e.detail ? DEFAULT_FAN_QUIET_START : "");
-          this._fireSensorChanged("fan_quiet_end", e.detail ? DEFAULT_FAN_QUIET_END : "");
-        }}
+        @toggle-changed=${(e: CustomEvent<boolean>) =>
+          this._fireSensorChanged("fan_quiet_enabled", e.detail)}
       ></rs-list-row>
       ${
         on
           ? html`<p class="note">${localize("sensors.fan_quiet_note", l)}</p>
-              <div class="pair">
-                ${this._renderQuietTime("fan_quiet_start", this.fanQuietStart, l)}
-                ${this._renderQuietTime("fan_quiet_end", this.fanQuietEnd, l)}
-              </div>
+              <rs-field .label=${localize("sensors.fan_quiet_times", l)}>
+                <rs-segmented
+                  wrap
+                  .label=${localize("sensors.fan_quiet_times", l)}
+                  .options=${[
+                    {
+                      value: "general",
+                      label: localize("sensors.fan_quiet_general", l, { times: general }),
+                    },
+                    { value: "own", label: localize("sensors.fan_quiet_own", l) },
+                  ]}
+                  .value=${this.fanQuietCustom ? "own" : "general"}
+                  @value-changed=${(e: CustomEvent<{ value: string | null }>) => {
+                    if (e.detail.value) this._setQuietCustom(e.detail.value === "own");
+                  }}
+                ></rs-segmented>
+              </rs-field>
               ${
-                this._hasFanQuiet
-                  ? nothing
-                  : html`<p class="note">${localize("sensors.fan_quiet_same", l)}</p>`
+                this.fanQuietCustom
+                  ? html`<div class="pair">
+                      ${this._renderQuietTime("fan_quiet_start", start, l)}
+                      ${this._renderQuietTime("fan_quiet_end", end, l)}
+                    </div>`
+                  : html`<rs-list-row
+                      href=${QUIET_SETTINGS_PATH}
+                      chevron
+                      icon="mdi:cog-outline"
+                      .heading=${localize("sensors.fan_quiet_open_settings", l)}
+                      @click=${this._onQuietSettingsClick}
+                    ></rs-list-row>`
+              }
+              ${
+                start === end
+                  ? html`<p class="note">${localize("sensors.fan_quiet_same", l)}</p>`
+                  : nothing
               }`
           : nothing
       }
     </section>`;
   }
 
-  /**
-   * Home Assistant's own time field shows the time in HA's format; a plain time field is the
-   * fallback for releases that do not define ha-selector in the panel. A cleared field keeps the
-   * stored time: quiet hours are switched off with the switch.
-   */
-  private _renderQuietTime(key: "fan_quiet_start" | "fan_quiet_end", value: string, l: string) {
-    const label = localize(
-      key === "fan_quiet_start" ? "sensors.fan_quiet_start" : "sensors.fan_quiet_end",
-      l,
-    );
-    const fire = (raw: string | undefined) => {
-      const time = (raw ?? "").slice(0, 5);
-      if (QUIET_TIME.test(time) && time !== value) this._fireSensorChanged(key, time);
-    };
-    if (customElements.get("ha-selector")) {
-      return html`<ha-selector
-        .hass=${this.hass}
-        .selector=${{ time: { no_second: true } }}
-        .label=${label}
-        .required=${true}
-        .value=${value}
-        @value-changed=${(e: CustomEvent<{ value?: string }>) => {
-          e.stopPropagation();
-          fire(e.detail.value);
-        }}
-      ></ha-selector>`;
+  /** General or own times. Own ones not set yet start from the general ones. */
+  private _setQuietCustom(custom: boolean) {
+    if (custom === this.fanQuietCustom) return;
+    if (custom && !this._ownQuietSet) {
+      this._fireSensorChanged("fan_quiet_start", this.fanQuietStartGlobal);
+      this._fireSensorChanged("fan_quiet_end", this.fanQuietEndGlobal);
     }
-    return html`<ha-textfield
-      type="time"
-      .label=${label}
-      .value=${value}
-      @change=${(e: Event) => fire((e.target as HTMLInputElement).value)}
-    ></ha-textfield>`;
+    this._fireSensorChanged("fan_quiet_custom", custom);
+  }
+
+  private _renderQuietTime(key: "fan_quiet_start" | "fan_quiet_end", value: string, l: string) {
+    return quietTimeField({
+      hass: this.hass,
+      label: localize(
+        key === "fan_quiet_start" ? "sensors.fan_quiet_start" : "sensors.fan_quiet_end",
+        l,
+      ),
+      value,
+      onChange: (time) => {
+        // Own times only half stored show (and count as) the general ones: store the other as shown
+        if (!this._ownQuietSet) {
+          const [start, end] = this._quietTimes;
+          if (key === "fan_quiet_start") this._fireSensorChanged("fan_quiet_end", end);
+          else this._fireSensorChanged("fan_quiet_start", start);
+        }
+        this._fireSensorChanged(key, time);
+      },
+    });
+  }
+
+  private _onQuietSettingsClick(e: MouseEvent) {
+    // Ctrl/Cmd/Shift/middle click keep the browser's "open in new tab".
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return;
+    e.preventDefault();
+    this.dispatchEvent(
+      new CustomEvent("open-settings", {
+        detail: { category: "control" },
+        bubbles: true,
+        composed: true,
+      }),
+    );
   }
 
   private _renderWindowSettings(l: string) {
