@@ -93,10 +93,15 @@ Assistant. Mold notifications also share their IDs.
 integration, so the whole upstream suite runs unchanged. The fork's own domain setup is checked
 by `scripts/check_fork_hooks.py` instead.
 
-**Upstream CI checks that need domain = folder name:** `hassfest` and `HACS validation` in
-`ci.yml` fail while the domain is `roommind_hybrid` and the folder in the repository is
-`custom_components/roommind`. Renaming the folder would move every file and make each upstream
-merge much harder, so the fork accepts these two red checks. With domain `roommind` they pass.
+**Upstream CI check that needs domain = folder name:** `hassfest` in `ci.yml` fails while the
+domain is `roommind_hybrid` and the folder in the repository is `custom_components/roommind`.
+Renaming the folder would move every file and make each upstream merge much harder, so the fork
+accepts this red check. With domain `roommind` it passes.
+
+**HACS validation** checks the GitHub repository itself: Issues must be enabled
+(*Settings → General → Features → Issues*) and the repository needs topics (*About* ⚙ on the
+repository page, e.g. `home-assistant`, `hacs`, `homeassistant-integration`). A fork starts
+with Issues off and no topics.
 
 ## 4. Build and deploy
 
@@ -176,7 +181,8 @@ in the changelog below.
 ## 7. CI on the fork
 
 - **CI** (`ci.yml`, upstream): full test suite with 95 % coverage, ruff, mypy, frontend type
-  check/lint/tests. Passes on the fork, except `hassfest` and `HACS validation` (section 3).
+  check/lint/tests. Passes on the fork, except `hassfest` (domain ≠ folder) and, until Issues
+  and topics are set, `HACS validation` (section 3).
 - **Fork checks** (`fork-checks.yml`): hook check and a full frontend build.
 - **Release** (`release.yml`, upstream): produces `roommind.zip`.
 - Upstream's project-maintenance workflows (`mutation.yml`, `release-feedback.yml`,
@@ -188,10 +194,13 @@ in the changelog below.
 
 - **Test coverage of the Hybrid Master core** is low: `escalation.py` ~31 %, `demand.py` ~35 %,
   `master_sync.py` ~20 % (`schema.py` 100 %). The total stays above 95 % thanks to upstream.
-- **hassfest / HACS validation** fail while the domain differs from the folder name (section 3).
+- **hassfest** fails while the domain differs from the folder name (section 3).
 - **Side by side with upstream** only one may be active (section 3).
 
 ## 9. Changelog (fork)
+
+### 2026-12-02 – Docs: HACS validation
+- HACS validation fails on repository settings (Issues off, no topics), not on the domain.
 
 ### 2026-12-02 – Domain-independent, upstream 2.1.0
 - Merged upstream **2.1.0** (one conflict: `const.py` `DOMAIN`/`VERSION`).
