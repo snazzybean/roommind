@@ -7,6 +7,20 @@ export const QUIET_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const DEFAULT_FAN_QUIET_START = "22:00";
 export const DEFAULT_FAN_QUIET_END = "07:00";
 
+/** The room's fans that have quiet hours, each apart. */
+export type QuietDevice = "ventilation" | "room_fan";
+
+/** One fan's quiet hours in a room: switched on, own times instead of the general ones, the own times. */
+export interface QuietConfig {
+  enabled: boolean;
+  custom: boolean;
+  /** "HH:MM" or "" (not set); kept while unused. */
+  start: string;
+  end: string;
+}
+
+export const QUIET_OFF: QuietConfig = { enabled: false, custom: false, start: "", end: "" };
+
 /** Both times filled in and apart: quiet hours that hold at some time. */
 export function quietWindow(start: string, end: string): boolean {
   return QUIET_TIME.test(start) && QUIET_TIME.test(end) && start !== end;

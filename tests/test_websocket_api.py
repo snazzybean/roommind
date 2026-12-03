@@ -4390,28 +4390,39 @@ async def test_save_settings_compressor_master_not_roommind_itself(ws_hass, stor
 
 @pytest.mark.asyncio
 async def test_save_room_fan_quiet_hours(ws_hass, store, connection):
-    """Fan quiet hours: off and without own times for new rooms; switching keeps the stored times."""
+    """Quiet hours per fan: off and without own times for new rooms; switching keeps the stored times."""
     await store.async_load()
     msg = {"type": "roommind/rooms/save", "area_id": "living"}
     await _save_room(ws_hass, connection, {**msg, "id": 2, "comfort_heat": 21.0})
     room = store.get_room("living")
-    assert room["fan_quiet_enabled"] is False
-    assert room["fan_quiet_custom"] is False
-    assert room["fan_quiet_start"] == ""
-    assert room["fan_quiet_end"] == ""
-    own = {"fan_quiet_enabled": True, "fan_quiet_custom": True, "fan_quiet_start": "21:30", "fan_quiet_end": "06:45"}
+    for device in ("ventilation", "room_fan"):
+        assert room[f"{device}_quiet_enabled"] is False
+        assert room[f"{device}_quiet_custom"] is False
+        assert (room[f"{device}_quiet_start"], room[f"{device}_quiet_end"]) == ("", "")
+    own = {
+        "ventilation_quiet_enabled": True,
+        "ventilation_quiet_custom": True,
+        "ventilation_quiet_start": "21:30",
+        "ventilation_quiet_end": "06:45",
+    }
     await _save_room(ws_hass, connection, {**msg, "id": 3, **own})
     connection.send_error.assert_not_called()
-    assert {k: store.get_room("living")[k] for k in own} == own
-    # Off, then the general times: the own ones stay stored for later
-    await _save_room(ws_hass, connection, {**msg, "id": 4, "fan_quiet_enabled": False})
-    await _save_room(ws_hass, connection, {**msg, "id": 5, "fan_quiet_custom": False})
     room = store.get_room("living")
-    assert (room["fan_quiet_enabled"], room["fan_quiet_custom"]) == (False, False)
-    assert (room["fan_quiet_start"], room["fan_quiet_end"]) == ("21:30", "06:45")
-    await _save_room(ws_hass, connection, {**msg, "id": 6, "fan_quiet_start": ""})
-    assert store.get_room("living")["fan_quiet_start"] == ""
-    assert store.get_room("living")["fan_quiet_end"] == "06:45"
+    assert {k: room[k] for k in own} == own
+    # The room fan is set apart: untouched by the ventilation's quiet hours
+    assert (room["room_fan_quiet_enabled"], room["room_fan_quiet_start"]) == (False, "")
+    # Off, then the general times: the own ones stay stored for later
+    await _save_room(ws_hass, connection, {**msg, "id": 4, "ventilation_quiet_enabled": False})
+    await _save_room(ws_hass, connection, {**msg, "id": 5, "ventilation_quiet_custom": False})
+    room = store.get_room("living")
+    assert (room["ventilation_quiet_enabled"], room["ventilation_quiet_custom"]) == (False, False)
+    assert (room["ventilation_quiet_start"], room["ventilation_quiet_end"]) == ("21:30", "06:45")
+    await _save_room(
+        ws_hass, connection, {**msg, "id": 6, "room_fan_quiet_enabled": True, "room_fan_quiet_end": "08:00"}
+    )
+    room = store.get_room("living")
+    assert (room["room_fan_quiet_enabled"], room["room_fan_quiet_end"]) == (True, "08:00")
+    assert room["ventilation_quiet_end"] == "06:45"
 
 
 @pytest.mark.asyncio
@@ -4448,19 +4459,24 @@ def test_room_fan_quiet_flags_schema():
 
     schema = websocket_save_room._ws_schema
     base = {"type": "roommind/rooms/save", "id": 1, "area_id": "living"}
-    for field in ("fan_quiet_enabled", "fan_quiet_custom"):
+    for field in (
+        "ventilation_quiet_enabled",
+        "ventilation_quiet_custom",
+        "room_fan_quiet_enabled",
+        "room_fan_quiet_custom",
+    ):
         assert schema({**base, field: True})[field] is True
         with pytest.raises(vol.Invalid):
             schema({**base, field: "yes"})
 
 
 def test_fan_quiet_hours_schema():
-    """Fan quiet hours: "HH:MM" on a 24 h clock or ""."""
+    """A room's own quiet hours per fan: "HH:MM" on a 24 h clock or ""."""
     import voluptuous as vol
 
     schema = websocket_save_room._ws_schema
     base = {"type": "roommind/rooms/save", "id": 1, "area_id": "living"}
-    for field in ("fan_quiet_start", "fan_quiet_end"):
+    for field in ("ventilation_quiet_start", "ventilation_quiet_end", "room_fan_quiet_start", "room_fan_quiet_end"):
         for value in ("", "00:00", "07:00", "22:30", "23:59"):
             assert schema({**base, field: value})[field] == value
         for bad in ("24:00", "7:00", "22:60", "22:00:00", "22:00\n", "late", None, 2200):

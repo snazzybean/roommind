@@ -271,7 +271,7 @@ describe("roomHints fan quiet hours", () => {
         current_humidity: 78,
         humidity_high: true,
         humidity_ventilate: true,
-        fan_quiet: true,
+        ventilation_quiet: true,
       }),
       "controlled",
       ctx,
@@ -283,7 +283,7 @@ describe("roomHints fan quiet hours", () => {
         current_humidity: 78,
         humidity_high: true,
         humidity_vent_blocked: true,
-        fan_quiet: true,
+        ventilation_quiet: true,
       }),
       "controlled",
       ctx,
@@ -296,7 +296,7 @@ describe("roomHints fan quiet hours", () => {
       co2: 1400,
       air_quality_bad: true,
       air_quality_reason: "co2" as const,
-      fan_quiet: true,
+      ventilation_quiet: true,
     };
     const withVent = { ...room(co2), ventilation_entity: "fan.x" } as RoomConfig;
     expect(hintText(roomHints(withVent, "controlled", ctx)[0], "de")).toBe(
@@ -306,7 +306,12 @@ describe("roomHints fan quiet hours", () => {
       "CO₂ 1.400 ppm, bitte lüften",
     );
     const voc = {
-      ...room({ voc: 300, air_quality_bad: true, air_quality_reason: "voc", fan_quiet: true }),
+      ...room({
+        voc: 300,
+        air_quality_bad: true,
+        air_quality_reason: "voc",
+        ventilation_quiet: true,
+      }),
       ventilation_entity: "fan.x",
     } as RoomConfig;
     expect(hintText(roomHints(voc, "controlled", ctx)[0], "de")).toBe(

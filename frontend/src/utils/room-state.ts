@@ -424,7 +424,7 @@ function airQualityHint(
 ): RoomHint | null {
   if (!live.air_quality_bad) return null;
   const venting = !!live.ventilation_active;
-  const quiet = !venting && hasVentilation && !!live.fan_quiet;
+  const quiet = !venting && hasVentilation && !!live.ventilation_quiet;
   if (live.air_quality_reason === "co2" && live.co2 != null) {
     return {
       id: "air_quality",
@@ -464,7 +464,7 @@ function humidityHint(live: NonNullable<RoomConfig["live"]>, language: string): 
         ? "card.hint.humidity_ac_drying"
         : live.ventilation_active && live.humidity_ventilate
           ? "card.hint.humidity_venting"
-          : live.humidity_ventilate && live.fan_quiet
+          : live.humidity_ventilate && live.ventilation_quiet
             ? "card.hint.humidity_quiet"
             : live.humidity_vent_blocked
               ? "card.hint.humidity_outdoor_wetter"

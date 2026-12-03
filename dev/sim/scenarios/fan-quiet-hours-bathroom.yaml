@@ -2,7 +2,7 @@ name: fan-quiet-hours-bathroom
 description: >
   Fan quiet hours keep a bathroom exhaust fan off at night. The two bathrooms of
   humidity-bathroom-fan-control (upper limit 60 %, the exhaust fan as ventilation entity, an
-  outdoor humidity sensor); Bad 1 with the general quiet hours (22:00-07:00 by default, HA
+  outdoor humidity sensor); Bad 1's ventilation with the general quiet hours (22:00-07:00 by default, HA
   time zone Europe/Berlin), Bad 2 without them as reference. Both start at 60 %: at 00:01 only Bad 2's fan runs. Day 0
   a shower at 06:30, inside Bad 1's quiet hours: Bad 2's fan runs, Bad 1's waits and starts at
   07:00 because the room is still too humid. Day 0 a shower at 21:40 starts both fans; at 22:00
@@ -15,7 +15,7 @@ duration: 2d
 # milder than the base (-12 °C) so the shower passes the limit; still dry outdoor air
 weather: {profile: temperate}
 timeline:
-  - {at: "+0d00h01m", do: roommind.ws, type: roommind/rooms/save, area_id: bad, humidity_max: 60, ventilation_entity: fan.bad_luefter, fan_quiet_enabled: true}
+  - {at: "+0d00h01m", do: roommind.ws, type: roommind/rooms/save, area_id: bad, humidity_max: 60, ventilation_entity: fan.bad_luefter, ventilation_quiet_enabled: true}
   - {at: "+0d00h01m30s", do: roommind.ws, type: roommind/rooms/save, area_id: bad2, humidity_max: 60, ventilation_entity: switch.bad2_luefter}
   - {at: "+0d06h30m", do: humidity.event, room: bad, grams: 450, for: 15m}
   - {at: "+0d06h30m30s", do: humidity.event, room: bad2, grams: 450, for: 15m}
@@ -27,11 +27,11 @@ timeline:
   - {at: "+1d23h30m", do: device.manual, entity_id: fan.bad_luefter, state: "off"}
 expect:
   - {invariant: no_rejected_commands}
-  - {check: "room.bad.fan_quiet == true and room.bad2.fan_quiet == false and state('fan.bad_luefter') == 'off' and state('switch.bad2_luefter') == 'on'", at: "+0d00h10m", label: at night only the fan without quiet hours runs}
+  - {check: "room.bad.ventilation_quiet == true and room.bad2.ventilation_quiet == false and state('fan.bad_luefter') == 'off' and state('switch.bad2_luefter') == 'on'", at: "+0d00h10m", label: at night only the fan without quiet hours runs}
   - {check: "room.bad.humidity_high == true and state('fan.bad_luefter') == 'off' and state('switch.bad2_luefter') == 'on'", at: "+0d06h55m", label: the shower in the quiet hours runs only Bad 2's fan}
-  - {check: "room.bad.fan_quiet == false and state('fan.bad_luefter') == 'on' and room.bad.ventilation_active == true", at: "+0d07h03m", label: quiet hours over and still too humid - the fan starts at once}
+  - {check: "room.bad.ventilation_quiet == false and state('fan.bad_luefter') == 'on' and room.bad.ventilation_active == true", at: "+0d07h03m", label: quiet hours over and still too humid - the fan starts at once}
   - {check: "state('fan.bad_luefter') == 'on' and state('switch.bad2_luefter') == 'on'", at: "+0d21h59m", label: the evening shower starts both fans}
-  - {check: "room.bad.fan_quiet == true and room.bad.humidity_high == true and state('fan.bad_luefter') == 'off' and state('switch.bad2_luefter') == 'on'", at: "+0d22h02m", label: quiet hours switch the running fan off within its minimum run}
+  - {check: "room.bad.ventilation_quiet == true and room.bad.humidity_high == true and state('fan.bad_luefter') == 'off' and state('switch.bad2_luefter') == 'on'", at: "+0d22h02m", label: quiet hours switch the running fan off within its minimum run}
   - {check: "state('fan.bad_luefter') == 'on' and room.bad.ventilation_active == true", at: "+1d07h50m", label: outside the quiet hours a normal run}
   - {check: "state('fan.bad_luefter') == 'on' and room.bad.ventilation_active == false", at: "+1d23h20m", label: a fan switched on by hand in the quiet hours stays on}
   - {check: "state('fan.bad_luefter') == 'off'", at: "+1d23h40m", label: and off once the hand switches it off}

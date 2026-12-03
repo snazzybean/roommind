@@ -76,8 +76,10 @@ export interface RoomLiveData {
   solar_sensor?: SolarSensorLive | null;
   /** RoomMind runs the room fan while the room heats or cools (#266). */
   room_fan_active?: boolean;
-  /** The room is in its fan quiet hours: RoomMind switches no ventilation or room fan on. */
-  fan_quiet?: boolean;
+  /** The ventilation is in its quiet hours: RoomMind does not switch it on. */
+  ventilation_quiet?: boolean;
+  /** The room fan is in its quiet hours: RoomMind does not switch it on. */
+  room_fan_quiet?: boolean;
   mold_risk_level: "ok" | "warning" | "critical";
   mold_surface_rh: number | null;
   mold_surface_temp: number | null;
@@ -215,13 +217,18 @@ export interface RoomConfig {
   /** fan.*, switch.* or input_boolean.* RoomMind runs while the room heats or cools (#266). */
   room_fan_entity?: string;
   room_fan_mode?: RoomFanMode;
-  /** Fan quiet hours switched on for this room; missing = off. */
-  fan_quiet_enabled?: boolean;
-  /** The room's own times instead of the general ones of the settings; missing = general. */
-  fan_quiet_custom?: boolean;
-  /** The room's own quiet hours, "HH:MM" (Home Assistant's time zone) or "" not set; kept while unused. */
-  fan_quiet_start?: string;
-  fan_quiet_end?: string;
+  /** Quiet hours of the ventilation switched on; missing = off. */
+  ventilation_quiet_enabled?: boolean;
+  /** Its own times instead of the general ones of the settings; missing = general. */
+  ventilation_quiet_custom?: boolean;
+  /** Its own quiet hours, "HH:MM" (Home Assistant's time zone) or "" not set; kept while unused. */
+  ventilation_quiet_start?: string;
+  ventilation_quiet_end?: string;
+  /** The same for the room fan, set apart from the ventilation. */
+  room_fan_quiet_enabled?: boolean;
+  room_fan_quiet_custom?: boolean;
+  room_fan_quiet_start?: string;
+  room_fan_quiet_end?: string;
   /** An AC with `dry` may dry the room past humidity_max (#440); missing = on. */
   ac_dry_enabled?: boolean;
   preheat_enabled?: boolean;

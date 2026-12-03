@@ -150,9 +150,10 @@ def test_open_window_blocks_the_fan_and_drops_the_post_run():
 
 
 def test_quiet_hours_block_the_fan_and_drop_the_post_run():
+    """The room fan's own quiet hours; the ventilation's do not touch it (see the next test)."""
     tracker = RoomFanTracker()
     _claims(tracker, _room(), {"mode": MODE_HEATING}, 0.0)
-    wanted, blocked = _claims(tracker, _room(), {"mode": MODE_HEATING, "fan_quiet": True}, 30.0)
+    wanted, blocked = _claims(tracker, _room(), {"mode": MODE_HEATING, "room_fan_quiet": True}, 30.0)
     assert wanted == {} and blocked == {FAN}
     # Quiet hours over while the room no longer heats: no post-run from before them
     assert _claims(tracker, _room(), {"mode": MODE_IDLE}, 60.0)[0][FAN] is False
@@ -202,3 +203,9 @@ def test_remove_room_drops_the_post_run():
     _claims(tracker, _room(), {"mode": MODE_HEATING}, 0.0)
     tracker.remove_room(AREA)
     assert _claims(tracker, _room(), {"mode": MODE_IDLE}, 30.0)[0][FAN] is False
+
+
+def test_ventilation_quiet_hours_leave_the_room_fan_alone():
+    tracker = RoomFanTracker()
+    wanted, blocked = _claims(tracker, _room(), {"mode": MODE_HEATING, "ventilation_quiet": True}, 0.0)
+    assert wanted == {FAN: True} and blocked == set()

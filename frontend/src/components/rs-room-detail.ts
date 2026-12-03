@@ -51,6 +51,7 @@ import { deviceAbilities, modeFits, resolveHeatingSystemType } from "../utils/de
 import { preheatSides, type PreheatSides } from "../utils/preheat-sides";
 import { DEFAULT_CO2_THRESHOLD, DEFAULT_OCCUPANCY_ECO_DELAY } from "../utils/constants";
 import { NO_OVERRIDE, type EffectiveOverride } from "../utils/override";
+import type { QuietConfig, QuietDevice } from "./shared/quiet-time-field";
 import { tokens } from "../styles/tokens";
 
 type EditableSection =
@@ -124,10 +125,26 @@ const ROOM_FIELDS: [string, RoomFieldSync][] = [
   ["solar_sensor", plain("_solarSensor", (c) => c?.solar_sensor ?? "")],
   ["room_fan_entity", plain("_roomFanEntity", (c) => c?.room_fan_entity ?? "")],
   ["room_fan_mode", plain("_roomFanMode", (c) => c?.room_fan_mode ?? "both")],
-  ["fan_quiet_enabled", plain("_fanQuietEnabled", (c) => c?.fan_quiet_enabled ?? false)],
-  ["fan_quiet_custom", plain("_fanQuietCustom", (c) => c?.fan_quiet_custom ?? false)],
-  ["fan_quiet_start", plain("_fanQuietStart", (c) => c?.fan_quiet_start ?? "")],
-  ["fan_quiet_end", plain("_fanQuietEnd", (c) => c?.fan_quiet_end ?? "")],
+  [
+    "ventilation_quiet_enabled",
+    plain("_ventilationQuietEnabled", (c) => c?.ventilation_quiet_enabled ?? false),
+  ],
+  [
+    "ventilation_quiet_custom",
+    plain("_ventilationQuietCustom", (c) => c?.ventilation_quiet_custom ?? false),
+  ],
+  [
+    "ventilation_quiet_start",
+    plain("_ventilationQuietStart", (c) => c?.ventilation_quiet_start ?? ""),
+  ],
+  ["ventilation_quiet_end", plain("_ventilationQuietEnd", (c) => c?.ventilation_quiet_end ?? "")],
+  [
+    "room_fan_quiet_enabled",
+    plain("_roomFanQuietEnabled", (c) => c?.room_fan_quiet_enabled ?? false),
+  ],
+  ["room_fan_quiet_custom", plain("_roomFanQuietCustom", (c) => c?.room_fan_quiet_custom ?? false)],
+  ["room_fan_quiet_start", plain("_roomFanQuietStart", (c) => c?.room_fan_quiet_start ?? "")],
+  ["room_fan_quiet_end", plain("_roomFanQuietEnd", (c) => c?.room_fan_quiet_end ?? "")],
   ["ac_dry_enabled", plain("_acDryEnabled", (c) => c?.ac_dry_enabled ?? true)],
   ["preheat_enabled", plain("_preheatEnabled", (c) => c?.preheat_enabled ?? true)],
   ["mold_enabled", plain("_moldEnabled", (c) => c?.mold_enabled ?? true)],
@@ -302,10 +319,14 @@ export class RsRoomDetail extends LitElement {
   @state() private _solarSensor = "";
   @state() private _roomFanEntity = "";
   @state() private _roomFanMode: RoomFanMode = "both";
-  @state() private _fanQuietEnabled = false;
-  @state() private _fanQuietCustom = false;
-  @state() private _fanQuietStart = "";
-  @state() private _fanQuietEnd = "";
+  @state() private _ventilationQuietEnabled = false;
+  @state() private _ventilationQuietCustom = false;
+  @state() private _ventilationQuietStart = "";
+  @state() private _ventilationQuietEnd = "";
+  @state() private _roomFanQuietEnabled = false;
+  @state() private _roomFanQuietCustom = false;
+  @state() private _roomFanQuietStart = "";
+  @state() private _roomFanQuietEnd = "";
   @state() private _acDryEnabled = true;
   @state() private _moldEnabled = true;
   @state() private _moldPreventionIntensity = "";
@@ -859,10 +880,8 @@ export class RsRoomDetail extends LitElement {
         .roomFanEntity=${this._roomFanEntity}
         .roomFanMode=${this._roomFanMode}
         .roomFanChoice=${this._roomFanChoice()}
-        .fanQuietEnabled=${this._fanQuietEnabled}
-        .fanQuietCustom=${this._fanQuietCustom}
-        .fanQuietStart=${this._fanQuietStart}
-        .fanQuietEnd=${this._fanQuietEnd}
+        .ventilationQuiet=${this._quiet("ventilation")}
+        .roomFanQuiet=${this._quiet("room_fan")}
         .fanQuietStartGlobal=${this.fanQuietStartGlobal}
         .fanQuietEndGlobal=${this.fanQuietEndGlobal}
         .acDryEnabled=${this._acDryEnabled}
@@ -1135,10 +1154,8 @@ export class RsRoomDetail extends LitElement {
             .roomFanEntity=${this._roomFanEntity}
             .roomFanMode=${this._roomFanMode}
             .roomFanChoice=${this._roomFanChoice()}
-            .fanQuietEnabled=${this._fanQuietEnabled}
-            .fanQuietCustom=${this._fanQuietCustom}
-            .fanQuietStart=${this._fanQuietStart}
-            .fanQuietEnd=${this._fanQuietEnd}
+            .ventilationQuiet=${this._quiet("ventilation")}
+            .roomFanQuiet=${this._quiet("room_fan")}
             .fanQuietStartGlobal=${this.fanQuietStartGlobal}
             .fanQuietEndGlobal=${this.fanQuietEndGlobal}
             .acDryEnabled=${this._acDryEnabled}
@@ -1452,6 +1469,23 @@ export class RsRoomDetail extends LitElement {
     });
   }
 
+  /** One fan's quiet hours as the sensor section takes them. */
+  private _quiet(device: QuietDevice): QuietConfig {
+    return device === "ventilation"
+      ? {
+          enabled: this._ventilationQuietEnabled,
+          custom: this._ventilationQuietCustom,
+          start: this._ventilationQuietStart,
+          end: this._ventilationQuietEnd,
+        }
+      : {
+          enabled: this._roomFanQuietEnabled,
+          custom: this._roomFanQuietCustom,
+          start: this._roomFanQuietStart,
+          end: this._roomFanQuietEnd,
+        };
+  }
+
   private _onSensorChanged(
     e: CustomEvent<{ key: string; value: string | string[] | number | boolean | null }>,
   ) {
@@ -1490,14 +1524,22 @@ export class RsRoomDetail extends LitElement {
       this._roomFanEntity = value as string;
     } else if (key === "room_fan_mode") {
       this._roomFanMode = value as RoomFanMode;
-    } else if (key === "fan_quiet_enabled") {
-      this._fanQuietEnabled = value as boolean;
-    } else if (key === "fan_quiet_custom") {
-      this._fanQuietCustom = value as boolean;
-    } else if (key === "fan_quiet_start") {
-      this._fanQuietStart = value as string;
-    } else if (key === "fan_quiet_end") {
-      this._fanQuietEnd = value as string;
+    } else if (key === "ventilation_quiet_enabled") {
+      this._ventilationQuietEnabled = value as boolean;
+    } else if (key === "ventilation_quiet_custom") {
+      this._ventilationQuietCustom = value as boolean;
+    } else if (key === "ventilation_quiet_start") {
+      this._ventilationQuietStart = value as string;
+    } else if (key === "ventilation_quiet_end") {
+      this._ventilationQuietEnd = value as string;
+    } else if (key === "room_fan_quiet_enabled") {
+      this._roomFanQuietEnabled = value as boolean;
+    } else if (key === "room_fan_quiet_custom") {
+      this._roomFanQuietCustom = value as boolean;
+    } else if (key === "room_fan_quiet_start") {
+      this._roomFanQuietStart = value as string;
+    } else if (key === "room_fan_quiet_end") {
+      this._roomFanQuietEnd = value as string;
     } else if (key === "ac_dry_enabled") {
       this._acDryEnabled = value as boolean;
     } else if (key === "window_sensors") {
