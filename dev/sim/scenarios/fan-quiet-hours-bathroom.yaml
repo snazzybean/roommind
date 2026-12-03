@@ -15,6 +15,8 @@ duration: 2d
 # milder than the base (-12 °C) so the shower passes the limit; still dry outdoor air
 weather: {profile: temperate}
 timeline:
+  # No general quiet hours by default: set them for the night
+  - {at: "+0d00h00m30s", do: roommind.ws, type: roommind/settings/save, fan_quiet_start: "22:00", fan_quiet_end: "07:00"}
   - {at: "+0d00h01m", do: roommind.ws, type: roommind/rooms/save, area_id: bad, humidity_max: 60, ventilation_entity: fan.bad_luefter, ventilation_quiet_enabled: true}
   - {at: "+0d00h01m30s", do: roommind.ws, type: roommind/rooms/save, area_id: bad2, humidity_max: 60, ventilation_entity: switch.bad2_luefter}
   - {at: "+0d06h30m", do: humidity.event, room: bad, grams: 450, for: 15m}

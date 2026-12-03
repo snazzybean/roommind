@@ -108,8 +108,8 @@ async def test_list_rooms_empty(ws_hass, store, connection):
             "mold_detection_enabled": False,
             "mold_prevention_enabled": False,
             "mold_prevention_intensity": "medium",
-            "fan_quiet_start": "22:00",
-            "fan_quiet_end": "07:00",
+            "fan_quiet_start": "",
+            "fan_quiet_end": "",
         },
     )
 
@@ -4441,15 +4441,15 @@ async def test_save_settings_fan_quiet_hours(ws_hass, store, connection):
 
 
 def test_settings_fan_quiet_hours_schema():
-    """General quiet hours: "HH:MM" on a 24 h clock, never empty."""
+    """General quiet hours: "HH:MM" on a 24 h clock, or "" for none (the default)."""
     import voluptuous as vol
 
     schema = websocket_save_settings._ws_schema
     base = {"type": "roommind/settings/save", "id": 1}
     for field in ("fan_quiet_start", "fan_quiet_end"):
-        for value in ("00:00", "07:00", "23:59"):
+        for value in ("", "00:00", "07:00", "23:59"):
             assert schema({**base, field: value})[field] == value
-        for bad in ("", "24:00", "7:00", "22:00:00", "22:00\n", None, 2200):
+        for bad in ("24:00", "7:00", "22:00:00", "22:00\n", None, 2200):
             with pytest.raises(vol.Invalid):
                 schema({**base, field: bad})
 

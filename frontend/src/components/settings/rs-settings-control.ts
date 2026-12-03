@@ -13,7 +13,7 @@ import { formatHours } from "../../utils/format";
 import "../shared/rs-segmented";
 import "../shared/rs-info-icon";
 import "../shared/rs-field";
-import { quietTimeField } from "../shared/quiet-time-field";
+import { QUIET_TIME, quietTimeField } from "../shared/quiet-time-field";
 
 const CONTROL_DOCS_URL =
   "https://github.com/snazzybean/roommind/blob/main/docs/control-and-devices.md";
@@ -28,8 +28,9 @@ export class RsSettingsControl extends RsSettingsBase {
   @property({ type: Boolean }) public predictionEnabled = true;
   @property({ type: String }) public scheduleOffAction: "eco" | "off" = "eco";
   /** General fan quiet hours, "HH:MM": for rooms that switch them on without times of their own. */
-  @property({ type: String }) public fanQuietStart = "22:00";
-  @property({ type: String }) public fanQuietEnd = "07:00";
+  /** The general fan quiet hours, "" while not set (the default: none). */
+  @property({ type: String }) public fanQuietStart = "";
+  @property({ type: String }) public fanQuietEnd = "";
   /** Slider position while dragging, so the pre-heat line follows before the value is saved. */
   @state() private _dragWeight: number | null = null;
 
@@ -164,29 +165,36 @@ export class RsSettingsControl extends RsSettingsBase {
       </div>
 
       <div class="settings-section">
-        <h3 class="section-title">${localize("settings.section_fan_quiet", l)}</h3>
-        <div class="stack">
-          <p class="note">${localize("settings.fan_quiet_hint", l)}</p>
-          <div class="threshold-grid">
-            ${quietTimeField({
-              hass: this.hass,
-              label: localize("sensors.fan_quiet_start", l),
-              value: this.fanQuietStart,
-              onChange: (time) => this._fire("fanQuietStart", time),
-            })}
-            ${quietTimeField({
-              hass: this.hass,
-              label: localize("sensors.fan_quiet_end", l),
-              value: this.fanQuietEnd,
-              onChange: (time) => this._fire("fanQuietEnd", time),
-            })}
+        <rs-field
+          .label=${localize("settings.section_fan_quiet", l)}
+          .info=${localize("settings.fan_quiet_hint", l)}
+        >
+          <div class="stack">
+            <div class="threshold-grid">
+              ${quietTimeField({
+                hass: this.hass,
+                label: localize("sensors.fan_quiet_start", l),
+                value: this.fanQuietStart,
+                clearable: true,
+                onChange: (time) => this._fire("fanQuietStart", time),
+              })}
+              ${quietTimeField({
+                hass: this.hass,
+                label: localize("sensors.fan_quiet_end", l),
+                value: this.fanQuietEnd,
+                clearable: true,
+                onChange: (time) => this._fire("fanQuietEnd", time),
+              })}
+            </div>
+            ${
+              !QUIET_TIME.test(this.fanQuietStart) || !QUIET_TIME.test(this.fanQuietEnd)
+                ? html`<p class="note">${localize("settings.fan_quiet_unset", l)}</p>`
+                : this.fanQuietStart === this.fanQuietEnd
+                  ? html`<p class="note">${localize("sensors.fan_quiet_same", l)}</p>`
+                  : nothing
+            }
           </div>
-          ${
-            this.fanQuietStart === this.fanQuietEnd
-              ? html`<p class="note">${localize("sensors.fan_quiet_same", l)}</p>`
-              : nothing
-          }
-        </div>
+        </rs-field>
       </div>
     `;
   }

@@ -84,8 +84,17 @@ def test_general_times_from_the_settings(device):
     assert quiet_hours({**room, f"{device}_quiet_custom": False}, _general("23:00", "06:30"), device) == (1380, 390)
 
 
-def test_general_times_default_to_the_night():
-    assert quiet_hours(_on(), NO_SETTINGS, "ventilation") == (1320, 420)
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize(
+    "settings",
+    [NO_SETTINGS, _general("", ""), _general("22:00", ""), _general("", "07:00")],
+)
+def test_no_general_times_by_default(device, settings):
+    """Without general times (the default) a fan switched on for the general ones has none."""
+    assert quiet_hours(_on(device), settings, device) is None
+    assert in_quiet_hours(_on(device), settings, device, _at("03:00")) is False
+    assert quiet_hours(_own("", "", device=device), settings, device) is None
+    assert quiet_hours(_own("13:00", "14:00", device=device), settings, device) == (780, 840)
 
 
 def test_general_times_the_same_twice_are_none():

@@ -29,8 +29,6 @@ import "./shared/rs-number-field";
 import "./shared/rs-icon-button";
 import "./shared/rs-info-icon";
 import {
-  DEFAULT_FAN_QUIET_END,
-  DEFAULT_FAN_QUIET_START,
   QUIET_OFF,
   QUIET_TIME,
   type QuietConfig,
@@ -134,8 +132,9 @@ export class RsSensorSection extends LitElement {
   @property({ attribute: false }) public ventilationQuiet: QuietConfig = QUIET_OFF;
   @property({ attribute: false }) public roomFanQuiet: QuietConfig = QUIET_OFF;
   /** The general times of the settings. */
-  @property({ type: String }) public fanQuietStartGlobal = DEFAULT_FAN_QUIET_START;
-  @property({ type: String }) public fanQuietEndGlobal = DEFAULT_FAN_QUIET_END;
+  /** The general quiet hours of the settings; "" while not set (the default: none). */
+  @property({ type: String }) public fanQuietStartGlobal = "";
+  @property({ type: String }) public fanQuietEndGlobal = "";
   /** An AC may dry the room past the upper humidity limit (#440). */
   @property({ type: Boolean }) public acDryEnabled = true;
   /** The room has an AC that can dry (see rs-room-detail `_acDryChoice`): the switch is offered. */
@@ -480,11 +479,24 @@ export class RsSensorSection extends LitElement {
     return QUIET_TIME.test(q.start) && QUIET_TIME.test(q.end);
   }
 
+  /** Whether the general times are both filled in. */
+  private _generalQuietSet(): boolean {
+    return QUIET_TIME.test(this.fanQuietStartGlobal) && QUIET_TIME.test(this.fanQuietEndGlobal);
+  }
+
   /** The times in force: the device's own while it uses them (and has them), else the general ones. */
   private _quietTimes(q: QuietConfig): [string, string] {
     return q.custom && this._ownQuietSet(q)
       ? [q.start, q.end]
       : [this.fanQuietStartGlobal, this.fanQuietEndGlobal];
+  }
+
+  /**
+   * The own time fields: the times in force, or, without general times, what is stored of the
+   * own ones (one of them only yet).
+   */
+  private _quietFieldTimes(q: QuietConfig): [string, string] {
+    return this._ownQuietSet(q) || this._generalQuietSet() ? this._quietTimes(q) : [q.start, q.end];
   }
 
   /** "quiet hours 22:00–07:00" in the device's row while they are set, with "active now" while they hold. */
@@ -1046,8 +1058,14 @@ export class RsSensorSection extends LitElement {
    */
   private _renderQuietHours(device: QuietDevice, l: string) {
     const q = this._quietOf(device);
-    const general = `${this.fanQuietStartGlobal}–${this.fanQuietEndGlobal}`;
+    const generalLabel = this._generalQuietSet()
+      ? localize("sensors.fan_quiet_general", l, {
+          times: `${this.fanQuietStartGlobal}–${this.fanQuietEndGlobal}`,
+        })
+      : localize("sensors.fan_quiet_general_none", l);
     const [start, end] = this._quietTimes(q);
+    const [fieldStart, fieldEnd] = this._quietFieldTimes(q);
+    const set = QUIET_TIME.test(start) && QUIET_TIME.test(end);
     return html`<div class="quiet" data-quiet=${device}>
       <rs-list-row
         switch
@@ -1067,10 +1085,7 @@ export class RsSensorSection extends LitElement {
                   wrap
                   .label=${localize("sensors.fan_quiet_times", l)}
                   .options=${[
-                    {
-                      value: "general",
-                      label: localize("sensors.fan_quiet_general", l, { times: general }),
-                    },
+                    { value: "general", label: generalLabel },
                     { value: "own", label: localize("sensors.fan_quiet_own", l) },
                   ]}
                   .value=${q.custom ? "own" : "general"}
@@ -1082,8 +1097,8 @@ export class RsSensorSection extends LitElement {
               ${
                 q.custom
                   ? html`<div class="pair">
-                      ${this._renderQuietTime(device, "start", start, l)}
-                      ${this._renderQuietTime(device, "end", end, l)}
+                      ${this._renderQuietTime(device, "start", fieldStart, l)}
+                      ${this._renderQuietTime(device, "end", fieldEnd, l)}
                     </div>`
                   : html`<rs-list-row
                       href=${QUIET_SETTINGS_PATH}
@@ -1094,20 +1109,22 @@ export class RsSensorSection extends LitElement {
                     ></rs-list-row>`
               }
               ${
-                start === end
-                  ? html`<p class="note">${localize("sensors.fan_quiet_same", l)}</p>`
-                  : nothing
+                !set
+                  ? html`<p class="note">${localize("sensors.fan_quiet_unset", l)}</p>`
+                  : start === end
+                    ? html`<p class="note">${localize("sensors.fan_quiet_same", l)}</p>`
+                    : nothing
               }`
           : nothing
       }
     </div>`;
   }
 
-  /** General or own times. Own ones not set yet start from the general ones. */
+  /** General or own times. Own ones not set yet start from the general ones, if there are any. */
   private _setQuietCustom(device: QuietDevice, custom: boolean) {
     const q = this._quietOf(device);
     if (custom === q.custom) return;
-    if (custom && !this._ownQuietSet(q)) {
+    if (custom && !this._ownQuietSet(q) && this._generalQuietSet()) {
       this._fireSensorChanged(`${device}_quiet_start`, this.fanQuietStartGlobal);
       this._fireSensorChanged(`${device}_quiet_end`, this.fanQuietEndGlobal);
     }
@@ -1123,7 +1140,7 @@ export class RsSensorSection extends LitElement {
         // Own times only half stored show (and count as) the general ones: store the other as shown
         const q = this._quietOf(device);
         if (!this._ownQuietSet(q)) {
-          const [start, end] = this._quietTimes(q);
+          const [start, end] = this._quietFieldTimes(q);
           if (which === "start") this._fireSensorChanged(`${device}_quiet_end`, end);
           else this._fireSensorChanged(`${device}_quiet_start`, start);
         }

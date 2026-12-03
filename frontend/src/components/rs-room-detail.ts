@@ -292,8 +292,8 @@ export class RsRoomDetail extends LitElement {
   @property({ type: Boolean }) public moldPreventionEnabled = false;
   @property({ type: String }) public moldPreventionIntensityGlobal = "medium";
   /** General fan quiet hours of the settings, for a room without times of its own. */
-  @property({ type: String }) public fanQuietStartGlobal = "22:00";
-  @property({ type: String }) public fanQuietEndGlobal = "07:00";
+  @property({ type: String }) public fanQuietStartGlobal = "";
+  @property({ type: String }) public fanQuietEndGlobal = "";
 
   @state() private _devices: DeviceConfig[] = [];
   @state() private _selectedTempSensor = "";

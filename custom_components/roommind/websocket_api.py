@@ -19,8 +19,6 @@ from .const import (
     DEFAULT_COMPRESSOR_MIN_RUN_MINUTES,
     DEFAULT_CONFLICT_RESOLUTION,
     DEFAULT_CONTROL_MODE,
-    DEFAULT_FAN_QUIET_END,
-    DEFAULT_FAN_QUIET_START,
     DOMAIN,
     FAN_QUIET_TIME_PATTERN,
     HUMIDITY_DEVICE_DOMAINS,
@@ -540,8 +538,8 @@ async def websocket_list_rooms(
             "mold_detection_enabled": settings.get("mold_detection_enabled", False),
             "mold_prevention_enabled": settings.get("mold_prevention_enabled", False),
             "mold_prevention_intensity": settings.get("mold_prevention_intensity", "medium"),
-            "fan_quiet_start": settings.get("fan_quiet_start", DEFAULT_FAN_QUIET_START),
-            "fan_quiet_end": settings.get("fan_quiet_end", DEFAULT_FAN_QUIET_END),
+            "fan_quiet_start": settings.get("fan_quiet_start", ""),
+            "fan_quiet_end": settings.get("fan_quiet_end", ""),
         },
     )
 
@@ -1070,8 +1068,8 @@ async def websocket_get_settings(
             }
         ],
         # General fan quiet hours, for rooms that switch them on without times of their own
-        vol.Optional("fan_quiet_start"): vol.All(str, vol.Match(FAN_QUIET_TIME_PATTERN)),
-        vol.Optional("fan_quiet_end"): vol.All(str, vol.Match(FAN_QUIET_TIME_PATTERN)),
+        vol.Optional("fan_quiet_start"): vol.Any("", vol.All(str, vol.Match(FAN_QUIET_TIME_PATTERN))),
+        vol.Optional("fan_quiet_end"): vol.Any("", vol.All(str, vol.Match(FAN_QUIET_TIME_PATTERN))),
         vol.Optional("room_order"): [str],
         vol.Optional("group_by_floor"): bool,
         vol.Optional("floor_order"): [str],
