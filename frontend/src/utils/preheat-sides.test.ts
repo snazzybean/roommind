@@ -3,7 +3,11 @@ import type { DeviceConfig, RoomConfig } from "../types";
 import {
   joinPreheatSides,
   preheatSides,
+  roomPreheat,
   roomPreheatSides,
+  blockSliderPreheatLimit,
+  priorityLeadCap,
+  sliderPreheatLimit,
   type PreheatRoom,
 } from "./preheat-sides";
 
@@ -66,5 +70,68 @@ describe("roomPreheatSides and joinPreheatSides", () => {
     expect(joinPreheatSides(["", "heat"])).toBe("heat");
     expect(joinPreheatSides(["heat", "cool"])).toBe("both");
     expect(joinPreheatSides(["", ""])).toBe("");
+  });
+});
+
+describe("roomPreheat", () => {
+  test("rooms with only the switch stay on or off", () => {
+    expect(roomPreheat(true, undefined)).toBe("on");
+    expect(roomPreheat(true, null)).toBe("on");
+    expect(roomPreheat(false, undefined)).toBe("off");
+  });
+
+  test("a lead limit while on, off wins over stored minutes", () => {
+    expect(roomPreheat(true, 45)).toBe(45);
+    expect(roomPreheat(false, 45)).toBe("off");
+    expect(roomPreheat(true, 0)).toBe("on");
+  });
+});
+
+describe("sliderPreheatLimit", () => {
+  test("nothing to show from the default weight up", () => {
+    expect(sliderPreheatLimit("on", 70)).toBeNull();
+    expect(sliderPreheatLimit(30, 100)).toBeNull();
+  });
+
+  test("on: the slider's lead", () => {
+    expect(sliderPreheatLimit("on", 35)).toBe(360);
+    expect(sliderPreheatLimit("on", 0)).toBe(0);
+  });
+
+  test("a limit: only where the slider is tighter", () => {
+    expect(sliderPreheatLimit(45, 35)).toBeNull();
+    expect(sliderPreheatLimit(360, 35)).toBeNull();
+    expect(sliderPreheatLimit(480, 35)).toBe(360);
+    expect(sliderPreheatLimit(120, 5)).toBe(50);
+  });
+
+  test("off: nothing to limit", () => {
+    expect(sliderPreheatLimit("off", 10)).toBeNull();
+  });
+});
+
+describe("blockSliderPreheatLimit", () => {
+  test("a block's own choice as for a room", () => {
+    expect(blockSliderPreheatLimit("on", ["off"], 35)).toBe(360);
+    expect(blockSliderPreheatLimit(45, ["on"], 35)).toBeNull();
+    expect(blockSliderPreheatLimit("off", ["on"], 35)).toBeNull();
+  });
+
+  test("like the room: from the rooms' choices", () => {
+    expect(blockSliderPreheatLimit("room", [45], 35)).toBeNull(); // the room's 45 min hold
+    expect(blockSliderPreheatLimit("room", ["off"], 35)).toBeNull();
+    expect(blockSliderPreheatLimit("room", ["on"], 35)).toBe(360);
+    expect(blockSliderPreheatLimit("room", [480], 35)).toBe(360);
+    expect(blockSliderPreheatLimit("room", ["off", 45, "on"], 35)).toBe(360); // cuts one of them
+    expect(blockSliderPreheatLimit("room", [], 35)).toBeNull();
+  });
+});
+
+describe("priorityLeadCap", () => {
+  test("the Priority slider's lead below its default, none from it up", () => {
+    expect(priorityLeadCap(70)).toBeNull();
+    expect(priorityLeadCap(100)).toBeNull();
+    expect(priorityLeadCap(35)).toBe(360);
+    expect(priorityLeadCap(0)).toBe(0);
   });
 });
