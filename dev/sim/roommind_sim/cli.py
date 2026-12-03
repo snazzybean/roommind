@@ -844,7 +844,7 @@ def _parser() -> argparse.ArgumentParser:
         "--do",
         action="append",
         default=[],
-        help="click:<text> | css:<selector> | hover:<selector>[@x,y] | wait:<ms> | scroll:<px>, repeatable",
+        help="click:<text> | css:<selector> | hover:<selector>[@x,y] | type:<text> | wait:<ms> | scroll:<px>, repeatable",
     )
     shot.add_argument("--out")
     shot.set_defaults(func=cmd_shot)

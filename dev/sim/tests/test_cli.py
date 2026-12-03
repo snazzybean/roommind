@@ -38,6 +38,16 @@ def test_ui_hover_action_takes_a_position():
     page.locator.return_value.first.hover.assert_called_once_with(position={"x": 200.0, "y": 120.0})
 
 
+def test_ui_type_action_types_into_the_focused_field():
+    from unittest.mock import MagicMock
+
+    from roommind_sim.ui import _run_ui_action
+
+    page = MagicMock()
+    _run_ui_action(page, "type:Bad: Morgen")
+    page.keyboard.type.assert_called_once_with("Bad: Morgen")
+
+
 def test_until_cuts_the_scenario_and_says_what_it_skipped():
     from helpers import scenario
 
