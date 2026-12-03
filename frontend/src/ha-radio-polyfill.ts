@@ -27,6 +27,10 @@ export class HaRadioPolyfill extends LitElement {
   @property({ type: String }) public name = "";
   @property({ type: String }) public value = "";
 
+  // Form-associated makes it labelable: a click on the text of a surrounding <label>
+  // reaches this element, which a plain custom element never gets.
+  static formAssociated = true;
+
   static shadowRootOptions: ShadowRootInit = {
     mode: "open",
     delegatesFocus: true,
@@ -62,6 +66,18 @@ export class HaRadioPolyfill extends LitElement {
       />
     `;
   }
+
+  constructor() {
+    super();
+    this.addEventListener("click", this._onHostClick);
+  }
+
+  private _onHostClick = (e: MouseEvent): void => {
+    // A click on the inner input toggles it and reports through _onChange already
+    if (e.composedPath()[0] !== this || this.checked || this.disabled) return;
+    this.checked = true;
+    this.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+  };
 
   private _onChange(e: Event): void {
     this.checked = (e.target as HTMLInputElement).checked;
