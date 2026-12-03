@@ -1,9 +1,10 @@
 # Dev dependencies for RoomMind
 # Install: pip install -r requirements-dev.txt
 
-# Testing — pytest-homeassistant-custom-component pins exact versions
-# of many sub-dependencies, so avoid version constraints that conflict.
-pytest-homeassistant-custom-component
+# Testing: Home Assistant's own test package, released with every HA version and
+# pinning HA and its test dependencies exactly; avoid constraints that conflict.
+# The floor keeps an older Python from silently resolving to an old Home Assistant.
+pytest-homeassistant>=2026.12.0
 pytest-cov
 pytest-freezer
 pytest-sugar
