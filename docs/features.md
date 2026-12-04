@@ -78,7 +78,7 @@ Enforces minimum run and off times to prevent short-cycling. Until `min_run_minu
 
 ### Idle modes
 
-AC and heat pump devices can switch to fan-only or setback mode instead of turning off, keeping air circulation or low-load operation active. Optionally, setback turns the device off after a long pause with no demand ahead.
+AC and heat pump devices can switch to fan-only or setback mode instead of turning off, keeping air circulation or low-load operation active. Optionally, setback turns the device off after a long pause with no demand ahead. A device that does not take its setback (for example an AC whose real minimum in heat mode is above the one it reports) gets the closest value it takes, or is turned off when none short of the target works.
 
 ### Setpoint mode per device
 

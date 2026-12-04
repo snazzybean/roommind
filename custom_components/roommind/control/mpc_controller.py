@@ -54,6 +54,10 @@ from ..const import (
     is_override_active,
 )
 from ..managers.heat_source_orchestrator import evaluate_heat_sources
+from ..managers.setback_limit_tracker import OFF as SETBACK_OFF
+from ..managers.setback_limit_tracker import SEND as SETBACK_SEND
+from ..managers.setback_limit_tracker import WAIT as SETBACK_WAIT
+from ..managers.setback_limit_tracker import SetbackLimits
 from ..utils.device_utils import (
     DEFAULT_IDLE_SETBACK_OFFSET,
     IDLE_ACTION_FAN_ONLY,
@@ -132,6 +136,8 @@ _RUNNING_ACTIONS = ("heating", "preheating", "cooling")
 _off_sent: dict[str, _OffSent] = {}
 # Devices whose hvac_action went from a run to idle/off after RoomMind's off: theirs follows the mode
 _reports_stop: set[str] = set()
+# Setback values each device takes (#619); the coordinator persists them
+setback_limits = SetbackLimits()
 # hvac states in which a lower setpoint means more cooling, not less output
 # Outcome of MPCController._call
 _CALL_SENT = "sent"  # a command went to the device
@@ -196,13 +202,15 @@ def _note_applied(entity_id: str, service: str, data: dict) -> None:
     _sent_at[(entity_id, service)] = _now()
 
 
-def _remember_command(entity_id: str, service: str, data: dict) -> None:
-    """Record a successfully sent command in both caches."""
+def _remember_command(entity_id: str, service: str, data: dict, *, setback: bool = False) -> None:
+    """Record a successfully sent command in both caches (``setback``: a send of async_idle_device's setback)."""
     if entity_id not in _last_commands:
         for key in [k for k in _last_by_service if k[0] == entity_id]:
             del _last_by_service[key]
             _sent_at.pop(key, None)
     _proportional_sent.pop(entity_id, None)
+    if not setback:
+        setback_limits.forget_probe(entity_id)
     if data.get("hvac_mode") not in (None, "off"):
         _off_sent.pop(entity_id, None)
     _last_commands[entity_id] = _cache_entry(service, data)
@@ -338,6 +346,14 @@ def _learned_setback_step(hass: HomeAssistant, attributes: Any) -> float:
     return 1.0 if hass.config.units.temperature_unit == UnitOfTemperature.FAHRENHEIT else 0.5
 
 
+def _reported_at(state: Any) -> float | None:
+    """Monotonic time of the device's last state report, None when unknown."""
+    reported = getattr(state, "last_reported", None)
+    if not isinstance(reported, datetime):
+        return None
+    return float(_now() - (dt_util.utcnow() - reported).total_seconds())
+
+
 def clear_command_cache() -> None:
     """Clear the sent-command cache (for tests)."""
     _last_commands.clear()
@@ -351,6 +367,7 @@ def clear_command_cache() -> None:
     _hold_modulated.clear()
     _off_sent.clear()
     _reports_stop.clear()
+    setback_limits.clear()
     clear_valve_cache()
 
 
@@ -843,10 +860,41 @@ async def async_idle_device(
             if max_t is not None:
                 ha_t = min(ha_t, float(max_t))
 
-        # Redundancy check: already at setback temp
         current_temp_attr = state.attributes.get("temperature")
-        if current_temp_attr is not None and abs(float(current_temp_attr) - ha_t) < 0.1:
-            return True
+        side = "heat" if current_hvac == "heat" else "cool"
+        probe_start = ha_t
+        if current_temp_attr is not None:
+            # A setback the device does not take leaves it at its last setpoint, e.g. the boost of
+            # the run that just ended (#619): step towards the target, past target - one step off.
+            min_step = 1.0 if hass.config.units.temperature_unit == UnitOfTemperature.FAHRENHEIT else 0.5
+            probe_step = max(step, min_step) if step else _learned_setback_step(hass, state.attributes)
+            target_ha = celsius_to_ha_temp(
+                hass,
+                setback_temp + (DEFAULT_IDLE_SETBACK_OFFSET if side == "heat" else -DEFAULT_IDLE_SETBACK_OFFSET),
+            )
+            action, ha_t = setback_limits.decide(
+                entity_id,
+                side,
+                ha_t,
+                reported=float(current_temp_attr),
+                reported_at=_reported_at(state),
+                now=_now(),
+                step=probe_step,
+                last_allowed=target_ha - probe_step if side == "heat" else target_ha + probe_step,
+            )
+            if action == SETBACK_OFF:
+                _LOGGER.debug(
+                    "Area '%s': '%s' takes no %s setback short of its target, turning it off",
+                    area_id,
+                    entity_id,
+                    side,
+                )
+                await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+                return False
+            if action == SETBACK_WAIT:
+                return setback_limits.waiting_ok(entity_id)
+            if action != SETBACK_SEND:
+                return True
 
         # Cache check (only for devices without reliable state feedback)
         if _should_use_cache(state):
@@ -861,6 +909,8 @@ async def async_idle_device(
             targets.heat if current_hvac == "heat" else targets.cool,
             ha_t,
         )
+        # Before the call: an integration may write its echo while the call still runs
+        sent_at = _now()
         try:
             await async_device_call(
                 hass,
@@ -868,8 +918,8 @@ async def async_idle_device(
                 "set_temperature",
                 {"entity_id": entity_id, "temperature": ha_t},
             )
-            _remember_command(entity_id, "set_temperature", {"temperature": ha_t})
-        except Exception:  # noqa: BLE001
+            _remember_command(entity_id, "set_temperature", {"temperature": ha_t}, setback=True)
+        except Exception as err:  # noqa: BLE001
             _LOGGER.warning(
                 "Area '%s': climate.set_temperature(%.1f) failed on '%s'",
                 area_id,
@@ -877,7 +927,17 @@ async def async_idle_device(
                 entity_id,
                 exc_info=True,
             )
+            if isinstance(err, TimeoutError):
+                # says nothing about the value: the series starts over
+                setback_limits.forget_probe(entity_id)
+            elif current_temp_attr is not None:
+                # may be the device refusing the value
+                setback_limits.sent(
+                    entity_id, side, probe_start, ha_t, sent_at, before=float(current_temp_attr), ok=False
+                )
             return False
+        if current_temp_attr is not None:
+            setback_limits.sent(entity_id, side, probe_start, ha_t, sent_at, before=float(current_temp_attr))
         return True
 
     # --- OFF branch ---  (fan_only too while the compressor group heats, #533)

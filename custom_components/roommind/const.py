@@ -422,6 +422,11 @@ DEVICE_SETPOINT_ECHO_SECONDS = 900
 DEVICE_SETPOINT_CLAMP_SECONDS = 180
 # A device reading older than this (room resting, processing skipped) says nothing about a change since.
 DEVICE_SETPOINT_GAP_SECONDS = 300
+# A setback the device reports this long after the send was taken or refused; integrations that clamp
+# show the sent value first, cloud integrations report late (#619; same window as #620).
+SETBACK_CONFIRM_SECONDS = 180
+# A setback send without any device report since is sent again after this long.
+SETBACK_PROBE_RESEND_SECONDS = 600
 # A resolved target that moved by more than this since the last active command is a deliberate change (°C)
 COMPRESSOR_HOLD_RETARGET_TOLERANCE = 0.05
 # Compressor hold: a heating unit keeps its boost until the room is this far above the heating target

@@ -27,6 +27,14 @@ def test_sonoff_rejects_zero_162():
     assert d.counters.rejected == 1
 
 
+def test_a_silent_refusal_keeps_the_setpoint_without_error_619():
+    w, d = _one("generic_split_ac", quirks=[{"type": "reject_values", "values": [16], "silent": True}])
+    d.call("set_temperature", {"temperature": 29, "hvac_mode": "heat"}, w.now)
+    res = d.call("set_temperature", {"temperature": 16}, w.now + 1)
+    assert res.ok and not res.changed
+    assert d.target == 29 and d.counters.rejected == 0
+
+
 def test_midea_set_temperature_right_after_mode_turns_off_337():
     w, d = _one("midea_ac_lan")
     d.call("set_hvac_mode", {"hvac_mode": "cool"}, w.now)

@@ -1,0 +1,60 @@
+name: ac-heat-eco-setback-clamp
+description: >
+  The same AC room as ac-heat-eco-setback-floor (#619), but the unit holds 17 when sent its
+  eco setback of 16: the integration shows 16 for a minute, then the 17 the unit keeps.
+  The room takes over setpoints changed on the device (follow_device_setpoint). v2.1.0
+  sent 16 again every minute (15.4 commands/h) and took the unit's 17 over as an override
+  (on most of the run). Since the fix RoomMind judges the setback by what the unit shows
+  three minutes after the send and keeps it at 17.
+refs: [619, 620]
+tags: [ac]
+start: 2026-01-12T00:00
+duration: 3d
+location: {latitude: 53.0, longitude: 15.0, time_zone: Europe/Warsaw}
+weather: {profile: winter-cold}
+house:
+  building: altbau_unsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    wohnzimmer:
+      floor_area_m2: 25
+      initial: {temperature: 19.0, mass_temperature: 19.0}
+      windows: [{orientation: S, area_m2: 3}]
+      devices:
+        - entity_id: climate.wz_ac
+          profile: generic_split_ac
+          heat_capacity_w: 2500
+          quirks:
+            # midea_ac_lan reports no hvac_action
+            - {type: no_state_feedback, beep_per_command: false, current_temperature: true}
+            # shows the 16 sent for a minute, then the 17 the unit holds
+            - {type: setpoint_limit, min: 17, report_after_s: 60}
+      # reports in ~0.5 K steps, like the reporter's sensor
+      sensors: {temperature: {entity_id: sensor.wz_temp, report: {min_delta: 0.5, heartbeat_s: 600}}}
+helpers:
+  schedule:
+    plan_wohnen: {weekdays: ["06:30-22:30"], weekend: ["06:30-22:30"]}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+    weather_entity: weather.simhome
+    control_mode: mpc
+  rooms:
+    wohnzimmer:
+      devices: [{entity_id: climate.wz_ac, type: ac, setpoint_mode: proportional, idle_action: setback}]
+      temperature_sensor: sensor.wz_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_wohnen}]
+      comfort_temp: 20.0
+      eco_temp: 18.0
+      preheat_enabled: false
+      follow_device_setpoint: true
+expect:
+  - {invariant: target_never_empty}
+  # v2.1.0: 15.35/h; after: 8.57 (= a unit that takes 16)
+  - {metric: device.commands_per_hour, entity_id: climate.wz_ac, max: 11, label: the unit's own 17 is not answered with 16 again}
+  - {metric: comfort.heat_overshoot_kh, room: wohnzimmer, max: 8, label: the unit stops after an eco run}
+  # v2.1.0 adopted the unit's 17 as an override on most nights
+  - {check: "room.wohnzimmer.override_active == false", at: "+0d23h30m", label: the unit's 17 is no turn on the remote (night 1)}
+  - {check: "room.wohnzimmer.override_active == false", at: "+1d03h00m", label: the unit's 17 is no turn on the remote (night 2)}
+  - {check: "room.wohnzimmer.override_active == false", at: "+2d03h00m", label: the unit's 17 is no turn on the remote (night 3)}

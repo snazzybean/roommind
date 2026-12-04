@@ -62,7 +62,8 @@ def _temps(data: dict[str, Any]) -> list[float]:
 
 @register("reject_values")
 class RejectValues(Quirk):
-    """Device-side validation (#396 Dyson Kelvin range, #162 Sonoff rejects 0)."""
+    """Device-side validation (#396 Dyson Kelvin range, #162 Sonoff rejects 0). ``silent``: the
+    integration takes the call without error and the device keeps its setpoint (#619)."""
 
     def before_command(self, dev, service, data, now):  # noqa: ANN001, ANN201
         if service != "set_temperature":
@@ -70,7 +71,7 @@ class RejectValues(Quirk):
         message = self.p.get("message", "value rejected by device")
         for value in _temps(data):
             if value in [float(v) for v in self.p.get("values", [])]:
-                return CommandResult(False, message)
+                return CommandResult(True) if self.p.get("silent") else CommandResult(False, message)
             kelvin = self.p.get("kelvin_range")
             if kelvin and not (kelvin[0] <= dev.to_c(value) + 273.15 <= kelvin[1]):
                 return CommandResult(False, message)

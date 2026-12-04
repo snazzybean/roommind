@@ -90,6 +90,7 @@ from .control.mpc_controller import (
     infer_running_mode,
     is_hold_throttled,
     is_mpc_active,
+    setback_limits,
 )
 from .control.residual_heat import compute_residual_heat, mean_rebound, residual_tau
 from .control.solar import compute_q_solar_norm
@@ -509,6 +510,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._coil_dry_manager.load_state(settings.get("coil_dry_state", {}))
             self._ac_dry.load_state(settings.get("ac_dry_state", {}))
             self._head_offsets.load_state(settings.get("ac_head_offsets", {}))
+            setback_limits.load_state(settings.get("setback_limits", {}), self.hass.config.units.temperature_unit)
             self._ventilation.load_state(settings.get("ventilation_state", {}))
             self._humidity_devices.load_state(settings.get("humidity_device_state", {}))
             self._humidity.load_venting_rooms(settings.get("humidity_vent_rooms", []))
@@ -711,6 +713,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             await store.async_save_settings({"mold_notify_state": self._mold_manager.get_state()})
             self._mold_manager.dirty = False
         self.device_setpoints.prune(set(build_rooms_devices_map(stored_rooms)))
+        setback_limits.prune(set(build_rooms_devices_map(stored_rooms)))
+        if setback_limits.dirty:
+            await store.async_save_settings({"setback_limits": setback_limits.get_state()})
+            setback_limits.dirty = False
         # Persist learned AC sensor offsets (piggyback on thermal save cycle)
         if self._head_offsets.dirty and self._thermal_save_count == 0:
             await store.async_save_settings({"ac_head_offsets": self._head_offsets.get_state()})

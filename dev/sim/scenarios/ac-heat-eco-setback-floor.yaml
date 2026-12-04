@@ -7,9 +7,9 @@ description: >
   2 K past eco for one to two hours after each night run (#619, D595: the unit stayed at
   29 in eco); comfort's setback of 18 they took. The unit here refuses 16 with an error,
   so it keeps 29 until the next run (stronger than the reporter's units, which stopped
-  by themselves after 1-2 h). RoomMind's side alone is fine: a unit that takes 16 stops
-  after every run (v2.1.0: 2.8 Kh above heat + 0.5, 8.6 commands/h); one that holds 17
-  instead stops too, but gets the setback every cycle (31 commands/h).
+  by themselves after 1-2 h). A unit that takes 16 stops after every run (2.8 Kh above
+  heat + 0.5, 8.6 commands/h). Since the fix RoomMind watches what the unit reports a
+  few minutes after the setback and steps to 17, which it keeps for later nights.
 refs: [619]
 tags: [ac]
 start: 2026-01-12T00:00
@@ -53,7 +53,9 @@ roommind:
       preheat_enabled: false
 expect:
   - {invariant: target_never_empty}
-  # v2.1.0: 57.1 Kh, the unit heats through every night at 29; a unit that takes 16: 2.8 Kh
-  - {metric: comfort.heat_overshoot_kh, room: wohnzimmer, max: 8, label: the unit stops after an eco run, known_failure: '#619 open: a setback the unit does not take leaves it at the boost setpoint'}
-  # v2.1.0: 23.66 °C; a unit that takes 16: 21.37 °C
-  - {metric: comfort.temp_max, room: wohnzimmer, max: 22.0, label: the room stays near its target, known_failure: '#619 open, same cause'}
+  # v2.1.0: 57.1 Kh, the unit heats through every night at 29; after: 3.4 (a unit that takes 16: 2.8)
+  - {metric: comfort.heat_overshoot_kh, room: wohnzimmer, max: 8, label: the unit stops after an eco run}
+  # v2.1.0: 23.66 °C; after: 21.38 °C
+  - {metric: comfort.temp_max, room: wohnzimmer, max: 22.0, label: the room stays near its target}
+  # v2.1.0: 44.2/h, 16 every cycle and rejected; after: 8.4, four rejections (16 twice on two nights before 17 is kept)
+  - {metric: device.commands_per_hour, entity_id: climate.wz_ac, max: 12, label: the refused setback is not sent every cycle}
