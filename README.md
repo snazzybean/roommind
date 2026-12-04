@@ -193,7 +193,7 @@ An Extended Kalman Filter watches the room temperature and learns each room's he
 | `hvac_action` | What RoomMind is doing: `heating`, `cooling`, `idle` or `off` |
 | Current temperature and humidity | The room's readings |
 
-Attributes: `override_until`, `window_open`, `presence_away`, `occupancy_vacant`, `vacation`. An open window shows as `idle` with `window_open: true`.
+Attributes: `override_until`, `window_open`, `presence_away`, `occupancy_vacant`, `vacation`, `heating_power` (the share RoomMind commands in the current mode, heating or cooling, in %, 0 while idle) and `device_setpoint` (the setpoint sent to the devices in °C, none when RoomMind sends none). An open window shows as `idle` with `window_open: true`.
 
 How long a target or preset set here holds is chosen per room on the room page under Schedule → Manual changes:
 

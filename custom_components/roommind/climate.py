@@ -599,6 +599,10 @@ class RoomMindRoomClimate(_RoomPerWrite, CoordinatorEntity, ClimateEntity):
             "vacation": vacation_until is not None and time.time() < vacation_until,
             # cheap / normal / expensive, None without a price source
             "price_level": live.get("price_level"),
+            # Share in % RoomMind commands in the current mode (heating or cooling), 0 while idle
+            "heating_power": live.get("heating_power", 0),
+            # Setpoint sent to the devices, None when RoomMind sends none
+            "device_setpoint": live.get("device_setpoint"),
         }
 
     async def _async_set_override(
