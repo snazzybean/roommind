@@ -1,0 +1,59 @@
+name: ac-heat-eco-setback-floor
+description: >
+  A split AC heating a leaky room on its own (proportional, idle action setback, heat
+  only, comfort 20 / eco 18 at night). In eco the setback (target - 2 K) lands on the
+  unit's reported minimum of 16, which the unit does not take in heat: it keeps the boost
+  setpoint of the run that just ended and heats on. A reporter's units heated the room
+  2 K past eco for one to two hours after each night run (#619, D595: the unit stayed at
+  29 in eco); comfort's setback of 18 they took. The unit here refuses 16 with an error,
+  so it keeps 29 until the next run (stronger than the reporter's units, which stopped
+  by themselves after 1-2 h). RoomMind's side alone is fine: a unit that takes 16 stops
+  after every run (v2.1.0: 2.8 Kh above heat + 0.5, 8.6 commands/h); one that holds 17
+  instead stops too, but gets the setback every cycle (31 commands/h).
+refs: [619]
+tags: [ac]
+start: 2026-01-12T00:00
+duration: 3d
+location: {latitude: 53.0, longitude: 15.0, time_zone: Europe/Warsaw}
+weather: {profile: winter-cold}
+house:
+  building: altbau_unsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    wohnzimmer:
+      floor_area_m2: 25
+      initial: {temperature: 19.0, mass_temperature: 19.0}
+      windows: [{orientation: S, area_m2: 3}]
+      devices:
+        - entity_id: climate.wz_ac
+          profile: generic_split_ac
+          heat_capacity_w: 2500
+          quirks:
+            # midea_ac_lan reports no hvac_action
+            - {type: no_state_feedback, beep_per_command: false, current_temperature: true}
+            - {type: reject_values, values: [16]}
+      # reports in ~0.5 K steps, like the reporter's sensor
+      sensors: {temperature: {entity_id: sensor.wz_temp, report: {min_delta: 0.5, heartbeat_s: 600}}}
+helpers:
+  schedule:
+    plan_wohnen: {weekdays: ["06:30-22:30"], weekend: ["06:30-22:30"]}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+    weather_entity: weather.simhome
+    control_mode: mpc
+  rooms:
+    wohnzimmer:
+      devices: [{entity_id: climate.wz_ac, type: ac, setpoint_mode: proportional, idle_action: setback}]
+      temperature_sensor: sensor.wz_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_wohnen}]
+      comfort_temp: 20.0
+      eco_temp: 18.0
+      preheat_enabled: false
+expect:
+  - {invariant: target_never_empty}
+  # v2.1.0: 57.1 Kh, the unit heats through every night at 29; a unit that takes 16: 2.8 Kh
+  - {metric: comfort.heat_overshoot_kh, room: wohnzimmer, max: 8, label: the unit stops after an eco run, known_failure: '#619 open: a setback the unit does not take leaves it at the boost setpoint'}
+  # v2.1.0: 23.66 °C; a unit that takes 16: 21.37 °C
+  - {metric: comfort.temp_max, room: wohnzimmer, max: 22.0, label: the room stays near its target, known_failure: '#619 open, same cause'}
