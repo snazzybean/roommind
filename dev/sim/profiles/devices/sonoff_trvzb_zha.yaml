@@ -1,0 +1,8 @@
+description: >
+  SONOFF TRVZB via ZHA. ZHA sets no target_temp_step, so RoomMind sends unrounded setpoints;
+  ZHA shows the written value at once, the TRV keeps it on its 0.5 grid (rounded down) and
+  reports that with its next attribute report (#589).
+extends: generic_trv
+capabilities: {min_temp: 4, max_temp: 35, target_temp_step: null}
+quirks:
+  - {type: write_cache, device_step: 0.5, rounding: floor, report_after_s: 60}

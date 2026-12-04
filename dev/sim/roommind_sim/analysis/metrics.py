@@ -29,6 +29,7 @@ def compute_metrics(run: RunData) -> dict[str, Any]:
         "appliances": {
             a.entity_id: _appliance_metrics(run, a.entity_id, duration_h) for a in run.scenario.all_appliances()
         },
+        "notifications": {eid: _notify_metrics(run, eid) for eid in run.scenario.notify},
         "sensors": {
             s.entity_id: _solar_sensor_metrics(run, s.entity_id, s.params)
             for s in run.scenario.all_sensors()
@@ -545,6 +546,14 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
         "valve_commands_per_hour": round(len(valve_cmds) / duration_h, 2) if numbers else None,
         "setpoint_lost_h": round(lost_h, 2),
     }
+
+
+def _notify_metrics(run: RunData, eid: str) -> dict[str, Any]:
+    """Messages a recording notify entity got, in total and on the busiest local day (#592)."""
+    tz = ZoneInfo(run.scenario.location.time_zone)
+    msgs = [c for c in run.commands if c["entity_id"] == eid and c["service"] == "send_message"]
+    per_day = Counter(datetime.fromtimestamp(c["t"], tz).date().isoformat() for c in msgs)
+    return {"messages": len(msgs), "max_messages_per_day": max(per_day.values(), default=0)}
 
 
 def _covers(run: RunData) -> list[Any]:

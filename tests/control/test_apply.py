@@ -1327,6 +1327,92 @@ async def test_call_skips_redundant_temperature():
 
 
 @pytest.mark.asyncio
+async def test_call_does_not_resend_a_value_the_device_keeps_rounded():
+    """A TRV that keeps a sent 23.9 as 23.5 does not get 23.9 again every cycle (#589)."""
+    hass = build_hass()
+    state = MagicMock()
+    state.state = "heat"
+    state.attributes = {"hvac_modes": ["heat", "off"], "temperature": 23.5, "min_temp": 4, "max_temp": 35}
+    hass.states.get = MagicMock(return_value=state)
+    tracker = MagicMock()
+    tracker.rounded_to = MagicMock(side_effect=lambda eid, attr, sent: 23.5 if sent == 23.9 else None)
+
+    ctrl = MPCController(
+        hass,
+        make_room(),
+        model_manager=RoomModelManager(),
+        outdoor_temp=5.0,
+        settings={},
+        has_external_sensor=True,
+        device_setpoints=tracker,
+    )
+    assert await ctrl._call("set_temperature", {"entity_id": "climate.living_trv", "temperature": 23.9}) == "confirmed"
+    tracker.rounded_to.assert_called_with("climate.living_trv", "temperature", 23.9)
+    hass.services.async_call.assert_not_called()
+    # Another value, or a hand on the dial (the tracker then knows no rounding), goes out
+    await ctrl._call("set_temperature", {"entity_id": "climate.living_trv", "temperature": 22.4})
+    hass.services.async_call.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_call_times_out_on_unresponsive_device(monkeypatch):
+    """A service call that never returns fails after the timeout instead of hanging (#567)."""
+    import asyncio
+
+    from custom_components.roommind import const
+    from custom_components.roommind.control import mpc_controller
+
+    monkeypatch.setattr(const, "DEVICE_CALL_TIMEOUT_S", 0.01)
+    _last_commands.pop("climate.unreachable_trv", None)
+    hass = build_hass()
+    hass.states.get = MagicMock(return_value=None)
+
+    async def never_returns(*_args, **_kwargs):
+        await asyncio.Event().wait()
+
+    hass.services.async_call = AsyncMock(side_effect=never_returns)
+
+    room = make_room()
+    ctrl = MPCController(
+        hass,
+        room,
+        model_manager=RoomModelManager(),
+        outdoor_temp=5.0,
+        settings={},
+        has_external_sensor=True,
+    )
+    result = await asyncio.wait_for(
+        ctrl._call("set_temperature", {"entity_id": "climate.unreachable_trv", "temperature": 21.0}),
+        timeout=5,
+    )
+    assert result == mpc_controller._CALL_FAILED
+    hass.services.async_call.assert_called_once()
+    # Not remembered as sent: the next cycle tries again
+    assert "climate.unreachable_trv" not in _last_commands
+
+
+@pytest.mark.asyncio
+async def test_turn_off_gives_up_on_unresponsive_device(monkeypatch):
+    """The paths outside _call give up as well and leave nothing in the cache (#567)."""
+    import asyncio
+
+    from custom_components.roommind import const
+
+    monkeypatch.setattr(const, "DEVICE_CALL_TIMEOUT_S", 0.01)
+    _last_commands.pop("climate.unreachable_trv", None)
+    hass = build_hass()
+    hass.states.get = MagicMock(return_value=None)
+
+    async def never_returns(*_args, **_kwargs):
+        await asyncio.Event().wait()
+
+    hass.services.async_call = AsyncMock(side_effect=never_returns)
+    await asyncio.wait_for(async_turn_off_climate(hass, "climate.unreachable_trv", area_id="living"), timeout=5)
+    assert hass.services.async_call.call_count >= 1
+    assert "climate.unreachable_trv" not in _last_commands
+
+
+@pytest.mark.asyncio
 async def test_call_skips_redundant_hvac_mode():
     """Redundant set_hvac_mode is skipped."""
     hass = build_hass()

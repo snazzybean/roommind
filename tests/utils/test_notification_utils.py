@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import homeassistant.helpers.config_validation as cv
@@ -57,6 +58,74 @@ class TestNotificationThrottler:
         """Clearing a key that was never recorded should not error."""
         throttler = NotificationThrottler()
         throttler.clear("nonexistent")  # should not raise
+
+    def test_one_message_per_episode(self):
+        """While the episode runs nothing goes out again, however long it lasts (#592)."""
+        throttler = NotificationThrottler()
+        throttler.record_sent("k", now=1000.0)
+        assert throttler.should_send("k", 3600, now=1000.0 + 86400) is False
+        throttler.end_episode("k")
+        assert throttler.should_send("k", 3600, now=1000.0 + 600) is False
+        assert throttler.should_send("k", 3600, now=1000.0 + 3600) is True
+
+    def test_dirty_only_on_a_change(self):
+        throttler = NotificationThrottler()
+        throttler.end_episode("k")
+        throttler.clear("k")
+        assert throttler.dirty is False
+        throttler.record_sent("k", now=1.0)
+        assert throttler.dirty is True
+        throttler.dirty = False
+        throttler.end_episode("k")
+        assert throttler.dirty is True
+        throttler.dirty = False
+        throttler.end_episode("k")
+        assert throttler.dirty is False
+        throttler.clear("k")
+        assert throttler.dirty is True
+
+    def test_state_survives_a_restart(self):
+        throttler = NotificationThrottler()
+        throttler.record_sent("a", now=100.0)
+        throttler.record_sent("b", now=200.0)
+        throttler.end_episode("b")
+        restored = NotificationThrottler()
+        restored.load_state(throttler.get_state())
+        assert restored.get_state() == {
+            "a": {"sent": 100.0, "open": True, "severity": 0},
+            "b": {"sent": 200.0, "open": False, "severity": 0},
+        }
+        assert restored.should_send("a", 60, now=10_000.0) is False
+        assert restored.should_send("b", 60, now=10_000.0) is True
+        assert restored.dirty is False
+
+    def test_a_send_time_in_the_future_counts_as_now(self):
+        throttler = NotificationThrottler()
+        throttler.load_state({"k": {"sent": time.time() + 30 * 86400, "open": False}})
+        assert throttler.should_send("k", 3600, now=time.time() + 3600) is True
+
+    def test_a_worse_risk_or_a_due_reminder_sends_again_inside_the_episode(self):
+        throttler = NotificationThrottler()
+        throttler.record_sent("k", now=0.0, severity=1)
+        assert throttler.should_send("k", 3600, now=600.0, severity=2) is False  # cooldown first
+        assert throttler.should_send("k", 3600, now=3600.0, severity=1, remind_after=86400) is False
+        assert throttler.should_send("k", 3600, now=3600.0, severity=2) is True
+        throttler.record_sent("k", now=3600.0, severity=2)
+        # A reminder at a lower level keeps the worst one: the next critical is no news
+        throttler.record_sent("k", now=90000.0, severity=1)
+        assert throttler.should_send("k", 3600, now=95000.0, severity=2) is False
+        assert throttler.should_send("k", 3600, now=90000.0 + 86400, severity=1, remind_after=86400) is True
+        throttler.end_episode("k")
+        assert throttler.get_state()["k"]["severity"] == 0
+
+    def test_load_state_skips_broken_entries(self):
+        throttler = NotificationThrottler()
+        throttler.load_state(
+            {"a": {"sent": "x"}, "b": 5, "c": {"sent": 7, "open": True}, "d": {"sent": 8, "severity": "high"}}
+        )
+        assert throttler.get_state() == {"c": {"sent": 7.0, "open": True, "severity": 0}}
+        throttler.load_state(None)  # type: ignore[arg-type]
+        assert throttler.get_state() == {}
 
 
 # --- async_send_mold_notification ---
@@ -180,6 +249,108 @@ async def test_legacy_notify_service_keeps_tag_and_group():
         blocking=True,
     )
     mock_create.assert_not_called()
+
+
+def _companion(hass, entity_id="notify.pixel_8", platform="mobile_app", targets=None):
+    """Register *entity_id* as the notify entity of the Companion app with webhook "hook_a".
+
+    *targets* are the app's legacy targets as HA registers them (service name -> webhook id).
+    """
+    entry = SimpleNamespace(platform=platform, config_entry_id="entry1")
+    registry = MagicMock()
+    registry.async_get = MagicMock(side_effect=lambda eid: entry if eid == entity_id else None)
+    hass.config_entries.async_get_entry = MagicMock(
+        side_effect=lambda eid: SimpleNamespace(data={"webhook_id": "hook_a"}) if eid == "entry1" else None
+    )
+    registered = {"mobile_app_pixel_8": "hook_a"} if targets is None else targets
+    hass.data = {"mobile_app": {"notify": SimpleNamespace(registered_targets=registered)}}
+    return patch("custom_components.roommind.utils.notification_utils.er.async_get", return_value=registry)
+
+
+@pytest.mark.asyncio
+async def test_companion_notify_entity_gets_the_tag_through_its_app_service():
+    """notify.send_message has no tag, so every alert stacked on the phone (#592); the app's
+    own service takes it and replaces the room's last alert."""
+    hass = _notify_hass(entities=frozenset({"notify.pixel_8"}), legacy=frozenset({"mobile_app_pixel_8"}))
+    targets = [{"entity_id": "notify.pixel_8", "person_entity": "", "notify_when": "always"}]
+
+    with _companion(hass), patch("custom_components.roommind.utils.notification_utils.async_create") as mock_create:
+        await _send(hass, "bathroom", "Bathroom", targets, "Mold risk", "RoomMind")
+
+    hass.services.async_call.assert_awaited_once_with(
+        "notify",
+        "mobile_app_pixel_8",
+        {
+            "message": "Mold risk",
+            "title": "RoomMind",
+            "data": {"tag": "roommind_mold_bathroom_risk", "group": "roommind"},
+        },
+        blocking=True,
+    )
+    mock_create.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("platform", "legacy"),
+    [("mobile_app", frozenset()), ("telegram_bot", frozenset({"mobile_app_pixel_8"}))],
+    ids=["no_app_service", "other_integration"],
+)
+@pytest.mark.asyncio
+async def test_notify_entity_without_an_app_service_keeps_send_message(platform, legacy):
+    hass = _notify_hass(entities=frozenset({"notify.pixel_8"}), legacy=legacy)
+    targets = [{"entity_id": "notify.pixel_8", "person_entity": "", "notify_when": "always"}]
+
+    with _companion(hass, platform=platform), patch("custom_components.roommind.utils.notification_utils.async_create"):
+        await _send(hass, "bathroom", "Bathroom", targets, "Mold risk", "RoomMind")
+
+    hass.services.async_call.assert_awaited_once_with(
+        "notify",
+        "send_message",
+        {"entity_id": "notify.pixel_8", "message": "Mold risk", "title": "RoomMind"},
+        blocking=True,
+    )
+
+
+@pytest.mark.asyncio
+async def test_two_phones_with_the_same_name_keep_send_message():
+    """HA gives a shared device name's service to the phone registered last; the other phone
+    must not have its alerts sent there."""
+    hass = _notify_hass(entities=frozenset({"notify.pixel_8"}), legacy=frozenset({"mobile_app_pixel_8"}))
+    targets = [{"entity_id": "notify.pixel_8", "person_entity": "", "notify_when": "always"}]
+
+    with (
+        _companion(hass, targets={"mobile_app_pixel_8": "hook_b"}),
+        patch("custom_components.roommind.utils.notification_utils.async_create"),
+    ):
+        await _send(hass, "bathroom", "Bathroom", targets, "Mold risk", "RoomMind")
+
+    assert hass.services.async_call.await_args.args[1] == "send_message"
+
+
+@pytest.mark.asyncio
+async def test_a_phone_without_a_webhook_keeps_send_message():
+    hass = _notify_hass(entities=frozenset({"notify.pixel_8"}), legacy=frozenset({"mobile_app_pixel_8"}))
+    targets = [{"entity_id": "notify.pixel_8", "person_entity": "", "notify_when": "always"}]
+
+    with _companion(hass), patch("custom_components.roommind.utils.notification_utils.async_create"):
+        hass.config_entries.async_get_entry = MagicMock(return_value=None)
+        await _send(hass, "bathroom", "Bathroom", targets, "Mold risk", "RoomMind")
+
+    assert hass.services.async_call.await_args.args[1] == "send_message"
+
+
+@pytest.mark.asyncio
+async def test_notify_entity_without_a_registry_entry_keeps_send_message():
+    hass = _notify_hass(entities=frozenset({"notify.pixel_8"}), legacy=frozenset({"mobile_app_pixel_8"}))
+    targets = [{"entity_id": "notify.pixel_8", "person_entity": "", "notify_when": "always"}]
+
+    with (
+        _companion(hass, entity_id="notify.other"),
+        patch("custom_components.roommind.utils.notification_utils.async_create"),
+    ):
+        await _send(hass, "bathroom", "Bathroom", targets, "Mold risk", "RoomMind")
+
+    assert hass.services.async_call.await_args.args[1] == "send_message"
 
 
 @pytest.mark.asyncio

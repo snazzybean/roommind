@@ -1,0 +1,92 @@
+name: device-setpoint-write-cache
+description: >
+  SONOFF TRVZB via ZHA in rooms that take a turn of the dial over as the room target (#259).
+  ZHA reports no setpoint step, so RoomMind sends unrounded values; ZHA shows the written
+  value at once, the TRV keeps it rounded down to its 0.5 grid and reports that a minute later
+  (23.9 sent, 23.9 shown, 23.5 reported). That correction must not become an override (#589).
+  Real turns still count: one right after RoomMind's value was corrected, one towards the
+  value RoomMind had sent.
+refs: [589, 259]
+tags: [override, trv, direct]
+start: 2026-01-12T00:00
+duration: 3d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: temperate}
+house:
+  building: bestand_teilsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    wohnzimmer:
+      floor_area_m2: 22
+      initial: {temperature: 19.0}
+      devices: [{entity_id: climate.wz_trv, profile: sonoff_trvzb_zha}]
+      sensors: {temperature: {entity_id: sensor.wz_temp}}
+    kinderzimmer:
+      floor_area_m2: 12
+      initial: {temperature: 19.0}
+      devices: [{entity_id: climate.kz_trv, profile: sonoff_trvzb_zha}]
+    schlafzimmer:
+      floor_area_m2: 14
+      initial: {temperature: 18.0}
+      devices: [{entity_id: climate.sz_trv, profile: sonoff_trvzb_zha}]
+      sensors: {temperature: {entity_id: sensor.sz_temp}}
+helpers:
+  schedule:
+    plan_wohnen: {weekdays: ["06:00-08:00", "16:30-22:30"], weekend: ["07:30-23:00"]}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+  rooms:
+    # Full Control, Direct with an offset: 21.0 + 0.4 goes out as 21.4, the TRV keeps 21.0
+    wohnzimmer:
+      devices: [{entity_id: climate.wz_trv, type: trv, heating_system_type: radiator, setpoint_mode: direct, setpoint_offset: 0.4}]
+      temperature_sensor: sensor.wz_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_wohnen}]
+      comfort_temp: 21.0
+      eco_temp: 18.0
+      follow_device_setpoint: true
+    # Managed: the room target goes out as is, 20.8 -> 20.5, 17.3 -> 17.0
+    kinderzimmer:
+      devices: [{entity_id: climate.kz_trv, type: trv, heating_system_type: radiator}]
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_wohnen}]
+      comfort_temp: 20.8
+      eco_temp: 17.3
+      follow_device_setpoint: true
+    # Full Control, proportional: setpoints between target and boost
+    schlafzimmer:
+      devices: [{entity_id: climate.sz_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.sz_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_wohnen}]
+      comfort_temp: 20.3
+      eco_temp: 17.3
+      follow_device_setpoint: true
+timeline:
+  # 21.4 went out at 16:30, the TRV shows 21.0 from about 16:31: one step up is 0.1 from the send
+  - {at: "+1d16h35m", do: mark, label: dial up}
+  - {at: "+1d16h35m", do: device.manual, entity_id: climate.wz_trv, temperature: 21.5}
+  # 20.8 went out at 06:00, the TRV shows 20.5: turned to 21 (0.2 from the send)
+  - {at: "+2d06h10m", do: mark, label: dial towards the send}
+  - {at: "+2d06h10m", do: device.manual, entity_id: climate.kz_trv, temperature: 21.0}
+expect:
+  - {invariant: no_rejected_commands}
+  - {check: "dev('climate.kz_trv').target == 20.5", at: "+0d06h05m", label: the TRV keeps the value rounded down}
+  # An override holds until the next schedule change, so a check just before every change
+  # (06:00, 08:00, 16:30, 22:30) sees any override nobody asked for.
+  - {check: "room.wohnzimmer.override_active == false and room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false", at: "+0d07h55m", label: no override from the TRV rounding}
+  - {check: "room.wohnzimmer.override_active == false and room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false", at: "+0d16h25m", label: no override from the TRV rounding}
+  - {check: "room.wohnzimmer.override_active == false and room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false", at: "+0d22h25m", label: no override from the TRV rounding}
+  - {check: "room.wohnzimmer.override_active == false and room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false", at: "+1d05h55m", label: no override from the TRV rounding}
+  - {check: "room.wohnzimmer.override_active == false and room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false", at: "+1d07h55m", label: no override from the TRV rounding}
+  - {check: "room.wohnzimmer.override_active == false and room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false", at: "+1d16h34m", label: no override from the TRV rounding}
+  - {check: "room.wohnzimmer.override_active == true and room.wohnzimmer.heat_target == 21.1", at: "+1d16h40m", label: one step up right after RoomMind's value counts (minus the offset)}
+  - {check: "room.wohnzimmer.override_active == false", at: "+1d22h35m", label: the hold ends with the next schedule change}
+  - {check: "room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false", at: "+1d22h25m", label: no override from the TRV rounding}
+  - {check: "room.wohnzimmer.override_active == false and room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false", at: "+2d05h55m", label: no override from the TRV rounding}
+  - {check: "room.kinderzimmer.override_active == true and room.kinderzimmer.heat_target == 21.0", at: "+2d06h15m", label: a turn towards the sent value counts}
+  - {check: "room.wohnzimmer.override_active == false and room.schlafzimmer.override_active == false", at: "+2d07h55m", label: no override from the TRV rounding}
+  - {check: "room.wohnzimmer.override_active == false and room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false", at: "+2d16h25m", label: no override from the TRV rounding}
+  - {check: "room.wohnzimmer.override_active == false and room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false", at: "+2d22h25m", label: no override from the TRV rounding}
+  - {check: "room.wohnzimmer.override_active == false and room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false", at: "+2d23h55m", label: no override from the TRV rounding}

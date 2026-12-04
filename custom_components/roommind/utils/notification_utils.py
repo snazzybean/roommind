@@ -15,6 +15,7 @@ from homeassistant.components.persistent_notification import (
     async_dismiss,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -24,24 +25,90 @@ NOTIFY_TIMEOUT_S = 15
 
 
 class NotificationThrottler:
-    """Per-key in-memory throttling to prevent notification spam."""
+    """Per-key throttling: one message per episode, and messages at least the cooldown apart.
+
+    An episode starts with ``record_sent`` and runs until ``end_episode``. Inside it a key
+    sends again only when its severity rises above what it reported, or as a reminder after
+    ``remind_after``; a lasting risk sent a message every cooldown, and each one stacked on
+    the phone (#592). The state is saved through ``get_state``/``load_state``, a restart in
+    the middle of an episode must not send again. ``dirty`` is set on every change and
+    reset by the caller.
+    """
 
     def __init__(self) -> None:
         self._last_sent: dict[str, float] = {}
+        self._open: dict[str, int] = {}  # key -> highest severity reported in the episode
+        self.dirty = False
 
-    def should_send(self, key: str, cooldown_seconds: float) -> bool:
-        """Return True if enough time has passed since the last send for *key*."""
-        now = time.time()
-        last = self._last_sent.get(key, 0.0)
-        return (now - last) >= cooldown_seconds
+    def should_send(
+        self,
+        key: str,
+        cooldown_seconds: float,
+        now: float | None = None,
+        *,
+        severity: int = 0,
+        remind_after: float | None = None,
+    ) -> bool:
+        """Return True if *key* may send: a new episode, a worse one, or a due reminder.
 
-    def record_sent(self, key: str) -> None:
-        """Record that a notification was just sent for *key*."""
-        self._last_sent[key] = time.time()
+        Never within the cooldown of the last message.
+        """
+        last = self._last_sent.get(key)
+        if last is None:
+            return True
+        now = time.time() if now is None else now
+        gap = now - last
+        if gap < cooldown_seconds:
+            return False
+        if key not in self._open:
+            return True
+        return severity > self._open[key] or (remind_after is not None and gap >= remind_after)
+
+    def record_sent(self, key: str, now: float | None = None, severity: int = 0) -> None:
+        """Record that a notification was just sent for *key*; this starts or continues its episode."""
+        self._last_sent[key] = time.time() if now is None else now
+        self._open[key] = max(severity, self._open.get(key, severity))
+        self.dirty = True
+
+    def end_episode(self, key: str) -> None:
+        """End the episode of *key*; the next message still waits for the cooldown."""
+        if self._open.pop(key, None) is not None:
+            self.dirty = True
 
     def clear(self, key: str) -> None:
         """Clear throttle state for *key* (allows immediate re-send)."""
-        self._last_sent.pop(key, None)
+        if (self._last_sent.pop(key, None), self._open.pop(key, None)) != (None, None):
+            self.dirty = True
+
+    def keys(self) -> list[str]:
+        """Return every key with state."""
+        return list(self._last_sent)
+
+    def get_state(self) -> dict[str, dict]:
+        """Return the state to persist."""
+        return {
+            key: {"sent": sent, "open": key in self._open, "severity": self._open.get(key, 0)}
+            for key, sent in self._last_sent.items()
+        }
+
+    def load_state(self, data: dict) -> None:
+        """Restore a state from ``get_state``; broken entries are skipped.
+
+        A send time in the future (the clock was ahead) counts as now, else it would block the key.
+        """
+        self._last_sent = {}
+        self._open = {}
+        now = time.time()
+        for key, entry in (data if isinstance(data, dict) else {}).items():
+            try:
+                self._last_sent[key] = min(float(entry["sent"]), now)
+                severity = int(entry.get("severity", 0))
+            except (KeyError, TypeError, ValueError, AttributeError):
+                self._last_sent.pop(key, None)
+                continue
+            if entry.get("open"):
+                self._open[key] = severity
+        self.dirty = False
 
 
 def _is_person_home(hass: HomeAssistant, person_entity: str) -> bool:
@@ -141,23 +208,49 @@ async def _async_notify(hass: HomeAssistant, target: str, message: str, title: s
     and an entity service would only log it as missing. An unavailable entity is
     skipped by HA without an error, so it counts as failed here. Only the Companion
     app's services get ``data`` (tag and group, the app replaces the room's older
-    alert); other legacy services may reject keys they do not know.
+    alert); other legacy services may reject keys they do not know. A notify entity of the
+    Companion app goes to the app's own service of the same phone for the tag (#592).
     """
     state = hass.states.get(target)
     if state is not None:
         if state.state == "unavailable":
             raise ValueError("notify entity is unavailable")
-        await hass.services.async_call(
-            "notify", "send_message", {"entity_id": target, "message": message, "title": title}, blocking=True
-        )
-        return
-    domain, _, service = target.partition(".")
-    if domain != "notify" or not hass.services.has_service("notify", service):
-        raise ValueError("no notify entity or service with this name")
+        service = _companion_service(hass, target)
+        if service is None:
+            await hass.services.async_call(
+                "notify", "send_message", {"entity_id": target, "message": message, "title": title}, blocking=True
+            )
+            return
+    else:
+        domain, _, service = target.partition(".")
+        if domain != "notify" or not hass.services.has_service("notify", service):
+            raise ValueError("no notify entity or service with this name")
     data: dict = {"message": message, "title": title}
     if service.startswith("mobile_app_"):
         data["data"] = {"tag": tag, "group": "roommind"}
     await hass.services.async_call("notify", service, data, blocking=True)
+
+
+def _companion_service(hass: HomeAssistant, entity_id: str) -> str | None:
+    """Return the Companion app's notify service of the phone behind its notify entity, if any.
+
+    HA names the service after the app's device name, which two phones can share (the last one
+    registered gets it); like HA's own mobile_app device action, it is looked up by the phone's
+    webhook id, so a shared name falls back to ``send_message`` instead of reaching the other phone.
+    """
+    entry = er.async_get(hass).async_get(entity_id)
+    if entry is None or entry.platform != "mobile_app" or not entry.config_entry_id:
+        return None
+    config_entry = hass.config_entries.async_get_entry(entry.config_entry_id)
+    webhook_id = config_entry.data.get("webhook_id") if config_entry is not None else None
+    targets = getattr((hass.data.get("mobile_app") or {}).get("notify"), "registered_targets", None)
+    service: str | None = None
+    if webhook_id and isinstance(targets, dict):
+        service = next((str(name) for name, hook in targets.items() if hook == webhook_id), None)
+    if service and hass.services.has_service("notify", service):
+        return service
+    _LOGGER.debug("No Companion app service for %s, sending without tag", entity_id)
+    return None
 
 
 def dismiss_mold_notification(

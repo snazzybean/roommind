@@ -1,0 +1,110 @@
+name: device-setpoint-not-a-turn
+description: >
+  Rooms that take a change made on the device over as the room target (#259) next to devices
+  that change their setpoint by themselves. A Daikin reports HA's default range 7..35 but heats
+  only up to 31: RoomMind's 34 comes back as 31 (#620). A Gree shows the 8 RoomMind sends before
+  its off and reports 16 a minute later (#617). A TRV jumps to its maximum 30 minutes after a
+  heating start, and to its minimum 5 (#605). None of that is a turn of the dial; a real turn
+  still counts.
+refs: [620, 617, 605, 259]
+tags: [override, ac, trv]
+start: 2026-01-12T00:00
+duration: 3d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: temperate}
+house:
+  building: bestand_teilsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    kinderzimmer:
+      floor_area_m2: 12
+      initial: {temperature: 16.0}
+      devices:
+        - entity_id: climate.kz_daikin
+          profile: generic_split_ac
+          capabilities: {min_temp: 7, max_temp: 35}
+          quirks: [{type: setpoint_limit, max: 31}]
+      sensors: {temperature: {entity_id: sensor.kz_temp}}
+    schlafzimmer:
+      floor_area_m2: 14
+      initial: {temperature: 16.0}
+      devices:
+        - entity_id: climate.sz_gree
+          profile: generic_split_ac
+          capabilities: {min_temp: 8}
+          quirks: [{type: setpoint_limit, min: 16, report_after_s: 60}]
+      sensors: {temperature: {entity_id: sensor.sz_temp}}
+    buero:
+      floor_area_m2: 12
+      initial: {temperature: 17.0}
+      devices: [{entity_id: climate.buero_trv, profile: generic_trv}]
+      sensors: {temperature: {entity_id: sensor.buero_temp}}
+helpers:
+  schedule:
+    plan_wohnen: {weekdays: ["06:00-08:00", "16:30-22:30"], weekend: ["07:30-23:00"]}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+  rooms:
+    # proportional: RoomMind sends its boost 34 (one step below the reported 35)
+    kinderzimmer:
+      devices: [{entity_id: climate.kz_daikin, type: ac, idle_action: "off"}]
+      temperature_sensor: sensor.kz_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_wohnen}]
+      comfort_temp: 21.0
+      eco_temp: 17.0
+      follow_device_setpoint: true
+    schlafzimmer:
+      devices: [{entity_id: climate.sz_gree, type: ac, idle_action: "off"}]
+      temperature_sensor: sensor.sz_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_wohnen}]
+      comfort_temp: 19.0
+      eco_temp: 16.0
+      follow_device_setpoint: true
+    buero:
+      devices: [{entity_id: climate.buero_trv, type: trv, heating_system_type: radiator, setpoint_mode: direct}]
+      temperature_sensor: sensor.buero_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_wohnen}]
+      comfort_temp: 21.0
+      eco_temp: 17.0
+      follow_device_setpoint: true
+timeline:
+  # remote to 22 during the evening block; the room reaches it, RoomMind sends 8 and off
+  - {at: "+0d17h00m", do: mark, label: gree remote}
+  - {at: "+0d17h00m", do: device.manual, entity_id: climate.sz_gree, temperature: 22}
+  # the TRV jumps to its limits by itself (#605)
+  - {at: "+1d06h07m", do: mark, label: trv jumps to its maximum}
+  - {at: "+1d06h07m", do: device.manual, entity_id: climate.buero_trv, temperature: 30}
+  - {at: "+1d17h07m", do: mark, label: trv jumps to its minimum}
+  - {at: "+1d17h07m", do: device.manual, entity_id: climate.buero_trv, temperature: 5}
+  # a real turn still counts
+  - {at: "+2d17h00m", do: mark, label: real turn}
+  - {at: "+2d17h00m", do: device.manual, entity_id: climate.buero_trv, temperature: 23}
+expect:
+  - {invariant: no_rejected_commands}
+  # the quirks act: without them the no-override checks below would pass for nothing
+  - {check: "dev('climate.kz_daikin').mode == 'heat' and dev('climate.kz_daikin').target == 31", at: "+0d00h01m", label: the Daikin holds RoomMind's 34 at 31}
+  - {check: "dev('climate.sz_gree').mode == 'off' and dev('climate.sz_gree').target == 16", at: "+0d05h52m", label: the Gree keeps 16 of the 8 sent before its off}
+  - {check: "dev('climate.sz_gree').mode == 'off' and dev('climate.sz_gree').target == 16", at: "+1d05h52m", label: the Gree keeps 16 of the 8 sent before its off}
+  - {check: "room.schlafzimmer.override_active == true and room.schlafzimmer.heat_target == 22.0", at: "+0d17h05m", label: the remote value becomes the target}
+  - {check: "room.schlafzimmer.override_active == true and room.schlafzimmer.heat_target == 22.0", at: "+0d22h25m", label: the Gree's 16 after RoomMind's off is not a press on the remote}
+  - {check: "room.buero.override_active == false", at: "+1d06h15m", label: the TRV's jump to its maximum is no turn}
+  - {check: "dev('climate.buero_trv').target < 30", at: "+1d06h15m", label: RoomMind sets its own value again}
+  - {check: "room.buero.override_active == false", at: "+1d17h15m", label: the TRV's jump to its minimum is no turn}
+  - {check: "room.buero.override_active == true and room.buero.heat_target == 23.0", at: "+2d17h05m", label: a real turn counts}
+  # An override holds until the next schedule change, so a check just before every change
+  # (06:00, 08:00, 16:30, 22:30) sees any override nobody asked for.
+  - {check: "room.kinderzimmer.override_active == false and room.buero.override_active == false", at: "+0d07h55m", label: no override from the device's own values}
+  - {check: "room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false and room.buero.override_active == false", at: "+0d16h25m", label: no override from the device's own values}
+  - {check: "room.kinderzimmer.override_active == false and room.buero.override_active == false", at: "+0d22h25m", label: no override from the device's own values}
+  - {check: "room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false and room.buero.override_active == false", at: "+1d05h55m", label: no override from the device's own values}
+  - {check: "room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false and room.buero.override_active == false", at: "+1d07h55m", label: no override from the device's own values}
+  - {check: "room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false and room.buero.override_active == false", at: "+1d16h25m", label: no override from the device's own values}
+  - {check: "room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false and room.buero.override_active == false", at: "+1d22h25m", label: no override from the device's own values}
+  - {check: "room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false and room.buero.override_active == false", at: "+2d05h55m", label: no override from the device's own values}
+  - {check: "room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false and room.buero.override_active == false", at: "+2d07h55m", label: no override from the device's own values}
+  - {check: "room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false and room.buero.override_active == false", at: "+2d16h25m", label: no override from the device's own values}
+  - {check: "room.kinderzimmer.override_active == false and room.schlafzimmer.override_active == false", at: "+2d22h25m", label: no override from the device's own values}

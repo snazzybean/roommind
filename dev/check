@@ -85,7 +85,7 @@ if [[ $quick -eq 0 ]]; then
   for os_tz in UTC US/Pacific Australia/Sydney; do
     for ha_tz in UTC US/Pacific Australia/Sydney; do
       step "tz sweep $os_tz / $ha_tz" env TZ="$os_tz" ROOMMIND_TEST_TZ="$ha_tz" \
-        "$PY_BIN/pytest" tests/utils/test_schedule_utils.py -q -p no:sugar -o asyncio_mode=auto
+        "$PY_BIN/pytest" tests/utils/test_schedule_utils.py -q -p no:sugar
     done
   done
 fi

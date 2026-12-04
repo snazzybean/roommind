@@ -124,6 +124,21 @@ async def test_own_command_is_not_taken_over(hass, mock_config_entry):
 
 
 @pytest.mark.asyncio
+async def test_own_command_shown_as_sent_then_rounded_by_the_trv_is_not_taken_over(hass, mock_config_entry):
+    """ZHA shows the written 23.9, the TRVZB reports its own 23.5 later (#589)."""
+    coordinator, store, clock = _setup(hass, mock_config_entry, FOLLOW_ROOM)
+    _devices(hass, **{TRV: ("heat", {"temperature": 21.0})})
+    await _cycle(coordinator, clock)
+    coordinator.device_setpoints.note_command(TRV, "set_temperature", {"entity_id": TRV, "temperature": 23.9})
+    _devices(hass, **{TRV: ("heat", {"temperature": 23.9})})
+    await _cycle(coordinator, clock)
+    _devices(hass, **{TRV: ("heat", {"temperature": 23.5})})
+    await _cycle(coordinator, clock)
+    store.async_update_room.assert_not_awaited()
+    assert coordinator.device_setpoints.rounded_to(TRV, "temperature", 23.9) == 23.5
+
+
+@pytest.mark.asyncio
 async def test_ac_remote_moves_the_cool_side(hass, mock_config_entry):
     room_cfg = {
         **FOLLOW_ROOM,
@@ -424,4 +439,38 @@ async def test_own_commands_through_the_service_bus_are_never_taken_over(hass, m
         await _cycle(coordinator, clock)
         heated = heated or trv.state == "heat"
     assert heated
+    store.async_update_room.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_max_temp_report_is_not_adopted(hass, mock_config_entry):
+    """A device reporting its max_temp (e.g. 30 °C) is ignored rather than adopted as an override (#605)."""
+    coordinator, store, clock = _setup(hass, mock_config_entry, FOLLOW_ROOM)
+    _devices(hass, **{TRV: ("heat", {"temperature": 21.0, "max_temp": 30.0, "target_temp_step": 0.5})})
+    await _cycle(coordinator, clock)
+
+    _devices(hass, **{TRV: ("heat", {"temperature": 30.0, "max_temp": 30.0, "target_temp_step": 0.5})})
+    room = await _cycle(coordinator, clock)
+
+    store.async_update_room.assert_not_awaited()
+    assert room["override_active"] is False
+
+
+@pytest.mark.asyncio
+async def test_an_ac_holding_a_send_short_of_its_limit_is_not_adopted(hass, mock_config_entry):
+    """A Daikin reports 7..35 but heats up to 31: RoomMind's 34 comes back as 31 (#620)."""
+    room_cfg = {
+        **FOLLOW_ROOM,
+        "climate_mode": "heat_only",
+        "thermostats": [],
+        "acs": [AC],
+        "devices": [{"entity_id": AC, "type": "ac", "role": "auto", "heating_system_type": ""}],
+    }
+    coordinator, store, clock = _setup(hass, mock_config_entry, room_cfg)
+    limits = {"min_temp": 7, "max_temp": 35, "target_temp_step": 1}
+    _devices(hass, **{AC: ("heat", {"temperature": 24.0, **limits})})
+    await _cycle(coordinator, clock)
+    coordinator.device_setpoints.note_command(AC, "set_temperature", {"entity_id": AC, "temperature": 34.0})
+    _devices(hass, **{AC: ("heat", {"temperature": 31.0, **limits})})
+    await _cycle(coordinator, clock)
     store.async_update_room.assert_not_awaited()
