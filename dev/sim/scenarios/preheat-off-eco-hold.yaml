@@ -1,0 +1,20 @@
+name: preheat-off-eco-hold
+extends: preheat-off-lookahead
+description: >
+  preheat-off-lookahead with eco 19 °C, so both rooms hold eco with radiator runs through
+  the morning when the comfort block (21 °C from 07:00) comes. Schlafzimmer has pre-heating
+  switched off: a run that holds eco must not be carried on into the block (#565).
+refs: [565]
+roommind:
+  rooms:
+    schlafzimmer: {eco_temp: 19.0}
+    wohnzimmer: {eco_temp: 19.0}
+expect:
+  - {invariant: no_rejected_commands}
+  - {invariant: target_never_empty}
+  # v2.1.0 carried the eco-holding run from 06:25 on into the block (19.6 °C at 07:00); after
+  # the fix the run ends on its afterglow at ~06:37 and the room reads ~19.1 °C at 07:00.
+  - {check: "true_temp('schlafzimmer') < 19.35", at: "+1d07h00m", label: eco run not carried into the block (day 2)}
+  - {check: "true_temp('schlafzimmer') < 19.35", at: "+2d07h00m", label: eco run not carried into the block (day 3)}
+  - {check: "room.schlafzimmer.commanded_mode == 'heating'", at: "+1d07h05m", label: heats once the block has started (day 2)}
+  - {check: "true_temp('wohnzimmer') >= 19.8", at: "+1d07h00m", label: pre-heats with the switch on (day 2)}
