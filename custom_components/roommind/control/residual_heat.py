@@ -24,6 +24,20 @@ from ..const import (
 )
 
 
+def _initial_share(profile: dict[str, float], heating_duration_minutes: float, scale: float) -> float:
+    """Afterglow share right after the stop at full power, before the cap.
+
+    The charge fraction accounts for how much the thermal mass absorbed during the run;
+    an unknown duration counts as fully charged.
+    """
+    tau_charge = profile.get("tau_charge_minutes", profile["tau_minutes"])
+    if heating_duration_minutes > 0 and tau_charge > 0:
+        charge_fraction = 1.0 - math.exp(-heating_duration_minutes / tau_charge)
+    else:
+        charge_fraction = 1.0
+    return float(profile["initial_fraction"]) * scale * charge_fraction
+
+
 def compute_residual_heat(
     elapsed_minutes: float,
     system_type: str,
@@ -31,6 +45,7 @@ def compute_residual_heat(
     heating_duration_minutes: float = 0.0,
     scale: float = 1.0,
     tau_minutes: float | None = None,
+    capped: bool = True,
 ) -> float:
     """Compute normalised residual heat fraction after heating stopped.
 
@@ -50,29 +65,33 @@ def compute_residual_heat(
             (see ``ResidualHeatLearner``); 1.0 is the profile as is.
         tau_minutes: Learned per-room decay time of the afterglow; None uses the
             profile's ``tau_minutes``. The charge time stays the profile's.
+        capped: Cap the result at *last_power_fraction*; False gives the plain exponential,
+            from which the controller rebuilds the capped curve ahead.
 
     Returns:
-        Residual heat fraction in [0, initial_fraction * scale].  Returns 0.0 for unknown or empty
-        system types (backwards-compatible default).
+        Residual heat fraction in [0, min(initial_fraction * scale, last_power_fraction)].
+        Returns 0.0 for unknown or empty system types (backwards-compatible default).
     """
     profile = HEATING_SYSTEM_PROFILES.get(system_type)
     if not profile or elapsed_minutes < 0:
         return 0.0
 
-    initial = profile["initial_fraction"]
-    tau_charge = profile.get("tau_charge_minutes", profile["tau_minutes"])
     tau = profile["tau_minutes"] if tau_minutes is None else tau_minutes
 
     if tau <= 0:
         return 0.0
 
-    # Charge fraction: how much energy the thermal mass absorbed
-    if heating_duration_minutes > 0 and tau_charge > 0:
-        charge_fraction = 1.0 - math.exp(-heating_duration_minutes / tau_charge)
-    else:
-        charge_fraction = 1.0  # assume fully charged if duration unknown
-
-    q = initial * scale * charge_fraction * math.exp(-elapsed_minutes / tau) * last_power_fraction
+    q = (
+        _initial_share(profile, heating_duration_minutes, scale)
+        * math.exp(-elapsed_minutes / tau)
+        * last_power_fraction
+    )
+    # A closed valve cannot make the emitter give off more than the run delivered. With a
+    # learned scale far above the profile (sensor lagging the radiator) the afterglow came out
+    # at up to 3x the heating rate, so stopping looked better than heating: short pulses that
+    # ended before the reading moved, and idling below the target while the heat faded.
+    if capped:
+        q = min(q, last_power_fraction)
     return q if q >= RESIDUAL_HEAT_CUTOFF else 0.0
 
 
@@ -161,10 +180,15 @@ def afterglow_rise_k(
 ) -> float:
     """How far the stored heat of a full-power run of *run_minutes* lifts the room after the stop.
 
-    The whole afterglow (initial share x decay time), losses left out.
+    The whole afterglow, losses left out: initial share x decay time, and while the share
+    is capped at full power it stays there until the uncapped decay falls below it.
     """
+    tau = residual_tau(system_type, tau_minutes)
     q0 = compute_residual_heat(0.0, system_type, 1.0, run_minutes, scale, tau_minutes)
-    return q_heat * q0 * residual_tau(system_type, tau_minutes) / 60.0
+    if q0 >= 1.0:
+        uncapped = _initial_share(HEATING_SYSTEM_PROFILES[system_type], run_minutes, scale)
+        return q_heat * tau * (1.0 + math.log(uncapped)) / 60.0
+    return q_heat * q0 * tau / 60.0
 
 
 def advance_rebound(charge: float, drive: float, dt_minutes: float) -> float:
