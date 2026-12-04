@@ -79,7 +79,15 @@ from ..utils.device_utils import (
 )
 from ..utils.temp_utils import celsius_delta_to_ha, celsius_to_ha_temp
 from .direct_valve import async_release_valve, async_set_valve, clear_valve_cache
-from .mpc_optimizer import MPCOptimizer, MPCPlan, preheat_lead_blocks, preheat_max_blocks, slow_start_penalty
+from .mpc_optimizer import (
+    MPCOptimizer,
+    MPCPlan,
+    preheat_lead_blocks,
+    preheat_max_blocks,
+    slow_start_penalty,
+    visible_heat_cool,
+    visible_targets,
+)
 from .residual_heat import get_min_run_blocks, heat_min_run_blocks, mean_rebound
 from .thermal_model import RoomModelManager
 
@@ -1975,6 +1983,8 @@ class MPCController:
                     preheat_lead_blocks(self._preheat_lead(now + i * dt_seconds), PLAN_DT_MINUTES)
                     for i in range(horizon_blocks)
                 ]
+            elif not self.room_config.get("preheat_enabled", True):
+                lead_blocks = [0] * horizon_blocks
             # Extract separate heat and cool series from TargetTemps
             if raw_targets and isinstance(raw_targets[0], TargetTemps):
                 pairs = cast(list[TargetTemps], raw_targets)
@@ -2080,8 +2090,17 @@ class MPCController:
             # mild-weather UFH pre-heat decisions don't get suppressed by a short
             # drift check.
             guard_blocks = max(SAFETY_GUARD_MIN_BLOCKS, min_run, plan.lookahead_blocks, plan.preheat_blocks + 1)
-            lead_heat = [h for h in raw_heat[:guard_blocks] if h is not None]
-            lead_cool = [c for c in raw_cool[:guard_blocks] if c is not None]
+            slow_heat = is_slow_heat(min_run)
+            # A stricter target the lead does not reach yet neither starts nor aims a run (#565)
+            near_heat, near_cool = visible_heat_cool(
+                heat_target_series, cool_target_series, lead_blocks, slow_heat=slow_heat
+            )
+            window_heat = raw_heat[:guard_blocks]
+            window_cool = visible_targets(raw_cool[:guard_blocks], lead_blocks, heating=False)
+            if not slow_heat:
+                window_heat = visible_targets(window_heat, lead_blocks, heating=True)
+            lead_heat = [h for h in window_heat if h is not None]
+            lead_cool = [c for c in window_cool if c is not None]
             self._lead_heat = max(lead_heat) if lead_heat else None
             self._lead_cool = min(lead_cool) if lead_cool else None
             outdoor_now = outdoor_series[0]
@@ -2089,10 +2108,10 @@ class MPCController:
                 plan.get_current_action(),
                 plan.get_current_power_fraction(),
                 current_temp,
-                heat_target_series,
-                cool_target_series,
+                near_heat,
+                near_cool,
                 guard_blocks=guard_blocks,
-                slow_heat=is_slow_heat(min_run),
+                slow_heat=slow_heat,
                 previous_mode=self.previous_mode,
                 heat_in_min_run=(
                     self._within_min_run(MODE_HEATING) or self._direct_unit_running(MODE_HEATING, current_temp, targets)
@@ -2125,7 +2144,13 @@ class MPCController:
                 break
             run_system = lead_system
         self.preheat = (
-            self._preheat_display(action[0], current_temp, shown_targets[:guard_blocks], now, shown_resolver)
+            self._preheat_display(
+                action[0],
+                current_temp,
+                self._visible_window(shown_targets[:guard_blocks], lead_blocks, slow_heat),
+                now,
+                shown_resolver,
+            )
             if shown_resolver is not None
             else None
         )
@@ -2136,6 +2161,18 @@ class MPCController:
                 hvac for hvac, run in (("heat", MODE_HEATING), ("cool", MODE_COOLING)) if run not in ahead
             )
         return action
+
+    @staticmethod
+    def _visible_window(
+        window: list[TargetTemps], leads: list[int | None] | None, slow_heat: bool
+    ) -> list[TargetTemps]:
+        if leads is None:
+            return window
+        heat = [t.heat for t in window]
+        if not slow_heat:
+            heat = visible_targets(heat, leads, heating=True)
+        cool = visible_targets([t.cool for t in window], leads, heating=False)
+        return [TargetTemps(heat=h, cool=c) for h, c in zip(heat, cool, strict=True)]
 
     @staticmethod
     def _preheat_display(

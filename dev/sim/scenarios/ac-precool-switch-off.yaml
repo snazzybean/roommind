@@ -1,0 +1,21 @@
+name: ac-precool-switch-off
+extends: ac-precool-comfort-block
+description: >
+  ac-precool-comfort-block with pre-cooling switched off for the room. The AC must not cool
+  for the comfort block (24 °C from 18:00) before it starts, also not in the last 30 minutes
+  the greedy lookahead saw it in (#565); it only holds eco 27 °C.
+refs: [565]
+roommind:
+  rooms:
+    wohnzimmer:
+      preheat_enabled: false
+expect:
+  - {invariant: no_rejected_commands}
+  - {invariant: min_run_respected}
+  # Short runs hold eco 27 (each starts above 27.1 and pulls the air to ~26 within the min
+  # run); v2.1.0 ran at full power from 17:30 and read 25.3-25.5 °C at 18:00, after it
+  # 26.5-26.8 °C. Days 3-5, once MPC runs.
+  - {check: "true_temp('wohnzimmer') >= 25.8", at: "+2d18h00m", label: not pre-cooled when the block starts (day 3)}
+  - {check: "true_temp('wohnzimmer') >= 25.8", at: "+3d18h00m", label: not pre-cooled when the block starts (day 4)}
+  - {check: "true_temp('wohnzimmer') >= 25.8", at: "+4d18h00m", label: not pre-cooled when the block starts (day 5)}
+  - {check: "room.wohnzimmer.commanded_mode == 'cooling'", at: "+4d18h10m", label: cools once the block has started (day 5)}

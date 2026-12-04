@@ -194,7 +194,8 @@ def test_analytics_without_lead_keeps_the_room_switch():
     room = make_room(preheat_enabled=False, climate_mode="heat_only")
     with patch.object(analytics_simulator, "MPCOptimizer", side_effect=spy):
         analytics_simulator._simulate_mpc(SLOW, forecast, [0.0] * 6, current_temp=18.0, room_config=room, settings={})
-    assert seen and all(v == (0, None) for v in seen)
+    # The switch reaches the lookahead as lead 0 per block (#565)
+    assert seen and all(max_blocks == 0 and set(leads) == {0} for max_blocks, leads in seen)
 
 
 @pytest.mark.asyncio

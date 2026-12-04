@@ -456,8 +456,8 @@ def _schedule_sets_preheat(schedule_blocks: dict) -> bool:
 def make_preheat_lead_resolver(schedule_blocks: dict | None, room: dict) -> Callable[[float], float | None] | None:
     """How far ahead (seconds) the heat target in force at a time may be pre-heated for.
 
-    None from the resolver: as far as the planner looks; 0: no pre-heat (only the
-    short lookahead before the block, like the room's switch turned off). A schedule
+    None from the resolver: as far as the planner looks; 0: no pre-heat, not even
+    within the planner's short lookahead (like the room's switch turned off). A schedule
     block's ``preheat`` overrides the room's ``preheat_enabled`` for that block.
     Returns None when no block sets ``preheat``: the room's switch alone applies.
     """

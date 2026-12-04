@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import cast
 
 from ..const import (
     DEFAULT_COMFORT_WEIGHT,
@@ -56,6 +58,44 @@ def preheat_lead_blocks(lead_seconds: float | None, dt_minutes: float = 5.0) -> 
     if lead_seconds is None:
         return None
     return int(max(0.0, lead_seconds) / (dt_minutes * 60.0))
+
+
+def visible_targets(
+    targets: Sequence[float | None], leads: Sequence[int | None] | None, start: int = 0, *, heating: bool
+) -> list[float | None]:
+    """*targets* from plan block *start* on as that block may act on them.
+
+    A stricter target (higher heat, lower cool) whose lead does not reach back to
+    *start* counts as the target at *start*; a milder one stays, so a run still sees a
+    coming setback. Without it a room with pre-heating off still heated up to the
+    lookahead (30 min) ahead of a comfort block (#565). *leads* index the whole plan.
+    """
+    if leads is None or not targets:
+        return list(targets)
+    now = targets[0]
+    out: list[float | None] = []
+    for k, value in enumerate(targets):
+        j = start + k
+        lead = leads[j] if j < len(leads) else None
+        if value is None or lead is None or k <= lead:
+            out.append(value)
+        elif now is None:
+            out.append(None)
+        else:
+            out.append(min(value, now) if heating else max(value, now))
+    return out
+
+
+def visible_heat_cool(
+    heat: list[float], cool: list[float], leads: list[int | None] | None, start: int = 0, *, slow_heat: bool
+) -> tuple[list[float], list[float]]:
+    """``visible_targets`` for both sides. Underfloor heating keeps its heat side: the
+    switch is not offered there, its screed pre-heat is the lookahead itself."""
+    if leads is None:
+        return heat, cool
+    if not slow_heat:
+        heat = cast(list[float], visible_targets(heat, leads, start, heating=True))
+    return heat, cast(list[float], visible_targets(cool, leads, start, heating=False))
 
 
 def slow_start_penalty(min_run_blocks: int, dt_minutes: float = 5.0) -> float:
@@ -275,6 +315,7 @@ class MPCOptimizer:
         cool_goal = _precool_goal(
             cool_target_series, schedule_cool_series if schedule_cool_series is not None else cool_target_series
         )
+        leads = self.preheat_lead_blocks
 
         for i in range(n_blocks):
             T_out = T_outdoor_series[i]
@@ -318,6 +359,10 @@ class MPCOptimizer:
                 future_outdoor = T_outdoor_series[ahead]
                 future_heat = heat_target_series[ahead]
                 future_cool = cool_target_series[ahead]
+                if leads is not None:
+                    future_heat, future_cool = visible_heat_cool(
+                        future_heat, future_cool, leads, i, slow_heat=slow_heat
+                    )
                 for action in available:
                     cost = self._evaluate_action(
                         action,
@@ -416,11 +461,10 @@ class MPCOptimizer:
                 # power, so the plan must not show a full-power run (a phantom 1-3 K
                 # overshoot that the cover logic and the prediction line read).
                 horizon = slice(i, i + self._lookahead_blocks)
-                strict = (
-                    max(heat_target_series[horizon])
-                    if best_action == MODE_HEATING
-                    else min(cool_target_series[horizon])
+                near_heat, near_cool = visible_heat_cool(
+                    heat_target_series[horizon], cool_target_series[horizon], leads, i, slow_heat=slow_heat
                 )
+                strict = max(near_heat) if best_action == MODE_HEATING else min(near_cool)
                 pf, pf_mode = self.compute_optimal_power(
                     current_temp,
                     T_out,
@@ -443,10 +487,13 @@ class MPCOptimizer:
                 if best_action == MODE_HEATING:
                     pf = 1.0
                 else:
+                    _, ahead_cool = visible_heat_cool(
+                        [], cool_target_series[i : i + self._lookahead_blocks], leads, i, slow_heat=True
+                    )
                     pf, pf_mode = self.compute_optimal_power(
                         current_temp,
                         T_out,
-                        min(cool_target_series[i : i + self._lookahead_blocks]),
+                        min(ahead_cool),
                         dt_minutes,
                         q_solar=qs,
                         q_residual=qr,
@@ -513,8 +560,10 @@ class MPCOptimizer:
             # radiator either way) and costs a stop and a restart: the IDLE hypothesis is
             # credited the whole run's afterglow, the plan heats again right after.
             resume = actions.index(MODE_HEATING, 1)
-            actions[0] = MODE_HEATING
-            power_fractions[0] = power_fractions[resume]
+            # Unless it heats again for a warmer block the lead does not reach yet (#565)
+            if heat_target_series[resume] <= heat_target_series[0] or self._lead_allows(0, resume):
+                actions[0] = MODE_HEATING
+                power_fractions[0] = power_fractions[resume]
         return MPCPlan(
             actions=actions,
             temperatures=temperatures,
