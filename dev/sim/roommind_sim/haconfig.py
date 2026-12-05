@@ -75,6 +75,7 @@ def build_configuration(
             "unit_system": loc.unit_system,
             "time_zone": loc.time_zone,
             "country": loc.country,
+            "language": loc.language,
             "currency": "EUR",
             "auth_providers": [
                 {

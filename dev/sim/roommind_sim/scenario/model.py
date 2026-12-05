@@ -15,6 +15,7 @@ class Location:
     time_zone: str = "Europe/Berlin"
     unit_system: str = "metric"  # or "us_customary"
     country: str = "DE"
+    language: str = "en"
 
 
 @dataclass
