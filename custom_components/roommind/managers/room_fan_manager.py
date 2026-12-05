@@ -93,9 +93,10 @@ def room_fan_claims(
 
     Returns ``(wanted, blocked)`` for ``VentilationController.async_reconcile``. Every fan of a
     room passed in gets an entry, wanted or not, so one RoomMind runs goes off after its min run
-    and not at once. An open window blocks it (off at once, the post-run dropped: the heat left).
-    A room waiting for its first readings keeps the fan as it is. One fan in several rooms runs
-    while any of them wants it; a window open in one blocks it.
+    and not at once. An open window blocks it (off at once, the post-run dropped: the heat left),
+    and so do the room fan's quiet hours (``room_fan_quiet``, the post-run dropped too). A room waiting
+    for its first readings keeps the fan as it is. One fan in several rooms runs while any of them
+    wants it; a window open or quiet hours in one blocks it.
     """
     wanted: dict[str, bool] = {}
     blocked: set[str] = set()
@@ -105,7 +106,7 @@ def room_fan_claims(
         if not entity_id or room.get("is_outdoor", False):
             continue
         rs = room_states.get(area_id) or {}
-        if rs.get("window_open"):
+        if rs.get("window_open") or rs.get("room_fan_quiet"):
             blocked.add(entity_id)
             tracker.forget(area_id)
             continue

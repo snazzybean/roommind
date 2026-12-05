@@ -1,0 +1,19 @@
+name: fan-quiet-hours-room-fan
+description: >
+  Fan quiet hours keep a room fan off while the room heats. The rooms of room-fan-heating
+  (comfort 06:00-08:00 and 17:00-22:00 on weekdays); Raum A's ceiling fan has its own quiet hours
+  06:00-07:00, Raum B's standing fan none (reference). In the morning heating Raum A heats
+  with its fan off until 07:00 and with it on again after, while Raum B's fan runs throughout.
+  The evening heating, outside the quiet hours, runs both fans as before.
+tags: [trv, appliances, room-fan]
+extends: room-fan-heating
+duration: 2d
+timeline:
+  - {at: "+0d00h01m", do: roommind.ws, type: roommind/rooms/save, area_id: raum_a, room_fan_quiet_enabled: true, room_fan_quiet_custom: true, room_fan_quiet_start: "06:00", room_fan_quiet_end: "07:00"}
+expect:
+  - {invariant: no_rejected_commands}
+  - {check: "room.raum_a.room_fan_quiet == true and room.raum_a.mode == 'heating' and state('fan.raum_a_decke') == 'off' and room.raum_a.room_fan_active == false", at: "+1d06h30m", label: heating in the quiet hours leaves the fan off}
+  - {check: "room.raum_b.mode == 'heating' and state('switch.raum_b_ventilator') == 'on'", at: "+1d06h30m", label: the fan without quiet hours runs}
+  - {check: "room.raum_a.room_fan_quiet == false and (room.raum_a.mode != 'heating' or state('fan.raum_a_decke') == 'on')", at: "+1d07h05m", label: after the quiet hours the fan follows the heating again}
+  - {check: "room.raum_a.mode == 'heating' and state('fan.raum_a_decke') == 'on'", at: "+1d17h30m", label: evening heating outside the quiet hours runs the fan}
+  - {check: "appliance('fan.raum_a_decke').pct == 67", at: "+1d18h", label: speed stays as the user set it}

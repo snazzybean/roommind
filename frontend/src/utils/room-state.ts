@@ -239,7 +239,7 @@ export function roomHints(
       key: critical ? "card.mold_critical" : "card.mold_warning",
     });
   }
-  const air = airQualityHint(live, ctx.language);
+  const air = airQualityHint(live, ctx.language, !!config.ventilation_entity);
   if (air) hints.push(air);
   const humidity = humidityHint(live, ctx.language);
   if (humidity) hints.push(humidity);
@@ -413,16 +413,28 @@ export function setbackHint(live: RoomLiveData, language: string): RoomHint | nu
   };
 }
 
-/** Stale or polluted air (#267): the CO2 reading when that is the reason, and whether RoomMind ventilates. */
-function airQualityHint(live: NonNullable<RoomConfig["live"]>, language: string): RoomHint | null {
+/**
+ * Stale or polluted air (#267): the CO2 reading when that is the reason, and whether RoomMind
+ * ventilates or quiet hours keep the room's ventilation off.
+ */
+function airQualityHint(
+  live: NonNullable<RoomConfig["live"]>,
+  language: string,
+  hasVentilation: boolean,
+): RoomHint | null {
   if (!live.air_quality_bad) return null;
   const venting = !!live.ventilation_active;
+  const quiet = !venting && hasVentilation && !!live.ventilation_quiet;
   if (live.air_quality_reason === "co2" && live.co2 != null) {
     return {
       id: "air_quality",
       icon: "mdi:molecule-co2",
       severity: "warn",
-      key: venting ? "card.hint.air_co2_venting" : "card.hint.air_co2",
+      key: venting
+        ? "card.hint.air_co2_venting"
+        : quiet
+          ? "card.hint.air_co2_quiet"
+          : "card.hint.air_co2",
       params: { value: formatNumber(Math.round(live.co2), { language }) },
     };
   }
@@ -430,13 +442,13 @@ function airQualityHint(live: NonNullable<RoomConfig["live"]>, language: string)
     id: "air_quality",
     icon: "mdi:air-filter",
     severity: "warn",
-    key: venting ? "card.hint.air_venting" : "card.hint.air_bad",
+    key: venting ? "card.hint.air_venting" : quiet ? "card.hint.air_quiet" : "card.hint.air_bad",
   };
 }
 
 /**
  * Past a humidity limit (#518, #526): the reading and what RoomMind runs against it. Without a
- * running device "outdoor air wetter" tells why the ventilation stays off.
+ * running device the quiet hours or "outdoor air wetter" tell why the ventilation stays off.
  */
 function humidityHint(live: NonNullable<RoomConfig["live"]>, language: string): RoomHint | null {
   if (!live.humidity_high && !live.humidity_low) return null;
@@ -452,9 +464,11 @@ function humidityHint(live: NonNullable<RoomConfig["live"]>, language: string): 
         ? "card.hint.humidity_ac_drying"
         : live.ventilation_active && live.humidity_ventilate
           ? "card.hint.humidity_venting"
-          : live.humidity_vent_blocked
-            ? "card.hint.humidity_outdoor_wetter"
-            : "card.hint.humidity_high";
+          : live.humidity_ventilate && live.ventilation_quiet
+            ? "card.hint.humidity_quiet"
+            : live.humidity_vent_blocked
+              ? "card.hint.humidity_outdoor_wetter"
+              : "card.hint.humidity_high";
   } else {
     key = live.humidifier_active ? "card.hint.humidity_humidifying" : "card.hint.humidity_low";
   }

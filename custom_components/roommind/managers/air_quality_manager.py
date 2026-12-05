@@ -136,7 +136,7 @@ class VentilationController:
         ``wanted`` has an entry for every entity a room under control uses (True: some room
         needs fresh air). An owned entity missing there (room deleted, entity removed from the
         room, climate control off) goes off at once; while it is unavailable RoomMind keeps it
-        and switches it off once it is back. ``blocked`` entities (window open) go off at once
+        and switches it off once it is back. ``blocked`` entities (window open, fan quiet hours) go off at once
         too, but a hand on the switch is still remembered for when they are back in ``wanted``.
         """
         self._now = now

@@ -149,6 +149,7 @@ from .utils.device_utils import (
 from .utils.history_store import HistoryStore
 from .utils.presence_utils import PRESENCE_AWAY, PRESENCE_HOME, is_room_vacant, presence_state
 from .utils.price_utils import PriceSignal
+from .utils.quiet_hours_utils import in_quiet_hours
 from .utils.schedule_utils import (
     away_target_temps,
     band_in_force,
@@ -1122,13 +1123,24 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 "coil_dry_until": None,
                 "coil_dry_entities": [],
                 "schedule_temp_warnings": [],
+                "ventilation_quiet": False,
+                "room_fan_quiet": False,
                 **_NO_AIR_QUALITY,
                 **_NO_HUMIDITY_CONTROL,
             }
 
         air_quality = self._evaluate_air_quality(area_id, room)
+        # The room's fans stay off in their quiet hours: read by the ventilation and room fan reconcile
+        now_local = dt_util.now()
+        ventilation_quiet = in_quiet_hours(room, settings, "ventilation", now_local)
+        room_fan_quiet = in_quiet_hours(room, settings, "room_fan", now_local)
         humidity_control = self._evaluate_humidity(
-            area_id, room, current_temp, current_humidity, settings.get("climate_control_active", True)
+            area_id,
+            room,
+            current_temp,
+            current_humidity,
+            settings.get("climate_control_active", True),
+            ventilation_quiet=ventilation_quiet,
         )
 
         if has_external_sensor:
@@ -1959,6 +1971,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             room_state["managed_follows_group"] = True
         room_state.update(air_quality)
         room_state.update(humidity_control)
+        room_state["ventilation_quiet"] = ventilation_quiet
+        room_state["room_fan_quiet"] = room_fan_quiet
         if waiting_for_data:
             room_state["waiting_for_data"] = True
         return room_state
@@ -3172,6 +3186,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         current_temp: float | None,
         current_humidity: float | None,
         control_active: bool,
+        *,
+        ventilation_quiet: bool = False,
     ) -> dict[str, Any]:
         """Whether the room is past its humidity limits, with hysteresis (#518, #526).
 
@@ -3204,6 +3220,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         result["humidity_low"] = level == HUMIDITY_LOW
         controlled = control_active and room.get("climate_control_enabled", True)
         if level == HUMIDITY_HIGH and room.get("ventilation_entity") and controlled:
+            if ventilation_quiet:
+                # Quiet hours keep the fan off: judge the outdoor air as for a start, not a running fan
+                self._humidity.stop_venting(area_id)
             dries = self._humidity.ventilation_dries(
                 area_id, current_temp, current_humidity, self.outdoor_temp_effective, self.outdoor_humidity
             )
@@ -3298,10 +3317,13 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         control off claim nothing either (#36: nothing switched on; a unit RoomMind runs goes
         off once). One entity in several rooms runs while any of them needs it. A room with an
         upper humidity limit also wants it while too humid and the outdoor air dries (#526): one
-        controller for both, so neither trigger switches off what the other still needs.
+        controller for both, so neither trigger switches off what the other still needs. In the
+        quiet hours of a room's ventilation the entity is blocked: nothing switched on, a unit
+        RoomMind runs goes off at once; one entity in several rooms is blocked by any of them.
         """
         rooms = rooms_with_area(self.hass, self.hass.data[DOMAIN]["store"].get_rooms())
         wanted: dict[str, bool] = {}
+        blocked: set[str] = set()
         if settings.get("climate_control_active", True):
             for area_id, room in rooms.items():
                 entity_id = room.get("ventilation_entity")
@@ -3312,10 +3334,15 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 ):
                     continue
                 rs = room_states.get(area_id) or {}
+                if rs.get("ventilation_quiet"):
+                    blocked.add(entity_id)
+                    continue
                 bad = bool(rs.get("air_quality_bad")) or bool(rs.get("humidity_ventilate"))
                 wanted[entity_id] = wanted.get(entity_id, False) or bad
+        for entity_id in blocked:
+            wanted.pop(entity_id, None)
         try:
-            await self._ventilation.async_reconcile(wanted, time.time())
+            await self._ventilation.async_reconcile(wanted, time.time(), blocked)
         except Exception:  # noqa: BLE001
             _LOGGER.warning("Ventilation control failed", exc_info=True)
         for area_id, rs in room_states.items():
@@ -3368,7 +3395,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         """Run each room's fan while the room heats or cools, as set per room (#266).
 
         Like the humidity devices: against the live store, nothing for rooms under climate control
-        off (an owned fan goes off once), an open window switches it off at once.
+        off (an owned fan goes off once), an open window and the room's fan quiet hours switch it
+        off at once.
         """
         rooms = rooms_with_area(self.hass, self.hass.data[DOMAIN]["store"].get_rooms())
         controlled = (
