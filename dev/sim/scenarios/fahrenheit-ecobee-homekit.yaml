@@ -1,0 +1,54 @@
+name: fahrenheit-ecobee-homekit
+description: >
+  US house in °F, Ecobee thermostats through HomeKit Controller (native °C, max 33.3, no step),
+  proportional setpoints. Off, the integration reports HA's default 35 °C (95 °F), in heat
+  33.3 (92 °F, which converts back to 33.33): a boost planned against the off limit and
+  clamped to 92 on switching on was rejected (v2.1.0: 47 times in 2 days) (#544).
+refs: [544, 396]
+tags: [fahrenheit, heat-pump, setpoint]
+start: 2026-01-12T00:00
+duration: 2d
+location: {latitude: 44.9, longitude: -93.3, time_zone: America/Chicago, unit_system: us_customary, country: US}
+weather: {profile: winter-cold}
+house:
+  building: us_wood_frame
+  outdoor: {sensors: {temperature: sensor.outdoor_temp}}
+  rooms:
+    main_floor:
+      floor_area_m2: 45
+      exterior_wall_m2: 25
+      initial: {temperature: 18.0}
+      windows: [{orientation: S, area_m2: 4}]
+      devices: [{entity_id: climate.main_floor, profile: ecobee_homekit, heat_capacity_w: 6000, cool_capacity_w: 5000, initial_mode: heat}]
+      sensors: {temperature: {entity_id: sensor.main_floor_temp}}
+    upstairs:
+      floor_area_m2: 40
+      exterior_wall_m2: 22
+      initial: {temperature: 18.0}
+      windows: [{orientation: N, area_m2: 3}]
+      devices: [{entity_id: climate.upstairs, profile: ecobee_homekit, heat_capacity_w: 5000, cool_capacity_w: 4000, initial_mode: heat_cool}]
+      sensors: {temperature: {entity_id: sensor.upstairs_temp}}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.outdoor_temp
+  rooms:
+    main_floor:
+      devices: [{entity_id: climate.main_floor, type: ac}]
+      temperature_sensor: sensor.main_floor_temp
+      climate_mode: heat_only
+      comfort_temp: 21.0
+      eco_temp: 17.0
+    upstairs:
+      devices: [{entity_id: climate.upstairs, type: ac}]
+      temperature_sensor: sensor.upstairs_temp
+      climate_mode: auto
+      comfort_heat: 21.0
+      comfort_cool: 24.5
+      eco_heat: 17.0
+      eco_cool: 27.0
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  - {invariant: setpoints_within_device_range}
+  - {metric: comfort.in_band_pct, room: main_floor, min: 80}
+  - {metric: comfort.in_band_pct, room: upstairs, min: 80}

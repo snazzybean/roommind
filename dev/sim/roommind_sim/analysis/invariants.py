@@ -5,8 +5,10 @@ Add one: write ``def name(run, **args) -> list[Violation]`` and register it in I
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from .load import Interval, RunData
@@ -318,6 +320,28 @@ def no_rejected_commands(run: RunData) -> list[Violation]:
     ]
 
 
+_FAILED_CALL = re.compile(
+    r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+) WARNING \([^)]*\) \[custom_components\.roommind[^\]]*\] (.*failed on '.*)$"
+)
+
+
+def no_failed_device_calls(run: RunData) -> list[Violation]:
+    """No device call RoomMind logs as "... failed on '<entity>'", e.g. one HA validates out of range (#544).
+
+    HA rejects such a call before the device sees it, so it is missing from the command log.
+    HA logs in the host's local time (on the virtual clock), not in the scenario's zone.
+    """
+    log = run.dir / "logs" / "home-assistant.log" if run.dir is not None else None
+    if log is None or not log.exists():
+        return []
+    out: list[Violation] = []
+    for line in log.read_text(errors="replace").splitlines():
+        if m := _FAILED_CALL.match(line):
+            t = datetime.strptime(m[1], "%Y-%m-%d %H:%M:%S.%f").timestamp()
+            out.append(Violation(t, m[2]))
+    return out
+
+
 def window_open_pauses(run: RunData, grace_s: float = 120.0) -> list[Violation]:
     """While a window is open (past its delay) the room is idle (#437).
 
@@ -553,6 +577,7 @@ INVARIANTS: dict[str, Callable[..., list[Violation]]] = {
         setpoints_within_device_range,
         no_full_cooling_at_target,
         no_rejected_commands,
+        no_failed_device_calls,
         window_open_pauses,
         no_cover_lowered_over_open_window,
         no_heat_and_cool_same_group,

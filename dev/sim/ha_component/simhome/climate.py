@@ -38,8 +38,6 @@ class SimClimate(SimEntity, ClimateEntity):
         super().__init__(rt, dev.entity_id, dev.spec.name)
         self.dev = dev
         self._attr_hvac_modes = [HVACMode(m) for m in dev.hvac_modes]
-        self._attr_min_temp = dev.min_temp
-        self._attr_max_temp = dev.max_temp
         self._attr_target_temperature_step = dev.step_size
         features = ClimateEntityFeature.TARGET_TEMPERATURE
         if dev.range_setpoint:
@@ -60,6 +58,14 @@ class SimClimate(SimEntity, ClimateEntity):
     @property
     def _attrs(self) -> dict[str, Any]:
         return self.dev.attributes(self.now)
+
+    @property
+    def min_temp(self) -> float:
+        return self.dev.limits()[0]
+
+    @property
+    def max_temp(self) -> float:
+        return self.dev.limits()[1]
 
     @property
     def hvac_mode(self) -> HVACMode | None:

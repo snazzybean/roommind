@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from helpers import scenario
 
 from roommind_sim.analysis.invariants import (
@@ -13,6 +15,7 @@ from roommind_sim.analysis.invariants import (
     min_run_respected,
     no_cooling_below_outdoor_min,
     no_cover_lowered_over_open_window,
+    no_failed_device_calls,
     no_full_cooling_at_target,
     target_never_empty,
     uniform_group_one_mode,
@@ -397,3 +400,22 @@ def test_master_stuck_is_a_violation_but_a_turned_wish_restarts_the_clock():
     # Off after the run-on just as demand returns: on again after the start delay, not stuck
     back = [(2, True)] * 2 + [(1, True)] * 20 + [(2, False)] * 4 + [(2, True)] * 6
     assert master_rooms_and_delays(_master_run(back)) == []
+
+
+def test_failed_device_calls_come_from_the_ha_log(tmp_path):
+    run = _run([False])
+    run.dir = tmp_path
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "home-assistant.log").write_text(
+        "2026-01-12 07:00:30.000 WARNING (MainThread) [custom_components.roommind.control.mpc_controller] "
+        "Area 'r': climate.set_temperature failed on 'climate.r_ac'\n"
+        "Traceback (most recent call last):\n"
+        "2026-01-12 00:01:00.000 WARNING (MainThread) [homeassistant.loader] failed on 'something else'\n"
+    )
+    found = no_failed_device_calls(run)
+    assert [v.detail for v in found] == ["Area 'r': climate.set_temperature failed on 'climate.r_ac'"]
+    assert found[0].t == datetime(2026, 1, 12, 7, 0, 30).timestamp()
+
+
+def test_no_log_no_failed_device_calls():
+    assert no_failed_device_calls(_run([False])) == []
