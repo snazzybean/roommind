@@ -381,7 +381,8 @@ async def test_range_device_gets_the_band():
 async def test_range_device_parks_a_missing_side_on_its_limit():
     hass, ctrl = _setup(_state("heat_cool", target_temp_low=20.0, target_temp_high=24.0))
     (call,) = await _start_then_hold(hass, ctrl, TargetTemps(heat=17.0, cool=None), current_temp=21.0)
-    assert (call["target_temp_low"], call["target_temp_high"]) == (17.0, 30.0)
+    # Parked one step below max_temp, which itself can be rejected (#544)
+    assert (call["target_temp_low"], call["target_temp_high"]) == (17.0, 29.5)
 
 
 @pytest.mark.asyncio
@@ -393,7 +394,7 @@ async def test_range_device_in_fahrenheit_mixes_no_units():
     )
     (call,) = await _start_then_hold(hass, ctrl, TargetTemps(heat=17.0, cool=None), current_temp=21.0)
     assert call["target_temp_low"] == pytest.approx(62.6)
-    assert call["target_temp_high"] == 86.0
+    assert call["target_temp_high"] == pytest.approx(85.1)
 
 
 @pytest.mark.asyncio

@@ -13,6 +13,7 @@ from custom_components.roommind.control.mpc_controller import (
     MODE_HEATING,
     MPCController,
     _last_commands,
+    below_max_temp,
 )
 from custom_components.roommind.control.thermal_model import RoomModelManager
 from custom_components.roommind.managers.heat_source_orchestrator import DeviceCommand, HeatSourcePlan
@@ -93,8 +94,8 @@ async def test_boost_cap_uses_half_degree_without_step_attribute():
 
 
 @pytest.mark.asyncio
-async def test_boost_cap_never_drops_below_target():
-    """A target at the top of the device range is not pushed below itself."""
+async def test_target_at_max_temp_gets_the_boost_cap():
+    """Exactly max_temp can be rejected (#396, #544): a target there gets the cap, the device's highest value."""
     _last_commands.clear()
     hass = build_hass()
     hass.states.get = MagicMock(return_value=_state(30.0))
@@ -108,7 +109,7 @@ async def test_boost_cap_never_drops_below_target():
         heating_boost_target=30.0,
     )
 
-    assert _sent(hass, "climate.trv") == [30.0]
+    assert _sent(hass, "climate.trv") == [29.0]
 
 
 @pytest.mark.asyncio
@@ -165,8 +166,8 @@ async def test_orchestrated_secondary_thermostat_boost_stays_below_max_temp():
 
 
 @pytest.mark.asyncio
-async def test_direct_device_target_is_not_capped():
-    """Direct mode sends the real room target; the boost cap does not apply."""
+async def test_direct_device_target_at_max_temp_gets_the_boost_cap():
+    """Direct mode sends the real room target, but never exactly max_temp (#544)."""
     _last_commands.clear()
     hass = build_hass()
     hass.states.get = MagicMock(return_value=_state(30.0))
@@ -182,7 +183,7 @@ async def test_direct_device_target_is_not_capped():
         heating_boost_target=30.0,
     )
 
-    assert _sent(hass, "climate.heater") == [30.0]
+    assert _sent(hass, "climate.heater") == [29.0]
 
 
 @pytest.mark.asyncio
@@ -336,3 +337,103 @@ async def test_boost_cap_whole_ceiling_never_drops_below_the_room_target():
     ctrl = _controller(hass, make_room(thermostats=["climate.purifier"]))
 
     assert ctrl._boost_setpoint_ha("climate.purifier", 22.0, 21.5) == 21.5
+
+
+def _homekit_ecobee(hvac: str, *, low=None, high=None):
+    """HomeKit thermostat in a °F house: 7.2..33.3 °C shows as 45..92 °F, off falls back to HA's 7..35 °C."""
+    state = MagicMock()
+    state.state = hvac
+    state.attributes = {
+        "hvac_modes": ["off", "heat", "cool", "heat_cool"],
+        "min_temp": 45.0,
+        "max_temp": 95.0 if hvac == "off" else 92.0,
+        "temperature": None if low is not None else 79.0,
+        "target_temp_low": low,
+        "target_temp_high": high,
+    }
+    return state
+
+
+@pytest.mark.asyncio
+async def test_boost_planned_while_off_stays_below_max_temp_after_switching_on():
+    """Off reports max 95 °F, heat 92 °F (33.33 °C > 33.3, rejected): the send gets the cap of the fresh state (#544)."""
+    _last_commands.clear()
+    hass = build_hass()
+    hass.config.units.temperature_unit = UnitOfTemperature.FAHRENHEIT
+    off, heat = _homekit_ecobee("off"), _homekit_ecobee("heat")
+
+    def current(_eid):
+        modes = [c[0][2].get("hvac_mode") for c in hass.services.async_call.call_args_list]
+        return heat if "heat" in modes else off
+
+    hass.states.get = MagicMock(side_effect=current)
+    ctrl = _controller(hass, make_room(thermostats=[], acs=["climate.ecobee"]))
+
+    await ctrl.async_apply(
+        MODE_HEATING,
+        TargetTemps(heat=21.0, cool=None),
+        power_fraction=1.0,
+        current_temp=15.0,
+        ac_heating_boost_target=35.0,
+    )
+
+    assert _sent(hass, "climate.ecobee") == [91.0]
+
+
+@pytest.mark.asyncio
+async def test_value_between_cap_and_max_temp_is_kept():
+    _last_commands.clear()
+    hass = build_hass()
+    state = _state(30.0)
+    del state.attributes["target_temp_step"]
+    state.attributes["temperature"] = 20.5  # shows tenths: cap 29.5
+    hass.states.get = MagicMock(return_value=state)
+    ctrl = _controller(hass, make_room(thermostats=["climate.trv"]))
+
+    await ctrl._call("set_temperature", {"entity_id": "climate.trv", "temperature": 29.8})
+
+    assert _sent(hass, "climate.trv") == [29.8]
+
+
+@pytest.mark.asyncio
+async def test_range_side_at_max_temp_gets_a_whole_degree_cap_and_is_not_resent():
+    """A range device shows its setpoints in target_temp_low/high; their whole degrees set the cap (#544)."""
+    _last_commands.clear()
+    hass = build_hass()
+    hass.config.units.temperature_unit = UnitOfTemperature.FAHRENHEIT
+    hass.states.get = MagicMock(return_value=_homekit_ecobee("heat_cool", low=68.0, high=76.0))
+    ctrl = _controller(hass, make_room(thermostats=[], acs=["climate.ecobee"]))
+    data = {"entity_id": "climate.ecobee", "target_temp_low": 70.0, "target_temp_high": 92.0}
+
+    await ctrl._call("set_temperature", data)
+    sent = hass.services.async_call.call_args[0][2]
+    assert (sent["target_temp_low"], sent["target_temp_high"]) == (70.0, 91.0)
+
+    hass.states.get = MagicMock(return_value=_homekit_ecobee("heat_cool", low=70.0, high=91.0))
+    hass.services.async_call.reset_mock()
+    await ctrl._call("set_temperature", data)
+    hass.services.async_call.assert_not_called()
+
+
+def test_below_max_temp_leaves_data_alone_without_a_usable_max():
+    hass = build_hass()
+    data = {"entity_id": "climate.x", "temperature": 40.0}
+    assert below_max_temp(hass, _state("n/a"), data) is data
+    state = _state(30.0)
+    del state.attributes["max_temp"]
+    assert below_max_temp(hass, state, data) is data
+
+
+def test_capped_high_side_does_not_invert_the_range():
+    """Heating 29.8 on a range device with max 30 (tenths shown): high capped to 29.5 pulls low with it."""
+    hass = build_hass()
+    state = _state(30.0)
+    del state.attributes["target_temp_step"]
+    state.attributes.update({"temperature": None, "target_temp_low": 20.5, "target_temp_high": 30.0})
+    data = {"entity_id": "climate.x", "target_temp_low": 29.8, "target_temp_high": 30.0}
+
+    assert below_max_temp(hass, state, data) == {
+        "entity_id": "climate.x",
+        "target_temp_low": 29.5,
+        "target_temp_high": 29.5,
+    }

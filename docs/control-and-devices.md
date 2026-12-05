@@ -125,7 +125,7 @@ This only applies in rooms with an external room sensor and to devices that repo
 
 #### Upper device limit
 
-In `Proportional` mode the boosted heating setpoint stays one step (`target_temp_step`, 0.5 °C if the device reports none) below the device's `max_temp`, and never below the room target. Some integrations reject exactly their own `max_temp`, which made the Dyson Heat/Cool purifier ignore the 37°C setpoint. The cooling floor (`min_temp`) is unchanged.
+In `Proportional` mode the boosted heating setpoint stays one step (`target_temp_step`, 0.5 °C if the device reports none) below the device's `max_temp`, and never below the room target. Some integrations reject exactly their own `max_temp`, which made the Dyson Heat/Cool purifier ignore the 37°C setpoint. Home Assistant also shows `max_temp` rounded in its own unit: a device that works in °C up to 33.3 °C shows 92 °F in a °F setup, and 92 °F is 33.33 °C, which Home Assistant rejects. So no setpoint is sent at or above `max_temp` at all: a room target, a `Direct` target plus offset or a parked side of a range setpoint that reaches it gets the same step below. The cooling floor (`min_temp`) is unchanged.
 
 ## Direct Valve Control (TRVs)
 

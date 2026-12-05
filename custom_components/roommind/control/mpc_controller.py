@@ -680,6 +680,8 @@ async def async_turn_off_climate(
             fallback_temp,
         )
         return
+    if is_cooling:
+        fallback_temp = below_max_temp(hass, state, {"temperature": float(fallback_temp)})["temperature"]
 
     # Redundancy: skip if already at fallback temp
     is_range = state.attributes.get("target_temp_low") is not None
@@ -1068,8 +1070,9 @@ def boost_cap_ha(hass: HomeAssistant, state: Any) -> float | None:
     """Highest proportional heating setpoint a device gets, in HA units; None without a max_temp.
 
     One step below max_temp: some integrations validate the upper bound exclusively or
-    after a unit round trip, so exactly max_temp can be rejected (#396). The sender never
-    goes below the room target with it. Without ``target_temp_step`` a device that shows
+    after a unit round trip, so exactly max_temp can be rejected (#396, #544). The proportional
+    boost never goes below the room target with it, but nothing is sent at or above max_temp
+    (``below_max_temp``). Without ``target_temp_step`` a device that shows
     whole degrees gets a whole-degree ceiling, so what it reads back equals what was sent;
     devices showing tenths keep the 0.5 K margin. The device_setpoint display uses the same cap (#507).
     """
@@ -1085,15 +1088,44 @@ def boost_cap_ha(hass: HomeAssistant, state: Any) -> float | None:
     if step <= 0:
         # In HA units so that a whole-degree snap on °F devices (no step reported) still lands below max_temp
         step = celsius_delta_to_ha(hass, BOOST_CAP_FALLBACK_STEP)
+        # A range device in heat_cool shows its setpoints in target_temp_low/high, temperature is None
+        shown = [state.attributes.get(k) for k in ("temperature", "target_temp_low", "target_temp_high")]
         try:
-            whole_ceiling = float(state.attributes.get("temperature")).is_integer()
+            values = [float(v) for v in shown if v is not None]
         except (TypeError, ValueError):
-            pass
+            values = []
+        whole_ceiling = bool(values) and all(v.is_integer() for v in values)
     cap = max_t - step
     if whole_ceiling:
         # The device shows whole degrees: 29.5 would read back as 30 and be resent every cycle
         cap = math.floor(cap)
     return cap
+
+
+def below_max_temp(hass: HomeAssistant, state: Any, data: dict[str, Any]) -> dict[str, Any]:
+    """*data* with every setpoint at or above the device's max_temp lowered to ``boost_cap_ha``.
+
+    HA shows max_temp rounded in its own unit: a device validating 33.3 °C shows 92 °F, and
+    92 °F comes back as 33.33 and is rejected (#544); others reject their exact max (#396).
+    A device switched on from off can also report a lower max_temp than the one its setpoint
+    was planned against (HomeKit shows HA's default 35 °C while off).
+    """
+    try:
+        dev_max = float(state.attributes["max_temp"])
+    except (KeyError, TypeError, ValueError):
+        return data
+    cap = boost_cap_ha(hass, state)
+    if cap is None:
+        return data
+    for key in ("temperature", "target_temp_low", "target_temp_high"):
+        value = data.get(key)
+        if value is not None and value >= dev_max:
+            data = {**data, key: cap}
+    low, high = data.get("target_temp_low"), data.get("target_temp_high")
+    if low is not None and high is not None and low > high:
+        # A capped high side under a low one HA rejects as an inverted range
+        data = {**data, "target_temp_low": high}
+    return data
 
 
 def resolve_hvac_mode(desired: str, hvac_modes: list[str]) -> str | None:
@@ -3658,6 +3690,9 @@ class MPCController:
             if dev_min is not None and t < dev_min:
                 t = dev_min
             data = {**data, "temperature": t}
+
+        if service == "set_temperature" and state:
+            data = below_max_temp(self.hass, state, data)
 
         # --- Redundancy: primary (device state) then fallback (sent cache) ---
         skip = False

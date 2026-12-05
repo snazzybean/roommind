@@ -16,7 +16,7 @@ from ..const import (
     TargetTemps,
     async_device_call,
 )
-from ..control.mpc_controller import async_idle_device, async_turn_off_climate, resolve_hvac_mode
+from ..control.mpc_controller import async_idle_device, async_turn_off_climate, below_max_temp, resolve_hvac_mode
 from ..utils.device_utils import build_rooms_devices_map, get_trv_eids
 from ..utils.temp_utils import celsius_to_ha_temp
 
@@ -180,9 +180,7 @@ class ValveManager:
                     )
                     boost_temp = celsius_to_ha_temp(self.hass, HEATING_BOOST_TARGET)
                     if eid_state:
-                        dev_max = eid_state.attributes.get("max_temp")
-                        if dev_max is not None and boost_temp > dev_max:
-                            boost_temp = dev_max
+                        boost_temp = below_max_temp(self.hass, eid_state, {"temperature": boost_temp})["temperature"]
                     is_range = eid_state and eid_state.attributes.get("target_temp_low") is not None
                     if is_range:
                         cur_high = eid_state.attributes.get("target_temp_high", boost_temp)
@@ -190,11 +188,15 @@ class ValveManager:
                             self.hass,
                             "climate",
                             "set_temperature",
-                            {
-                                "entity_id": eid,
-                                "target_temp_low": boost_temp,
-                                "target_temp_high": max(boost_temp, cur_high),
-                            },
+                            below_max_temp(
+                                self.hass,
+                                eid_state,
+                                {
+                                    "entity_id": eid,
+                                    "target_temp_low": boost_temp,
+                                    "target_temp_high": max(boost_temp, cur_high),
+                                },
+                            ),
                         )
                     else:
                         await async_device_call(
