@@ -246,6 +246,25 @@ def _build_valve_state(coordinator: Any) -> dict[str, Any]:
     return result
 
 
+def _person_aliases(settings: dict, rooms_config: dict[str, dict]) -> dict[str, str]:
+    """person.* entity -> person_1, person_2, ... in the order RoomMind lists them.
+
+    Exports end up in public issues: who is home stays readable, whose name it is does not.
+    """
+    persons = list(settings.get("presence_persons") or [])
+    for room in rooms_config.values():
+        persons += [p for p in room.get("presence_persons") or [] if p not in persons]
+    return {pid: f"person_{n}" for n, pid in enumerate(dict.fromkeys(persons), start=1)}
+
+
+def _with_person_aliases(data: dict, aliases: dict[str, str]) -> dict:
+    """A copy whose presence_persons list shows the aliases."""
+    if "presence_persons" not in data:
+        return dict(data)
+    persons = data.get("presence_persons") or []
+    return {**data, "presence_persons": [aliases.get(p, p) for p in persons]}
+
+
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: ConfigEntry) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
     data = hass.data.get(DOMAIN, {})
@@ -257,6 +276,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
 
     settings = store.get_settings()
     rooms_config = store.get_rooms()
+    aliases = _person_aliases(settings, rooms_config)
     live_states = coordinator.rooms if coordinator else {}
 
     # Build per-room diagnostics
@@ -336,7 +356,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
                     live_diag["schedule_state"] = ss.state if ss else "not_found"
 
         room_diag: dict[str, Any] = {
-            "config": dict(config),
+            "config": _with_person_aliases(config, aliases),
             "live": live_diag,
         }
 
@@ -442,7 +462,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
             "latitude": round(hass.config.latitude),
             "longitude": round(hass.config.longitude),
         },
-        "settings": {"control_mode": DEFAULT_CONTROL_MODE, **settings},
+        "settings": {"control_mode": DEFAULT_CONTROL_MODE, **_with_person_aliases(settings, aliases)},
         "rooms": rooms_diag,
         "outdoor": outdoor,
         "recent_history": recent_history,
@@ -456,10 +476,10 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
         "setback_limits": setback_limits.get_state(),
         "presence": {
             "enabled": settings.get("presence_enabled", False),
-            "persons": settings.get("presence_persons", []),
+            "persons": [aliases[pid] for pid in settings.get("presence_persons") or []],
             "person_states": {
-                pid: (s.state if (s := hass.states.get(pid)) else "unavailable")
-                for pid in settings.get("presence_persons", [])
+                aliases[pid]: (s.state if (s := hass.states.get(pid)) else "unavailable")
+                for pid in settings.get("presence_persons") or []
             },
         },
     }
