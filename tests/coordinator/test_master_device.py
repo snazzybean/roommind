@@ -3511,6 +3511,63 @@ class TestMasterOptions:
         assert _master_calls(hass, "climate.boiler") == []
 
     @pytest.mark.asyncio
+    async def test_dynamic_master_setpoint_uses_largest_active_room_gap(self, hass, mock_config_entry):
+        office = {
+            **_room_with_device("office_abc12345", "climate.office_trv"),
+            "temperature_sensor": "sensor.office_temp",
+            "comfort_heat": 22.0,
+        }
+        rooms = {
+            "living_room_abc12345": _room_with_device("living_room_abc12345", "climate.living_trv"),
+            "office_abc12345": office,
+        }
+        group = {
+            **_group(
+                "climate.boiler",
+                on_temperature=60,
+                on_temperature_mode="dynamic",
+            ),
+            "members": ["climate.living_trv", "climate.office_trv"],
+        }
+        master = _climate_state("off")
+        master.attributes["current_temperature"] = 30.0
+        await _run_group(
+            hass,
+            mock_config_entry,
+            group,
+            master,
+            "18.0",
+            rooms=rooms,
+            extra={"sensor.office_temp": ("17.0", {"unit_of_measurement": "°C"})},
+        )
+        # The office gap is 5°C; the living-room gap is 3°C.
+        assert _master_calls(hass, "climate.boiler") == [
+            ("climate", "set_hvac_mode", {"hvac_mode": "heat"}),
+            ("climate", "set_temperature", {"temperature": 35.0}),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_dynamic_master_setpoint_obeys_range_step_and_tolerance(self, hass, mock_config_entry):
+        group = _group("climate.boiler", on_temperature=60, on_temperature_mode="dynamic")
+        master = _climate_state("heat", 32.0)
+        master.attributes.update(
+            {
+                "current_temperature": 30.0,
+                "target_temp_step": 1.0,
+                "max_temp": 32.0,
+            }
+        )
+        await _run_group(hass, mock_config_entry, group, master, "18.0")
+        assert _master_calls(hass, "climate.boiler") == []
+
+        master = _climate_state("heat", 32.0)
+        master.attributes.update({"current_temperature": 30.0, "target_temp_step": 1.0, "max_temp": 33.0})
+        await _run_group(hass, mock_config_entry, group, master, "17.8")
+        assert _master_calls(hass, "climate.boiler") == [
+            ("climate", "set_temperature", {"temperature": 33.0}),
+        ]
+
+    @pytest.mark.asyncio
     async def test_climate_master_off_sets_the_off_temperature_first(self, hass, mock_config_entry):
         group = _group("climate.boiler", on_temperature=60, off_temperature=10)
         await _run_group(hass, mock_config_entry, group, _climate_state("heat", 60), "22.0")

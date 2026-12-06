@@ -519,6 +519,10 @@
   "compressor.start_delay_hint": "So lange müssen genug Räume heizen (oder kühlen) wollen, bevor das Hauptgerät einschaltet. Fällt der Bedarf vorher weg, wird nichts geschaltet.",
   "compressor.run_on_hint": "So lange läuft das Hauptgerät weiter, nachdem zu wenige Räume es brauchen. Kommt der Bedarf vorher zurück, läuft es einfach weiter.",
   "compressor.on_temperature": "Ein-Temperatur",
+  "compressor.on_temperature_mode": "Heizsollwert",
+  "compressor.on_temperature_mode_hint": "Fest verwendet den Wert unten. Dynamisch addiert die größte Heizlücke eines aktiven Raums zur aktuellen Temperatur des Hauptthermostats.",
+  "compressor.on_temperature_mode_fixed": "Fest",
+  "compressor.on_temperature_mode_dynamic": "Dynamisch",
   "compressor.off_temperature": "Aus-Temperatur",
   "compressor.on_temperature_hint": "Sollwert beim Heizen.",
   "compressor.off_temperature_hint": "Sollwert beim Ausschalten.",
@@ -1202,6 +1206,6 @@
   "compressor.section_protection": "Schutz vor Kurzlauf",
   "compressor.section_more": "Weiteres",
   "compressor.setpoints": "Sollwerte vorgeben",
-  "compressor.setpoints_hint": "Der Thermostat bekommt beim Heizen und beim Ausschalten einen festen Sollwert, z. B. die Vorlauftemperatur eines Kessels. Aus: nur der Modus wird geschaltet.",
+  "compressor.setpoints_hint": "Der Thermostat bekommt beim Heizen einen festen oder dynamischen Sollwert und beim Ausschalten einen Sollwert, z. B. die Vorlauftemperatur eines Kessels. Aus: nur der Modus wird geschaltet.",
   "vacation.section_during": "Während des Urlaubs"
 }

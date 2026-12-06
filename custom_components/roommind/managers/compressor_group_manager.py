@@ -49,6 +49,7 @@ class CompressorGroupConfig:
     run_on_seconds: float = 0.0
     # Climate master only: setpoint when heating, setpoint when off, and whether off keeps its heat mode
     on_temperature: float | None = None
+    on_temperature_mode: str = "fixed"
     off_temperature: float | None = None
     off_mode: str = MASTER_OFF_MODE_OFF
 
@@ -115,6 +116,7 @@ class CompressorGroupManager:
                 start_delay_seconds=float(g.get("start_delay_seconds", 0) or 0),
                 run_on_seconds=float(g.get("run_on_seconds", 0) or 0),
                 on_temperature=g.get("on_temperature"),
+                on_temperature_mode=g.get("on_temperature_mode", "fixed") or "fixed",
                 off_temperature=g.get("off_temperature"),
                 off_mode=g.get("off_mode", MASTER_OFF_MODE_OFF) or MASTER_OFF_MODE_OFF,
             )

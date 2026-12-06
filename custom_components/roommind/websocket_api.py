@@ -25,6 +25,8 @@ from .const import (
     MASTER_ENTITY_DOMAINS,
     MASTER_OFF_MODE_OFF,
     MASTER_OFF_MODES,
+    MASTER_ON_TEMPERATURE_MODES,
+    MASTER_ON_TEMPERATURE_MODE_FIXED,
     MASTER_OPTION_DEFAULTS,
     MAX_CO2_THRESHOLD,
     MAX_HUMIDITY_MAX,
@@ -1071,6 +1073,9 @@ async def websocket_get_settings(
                 vol.Optional("on_temperature", default=None): vol.Any(
                     None,
                     vol.All(vol.Coerce(float), vol.Range(min=MIN_MASTER_TEMPERATURE, max=MAX_MASTER_TEMPERATURE)),
+                ),
+                vol.Optional("on_temperature_mode", default=MASTER_ON_TEMPERATURE_MODE_FIXED): vol.In(
+                    MASTER_ON_TEMPERATURE_MODES
                 ),
                 vol.Optional("off_temperature", default=None): vol.Any(
                     None,

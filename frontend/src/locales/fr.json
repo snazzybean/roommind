@@ -519,6 +519,10 @@
   "compressor.start_delay_hint": "Combien de temps suffisamment de pièces doivent demander du chauffage (ou du refroidissement) avant que l'appareil principal s'allume. Une demande qui disparaît avant n'allume rien.",
   "compressor.run_on_hint": "Combien de temps l'appareil principal continue après que trop peu de pièces en ont besoin. Une demande qui revient avant le garde en marche.",
   "compressor.on_temperature": "Température de marche",
+  "compressor.on_temperature_mode": "Consigne de chauffage",
+  "compressor.on_temperature_mode_hint": "Fixe utilise la valeur ci-dessous. Dynamique ajoute le plus grand écart de chauffage d'une pièce active à la température actuelle du thermostat principal.",
+  "compressor.on_temperature_mode_fixed": "Fixe",
+  "compressor.on_temperature_mode_dynamic": "Dynamique",
   "compressor.off_temperature": "Température d'arrêt",
   "compressor.on_temperature_hint": "Consigne en chauffe.",
   "compressor.off_temperature_hint": "Consigne à l'arrêt.",
@@ -1202,6 +1206,6 @@
   "compressor.section_protection": "Protection contre les cycles courts",
   "compressor.section_more": "Plus",
   "compressor.setpoints": "Imposer les consignes",
-  "compressor.setpoints_hint": "Le thermostat reçoit une consigne fixe en chauffe et à l'arrêt, par ex. la température de départ d'une chaudière. Désactivé : seul le mode est changé.",
+  "compressor.setpoints_hint": "Le thermostat reçoit une consigne fixe ou dynamique en chauffe et une consigne à l'arrêt, par ex. la température de départ d'une chaudière. Désactivé : seul le mode est changé.",
   "vacation.section_during": "Pendant les vacances"
 }
