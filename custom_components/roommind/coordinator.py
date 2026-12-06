@@ -4294,11 +4294,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     for entity_id in device_eids & member_set
                 }
                 commanded = (
-                    MODE_HEATING
-                    if MODE_HEATING in actions
-                    else MODE_COOLING
-                    if MODE_COOLING in actions
-                    else MODE_IDLE
+                    MODE_HEATING if MODE_HEATING in actions else MODE_COOLING if MODE_COOLING in actions else MODE_IDLE
                 )
             if commanded != MODE_HEATING:
                 continue
@@ -4313,7 +4309,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 current = float(room_state["current_temp"])
             except (KeyError, TypeError, ValueError):
                 continue
-            largest_gap = max(largest_gap, max(0.0, target - current))
+            room_gap = max(0.0, target - current)
+            largest_gap = max(largest_gap, room_gap)
 
         desired = master_current + largest_gap
         desired_ha = self._master_setpoint(master, desired)
