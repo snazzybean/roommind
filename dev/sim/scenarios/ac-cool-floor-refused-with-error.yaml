@@ -1,0 +1,23 @@
+name: ac-cool-floor-refused-with-error
+extends: ac-cool-floor-below-min-temp
+description: >
+  The heat pump of ac-cool-floor-below-min-temp refusing a cool setpoint below 16 with an
+  error instead of ignoring it. v2.1.0: the call failed every cycle and the unit stayed
+  on its earlier setpoint. Now the unit still showing its old setpoint 10 min later sends
+  the target instead (a failed call alone may be the connection), and two failed calls
+  end a retry of the full boost.
+refs: [624]
+house:
+  rooms:
+    wohnzimmer:
+      devices:
+        - entity_id: climate.wz_ac
+          profile: generic_split_ac
+          cool_capacity_w: 3500
+          capabilities: {min_temp: 8}
+          quirks+: [{type: reject_values, mode_min: {cool: 16}, message: "below the 16.0 minimum for hvac_mode cool"}]
+expect:
+  # after 69.9/74.4 % (seeds 1/2)
+  - {metric: comfort.in_band_pct, room: wohnzimmer, min: 65, label: the room is cooled towards 17}
+  # v2.1.0 8639 in 3 days (every cycle); after 33/36 (seeds 1/2): ~20 in the first 10 min, two per retry
+  - {metric: device.rejected_commands, entity_id: climate.wz_ac, max: 50, label: a setpoint the unit refuses is not resent}

@@ -35,6 +35,20 @@ def test_a_silent_refusal_keeps_the_setpoint_without_error_619():
     assert d.target == 29 and d.counters.rejected == 0
 
 
+def test_a_floor_per_mode_below_the_reported_min_temp_624():
+    w, d = _one(
+        "generic_split_ac",
+        capabilities={"min_temp": 8},
+        quirks=[{"type": "reject_values", "mode_min": {"cool": 16}, "silent": True}],
+    )
+    assert d.limits()[0] == 8
+    d.call("set_temperature", {"temperature": 24, "hvac_mode": "cool"}, w.now)
+    assert d.call("set_temperature", {"temperature": 8}, w.now + 1).ok
+    assert d.target == 24
+    d.call("set_temperature", {"temperature": 10, "hvac_mode": "heat"}, w.now + 2)
+    assert d.target == 10 and d.hvac_mode == "heat"
+
+
 def test_midea_set_temperature_right_after_mode_turns_off_337():
     w, d = _one("midea_ac_lan")
     d.call("set_hvac_mode", {"hvac_mode": "cool"}, w.now)

@@ -1,0 +1,27 @@
+name: ac-cool-clamp-not-limited
+extends: ekf-summer-ac
+description: >
+  Counter-case to ac-cool-floor-below-min-temp (#624 review): a unit that reports min_temp 8
+  and clamps cool setpoints below 16 to 16 (shows 16, cools at 16) instead of ignoring them,
+  like the clamping units of #617/#620. RoomMind reads the 8 it keeps sending as refused but
+  must keep sending 16, the value the unit holds, not the room target 17.
+refs: [624]
+tags: [ac, setpoint]
+duration: 3d
+house:
+  rooms:
+    wohnzimmer:
+      devices:
+        - entity_id: climate.wz_ac
+          profile: generic_split_ac
+          cool_capacity_w: 3500
+          capabilities: {min_temp: 8}
+          quirks+: [{type: setpoint_limit, min: 16}]
+roommind:
+  rooms:
+    wohnzimmer:
+      comfort_cool: 17.0
+      eco_cool: 17.0
+expect:
+  # v2.1.0 and after 64.0 % (seed 1), energy and runs equal; commands 1346 -> 590 in 3 days
+  - {metric: comfort.in_band_pct, room: wohnzimmer, min: 55, label: the room is cooled towards 17}

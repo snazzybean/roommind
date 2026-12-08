@@ -11,7 +11,7 @@ from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import HomeAssistant
 
 from .const import DEFAULT_CONTROL_MODE, DOMAIN, HEATING_SYSTEM_RADIATOR, VERSION
-from .control.mpc_controller import _active_targets, _last_commands, _now, _sent_at, setback_limits
+from .control.mpc_controller import _active_targets, _last_commands, _now, _sent_at, boost_limits, setback_limits
 from .control.residual_heat import residual_tau
 from .utils.history_store import DETAIL_FIELDS
 
@@ -455,6 +455,8 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
         "ac_head_offsets": (coordinator._head_offsets.get_state() if coordinator is not None else {}),
         # Setback values devices take {entity: {"heat"|"cool": value, "unit": HA unit}} (#619)
         "setback_limits": setback_limits.get_state(),
+        # Proportional AC setpoints refused/taken since the start {entity: {"heat"|"cool": [refused, taken]}} (#624)
+        "boost_limits": boost_limits.get_state(),
         "presence": {
             "enabled": settings.get("presence_enabled", False),
             "persons": settings.get("presence_persons", []),

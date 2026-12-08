@@ -87,6 +87,7 @@ from .control.mpc_controller import (
     ac_heating_excluded,
     async_idle_device,
     boost_cap_ha,
+    boost_limits,
     check_acs_can_heat,
     get_can_heat_cool,
     infer_running_mode,
@@ -734,6 +735,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if setback_limits.dirty:
             await store.async_save_settings({"setback_limits": setback_limits.get_state()})
             setback_limits.dirty = False
+        boost_limits.prune(set(build_rooms_devices_map(stored_rooms)))
         # Persist learned AC sensor offsets (piggyback on thermal save cycle)
         if self._head_offsets.dirty and self._thermal_save_count == 0:
             await store.async_save_settings({"ac_head_offsets": self._head_offsets.get_state()})

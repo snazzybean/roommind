@@ -1,0 +1,20 @@
+name: ac-cool-late-rounded-not-limited
+extends: ac-cool-floor-below-min-temp
+description: >
+  Counter-case to ac-cool-floor-below-min-temp: a unit that takes every setpoint down to
+  its reported min_temp 8, but shows it 5 min late (cloud polling) and in whole degrees
+  without a target_temp_step. Neither may read as a refused setpoint (#624 review): the
+  run is the same as v2.1.0, and nothing is learned.
+refs: [624]
+house:
+  rooms:
+    wohnzimmer:
+      devices:
+        - entity_id: climate.wz_ac
+          profile: generic_split_ac
+          cool_capacity_w: 3500
+          capabilities: {min_temp: 8, target_temp_step: null}
+          quirks+: [{type: state_lag, seconds: 300}, {type: rounding}]
+expect:
+  # v2.1.0 and after: 56.9 % (identical timelines); the 5-min lag alone costs ~7 pp against the base scenario
+  - {metric: comfort.in_band_pct, room: wohnzimmer, min: 50, label: the room is cooled towards 17}

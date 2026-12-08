@@ -53,6 +53,7 @@ from ..const import (
     async_device_call,
     is_override_active,
 )
+from ..managers.boost_limit_tracker import BoostLimits
 from ..managers.heat_source_orchestrator import evaluate_heat_sources
 from ..managers.setback_limit_tracker import OFF as SETBACK_OFF
 from ..managers.setback_limit_tracker import SEND as SETBACK_SEND
@@ -147,6 +148,8 @@ _off_sent: dict[str, _OffSent] = {}
 _reports_stop: set[str] = set()
 # Setback values each device takes (#619); the coordinator persists them
 setback_limits = SetbackLimits()
+# Proportional AC setpoints each device refuses in a mode (#624), in memory
+boost_limits = BoostLimits()
 # hvac states in which a lower setpoint means more cooling, not less output
 # Outcome of MPCController._call
 _CALL_SENT = "sent"  # a command went to the device
@@ -211,8 +214,14 @@ def _note_applied(entity_id: str, service: str, data: dict) -> None:
     _sent_at[(entity_id, service)] = _now()
 
 
-def _remember_command(entity_id: str, service: str, data: dict, *, setback: bool = False) -> None:
-    """Record a successfully sent command in both caches (``setback``: a send of async_idle_device's setback)."""
+def _remember_command(
+    entity_id: str, service: str, data: dict, *, setback: bool = False, proportional: bool = False
+) -> None:
+    """Record a successfully sent command in both caches.
+
+    ``setback``: a send of async_idle_device's setback; ``proportional``: a proportional AC
+    setpoint whose answer ``boost_limits`` waits for.
+    """
     if entity_id not in _last_commands:
         for key in [k for k in _last_by_service if k[0] == entity_id]:
             del _last_by_service[key]
@@ -220,6 +229,8 @@ def _remember_command(entity_id: str, service: str, data: dict, *, setback: bool
     _proportional_sent.pop(entity_id, None)
     if not setback:
         setback_limits.forget_probe(entity_id)
+    if not proportional:
+        boost_limits.forget_probe(entity_id)
     if data.get("hvac_mode") not in (None, "off"):
         _off_sent.pop(entity_id, None)
     _last_commands[entity_id] = _cache_entry(service, data)
@@ -377,6 +388,7 @@ def clear_command_cache() -> None:
     _off_sent.clear()
     _reports_stop.clear()
     setback_limits.clear()
+    boost_limits.clear()
     clear_valve_cache()
 
 
@@ -3533,6 +3545,69 @@ class MPCController:
                 return True
         return False
 
+    def _boost_probed(
+        self, eid: str | None, service: str, data: dict, state: Any, temp_intent: str, deadband: float | None
+    ) -> bool:
+        """True for a proportional AC setpoint whose answer ``boost_limits`` judges (#624)."""
+        return bool(
+            eid is not None
+            and service == "set_temperature"
+            and deadband is not None
+            and temp_intent in ("heat", "cool")
+            and "temperature" in data
+            and eid in self.acs
+            and state is not None
+            and not _should_use_cache(state)
+        )
+
+    @staticmethod
+    def _held_beyond_limit(eid: str, data: dict, side: str) -> bool:
+        """True when the dwell holds a value past the limit just applied: one the device refuses."""
+        record = _proportional_sent.get(eid)
+        held = record.values.get("temperature") if record is not None else None
+        if held is None:
+            return False
+        value = float(data["temperature"])
+        return held > value if side == "heat" else held < value
+
+    def _boost_frame(self, eid: str, state: Any, side: str) -> tuple[float | None, float]:
+        """Room target in device units (None without one) and the step a refusal is told from rounding by."""
+        step = _resolve_step(self.hass, state.attributes)
+        unit_step = 1.0 if self.hass.config.units.temperature_unit == UnitOfTemperature.FAHRENHEIT else 0.5
+        # A device without a step that shows whole degrees rounds to them
+        rounding = max(step or _learned_setback_step(self.hass, state.attributes), unit_step)
+        heat, cool = self._current_target_pair()
+        target = heat if side == "heat" else cool
+        if target is None:
+            return None, rounding
+        # The target of the run: a pre-heat or pre-cool aims at the coming block
+        target = self.direct_target(MODE_HEATING if side == "heat" else MODE_COOLING, target)
+        target_ha = celsius_to_ha_temp(self.hass, target + self._head_offset(eid, side))
+        if step is not None:
+            target_ha = _snap_to_step(target_ha, step)
+        return target_ha, rounding
+
+    def _within_boost_limit(self, eid: str, data: dict, state: Any, side: str) -> dict:
+        """*data* after judging the last proportional sends, its setpoint no deeper than the device takes."""
+        reported = state.attributes.get("temperature")
+        target_ha, step = self._boost_frame(eid, state, side)
+        boost_limits.judge(
+            eid,
+            mode=state.state,
+            reported=float(reported) if isinstance(reported, (int, float)) else None,
+            reported_at=_reported_at(state),
+            now=_now(),
+            step=step,
+        )
+        if target_ha is None:
+            return data
+        value = boost_limits.clamp(eid, side, float(data["temperature"]), target_ha, _now())
+        return data if value == data["temperature"] else {**data, "temperature": value}
+
+    def _note_boost_send(self, eid: str, data: dict, state: Any, side: str, before: float, at: float, ok: bool) -> None:
+        _, step = self._boost_frame(eid, state, side)
+        boost_limits.sent(eid, side, float(data["temperature"]), before, at, step=step, ok=ok)
+
     async def _call(self, service: str, data: dict, *, temp_intent: str = "", deadband: float | None = None) -> str:
         """Send a climate service call unless the device already holds the value.
 
@@ -3711,6 +3786,13 @@ class MPCController:
                 t = dev_min
             data = {**data, "temperature": t}
 
+        probed = self._boost_probed(eid, service, data, state, temp_intent, deadband)
+        limited = False
+        if probed and eid is not None:
+            limited_data = self._within_boost_limit(eid, data, state, temp_intent)
+            limited = limited_data is not data
+            data = limited_data
+
         if service == "set_temperature" and state:
             data = below_max_temp(self.hass, state, data)
 
@@ -3782,7 +3864,12 @@ class MPCController:
                         if c_temp is not None and d_temp is not None and round(c_temp, 1) == round(d_temp, 1):
                             skip = True
 
-        if not skip and eid and self._proportional_dwell_active(eid, service, data, state, deadband):
+        if (
+            not skip
+            and eid
+            and not (limited and self._held_beyond_limit(eid, data, temp_intent))
+            and self._proportional_dwell_active(eid, service, data, state, deadband)
+        ):
             _LOGGER.debug(
                 "Area '%s': keeping proportional setpoint on '%s' (changed less than %ds ago)",
                 self._area_id,
@@ -3806,10 +3893,19 @@ class MPCController:
             (state.state if state else None) != data["hvac_mode"]
             or (previous is not None and previous.get("service") == "set_hvac_mode")
         )
+        # Only a send in the mode the device already runs in is answered by its setpoint
+        probe_before = (
+            state.attributes.get("temperature") if probed and state is not None and state.state == temp_intent else None
+        )
+        if not isinstance(probe_before, (int, float)):
+            probe_before = None
+        sent_at = _now()
         try:
             await async_device_call(self.hass, "climate", service, data)
             if eid:
-                _remember_command(eid, service, data)
+                _remember_command(eid, service, data, proportional=probe_before is not None)
+                if probe_before is not None:
+                    self._note_boost_send(eid, data, state, temp_intent, float(probe_before), sent_at, True)
                 if self._idle_targets is not None:
                     _active_targets[eid] = (self._idle_targets.heat, self._idle_targets.cool)
                 if deadband is not None and service == "set_temperature" and _carries_setpoint(data):
@@ -3819,7 +3915,7 @@ class MPCController:
                         values=_controlled_setpoints(data, temp_intent),
                         switched_on=switches_on,
                     )
-        except Exception:  # noqa: BLE001
+        except Exception as err:  # noqa: BLE001
             _LOGGER.warning(
                 "Area '%s': climate.%s failed on '%s'",
                 self._area_id,
@@ -3827,6 +3923,12 @@ class MPCController:
                 data.get("entity_id"),
                 exc_info=True,
             )
+            if eid and probe_before is not None:
+                if isinstance(err, TimeoutError):
+                    # says nothing about the value
+                    boost_limits.forget_probe(eid)
+                else:
+                    self._note_boost_send(eid, data, state, temp_intent, float(probe_before), sent_at, False)
             return _CALL_FAILED
         finally:
             if eid:
