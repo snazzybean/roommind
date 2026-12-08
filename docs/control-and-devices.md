@@ -123,6 +123,14 @@ An AC regulates on the sensor in its indoor unit. A wall unit under the ceiling 
 
 This only applies in rooms with an external room sensor and to devices that report `hvac_action`. `Direct` devices keep the offset you set yourself. Offsets beyond ±4 °C are ignored as a misplaced or broken sensor. The learned values are in the diagnostics download (`ac_head_offsets`).
 
+#### Max. boost (ACs)
+
+In `Proportional` mode an AC that heats gets a raised setpoint, up to one step below its maximum, so it blows at full speed until the room is warm. `Max. boost` limits how far above the room target RoomMind may set it (below the target while cooling), for example `3` gives at most 24 °C for a target of 21 °C. Empty means no own limit (the default). The learned sensor offset comes on top, so the unit still stops where the room, not its own sensor, is at the target.
+
+A small value keeps the fan quieter but heats more slowly. Below about 3 °C an inverter may reach its own setpoint and stop before the room is warm, so the field accepts 2 to 15 °C. The priority slider limits ACs as well, but only near `Efficiency` (3 °C at 0 %); the tighter of the two applies. The field is offered for ACs in `Proportional` mode with an external room sensor; on Fahrenheit systems it is shown in °F.
+
+When the room is only a little below its target and RoomMind has no real heating demand for it (for example with the slider towards `Efficiency`), a room heated by ACs alone heats at the lowest power instead of full power, as cooling already did. Rooms with TRVs keep full power there.
+
 #### Upper device limit
 
 In `Proportional` mode the boosted heating setpoint stays one step (`target_temp_step`, 0.5 °C if the device reports none) below the device's `max_temp`, and never below the room target. Some integrations reject exactly their own `max_temp`, which made the Dyson Heat/Cool purifier ignore the 37°C setpoint. Home Assistant also shows `max_temp` rounded in its own unit: a device that works in °C up to 33.3 °C shows 92 °F in a °F setup, and 92 °F is 33.33 °C, which Home Assistant rejects. So no setpoint is sent at or above `max_temp` at all: a room target, a `Direct` target plus offset or a parked side of a range setpoint that reaches it gets the same step below. The cooling floor (`min_temp`) is unchanged.

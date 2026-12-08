@@ -1,0 +1,45 @@
+name: ac-heat-near-target-efficiency
+description: >
+  A split AC heats a leaky room on its own (proportional, setback, heat only, 21 °C all day)
+  with the priority slider towards efficiency (comfort_weight 15). The energy bias swallowed
+  the small heating demand near the target, the plan fell back to full power and the unit
+  got its highest setpoint (29 °C) at 0.1-0.3 K below 21, then dropped to the setback:
+  fans at full speed or off (#601). Since the fix an AC-only room heats without demand at
+  the minimum power, like cooling (#450).
+refs: [601]
+tags: [ac, control]
+start: 2026-01-12T00:00
+duration: 3d
+location: {latitude: 53.0, longitude: 15.0, time_zone: Europe/Warsaw}
+weather: {profile: winter-cold}
+house:
+  building: altbau_unsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    wohnzimmer:
+      floor_area_m2: 25
+      initial: {temperature: 19.0, mass_temperature: 19.0}
+      windows: [{orientation: S, area_m2: 3}]
+      devices:
+        - entity_id: climate.wz_ac
+          profile: generic_split_ac
+          heat_capacity_w: 2500
+      sensors: {temperature: {entity_id: sensor.wz_temp}}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+    weather_entity: weather.simhome
+    control_mode: mpc
+    comfort_weight: 15
+  rooms:
+    wohnzimmer:
+      devices: [{entity_id: climate.wz_ac, type: ac, setpoint_mode: proportional, idle_action: setback}]
+      temperature_sensor: sensor.wz_temp
+      climate_mode: heat_only
+      comfort_temp: 21.0
+      eco_temp: 21.0
+expect:
+  - {invariant: target_never_empty}
+  - {invariant: no_rejected_commands}
+  - {invariant: no_full_ac_heating_at_target, label: no highest AC setpoint near the heat target}
+  - {metric: comfort.undershoot_kh, room: wohnzimmer, max: 9, label: heating at the minimum keeps the room at its target}

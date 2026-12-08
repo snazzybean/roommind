@@ -4384,3 +4384,21 @@ async def test_save_settings_compressor_master_not_roommind_itself(ws_hass, stor
     )
     await _save_settings(ws_hass, connection, validated)
     assert connection.send_error.call_args[0][1] == "invalid_master_entity"
+
+
+@pytest.mark.asyncio
+async def test_max_boost_schema_optional_and_range():
+    """max_boost has no default and is limited to 2..15 K (#601)."""
+    import voluptuous as vol
+
+    schema = websocket_save_room._ws_schema
+
+    def _validate(device):
+        return schema({"type": "roommind/rooms/save", "id": 1, "area_id": "lr", "devices": [device]})["devices"][0]
+
+    assert "max_boost" not in _validate({"entity_id": "climate.ac", "type": "ac"})
+    assert _validate({"entity_id": "climate.ac", "type": "ac", "max_boost": None})["max_boost"] is None
+    assert _validate({"entity_id": "climate.ac", "type": "ac", "max_boost": "2.5"})["max_boost"] == 2.5
+    for bad in (1.5, 15.5):
+        with pytest.raises(vol.Invalid):
+            _validate({"entity_id": "climate.ac", "type": "ac", "max_boost": bad})

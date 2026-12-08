@@ -515,6 +515,31 @@ def test_optimizer_knows_when_a_heating_ac_shares_the_model(monkeypatch, ac_mode
     assert seen["fast_heater_shares_model"] is expected
 
 
+@pytest.mark.parametrize(
+    ("thermostats", "ac_modes", "expected"),
+    [
+        ([], ["off", "heat", "cool"], True),
+        (["climate.trv"], ["off", "heat", "cool"], False),
+        ([], ["off", "cool"], False),
+    ],
+)
+def test_optimizer_knows_when_acs_heat_alone(monkeypatch, thermostats, ac_modes, expected):
+    """Only a room heated by ACs alone gets the gentle heating fallback (#601)."""
+    seen: dict = {}
+    real_init = MPCOptimizer.__init__
+
+    def spy(self, *args, **kwargs):
+        seen.update(kwargs)
+        real_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(MPCOptimizer, "__init__", spy)
+    _fake_plan(monkeypatch, MODE_IDLE)
+    ctrl = _controller({"climate_mode": "auto", "thermostats": thermostats, "acs": ["climate.ac1"]})
+    ctrl.hass.states.get = MagicMock(return_value=_ac_state(ac_modes))
+    ctrl._evaluate_mpc(20.0, TargetTemps(heat=21.0, cool=None))
+    assert seen["ac_heats_alone"] is expected
+
+
 def test_run_rules_follow_the_price_choice_of_a_price_aware_room():
     """Expensive electricity hands a mild-day run to the floor heating: its rules must apply,
     else the AC's 10-min rules would stop the floor every few cycles."""

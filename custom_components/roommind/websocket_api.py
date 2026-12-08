@@ -67,6 +67,8 @@ from .utils.device_utils import (
     DEFAULT_COIL_DRY_FAN_MODE,
     DEFAULT_COIL_DRY_MIN_COOLING_MINUTES,
     DEFAULT_COIL_DRY_MINUTES,
+    MAX_BOOST_MAX,
+    MAX_BOOST_MIN,
     SETPOINT_OFFSET_MAX,
     SETPOINT_OFFSET_MIN,
     VALVE_CLOSING_MODES,
@@ -554,6 +556,10 @@ async def websocket_list_rooms(
                     vol.Optional("setpoint_mode", default="proportional"): vol.In(["proportional", "direct"]),
                     vol.Optional("setpoint_offset", default=0.0): vol.All(
                         vol.Coerce(float), vol.Range(min=SETPOINT_OFFSET_MIN, max=SETPOINT_OFFSET_MAX)
+                    ),
+                    # No default: missing or None = no own limit (#601)
+                    vol.Optional("max_boost"): vol.Any(
+                        None, vol.All(vol.Coerce(float), vol.Range(min=MAX_BOOST_MIN, max=MAX_BOOST_MAX))
                     ),
                     vol.Optional("coil_dry", default=COIL_DRY_INHERIT): vol.In(COIL_DRY_OVERRIDES),
                     vol.Optional("coil_dry_minutes", default=0): vol.All(vol.Coerce(int), vol.Range(min=0, max=60)),

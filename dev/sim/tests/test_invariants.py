@@ -16,6 +16,7 @@ from roommind_sim.analysis.invariants import (
     no_cooling_below_outdoor_min,
     no_cover_lowered_over_open_window,
     no_failed_device_calls,
+    no_full_ac_heating_at_target,
     no_full_cooling_at_target,
     target_never_empty,
     uniform_group_one_mode,
@@ -419,3 +420,20 @@ def test_failed_device_calls_come_from_the_ha_log(tmp_path):
 
 def test_no_log_no_failed_device_calls():
     assert no_failed_device_calls(_run([False])) == []
+
+
+def _heating_observer(t: float, temp: float) -> dict:
+    return {"t": t, "rooms": {"r": {"mpc_active": True, "current_temp": temp, "heat_target": 21.0}}}
+
+
+def test_highest_ac_heat_setpoint_near_the_target_601():
+    probe = _run([False] * 10)
+    t0 = probe.scenario.start
+    heat = {"temperature": 29.0, "hvac_mode": "heat"}
+    observer = [_heating_observer(t0 + 30, 20.8), _heating_observer(t0 + 330, 19.5)]
+    near = _run([False] * 10, commands=[(10, "set_temperature", heat)], observer=observer)
+    assert no_full_ac_heating_at_target(near)
+    far = _run([False] * 10, commands=[(310, "set_temperature", heat)], observer=observer)
+    assert not no_full_ac_heating_at_target(far)
+    gentle = _run([False] * 10, commands=[(10, "set_temperature", {**heat, "temperature": 23.0})], observer=observer)
+    assert not no_full_ac_heating_at_target(gentle)

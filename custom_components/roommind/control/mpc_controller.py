@@ -69,6 +69,7 @@ from ..utils.device_utils import (
     get_all_entity_ids,
     get_direct_setpoint_eids,
     get_idle_action,
+    get_max_boosts,
     get_setback_auto_off,
     get_setpoint_offset,
     get_setpoint_offsets,
@@ -1055,6 +1056,19 @@ async def async_climate_command(
     return True
 
 
+def ac_boost_delta(comfort_weight: float) -> float:
+    """Ceiling of a proportional AC setpoint past the room target from the priority slider (°C, #316)."""
+    return min(
+        AC_BOOST_DELTA_MAX,
+        AC_BOOST_DELTA_MIN + (AC_BOOST_DELTA_MAX - AC_BOOST_DELTA_MIN) * comfort_weight / DEFAULT_COMFORT_WEIGHT,
+    )
+
+
+def ac_boost_limit(slider_delta: float, max_boost: float | None) -> float:
+    """The tighter of the slider's ceiling and the AC's own ``max_boost`` (#601)."""
+    return slider_delta if max_boost is None else min(slider_delta, max_boost)
+
+
 def device_setpoint_ha(hass: HomeAssistant, state: Any, celsius: float) -> float:
     """A room temperature as setpoint in the device's units: snapped to its step, within its limits."""
     value = celsius_to_ha_temp(hass, celsius)
@@ -1668,6 +1682,7 @@ class MPCController:
         self._devices: list[dict] = room_config.get("devices", [])
         self._direct_eids: set[str] = get_direct_setpoint_eids(self._devices)
         self._direct_offsets: dict[str, float] = get_setpoint_offsets(self._devices)
+        self._max_boosts: dict[str, float] = get_max_boosts(self._devices)
         self._valve_entities: dict[str, ValveEntities] = get_valve_entities(self._devices)
         self.climate_mode: str = room_config.get("climate_mode", "auto")
         self.outdoor_temp = outdoor_temp
@@ -1755,10 +1770,7 @@ class MPCController:
         self._valve_modulating = is_valve_modulating(
             self._devices, check_acs_can_heat(hass, room_config), self.has_external_sensor
         )
-        self._ac_boost_delta = min(
-            AC_BOOST_DELTA_MAX,
-            AC_BOOST_DELTA_MIN + (AC_BOOST_DELTA_MAX - AC_BOOST_DELTA_MIN) * cw / DEFAULT_COMFORT_WEIGHT,
-        )
+        self._ac_boost_delta = ac_boost_delta(cw)
 
     async def async_evaluate(
         self,
@@ -2061,6 +2073,7 @@ class MPCController:
                 self.outdoor_heating_max,
             )
 
+            acs_can_heat = check_acs_can_heat(self.hass, self.room_config)
             optimizer = MPCOptimizer(
                 model=model,
                 can_heat=can_heat,
@@ -2075,7 +2088,8 @@ class MPCController:
                 heating_system_type=run_system,
                 approach_rate=self._approach_rate,
                 start_penalty=slow_start_penalty(min_run, PLAN_DT_MINUTES),
-                fast_heater_shares_model=check_acs_can_heat(self.hass, self.room_config),
+                fast_heater_shares_model=acs_can_heat,
+                ac_heats_alone=acs_can_heat and not self.thermostats,
                 preheat_max_blocks=self._preheat_max_blocks,
                 residual_scale=self._residual_scale,
                 residual_tau=self._residual_tau,
@@ -2798,7 +2812,7 @@ class MPCController:
                                 1,
                             )
                             t = max(effective_target, t)
-                            t = min(ac_heat_boost, effective_target + self._ac_boost_delta, t)
+                            t = min(ac_heat_boost, effective_target + self._ac_boost_for(cmd.entity_id), t)
                         else:
                             t = effective_target
                         shift = self._head_offset(cmd.entity_id, "heat")
@@ -2928,7 +2942,8 @@ class MPCController:
                     )
                     continue
                 shift = self._head_offset(eid, "heat")
-                ha_t = self._heating_setpoint_ha(eid, ac_heat_target + shift, effective_target + shift, direct_target)
+                t = min(ac_heat_target, effective_target + self._ac_boost_for(eid))
+                ha_t = self._heating_setpoint_ha(eid, t + shift, effective_target + shift, direct_target)
                 ac_state = self.hass.states.get(eid)
                 ac_modes = _effective_ac_modes(ac_state)
                 if "heat" in ac_modes:
@@ -2978,7 +2993,8 @@ class MPCController:
                     )
                     continue
                 direct_t = self._direct_setpoint_ha(eid, direct_target)
-                ha_t = direct_t if direct_t is not None else self._cooling_setpoint_ha(eid, ac_cool_target)
+                t = max(ac_cool_target, effective_target - self._ac_boost_for(eid))
+                ha_t = direct_t if direct_t is not None else self._cooling_setpoint_ha(eid, t)
                 await self._call("set_hvac_mode", {"entity_id": eid, "hvac_mode": "cool"})
                 await self._call(
                     "set_temperature",
@@ -3154,6 +3170,10 @@ class MPCController:
         if result == _CALL_CONFIRMED:
             _active_targets[eid] = record
         return result
+
+    def _ac_boost_for(self, eid: str) -> float:
+        """How far past the target the proportional setpoint of AC *eid* may go: slider or its own max_boost (#601)."""
+        return ac_boost_limit(self._ac_boost_delta, self._max_boosts.get(eid))
 
     def _hold_setpoint_ha(self, eid: str, target: float, intent: str) -> float:
         """HA-unit setpoint for a held device: direct target (+offset) or the room target in the device's frame."""

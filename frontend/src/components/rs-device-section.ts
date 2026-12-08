@@ -20,6 +20,11 @@ import "./shared/rs-segmented";
 
 // Mirrors DEFAULT_IDLE_SETBACK_OFFSET in utils/device_utils.py.
 const IDLE_SETBACK_OFFSET_C = 2;
+// Mirrors MAX_BOOST_MIN/MAX in utils/device_utils.py (#601)
+const MAX_BOOST_MIN = 2;
+const MAX_BOOST_MAX = 15;
+// Below this the info text warns that the unit may stop early (sim, #601)
+const MAX_BOOST_ADVISED_C = 3;
 
 /**
  * UI-only sentinel for "inherit the global setting".  ha-select cannot render an
@@ -642,7 +647,22 @@ export class RsDeviceSection extends LitElement {
               @value-changed=${(e: CustomEvent<{ value: number }>) =>
                 this._onSetpointOffsetChange(id, e.detail.value)}
             ></rs-number-field>`
-          : nothing
+          : device.type === "ac"
+            ? html`<rs-number-field
+                .hass=${this.hass}
+                kind="temperature-delta"
+                allow-empty
+                .label=${localize("devices.max_boost", l)}
+                .info=${localize("devices.max_boost_info", l, {
+                  delta: `${formatNumber(toDisplayDelta(MAX_BOOST_ADVISED_C, this.hass), this.hass)}\u00a0${tempUnit(this.hass)}`,
+                })}
+                .value=${device.max_boost ?? null}
+                .min=${MAX_BOOST_MIN}
+                .max=${MAX_BOOST_MAX}
+                @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
+                  this._onMaxBoostChange(id, e.detail.value)}
+              ></rs-number-field>`
+            : nothing
       }
     </div>`;
   }
@@ -1167,6 +1187,25 @@ export class RsDeviceSection extends LitElement {
     const celsius = Math.max(-10, Math.min(10, Math.round(value * 100) / 100));
     this._fireDeviceChanged(
       this.devices.map((d) => (d.entity_id === entityId ? { ...d, setpoint_offset: celsius } : d)),
+    );
+  }
+
+  private _onMaxBoostChange(entityId: string, value: number | null): void {
+    this._fireDeviceChanged(
+      this.devices.map((d) => {
+        if (d.entity_id !== entityId) return d;
+        // Emptied: drop the key, so an older release still accepts the device on save
+        const next: DeviceConfig = { ...d };
+        delete next.max_boost;
+        if (value === null) return next;
+        return {
+          ...next,
+          max_boost: Math.max(
+            MAX_BOOST_MIN,
+            Math.min(MAX_BOOST_MAX, Math.round(value * 100) / 100),
+          ),
+        };
+      }),
     );
   }
 

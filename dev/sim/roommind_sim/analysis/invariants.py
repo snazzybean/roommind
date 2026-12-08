@@ -312,6 +312,35 @@ def no_full_cooling_at_target(run: RunData, tolerance_k: float = 0.0, after_s: f
     return out
 
 
+def no_full_ac_heating_at_target(
+    run: RunData, tolerance_k: float = 0.3, after_s: float = 35.0, cap_k: float = 1.05
+) -> list[Violation]:
+    """No AC gets its highest heating setpoint while the room is within ``tolerance_k`` of its heat target (#601).
+
+    Mirror of ``no_full_cooling_at_target``, ACs only (a TRV's boost near the target is deliberate).
+    "Highest" is anything from one step (``cap_k``) below ``max_temp``. Only MPC rooms.
+    """
+    caps = {
+        d.entity_id: (d.room, float(d.capabilities["max_temp"]) - cap_k)
+        for d in run.scenario.all_devices()
+        if d.model == "ac" and "max_temp" in d.capabilities
+    }
+    out: list[Violation] = []
+    for c in run.commands:
+        dev = caps.get(c["entity_id"])
+        sp = c["data"].get("temperature")
+        if dev is None or sp is None or c["service"] != "set_temperature" or c["data"].get("hvac_mode") != "heat":
+            continue
+        area, cap = dev
+        room = ((run.observer_at(c["t"] + after_s) or {}).get("rooms") or {}).get(area) or {}
+        temp, heat = room.get("current_temp"), room.get("heat_target")
+        if not room.get("mpc_active") or temp is None or heat is None:
+            continue
+        if float(sp) >= cap and temp >= heat - tolerance_k:
+            out.append(Violation(c["t"], f"{c['entity_id']} set to {sp} with {area} at {temp} (heat target {heat})"))
+    return out
+
+
 def no_rejected_commands(run: RunData) -> list[Violation]:
     return [
         Violation(c["t"], f"{c['entity_id']} {c['service']} {c['data']} -> {c['result']}")
@@ -576,6 +605,7 @@ INVARIANTS: dict[str, Callable[..., list[Violation]]] = {
         no_cooling_below_outdoor_min,
         setpoints_within_device_range,
         no_full_cooling_at_target,
+        no_full_ac_heating_at_target,
         no_rejected_commands,
         no_failed_device_calls,
         window_open_pauses,

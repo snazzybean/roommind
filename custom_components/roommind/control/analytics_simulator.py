@@ -395,7 +395,8 @@ def _simulate_mpc(
     cool_min_run = get_min_run_blocks("", PLAN_DT_MINUTES)
     slow_heat = is_slow_heat(min_run)
     start_penalty = slow_start_penalty(min_run, PLAN_DT_MINUTES)
-    heat_hysteresis = heat_start_hysteresis(acs_can_heat, bool(get_trv_eids(room_config.get("devices", []))))
+    has_trvs = bool(get_trv_eids(room_config.get("devices", [])))
+    heat_hysteresis = heat_start_hysteresis(acs_can_heat, has_trvs)
     block_seconds = PLAN_DT_MINUTES * 60
 
     T = current_temp
@@ -482,6 +483,7 @@ def _simulate_mpc(
                 approach_rate=approach_rate,
                 start_penalty=start_penalty,
                 fast_heater_shares_model=acs_can_heat,
+                ac_heats_alone=acs_can_heat and not has_trvs,
                 preheat_max_blocks=preheat_max_blocks(cw, PLAN_DT_MINUTES, enabled=bool(block_leads) or room_preheat),
                 residual_scale=residual_scale,
                 residual_tau=residual_tau,

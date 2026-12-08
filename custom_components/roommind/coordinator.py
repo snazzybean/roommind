@@ -82,6 +82,8 @@ from .control.direct_valve import (
 from .control.mpc_controller import (
     DEFAULT_OUTDOOR_TEMP_FALLBACK,
     MPCController,
+    ac_boost_delta,
+    ac_boost_limit,
     ac_heating_excluded,
     async_idle_device,
     boost_cap_ha,
@@ -140,6 +142,7 @@ from .utils.device_utils import (
     get_all_entity_ids,
     get_coil_dry_config,
     get_direct_setpoint_eids,
+    get_max_boosts,
     get_setpoint_offset,
     get_setpoint_offsets,
     get_trv_eids,
@@ -227,6 +230,13 @@ def _within_device_range(setpoint: float, lo: float | None, hi: float | None, ca
     if lo is not None:
         setpoint = max(setpoint, lo)
     return setpoint
+
+
+def _ac_boost_limits(devices: list[dict], direct_eids: set[str], settings: dict) -> dict[str, float]:
+    """How far past the target each proportional AC may be set, as async_apply() caps it (#576, #601)."""
+    slider = ac_boost_delta(settings.get("comfort_weight", 70))
+    own = get_max_boosts(devices)
+    return {eid: ac_boost_limit(slider, own.get(eid)) for eid in get_ac_eids(devices) if eid not in direct_eids}
 
 
 def _uniform_mode(state: Any) -> str | None:
@@ -2334,6 +2344,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if has_external_sensor
             else {}
         )
+        _ac_boosts = _ac_boost_limits(_room_devices, _direct_eids, settings)
+        # One shown limit only when the room's proportional ACs agree, like the head offset
+        _shown_boosts = set(_ac_boosts.values())
 
         return {
             "area_id": area_id,
@@ -2358,6 +2371,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 direct_target=direct_target,
                 head_offsets=_ac_heat_shifts,
                 boost_caps=boost_caps,
+                ac_boosts=_ac_boosts,
             )
             if heat_source_plan is not None
             else self._compute_device_setpoint(
@@ -2376,6 +2390,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 direct_target=direct_target,
                 head_offset=_head_shift,
                 boost_caps=boost_caps,
+                ac_boost=_shown_boosts.pop() if len(_shown_boosts) == 1 else None,
             ),
             "window_open": window_open,
             **build_override_live(
@@ -2432,12 +2447,14 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         direct_target: float | None = None,
         head_offsets: dict[str, float] | None = None,
         boost_caps: tuple[float | None, float | None] = (None, None),
+        ac_boosts: dict[str, float] | None = None,
     ) -> float | None:
         """Compute device setpoint from the orchestrated heat source plan.
 
         ``head_offsets`` are the learned heating offsets of proportional ACs; an AC's value
         is shown in its own frame, as async_apply() sends it. ``boost_caps`` (TRV, AC) are
-        the highest heating setpoints the devices get (``boost_cap_ha``, °C).
+        the highest heating setpoints the devices get (``boost_cap_ha``, °C). ``ac_boosts``
+        is how far past the target each proportional AC may be set (slider, ``max_boost``).
         """
         if current_temp is None or target_temp is None:
             return None
@@ -2462,6 +2479,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         sp = round(current_temp + cmd.power_fraction * (boost - current_temp), 1)
         sp = max(target_temp, sp)
         sp = min(boost, sp)
+        if cmd.device_type == "ac" and ac_boosts and cmd.entity_id in ac_boosts:
+            sp = min(sp, target_temp + ac_boosts[cmd.entity_id])
         shift = 0.0
         if cmd.device_type == "ac" and head_offsets:
             shift = head_offsets.get(cmd.entity_id, 0.0)
@@ -2485,12 +2504,14 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         direct_target: float | None = None,
         head_offset: float = 0.0,
         boost_caps: tuple[float | None, float | None] = (None, None),
+        ac_boost: float | None = None,
     ) -> float | None:
         """Compute the device setpoint for UI display (Full Control only).
 
         ``head_offset`` is the learned AC sensor offset; it moves an AC-only room's value
         into the device's frame, as async_apply() sends it. ``boost_caps`` (TRV, AC) are the
-        highest heating setpoints the devices get (``boost_cap_ha``, °C).
+        highest heating setpoints the devices get (``boost_cap_ha``, °C). ``ac_boost`` is how
+        far past the target the room's proportional ACs may be set (slider, ``max_boost``).
         """
         if not has_external_sensor or current_temp is None or target_temp is None:
             return None
@@ -2514,6 +2535,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             sp = min(boost, sp)
             if has_thermostats:
                 return _within_boost_cap(sp, boost_caps[0], target_temp, boost)
+            if ac_boost is not None:
+                sp = min(sp, target_temp + ac_boost)
             sp = min(boost, round(sp + head_offset, 1))
             return _within_boost_cap(sp, boost_caps[1], target_temp + head_offset, boost)
 
@@ -2522,6 +2545,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             sp = round(current_temp - power_fraction * (current_temp - boost), 1)
             sp = max(boost, sp)
             sp = min(target_temp, sp)
+            if ac_boost is not None:
+                sp = max(sp, target_temp - ac_boost)
             return max(boost, round(sp + head_offset, 1))
 
         return None

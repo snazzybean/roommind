@@ -865,3 +865,19 @@ def test_get_setback_auto_off_is_opt_in():
     assert get_setback_auto_off(devices, "climate.a") is False
     assert get_setback_auto_off(devices, "climate.b") is True
     assert get_setback_auto_off(devices, "climate.missing") is False
+
+
+def test_get_max_boost():
+    from custom_components.roommind.utils.device_utils import get_max_boost, get_max_boosts
+
+    ac = {"entity_id": "climate.ac", "type": "ac"}
+    assert get_max_boost(ac) is None
+    assert get_max_boost({**ac, "max_boost": None}) is None
+    assert get_max_boost({**ac, "max_boost": "x"}) is None
+    assert get_max_boost({**ac, "max_boost": float("nan")}) is None
+    assert get_max_boost({**ac, "max_boost": 3}) == 3.0
+    assert get_max_boost({**ac, "max_boost": 1.0}) == 2.0
+    assert get_max_boost({**ac, "max_boost": 40}) == 15.0
+    assert get_max_boost({**ac, "max_boost": 3, "setpoint_mode": "direct"}) is None
+    assert get_max_boost({"entity_id": "climate.trv", "type": "trv", "max_boost": 3}) is None
+    assert get_max_boosts([{**ac, "max_boost": 4}, {"entity_id": "climate.b", "type": "ac"}]) == {"climate.ac": 4.0}

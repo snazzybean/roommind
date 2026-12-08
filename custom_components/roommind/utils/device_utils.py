@@ -46,6 +46,11 @@ SETPOINT_OFFSET_MIN = -10.0
 SETPOINT_OFFSET_MAX = 10.0
 SETPOINT_OFFSET_STEP = 0.5
 
+# Per-AC ceiling (°C) of the proportional setpoint beyond the room target (#601). Below
+# 2 K the unit stops on its own sensor before the room reaches the target (sim).
+MAX_BOOST_MIN = 2.0
+MAX_BOOST_MAX = 15.0
+
 # --- Coil dry (evaporator anti-odour run) ---
 # These live here, not in const.py, because get_coil_dry_config() resolves them
 # and this module is deliberately free of HA / RoomMind imports.  Same
@@ -330,6 +335,25 @@ def get_setpoint_offsets(devices: list[dict]) -> dict[str, float]:
     """Return {entity_id: offset} for direct-mode devices with a non-zero offset."""
     offsets = {d["entity_id"]: get_setpoint_offset(devices, d["entity_id"]) for d in devices if d.get("entity_id")}
     return {eid: off for eid, off in offsets.items() if off}
+
+
+def get_max_boost(device: dict) -> float | None:
+    """How far past the room target a proportional AC may be set (°C); None = no own limit."""
+    if device.get("type") != DEVICE_TYPE_AC or _is_direct(device):
+        return None
+    try:
+        value = float(device["max_boost"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if value != value:  # NaN
+        return None
+    return max(MAX_BOOST_MIN, min(MAX_BOOST_MAX, value))
+
+
+def get_max_boosts(devices: list[dict]) -> dict[str, float]:
+    """Return {entity_id: max_boost} for the ACs that have one."""
+    boosts = {d["entity_id"]: get_max_boost(d) for d in devices if d.get("entity_id")}
+    return {eid: b for eid, b in boosts.items() if b is not None}
 
 
 def valve_keeps_thermostat_off(device: dict) -> bool:

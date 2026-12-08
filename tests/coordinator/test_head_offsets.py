@@ -169,3 +169,42 @@ def test_orchestrated_device_setpoint_display_is_in_the_acs_frame():
     # A TRV command keeps its own value
     trv = plan("climate.trv", "thermostat")
     assert show(trv, 20.5, 21.0, 30.0, 30.0, head_offsets=offsets) == show(trv, 20.5, 21.0, 30.0, 30.0)
+
+
+def test_device_setpoint_display_knows_the_ac_limit():
+    """#576: the display showed 30.5 while the capped AC got 23.5."""
+    from custom_components.roommind.coordinator import RoomMindCoordinator
+
+    show = RoomMindCoordinator._compute_device_setpoint
+    heat_ac = {"device_max_temp": 31.0, "has_thermostats": False, "has_acs": True}
+    assert show("heating", 1.0, 17.9, 18.0, True, head_offset=2.5, ac_boost=3.0, **heat_ac) == pytest.approx(23.5)
+    cool = {"device_min_temp": 16.0, "has_thermostats": False, "has_acs": True}
+    assert show("cooling", 1.0, 26.0, 24.0, True, ac_boost=2.0, **cool) == pytest.approx(22.0)
+    # TRV rooms show the TRV value, the AC limit does not apply
+    heat_trv = {"device_max_temp": 30.0, "has_thermostats": True, "has_acs": True}
+    assert show("heating", 1.0, 20.0, 21.0, True, ac_boost=3.0, **heat_trv) == show(
+        "heating", 1.0, 20.0, 21.0, True, **heat_trv
+    )
+
+
+def test_orchestrated_device_setpoint_display_knows_the_ac_limit():
+    from custom_components.roommind.coordinator import RoomMindCoordinator
+    from custom_components.roommind.managers.heat_source_orchestrator import DeviceCommand, HeatSourcePlan
+
+    cmd = DeviceCommand(entity_id=AC, role="primary", device_type="ac", active=True, power_fraction=1.0, reason="t")
+    plan = HeatSourcePlan(commands=[cmd], active_sources="primary", reason="test")
+    show = RoomMindCoordinator._compute_device_setpoint_orchestrated
+    assert show(plan, 20.0, 21.0, 30.0, 30.0, ac_boosts={AC: 3.0}) == pytest.approx(24.0)
+
+
+def test_ac_boost_limits_follow_slider_and_device_field():
+    from custom_components.roommind.coordinator import _ac_boost_limits
+
+    devices = [
+        {"entity_id": "climate.a", "type": "ac", "max_boost": 4},
+        {"entity_id": "climate.b", "type": "ac"},
+        {"entity_id": "climate.c", "type": "ac", "setpoint_mode": "direct", "max_boost": 4},
+        {"entity_id": "climate.trv", "type": "trv"},
+    ]
+    assert _ac_boost_limits(devices, {"climate.c"}, {}) == {"climate.a": 4.0, "climate.b": 50.0}
+    assert _ac_boost_limits(devices, {"climate.c"}, {"comfort_weight": 0}) == {"climate.a": 3.0, "climate.b": 3.0}
