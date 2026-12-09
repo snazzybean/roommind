@@ -8,17 +8,20 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, Sen
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import LIGHT_LUX, PERCENTAGE, UnitOfIrradiance, UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from roommind_sim.sensors import SimSensor
 
 from .const import DOMAIN
 from .entity import SimEntity
+from .number import valve_device_info
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
     rt = hass.data[DOMAIN]
     add([SimSensorEntity(rt, s) for s in rt.world.sensors.values()])
+    add([SimBatteryEntity(rt, rt.world.devices[dev], eid) for eid, dev in rt.world.batteries.items()])
 
 
 class SimSensorEntity(SimEntity, SensorEntity):
@@ -51,3 +54,26 @@ class SimSensorEntity(SimEntity, SensorEntity):
     @property
     def native_value(self) -> float | None:
         return self.sensor.value
+
+
+class SimBatteryEntity(SimEntity, SensorEntity):
+    """Battery of a climate device in % (``battery_pct``, #229), on the device like Zigbee2MQTT's."""
+
+    _attr_device_class = SensorDeviceClass.BATTERY
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, rt: Any, dev: Any, entity_id: str) -> None:
+        super().__init__(rt, entity_id, f"{dev.spec.name} battery")
+        self.dev = dev
+        self._attr_device_info = valve_device_info(dev)
+
+    @property
+    def available(self) -> bool:
+        return self.rt.world.is_available(self.entity_id, self.now)
+
+    @property
+    def native_value(self) -> float | None:
+        value = self.dev.spec.params.get("battery_pct")
+        return None if value is None else round(float(value))

@@ -88,6 +88,7 @@ class World:
         self.devices: dict[str, SimDevice] = {}
         self.appliances: dict[str, SimAppliance] = {}
         self.valve_numbers: dict[str, tuple[str, str]] = {}  # number entity -> (TRV, opening|closing)
+        self.batteries: dict[str, str] = {}  # battery sensor -> device (#229)
         self.sensors: dict[str, SimSensor] = {}
         self.occupancy: dict[str, SimOccupancy] = {}
         self.windows: dict[str, list[SimWindow]] = {}
@@ -134,6 +135,8 @@ class World:
                 self.devices[dev.entity_id] = create_device(dev, random.Random(f"{scn.seed}:{dev.entity_id}"))
                 for kind, number in dev.valve_numbers().items():
                     self.valve_numbers[number] = (dev.entity_id, kind)
+                if battery := dev.battery_entity():
+                    self.batteries[battery] = dev.entity_id
             for a in room.appliances:
                 self.appliances[a.entity_id] = SimAppliance(a)
             for s in room.sensors:
@@ -221,6 +224,7 @@ class World:
                 demands[server.entity_id] = max(demands[server.entity_id], _valve_share(dev))
             changed.add(dev.entity_id)
             changed.update(dev.spec.valve_numbers().values())
+        changed.update(self.batteries)
         for b in boilers:
             b.load_w = loads[b.entity_id]
             b.demand = demands[b.entity_id]
@@ -369,6 +373,8 @@ class World:
             return self.devices[entity_id].available
         if entity_id in self.valve_numbers:
             return self.devices[self.valve_numbers[entity_id][0]].available
+        if entity_id in self.batteries:
+            return self.devices[self.batteries[entity_id]].available
         if entity_id in self.sensors:
             return self.sensors[entity_id].available(now) and self.sensors[entity_id].value is not None
         if entity_id in self.occupancy:
