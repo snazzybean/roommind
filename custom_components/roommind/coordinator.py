@@ -2125,6 +2125,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             ekf_mode = observed_mode  # may be None → skip training
             ekf_pf = observed_pf
 
+        # HA drops calls to unavailable entities and a TRV with an empty battery keeps its
+        # valve where it was: with every device unavailable the heat input is unknown (#229)
+        if ekf_mode is not None and self._devices_unavailable(room):
+            ekf_mode = None
+            ekf_pf = 0.0
+
         # --- Observation-based corrections on the training mode (#150, #241) ---
         # Ghost-heating guard: in Full Control the controller's commanded mode
         # can diverge from what the device actually does.  Near target with
@@ -2716,6 +2722,13 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if state is not None and state.attributes.get("hvac_action") in running_actions:
                 labels.append(1.0)
         return sum(labels) / len(labels) if labels else commanded_pf
+
+    def _devices_unavailable(self, room: dict) -> bool:
+        """Return True when the room has devices and every one of them reports unavailable."""
+        eids = get_all_entity_ids(room.get("devices", []))
+        return bool(eids) and all(
+            (state := self.hass.states.get(eid)) is not None and state.state == "unavailable" for eid in eids
+        )
 
     def _devices_lack_hvac_action(self, room: dict) -> bool:
         """Return True if at least one active device lacks hvac_action.
