@@ -167,6 +167,7 @@ export type RoomHintId =
   | "window_open"
   | "not_controlled"
   | "override"
+  | "outdoor_pause"
   | "compressor"
   | "uniform_mode"
   | "setback"
@@ -218,7 +219,7 @@ export function formatClock(unixS: number, language: string, now = Date.now()): 
 
 /**
  * Everything worth a hint for a room, most important first: mold risk, air quality, window
- * open, not controlled, override (with end), compressor protection, away / room empty, mold
+ * open, not controlled, override (with end), outdoor limit, compressor protection, away / room empty, mold
  * prevention, price shift, setback, pre-heat, learning, room fan on. Rooms without control only get the
  * measured ones (mold risk, air quality).
  */
@@ -295,6 +296,8 @@ export function roomHints(
       });
     }
   }
+  const pause = outdoorPauseHint(live, ctx.formatTemp, ctx.unit);
+  if (pause) hints.push(pause);
   if (live.compressor_protection_reason === "uniform_mode") {
     hints.push({
       id: "uniform_mode",
@@ -391,6 +394,31 @@ export function roomHints(
     });
   }
   return hints;
+}
+
+/**
+ * The room needs heating (cooling) but the outdoor temperature is past the global limit
+ * (#269): "Heating paused: 23 °C outside (limit 22 °C)". The backend leaves it out under
+ * override, which lifts the limits.
+ */
+export function outdoorPauseHint(
+  live: RoomLiveData,
+  formatTemp: (celsius: number) => string,
+  unit: string,
+): RoomHint | null {
+  const pause = live.outdoor_pause;
+  if (!pause) return null;
+  const heating = pause.mode === "heating";
+  return {
+    id: "outdoor_pause",
+    icon: heating ? "mdi:sun-thermometer-outline" : "mdi:snowflake-thermometer",
+    severity: "info",
+    key: heating ? "card.hint.heating_paused_outdoor" : "card.hint.cooling_paused_outdoor",
+    params: {
+      outdoor: `${formatTemp(pause.outdoor)}\u00a0${unit}`,
+      limit: `${formatTemp(pause.limit)}\u00a0${unit}`,
+    },
+  };
 }
 
 /**

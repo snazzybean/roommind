@@ -56,6 +56,7 @@ NORMAL_ROOM_KEYS = {
     "mpc_active",
     "preheat",
     "setback",
+    "outdoor_pause",
     "presence_away",
     "occupancy_vacant",
     "force_off",

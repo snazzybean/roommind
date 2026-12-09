@@ -7,6 +7,7 @@ import { deviceAbilities, modeFits } from "../utils/device-utils";
 import {
   getModeClass,
   hintText,
+  outdoorPauseHint,
   roomKind,
   roomStateInfo,
   scheduleNextChange,
@@ -384,6 +385,7 @@ export class RoomMindRoomCard extends LitElement {
     const fmt = (c: number) => formatTempLocale(c, this.hass, 0, 1);
     const paused = !this._optimisticOverride && !!live.override_suppressed;
     const setback = setbackHint(live, l);
+    const pause = outdoorPauseHint(live, fmt, unit);
     let remaining = "";
     if (paused) {
       remaining = localize("roomcard.paused", l);
@@ -474,7 +476,11 @@ export class RoomMindRoomCard extends LitElement {
       }
       ${
         controlled
-          ? nothing
+          ? pause
+            ? html`<div class="hint pause">
+                <ha-icon icon=${pause.icon} aria-hidden="true"></ha-icon>${hintText(pause, l)}
+              </div>`
+            : nothing
           : html`<div class="hint">
               ${localize(
                 this._feed?.climate_control_active === false
@@ -1108,6 +1114,18 @@ export class RoomMindRoomCard extends LitElement {
         margin-top: 10px;
         font-size: 13px;
         color: var(--secondary-text-color);
+      }
+
+      .hint.pause {
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+      }
+
+      .hint.pause ha-icon {
+        flex: none;
+        margin-top: 1px;
+        --mdc-icon-size: 16px;
       }
 
       .hint.error,

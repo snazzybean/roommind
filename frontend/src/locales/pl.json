@@ -1138,6 +1138,8 @@
   "card.hint.air_bad": "Zła jakość powietrza, przewietrz pomieszczenie",
   "card.hint.air_venting": "Zła jakość powietrza, wentylacja włączona",
   "card.hint.room_fan": "Wentylator pokojowy włączony",
+  "card.hint.heating_paused_outdoor": "Ogrzewanie wstrzymane: na zewnątrz {outdoor} (limit {limit})",
+  "card.hint.cooling_paused_outdoor": "Chłodzenie wstrzymane: na zewnątrz {outdoor} (limit {limit})",
   "detail.sensors.humidity_control": "Sterowanie wilgotnością",
   "sensors.humidity_control_info": "RoomMind utrzymuje wilgotność między limitami: powyżej górnego pracują osuszacz i wentylacja, a bez osuszacza klimatyzator w trybie dry, jeśli jest dostępny. Poniżej dolnego pracuje nawilżacz. Typowy zakres to 40–60 %.",
   "sensors.humidity_lower_high": "Obniżaj wysoką wilgotność",

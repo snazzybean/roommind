@@ -88,6 +88,8 @@ export interface RoomLiveData {
   preheat?: { mode: "heating" | "cooling"; target: number; at: number } | null;
   /** Devices kept on at their setback target while the room is idle; `until` = earliest switch-off (Unix s). */
   setback?: { devices: string[]; until: number | null } | null;
+  /** An outdoor limit holds back the side the room needs now (#269); °C. */
+  outdoor_pause?: { mode: "heating" | "cooling"; outdoor: number; limit: number } | null;
   mold_prevention_delta: number;
   blind_position: number | null;
   cover_auto_paused: boolean;

@@ -1138,6 +1138,8 @@
   "card.hint.air_bad": "Poor air quality, air the room",
   "card.hint.air_venting": "Poor air quality, ventilation on",
   "card.hint.room_fan": "Room fan on",
+  "card.hint.heating_paused_outdoor": "Heating paused: {outdoor} outside (limit {limit})",
+  "card.hint.cooling_paused_outdoor": "Cooling paused: {outdoor} outside (limit {limit})",
   "detail.sensors.humidity_control": "Humidity control",
   "sensors.humidity_control_info": "RoomMind keeps the humidity between the limits: above the upper one the dehumidifier and the ventilation run (without a dehumidifier an air conditioner in dry mode, if there is one), below the lower one the humidifier. 40 to 60 % is the usual range.",
   "sensors.humidity_lower_high": "Lower high humidity",

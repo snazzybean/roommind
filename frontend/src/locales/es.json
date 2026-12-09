@@ -1138,6 +1138,8 @@
   "card.hint.air_bad": "Mala calidad del aire, ventila la habitación",
   "card.hint.air_venting": "Mala calidad del aire, ventilación encendida",
   "card.hint.room_fan": "Ventilador de la habitación encendido",
+  "card.hint.heating_paused_outdoor": "Calefacción en pausa: fuera {outdoor} (límite {limit})",
+  "card.hint.cooling_paused_outdoor": "Refrigeración en pausa: fuera {outdoor} (límite {limit})",
   "detail.sensors.humidity_control": "Control de humedad",
   "sensors.humidity_control_info": "RoomMind mantiene la humedad entre los límites: por encima del superior funcionan el deshumidificador y la ventilación (sin deshumidificador, un aire acondicionado en modo deshumidificación, si lo hay); por debajo del inferior, el humidificador. Lo habitual es entre el 40 y el 60 %.",
   "sensors.humidity_lower_high": "Bajar la humedad alta",

@@ -1433,6 +1433,43 @@ def get_can_heat_cool(
     return can_heat, can_cool
 
 
+def outdoor_pause(
+    room_config: dict,
+    current_temp: float | None,
+    targets: TargetTemps,
+    mode: str,
+    outdoor_temp: float | None,
+    outdoor_cooling_min: float,
+    outdoor_heating_max: float,
+    acs_can_heat: bool,
+) -> dict[str, Any] | None:
+    """The side an outdoor limit holds back while the room would run it now (#269).
+
+    ``{"mode", "outdoor", "limit"}`` for an idle room below its heat target (above its
+    cool target) by the start hysteresis whose devices could heat (cool) but the outdoor
+    temperature is past the limit. None under override, which lifts the limits (#198),
+    and for a side the room does not have (a cool only room below its target is wanted).
+    """
+    if current_temp is None or outdoor_temp is None or mode != MODE_IDLE or is_override_active(room_config):
+        return None
+    can_heat, can_cool = get_can_heat_cool(room_config, acs_can_heat=acs_can_heat)
+    if (
+        can_heat
+        and outdoor_temp > outdoor_heating_max
+        and targets.heat is not None
+        and current_temp < targets.heat - MPC_START_HYSTERESIS - _TEMP_EPSILON
+    ):
+        return {"mode": MODE_HEATING, "outdoor": round(outdoor_temp, 1), "limit": outdoor_heating_max}
+    if (
+        can_cool
+        and outdoor_temp < outdoor_cooling_min
+        and targets.cool is not None
+        and current_temp > targets.cool + MPC_START_HYSTERESIS + _TEMP_EPSILON
+    ):
+        return {"mode": MODE_COOLING, "outdoor": round(outdoor_temp, 1), "limit": outdoor_cooling_min}
+    return None
+
+
 def outdoor_gate_limits(outdoor_known: bool, cooling_min: float, heating_max: float) -> tuple[float, float]:
     """Optimizer outdoor gate as (cooling_min, heating_max), open when the outdoor temperature is unknown.
 

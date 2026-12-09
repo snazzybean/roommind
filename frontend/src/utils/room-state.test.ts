@@ -263,3 +263,36 @@ describe("roomHints room fan (#266)", () => {
     expect(ids(room({ mode: "heating" }))).not.toContain("room_fan");
   });
 });
+
+describe("roomHints outdoor limit (#269)", () => {
+  const ids = (r: RoomConfig) => roomHints(r, "controlled", ctx).map((h) => h.id);
+
+  test("names the outdoor temperature and the limit", () => {
+    const r = room({ outdoor_pause: { mode: "heating", outdoor: 23.4, limit: 22 } });
+    const hint = roomHints(r, "controlled", ctx).find((h) => h.id === "outdoor_pause")!;
+    expect(hint.severity).toBe("info");
+    expect(hintText(hint, "de")).toBe("Heizen pausiert: draußen 23,4 °C (Grenze 22,0 °C)");
+    expect(hintText(hint, "en")).toBe("Heating paused: 23,4 °C outside (limit 22,0 °C)");
+  });
+
+  test("cooling held back by a cold day", () => {
+    const r = room({ outdoor_pause: { mode: "cooling", outdoor: 12, limit: 16 } });
+    const hint = roomHints(r, "controlled", ctx).find((h) => h.id === "outdoor_pause")!;
+    expect(hint.icon).toBe("mdi:snowflake-thermometer");
+    expect(hintText(hint, "de")).toBe("Kühlen pausiert: draußen 12,0 °C (Grenze 16,0 °C)");
+  });
+
+  test("comes right after the window and before the learning hint", () => {
+    const r = room({
+      mpc_active: false,
+      outdoor_pause: { mode: "heating", outdoor: 23, limit: 22 },
+      window_open: true,
+    });
+    expect(ids(r)).toEqual(["window_open", "outdoor_pause", "mpc_learning"]);
+  });
+
+  test("no hint without a pause", () => {
+    expect(ids(room({ outdoor_pause: null }))).not.toContain("outdoor_pause");
+    expect(ids(room({}))).not.toContain("outdoor_pause");
+  });
+});

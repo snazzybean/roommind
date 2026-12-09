@@ -93,6 +93,7 @@ from .control.mpc_controller import (
     infer_running_mode,
     is_hold_throttled,
     is_mpc_active,
+    outdoor_pause,
     setback_limits,
 )
 from .control.residual_heat import compute_residual_heat, mean_rebound, residual_tau
@@ -1954,6 +1955,20 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             compressor_protection_reason=compressor_protection_reason,
             compressor_protection_until=compressor_protection_until,
             coil_dry=coil_dry,
+        )
+        room_state["outdoor_pause"] = (
+            outdoor_pause(
+                room,
+                current_temp,
+                targets,
+                display_mode,
+                self.outdoor_temp_effective,
+                settings.get("outdoor_cooling_min", DEFAULT_OUTDOOR_COOLING_MIN),
+                settings.get("outdoor_heating_max", DEFAULT_OUTDOOR_HEATING_MAX),
+                check_acs_can_heat(self.hass, room),
+            )
+            if climate_active and not window_open and not waiting_for_data
+            else None
         )
         # Sun sensor (#303), only in rooms with one: what the room gets behind its covers, and the status
         solar_status = self._solar_sensors.status(area_id)

@@ -1138,6 +1138,8 @@
   "card.hint.air_bad": "Aria di scarsa qualità, arieggia la stanza",
   "card.hint.air_venting": "Aria di scarsa qualità, ventilazione attiva",
   "card.hint.room_fan": "Ventilatore acceso",
+  "card.hint.heating_paused_outdoor": "Riscaldamento in pausa: fuori {outdoor} (limite {limit})",
+  "card.hint.cooling_paused_outdoor": "Raffrescamento in pausa: fuori {outdoor} (limite {limit})",
   "detail.sensors.humidity_control": "Regolazione dell’umidità",
   "sensors.humidity_control_info": "RoomMind mantiene l’umidità tra i limiti: sopra quello superiore funzionano il deumidificatore e la ventilazione (senza deumidificatore un condizionatore in modalità deumidificazione, se c’è), sotto quello inferiore l’umidificatore. Di solito si usa 40-60 %.",
   "sensors.humidity_lower_high": "Ridurre l’umidità troppo alta",
