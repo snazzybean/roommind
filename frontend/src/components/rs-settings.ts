@@ -89,6 +89,7 @@ const SETTINGS: [keyof GlobalSettings, SettingSync][] = [
   ["climate_control_active", plain("climateControlActive", true)],
   ["learning_disabled_rooms", plain("learningDisabledRooms", [])],
   ["outdoor_temp_sensor", plain("outdoorTempSensor", "")],
+  ["flow_temp_sensor", plain("flowTempSensor", "")],
   ["price_entity", plain("priceEntity", "")],
   ["outdoor_humidity_sensor", plain("outdoorHumiditySensor", "")],
   ["outdoor_cooling_min", plain("outdoorCoolingMin", 16)],
@@ -202,6 +203,7 @@ export class RsSettings extends LitElement {
   @state() private _climateControlActive = true;
   @state() private _learningDisabledRooms: string[] = [];
   @state() private _outdoorTempSensor = "";
+  @state() private _flowTempSensor = "";
   @state() private _priceEntity = "";
   @state() private _outdoorHumiditySensor = "";
   @state() private _outdoorCoolingMin = 16;
@@ -484,6 +486,7 @@ export class RsSettings extends LitElement {
         return html`<rs-settings-sensors
           .hass=${this.hass}
           .outdoorTempSensor=${this._outdoorTempSensor}
+          .flowTempSensor=${this._flowTempSensor}
           .outdoorHumiditySensor=${this._outdoorHumiditySensor}
           .weatherEntity=${this._weatherEntity}
           .outdoorUnavailableNotify=${this._outdoorUnavailableNotify}

@@ -32,7 +32,7 @@ _ENTITY_RE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 _DEVICE_KEYS = {"entity_id", "profile", "name"}
 _HELPER_DOMAINS = {"schedule", "input_boolean", "input_number", "input_select", "template"}
 DEVICE_MODELS = {"trv", "ac", "heat_pump", "heater", "boiler", "ufh"}
-SENSOR_KINDS = {"temperature", "humidity", "occupancy", "solar"}
+SENSOR_KINDS = {"temperature", "humidity", "occupancy", "solar", "supply"}
 # Solar sensor units: scenario spelling -> profile suffix
 SOLAR_UNITS = {"w_m2": "w_m2", "W/m²": "w_m2", "W/m2": "w_m2", "lx": "lx", "pct": "pct", "%": "pct"}
 

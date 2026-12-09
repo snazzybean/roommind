@@ -604,9 +604,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._history_write_count = 0
             # From the forecast slot where there is one: an Octopus event entity's state is a time
             price_now = self._price_manager.signal.price_at(time.time()) if self._price_manager.signal else None
+            flow_temp = self._read_flow_temp(settings)
             for area_id, rs in room_states.items():
                 if area_id in learning_disabled:
                     continue
+                room_config = rooms.get(area_id, {})
                 current_temp = rs.get("current_temp")
                 mode = rs.get("mode", MODE_IDLE)
                 target_temp = rs.get("target_temp")
@@ -642,12 +644,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                             "price_shift": (rs.get("price_shift_heat") or -(rs.get("price_shift_cool") or 0.0)) or "",
                             "co2": rs.get("co2"),
                             **self._model_inputs.get(area_id, {}),
+                            "flow_temp": flow_temp if self._shows_flow_temp(room_config) else None,
                         },
                     )
                 except Exception:  # noqa: BLE001
                     _LOGGER.warning("History record failed for '%s'", area_id)
                 # Compute prediction for the *next* write cycle (~3 min ahead)
-                room_config = rooms.get(area_id, {})
                 if (
                     current_temp is not None
                     and self.outdoor_temp_effective is not None
@@ -3415,6 +3417,19 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if self._room_fans.dirty:
             await self.hass.data[DOMAIN]["store"].async_save_settings({"room_fan_state": self._room_fans.get_state()})
             self._room_fans.dirty = False
+
+    def _read_flow_temp(self, settings: dict) -> float | None:
+        """Boiler flow temperature in °C for the analytics history (#251); never a control input."""
+        sensor_id = settings.get("flow_temp_sensor")
+        raw = read_sensor_value(self.hass, sensor_id, "global", "flow temperature")
+        if raw is None:
+            return None
+        return round(ha_temp_to_celsius(self.hass, raw, entity_id=sensor_id), 2)
+
+    @staticmethod
+    def _shows_flow_temp(room: dict) -> bool:
+        """Only rooms on the radiators: the boiler's flow says nothing about an AC."""
+        return bool(get_trv_eids(room.get("devices", []))) and not room.get("is_outdoor", False)
 
     async def _async_record_recent_temps(self, room_states: dict[str, dict]) -> None:
         """Feed the short series the dashboard cards draw; seeded from the history once per room."""

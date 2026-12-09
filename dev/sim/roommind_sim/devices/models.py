@@ -648,6 +648,7 @@ class Boiler(SimDevice):
         super().__post_init__()
         self.t_water: float | None = None
         self.load_w = 0.0  # last tick's draw from served devices (set by the world)
+        self.demand = 0.0  # last tick's largest valve share of the served devices (set by the world)
 
     def serves(self, entity_id: str) -> bool:
         serves = self.spec.params.get("serves", "all")
@@ -661,7 +662,7 @@ class Boiler(SimDevice):
         if self.t_water is None:
             self.t_water = env.zone.t_air
         on = self.hvac_mode == "heat" and self.available
-        target = curve_supply_c(p, env.outdoor.temp_c, 60.0) if on else env.zone.t_air
+        target = self._supply_target(p, env.outdoor.temp_c) if on else env.zone.t_air
         warmup = float(p.get("warmup_s", 120))
         self.t_water += (target - self.t_water) * min(1.0, dt / max(warmup, dt))
         self.sensor_c = round(self.t_water, 1)
@@ -669,6 +670,15 @@ class Boiler(SimDevice):
         self.hvac_action = "heating" if self.active else ("off" if not on else "idle")
         self._account(dt, 0.0, self.load_w / float(p.get("efficiency", 0.92)) if self.active else 0.0)
         return {}
+
+    def _supply_target(self, p: dict[str, Any], t_out: float) -> float:
+        """Heating curve, or with ``supply_control: demand`` (modulating, e.g. OpenTherm) a
+        supply between ``supply_min_c`` and the curve by the most open served valve."""
+        curve = curve_supply_c(p, t_out, 60.0)
+        if p.get("supply_control", "curve") != "demand":
+            return curve
+        low = min(float(p.get("supply_min_c", 30.0)), curve)
+        return low + (curve - low) * clamp(self.demand, 0.0, 1.0)
 
     def _model_state(self) -> dict[str, Any]:
         return {"t_water": self.t_water}

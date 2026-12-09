@@ -231,6 +231,7 @@ _USER_ROOM_FIELDS = frozenset(
 
 _SETTINGS_SAVE_FIELDS = (
     "outdoor_temp_sensor",
+    "flow_temp_sensor",
     "price_entity",
     "outdoor_humidity_sensor",
     "outdoor_cooling_min",
@@ -998,6 +999,7 @@ async def websocket_get_settings(
     {
         vol.Required("type"): "roommind/settings/save",
         vol.Optional("outdoor_temp_sensor"): str,
+        vol.Optional("flow_temp_sensor"): str,
         vol.Optional("price_entity"): str,
         vol.Optional("outdoor_humidity_sensor"): str,
         vol.Optional("outdoor_cooling_min"): vol.Coerce(float),

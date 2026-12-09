@@ -68,7 +68,7 @@ class ApplianceSpec:
 @dataclass
 class SensorSpec:
     entity_id: str
-    kind: str  # temperature | humidity | occupancy | solar | outdoor_temperature | outdoor_humidity
+    kind: str  # temperature | humidity | occupancy | solar | supply | outdoor_temperature | outdoor_humidity
     room: str | None
     name: str
     params: dict[str, Any] = field(default_factory=dict)

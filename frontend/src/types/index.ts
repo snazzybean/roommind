@@ -289,6 +289,8 @@ export interface PriceStatus {
 
 export interface GlobalSettings {
   outdoor_temp_sensor: string;
+  /** Boiler flow temperature, shown in the analytics only (#251). */
+  flow_temp_sensor?: string;
   price_entity?: string;
   outdoor_humidity_sensor: string;
   outdoor_cooling_min?: number;
@@ -411,6 +413,8 @@ export interface AnalyticsDataPoint {
   humidity?: number | null;
   /** Room CO2 in ppm (#267). */
   co2?: number | null;
+  /** Boiler flow temperature in °C, radiator rooms only (#251). */
+  flow_temp?: number | null;
   heat_target?: number | null;
   cool_target?: number | null;
   /** What set the target: "" schedule, else a TargetReason. */

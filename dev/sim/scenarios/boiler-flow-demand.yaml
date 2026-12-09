@@ -1,0 +1,25 @@
+name: boiler-flow-demand
+extends: baseline-radiator-house
+description: >
+  The radiator house with a modulating boiler (OpenTherm-style): the flow temperature
+  follows the most open valve between 30 °C and the heating curve, so the same valve
+  opening delivers very different heat depending on what the other rooms ask for. The
+  flow sensor is set as RoomMind's flow_temp_sensor: radiator rooms record it in their
+  history and show it in the analytics; it is display only and leaves the control alone (#251).
+refs: [251]
+tags: [trv, boiler, flow]
+duration: 10d
+house:
+  rooms:
+    wohnzimmer:
+      devices:
+        - {entity_id: climate.wohnzimmer_trv, profile: generic_trv}
+        - {entity_id: climate.heizung_kessel, profile: generic_boiler, supply_control: demand, supply_min_c: 30}
+      sensors:
+        supply: {entity_id: sensor.kessel_vorlauf, device: climate.heizung_kessel}
+roommind:
+  settings:
+    flow_temp_sensor: sensor.kessel_vorlauf
+expect-: true
+expect:
+  - {invariant: no_rejected_commands}

@@ -24,6 +24,7 @@ const COLUMNS = [
   "price",
   "price_level",
   "price_shift",
+  "flow_temp",
 ] as const;
 
 /** A CSV field: empty for null, quoted when it holds a comma, quote or line break. */

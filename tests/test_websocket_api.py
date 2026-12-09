@@ -1481,6 +1481,22 @@ async def test_save_settings_mold_f_rsi_range(ws_hass, store, connection):
 
 
 @pytest.mark.asyncio
+async def test_save_settings_flow_temp_sensor(ws_hass, store, connection):
+    """The boiler flow sensor is stored like the outdoor sensor (#251)."""
+    import voluptuous as vol
+
+    await store.async_load()
+    schema = websocket_save_settings._ws_schema
+    msg = schema({"id": 40, "type": "roommind/settings/save", "flow_temp_sensor": "sensor.boiler_flow"})
+    await _save_settings(ws_hass, connection, msg)
+    assert connection.send_result.call_args[0][1]["settings"]["flow_temp_sensor"] == "sensor.boiler_flow"
+    await _save_settings(ws_hass, connection, {"id": 41, "type": "roommind/settings/save", "flow_temp_sensor": ""})
+    assert connection.send_result.call_args[0][1]["settings"]["flow_temp_sensor"] == ""
+    with pytest.raises(vol.Invalid):
+        schema({"id": 42, "type": "roommind/settings/save", "flow_temp_sensor": 5})
+
+
+@pytest.mark.asyncio
 async def test_save_settings_mold_partial_update(ws_hass, store, connection):
     """Updating only one mold field should not affect others (merge behavior)."""
     await store.async_load()
@@ -1590,6 +1606,8 @@ def test_csv_to_points_normal():
     assert p["room_temp_max"] is None
     bucket = _csv_to_points([{**rows[0], "room_temp_max": "21.9", "room_temp_min": "21.1"}])[0]
     assert (bucket["room_temp_max"], bucket["room_temp_min"]) == (21.9, 21.1)
+    assert p["flow_temp"] is None
+    assert _csv_to_points([{**rows[0], "flow_temp": "48.5"}])[0]["flow_temp"] == 48.5
 
 
 def test_csv_to_points_window_open_true():

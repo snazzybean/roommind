@@ -156,6 +156,7 @@ def _csv_to_points(rows: list[dict]) -> list[dict]:
                 "room_temp_min": _safe_float(row.get("room_temp_min", "")),
                 "co2": _safe_float(row.get("co2", "")),
                 **{f: _safe_float(row.get(f, "")) for f in MODEL_INPUT_FIELDS},
+                "flow_temp": _safe_float(row.get("flow_temp", "")),
             }
         )
     return result

@@ -425,3 +425,42 @@ def test_device_hang_needs_a_duration_and_a_device_567():
         w.apply_action("device.hang", {"entity_id": "climate.d"}, w.now)
     with pytest.raises(WorldError):
         w.apply_action("device.hang", {"entity_id": "climate.none", "for": 60}, w.now)
+
+
+def _boiler_house(**boiler):  # noqa: ANN003
+    return world(
+        {
+            "r": {
+                "initial": {"temperature": 18.0},
+                "devices": [
+                    {"entity_id": "climate.trv", "profile": "generic_trv"},
+                    {"entity_id": "climate.boiler", "profile": "generic_boiler", "initial_mode": "heat", **boiler},
+                ],
+                "sensors": {"supply": {"entity_id": "sensor.flow", "device": "climate.boiler"}},
+            }
+        }
+    )
+
+
+def test_supply_sensor_reports_the_boiler_water_251():
+    w = _boiler_house()
+    trv, boiler = w.devices["climate.trv"], w.devices["climate.boiler"]
+    trv.call("set_temperature", {"temperature": 22, "hvac_mode": "heat"}, w.now)
+    run(w, 900)
+    assert w.sensors["sensor.flow"].value == pytest.approx(boiler.t_water, abs=0.6)
+    assert boiler.t_water > 40
+
+
+def test_demand_controlled_supply_follows_the_most_open_valve_251():
+    w = _boiler_house(supply_control="demand", supply_min_c=30)
+    trv, boiler = w.devices["climate.trv"], w.devices["climate.boiler"]
+    run(w, 900)
+    assert boiler.t_water == pytest.approx(30, abs=1)  # no valve open: minimum
+    trv.call("set_temperature", {"temperature": 25, "hvac_mode": "heat"}, w.now)
+    run(w, 900)
+    assert boiler.t_water > 40  # wide open: towards the curve
+
+
+def test_supply_sensor_needs_a_boiler_251():
+    with pytest.raises(ValueError, match="boiler"):
+        world({"r": {"devices": [], "sensors": {"supply": {"entity_id": "sensor.flow", "device": "climate.none"}}}})
