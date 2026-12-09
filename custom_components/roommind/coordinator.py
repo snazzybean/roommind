@@ -102,6 +102,7 @@ from .control.thermal_model import RoomModelManager
 from .managers.ac_coil_dry_manager import AcCoilDryManager, CoilDryRoomResult
 from .managers.ac_dry_manager import AcDryManager, AcDryRoomResult, dry_stop_temp
 from .managers.air_quality_manager import AirQualityTracker, VentilationController
+from .managers.battery_manager import BatteryManager
 from .managers.compressor_group_manager import (
     UNIFORM_MODE_CONFLICTS,
     CompressorGroupConfig,
@@ -375,6 +376,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._valve_manager = ValveManager(hass)
         # Mold risk tracking
         self._mold_manager = MoldManager(hass)
+        self._batteries = BatteryManager(hass)
         self._price_manager = PriceManager(hass)
         # Residual heat tracking (heating → idle transition)
         self._residual_tracker = ResidualHeatTracker()
@@ -542,6 +544,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._solar_sensors.load_state(settings.get("solar_sensor_state", {}))
             self._room_fans.load_state(settings.get("room_fan_state", {}))
             self._mold_manager.load_state(settings.get("mold_notify_state", {}))
+            self._batteries.load_state(settings.get("battery_notify_state", {}))
             self._model_loaded = True
 
         # Initialize history store (once)
@@ -589,6 +592,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         await self._async_reconcile_ventilation(settings, room_states)
         await self._async_reconcile_humidity_devices(settings, room_states)
         await self._async_reconcile_room_fans(settings, room_states)
+        await self._async_check_batteries(rooms, settings, room_states)
 
         # Control master devices based on aggregate room demand
         await self._async_control_master_devices(room_states, rooms, settings)
@@ -738,6 +742,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if self._mold_manager.dirty:
             await store.async_save_settings({"mold_notify_state": self._mold_manager.get_state()})
             self._mold_manager.dirty = False
+        self._batteries.prune(set(build_rooms_devices_map(stored_rooms)))
+        if self._batteries.dirty:
+            await store.async_save_settings({"battery_notify_state": self._batteries.get_state()})
+            self._batteries.dirty = False
         self.device_setpoints.prune(set(build_rooms_devices_map(stored_rooms)))
         setback_limits.prune(set(build_rooms_devices_map(stored_rooms)))
         if setback_limits.dirty:
@@ -3473,6 +3481,20 @@ class RoomMindCoordinator(DataUpdateCoordinator):
     def _shows_flow_temp(room: dict) -> bool:
         """Only rooms on the radiators: the boiler's flow says nothing about an AC."""
         return bool(get_trv_eids(room.get("devices", []))) and not room.get("is_outdoor", False)
+
+    async def _async_check_batteries(self, rooms: dict, settings: dict, room_states: dict[str, dict]) -> None:
+        """Battery of every room device (#229): live ``battery`` per room and the optional message."""
+        try:
+            issues = await self._batteries.async_update(
+                {area_id: rooms[area_id] for area_id in room_states if area_id in rooms},
+                {area_id: _get_area_name(self.hass, area_id) for area_id in room_states},
+                settings,
+            )
+        except Exception:  # noqa: BLE001
+            _LOGGER.warning("Battery check failed", exc_info=True)
+            issues = {}
+        for area_id, rs in room_states.items():
+            rs["battery"] = issues.get(area_id, [])
 
     async def _async_record_recent_temps(self, room_states: dict[str, dict]) -> None:
         """Feed the short series the dashboard cards draw; seeded from the history once per room."""

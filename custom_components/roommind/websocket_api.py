@@ -268,6 +268,7 @@ _SETTINGS_SAVE_FIELDS = (
     "mold_sustained_minutes",
     "mold_notification_cooldown",
     "mold_notifications_enabled",
+    "battery_notify_enabled",
     "mold_notification_targets",
     "mold_prevention_enabled",
     "mold_prevention_intensity",
@@ -439,6 +440,8 @@ async def websocket_list_rooms(
             "air_quality_reason": live.get("air_quality_reason"),
             "ventilation_active": live.get("ventilation_active", False),
             "room_fan_active": live.get("room_fan_active", False),
+            # Devices with a low or empty battery (#229), worst first
+            "battery": live.get("battery", []),
             "humidity_high": live.get("humidity_high", False),
             "humidity_low": live.get("humidity_low", False),
             "humidity_ventilate": live.get("humidity_ventilate", False),
@@ -1041,6 +1044,7 @@ async def websocket_get_settings(
         vol.Optional("mold_sustained_minutes"): vol.All(vol.Coerce(int), vol.Range(min=5, max=120)),
         vol.Optional("mold_notification_cooldown"): vol.All(vol.Coerce(int), vol.Range(min=10, max=1440)),
         vol.Optional("mold_notifications_enabled"): bool,
+        vol.Optional("battery_notify_enabled"): bool,
         vol.Optional("mold_notification_targets"): [
             {
                 vol.Required("entity_id"): str,

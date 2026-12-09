@@ -296,3 +296,47 @@ describe("roomHints outdoor limit (#269)", () => {
     expect(ids(room({}))).not.toContain("outdoor_pause");
   });
 });
+
+describe("roomHints battery (#229)", () => {
+  const low = { entity_id: "climate.a", name: "Thermostat Bad", state: "low" as const, level: 12 };
+  const battery = (r: RoomConfig) =>
+    roomHints(r, "controlled", ctx).find((h) => h.id === "battery");
+
+  test("names the device and its level", () => {
+    const hint = battery(room({ battery: [low] }))!;
+    expect(hint.severity).toBe("warn");
+    expect(hintText(hint, "de")).toBe("Batterie schwach (12 %): Thermostat Bad");
+  });
+
+  test("empty and unreachable are errors, further devices are counted", () => {
+    const empty = { entity_id: "climate.b", name: "TRV", state: "empty" as const, level: 4 };
+    const hint = battery(room({ battery: [empty, low] }))!;
+    expect(hint.severity).toBe("error");
+    expect(hintText(hint, "de")).toBe("Batterie leer (4 %): TRV und 1 weitere");
+    const gone = {
+      entity_id: "climate.c",
+      name: "TRV 2",
+      state: "unreachable" as const,
+      level: null,
+    };
+    const unreachable = battery(room({ battery: [gone] }))!;
+    expect(unreachable.icon).toBe("mdi:battery-unknown");
+    expect(hintText(unreachable, "de")).toBe("Batterie leer? TRV 2 antwortet nicht");
+  });
+
+  test("without a level only the device is named", () => {
+    const flagged = { ...low, level: null };
+    expect(hintText(battery(room({ battery: [flagged] }))!, "de")).toBe(
+      "Batterie schwach: Thermostat Bad",
+    );
+    const empty = { ...low, state: "empty" as const, level: null };
+    expect(hintText(battery(room({ battery: [empty] }))!, "en")).toBe(
+      "Battery empty: Thermostat Bad",
+    );
+  });
+
+  test("no hint without a problem", () => {
+    expect(battery(room({ battery: [] }))).toBeUndefined();
+    expect(battery(room({}))).toBeUndefined();
+  });
+});

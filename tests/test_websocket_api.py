@@ -3935,6 +3935,35 @@ async def test_list_rooms_forwards_air_quality(ws_hass, store, connection):
     }
 
 
+@pytest.mark.asyncio
+async def test_list_rooms_forwards_battery_problems(ws_hass, store, connection):
+    """Hint in card and hero: devices with a low or empty battery (#229); none known = []."""
+    await store.async_load()
+    await _save_room(ws_hass, connection, {"id": 2, "type": "roommind/rooms/save", "area_id": "office"})
+    await _save_room(ws_hass, connection, {"id": 3, "type": "roommind/rooms/save", "area_id": "bad"})
+    issue = {"entity_id": "climate.office_trv", "name": "TRV", "state": "low", "level": 12}
+    mock_coordinator = MagicMock()
+    mock_coordinator.rooms = {"office": {"battery": [issue]}}
+    mock_coordinator.async_request_refresh = AsyncMock()
+    ws_hass.data[DOMAIN]["coordinator"] = mock_coordinator
+
+    await _list_rooms(ws_hass, connection, {"id": 4, "type": "roommind/rooms/list"})
+
+    rooms = connection.send_result.call_args[0][1]["rooms"]
+    assert rooms["office"]["live"]["battery"] == [issue]
+    assert rooms["bad"]["live"]["battery"] == []
+
+
+@pytest.mark.asyncio
+async def test_save_settings_battery_notify(ws_hass, store, connection):
+    """Battery messages are off unless switched on, the switch is stored (#229)."""
+    await store.async_load()
+    await _save_settings(
+        ws_hass, connection, {"id": 30, "type": "roommind/settings/save", "battery_notify_enabled": True}
+    )
+    assert connection.send_result.call_args[0][1]["settings"]["battery_notify_enabled"] is True
+
+
 def test_humidity_schema():
     """Limits in % RH, dehumidifier/humidifier as humidifier/switch/input_boolean (#518, #526)."""
     import voluptuous as vol

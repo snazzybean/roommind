@@ -277,6 +277,17 @@ MOLD_HYSTERESIS = 5.0  # surface RH must drop this much below warning to clear
 MOLD_PREVENTION_RELEASE_MINUTES = 30
 DEFAULT_MOLD_F_RSI = 0.80  # DIN 4108-2 temperature factor; realistic for standard existing buildings
 
+# Device batteries (#229): read from the device's battery entities, no options
+BATTERY_LOW_PCT = 15  # low at or below
+BATTERY_EMPTY_PCT = 5  # empty at or below
+BATTERY_RECOVERED_PCT = 25  # a low battery counts as fine again from here (readings jitter around 15)
+# Unavailable this long counts as empty for a device with a battery: Z2M/ZHA mark a quiet battery
+# device unavailable only after hours anyway, shorter gaps are reconnects and restarts
+BATTERY_UNAVAILABLE_MINUTES = 60
+BATTERY_NOTIFY_COOLDOWN_MINUTES = 60  # between two messages for one device (low, then empty)
+BATTERY_NOTIFY_REMIND_LOW_HOURS = 168  # a low battery lasts weeks, a daily push would only annoy
+BATTERY_NOTIFY_REMIND_EMPTY_HOURS = 24  # an empty one no longer takes commands
+
 # Heating system profiles — residual heat modeling per system type
 # tau_minutes: exponential decay time constant of residual heat after heating stops
 # initial_fraction: fraction of beta_h at t=0 (fully charged thermal mass)

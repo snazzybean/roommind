@@ -549,6 +549,16 @@ def test_dismiss_notification_prevention_suffix():
     mock_dismiss.assert_called_once_with(hass, "roommind_mold_bedroom_prevention")
 
 
+def test_dismiss_notification_own_prefix():
+    """Battery messages have their own id prefix (#229)."""
+    hass = MagicMock()
+
+    with patch("custom_components.roommind.utils.notification_utils.async_dismiss") as mock_dismiss:
+        dismiss_mold_notification(hass, "bad", "trv", prefix="roommind_battery_")
+
+    mock_dismiss.assert_called_once_with(hass, "roommind_battery_bad_trv")
+
+
 @pytest.mark.asyncio
 async def test_send_notification_skips_target_with_empty_entity_id():
     """Target with empty entity_id should be skipped (no notify call)."""

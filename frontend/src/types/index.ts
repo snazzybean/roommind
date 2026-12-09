@@ -32,6 +32,15 @@ export interface SolarSensorLive {
   position: "inside" | "outside" | null;
 }
 
+/** A device whose battery is low or empty; `unreachable` = a battery device unavailable for an hour. */
+export interface BatteryIssue {
+  entity_id: string;
+  name: string;
+  state: "low" | "empty" | "unreachable";
+  /** Percent, null when only a low flag or nothing is known. */
+  level: number | null;
+}
+
 export interface RoomLiveData {
   current_temp: number | null;
   current_humidity: number | null;
@@ -76,6 +85,8 @@ export interface RoomLiveData {
   solar_sensor?: SolarSensorLive | null;
   /** RoomMind runs the room fan while the room heats or cools (#266). */
   room_fan_active?: boolean;
+  /** Devices with a low or empty battery, worst first (#229). */
+  battery?: BatteryIssue[];
   mold_risk_level: "ok" | "warning" | "critical";
   mold_surface_rh: number | null;
   mold_surface_temp: number | null;
@@ -333,6 +344,7 @@ export interface GlobalSettings {
   mold_prevention_intensity?: "light" | "medium" | "strong";
   mold_prevention_notify_enabled?: boolean;
   mold_prevention_notify_targets?: NotificationTarget[];
+  battery_notify_enabled?: boolean;
   compressor_groups?: CompressorGroup[];
   room_order?: string[];
   group_by_floor?: boolean;

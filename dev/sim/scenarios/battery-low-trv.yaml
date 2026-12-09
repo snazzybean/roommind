@@ -1,0 +1,77 @@
+name: battery-low-trv
+description: >
+  Two radiator rooms, each TRV with a battery sensor on its device (as Zigbee2MQTT creates it).
+  The living room TRV's battery runs down: 12 % (low), then 4 % (empty), then the TRV stops
+  responding (unavailable, its valve closed) until new batteries go in a day later. RoomMind
+  finds the battery without configuration, shows it in the room's live state and sends one
+  message per step to the phone (low, empty, a daily reminder), none again after a restart.
+  While the TRV is dead the model must not learn: RoomMind keeps commanding heat that never
+  arrives (before, the room trained as heating for the whole day).
+tags: [battery, notifications, ekf]
+refs: [229]
+start: 2026-01-12T00:00
+duration: 3d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: winter-cold}
+house:
+  building: bestand_teilsaniert
+  notify: [notify.handy]
+  outdoor:
+    sensors: {temperature: sensor.aussen_temp}
+  rooms:
+    wohnzimmer:
+      name: Wohnzimmer
+      floor_area_m2: 25
+      initial: {temperature: 20.5}
+      devices: [{entity_id: climate.wohnzimmer_trv, profile: generic_trv, name: Thermostat Wohnzimmer, battery_pct: 70}]
+      sensors:
+        temperature: {entity_id: sensor.wohnzimmer_temp}
+    schlafzimmer:
+      name: Schlafzimmer
+      floor_area_m2: 14
+      initial: {temperature: 19.0}
+      devices: [{entity_id: climate.schlafzimmer_trv, profile: generic_trv, battery_pct: 40}]
+      sensors:
+        temperature: {entity_id: sensor.schlafzimmer_temp}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+    battery_notify_enabled: true
+    mold_notification_targets: [{entity_id: notify.handy, person_entity: "", notify_when: always}]
+  rooms:
+    wohnzimmer:
+      devices: [{entity_id: climate.wohnzimmer_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.wohnzimmer_temp
+      climate_mode: heat_only
+      comfort_temp: 21.0
+      eco_temp: 17.0
+    schlafzimmer:
+      devices: [{entity_id: climate.schlafzimmer_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.schlafzimmer_temp
+      climate_mode: heat_only
+      comfort_temp: 19.0
+      eco_temp: 17.0
+timeline:
+  - {at: "+0d12h", do: sim.param, path: device.climate.wohnzimmer_trv.battery_pct, value: 12}
+  - {at: "+1d00h", do: sim.param, path: device.climate.wohnzimmer_trv.battery_pct, value: 4}
+  - {at: "+1d06h", do: entity.unavailable, entity_id: climate.wohnzimmer_trv}
+  - {at: "+1d12h", do: ha.restart}
+  - {at: "+2d06h", do: sim.param, path: device.climate.wohnzimmer_trv.battery_pct, value: 100}
+  - {at: "+2d06h", do: entity.available, entity_id: climate.wohnzimmer_trv}
+expect:
+  - {check: "room.wohnzimmer.battery == [] and room.schlafzimmer.battery == []", at: "+0d11h", label: no hint with full batteries}
+  - check: "room.wohnzimmer.battery[0]['state'] == 'low' and room.wohnzimmer.battery[0]['level'] == 12 and room.wohnzimmer.battery[0]['name'] == 'Thermostat Wohnzimmer'"
+    at: "+0d13h"
+    label: low battery found on the TRV's device and named
+  - {check: "room.wohnzimmer.battery[0]['state'] == 'empty' and room.wohnzimmer.battery[0]['level'] == 4", at: "+1d01h", label: empty at 4 %}
+  - {check: "room.wohnzimmer.battery[0]['state'] == 'empty'", at: "+1d06h50m", label: still empty while unavailable for less than an hour}
+  - {check: "room.wohnzimmer.battery[0]['state'] == 'unreachable'", at: "+1d08h", label: unavailable for an hour counts as empty}
+  - {check: "room.wohnzimmer.battery[0]['state'] == 'unreachable'", at: "+2d05h", label: again an hour after the restart}
+  - check: "room.wohnzimmer.n_observations == at('+1d06h10m').wohnzimmer.n_observations"
+    at: "+2d05h55m"
+    label: no learning while the room's only device is dead
+  - {check: "room.wohnzimmer.battery == [] and room.schlafzimmer.battery == []", at: "+2d07h", label: hint gone with new batteries}
+  - {check: "room.wohnzimmer.n_observations > at('+2d06h').wohnzimmer.n_observations", at: "+2d18h", label: learning again once the TRV is back}
+  # low (+12h), empty (+1d), reminder for the empty one a day later (+2d); nothing for the unreachable
+  # step (same severity) and nothing again after the restart
+  - {metric: notification.messages, entity_id: notify.handy, min: 3, max: 3, label: one message per step and a daily reminder (#229)}

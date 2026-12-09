@@ -171,6 +171,7 @@ const SETTINGS: [keyof GlobalSettings, SettingSync][] = [
   ["mold_prevention_enabled", plain("moldPreventionEnabled", false)],
   ["mold_prevention_intensity", plain("moldPreventionIntensity", "medium")],
   ["mold_prevention_notify_enabled", plain("moldPreventionNotify", false)],
+  ["battery_notify_enabled", plain("batteryNotify", false)],
   [
     "mold_prevention_notify_targets",
     {
@@ -234,6 +235,7 @@ export class RsSettings extends LitElement {
   @state() private _moldPreventionEnabled = false;
   @state() private _moldPreventionIntensity: "light" | "medium" | "strong" = "medium";
   @state() private _moldPreventionNotify = false;
+  @state() private _batteryNotify = false;
   @state() private _compressorGroups: CompressorGroup[] = [];
   @state() private _coilDryEnabled = false;
   @state() private _coilDryMinutes = 20;
@@ -573,6 +575,7 @@ export class RsSettings extends LitElement {
           .moldDetectionEnabled=${this._moldDetectionEnabled}
           .moldPreventionEnabled=${this._moldPreventionEnabled}
           .moldPreventionNotify=${this._moldPreventionNotify}
+          .batteryNotify=${this._batteryNotify}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-notifications>`;
       case "learning":
@@ -785,10 +788,11 @@ export class RsSettings extends LitElement {
           : { text: off, on: false };
       case "notifications": {
         if (!this._moldNotificationsEnabled) return { text: off, on: false };
-        // Only mold detection and the prevention notice send anything from this page
+        // Only mold detection, the prevention notice and battery warnings send anything from this page
         if (
           !this._moldDetectionEnabled &&
-          !(this._moldPreventionEnabled && this._moldPreventionNotify)
+          !(this._moldPreventionEnabled && this._moldPreventionNotify) &&
+          !this._batteryNotify
         ) {
           return { text: localize("settings.summary.notify_no_source", l), on: false };
         }
