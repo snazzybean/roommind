@@ -42,6 +42,7 @@ def _closed_loop(
     outdoor_known: bool = True,
     later: TargetTemps | None = None,
     later_at: int = 0,
+    settings: dict | None = None,
 ) -> list[float]:
     """Run the controller every 5 min like the coordinator does and return the temperatures.
 
@@ -80,7 +81,7 @@ def _closed_loop(
             room,
             model_manager=manager,
             outdoor_temp=outdoor if outdoor_known else None,
-            settings={},
+            settings=settings or {},
             previous_mode=prev,
             mode_on_since=on_since,
             has_external_sensor=True,
@@ -127,6 +128,7 @@ def _prediction(
     outdoor_known: bool = True,
     later: TargetTemps | None = None,
     later_at: int = 0,
+    settings: dict | None = None,
 ) -> list[float]:
     # Long enough that the controller's horizon never runs past the forecast
     n = STEPS + 400
@@ -141,7 +143,7 @@ def _prediction(
         [outdoor] * n,
         T0,
         room,
-        {},
+        settings or {},
         acs_can_heat=acs_can_heat,
         heating_system_type=heating_system_type,
         previous_mode=previous_mode,
@@ -272,6 +274,39 @@ def test_prediction_follows_the_controller(monkeypatch, label, model, room, kwar
     assert predicted == real, label
     if not common.get("outdoor_known", True):
         assert real[0] < common["T0"] - 0.5, "the controller must actually cool"
+
+
+FURNACE_GROUP = {
+    "compressor_groups": [{"id": "furnace", "name": "Furnace", "members": ["climate.ac"], "min_run_minutes": 5}]
+}
+
+
+@pytest.mark.parametrize(
+    ("label", "room", "kwargs"),
+    [
+        (
+            "heating",
+            {"climate_mode": "heat_only", "thermostats": [], "acs": ["climate.ac"]},
+            {"T0": 21.1, "previous_mode": MODE_HEATING},
+        ),
+    ],
+)
+def test_prediction_follows_a_short_compressor_group_run_610(monkeypatch, label, room, kwargs):
+    """A run past the group's 5 min but inside RoomMind's own 10 min ends in both."""
+    common = {
+        "targets": TargetTemps(heat=21.0, cool=24.0),
+        "outdoor": 5.0,
+        "elapsed_minutes": 5.0,
+        **kwargs,
+    }
+    room_config = make_room(**room)
+    real = _closed_loop(
+        monkeypatch, AC, room_config, ac_modes=["off", "heat", "cool"], settings=FURNACE_GROUP, **common
+    )
+    predicted = _prediction(AC, room_config, acs_can_heat=True, settings=FURNACE_GROUP, **common)
+    assert predicted == real, label
+    default = _closed_loop(monkeypatch, AC, room_config, ac_modes=["off", "heat", "cool"], **common)
+    assert real != default, f"{label}: the group's min run must end the run earlier"
 
 
 def test_prediction_without_the_controller_rules_would_differ(monkeypatch):

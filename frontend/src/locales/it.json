@@ -494,7 +494,7 @@
   "compressor.members_hint": "Tutti i dispositivi collegati a questa unità esterna o caldaia: unità interne, termostati, ventilconvettori.",
   "compressor.draft_no_members": "Viene salvato non appena contiene un'unità interna.",
   "compressor.min_run": "Tempo minimo di funzionamento",
-  "compressor.min_run_hint": "Il compressore funziona almeno così a lungo dopo l'avvio.",
+  "compressor.min_run_hint": "Il compressore funziona almeno per questo tempo dopo l'avvio. Con 5 minuti o meno, anche i cicli di riscaldamento svolti solo dai climatizzatori di questo gruppo durano almeno 5 invece di 10 minuti (ad esempio una caldaia ad aria che scalda sempre a piena potenza).",
   "compressor.min_run_suffix": "min",
   "compressor.min_off": "Tempo minimo di spegnimento",
   "compressor.min_off_hint": "Il compressore resta spento almeno così a lungo dopo l'arresto.",

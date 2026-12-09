@@ -494,7 +494,7 @@
   "compressor.members_hint": "Todos los dispositivos de esta unidad exterior o caldera: unidades interiores, termostatos, fancoils.",
   "compressor.draft_no_members": "Se guardará cuando tenga una unidad interior.",
   "compressor.min_run": "Tiempo mínimo de funcionamiento",
-  "compressor.min_run_hint": "El compresor funciona al menos este tiempo después de arrancar.",
+  "compressor.min_run_hint": "El compresor funciona al menos este tiempo tras arrancar. Con 5 minutos o menos, los ciclos de calefacción que solo realizan los aires acondicionados de este grupo también duran al menos 5 en lugar de 10 minutos (por ejemplo, un horno de aire forzado que calienta siempre a plena potencia).",
   "compressor.min_run_suffix": "min",
   "compressor.min_off": "Tiempo mínimo de apagado",
   "compressor.min_off_hint": "El compresor se queda apagado al menos este tiempo después de parar.",

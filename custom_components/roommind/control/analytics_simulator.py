@@ -44,6 +44,7 @@ from .mpc_optimizer import (
     visible_heat_cool,
 )
 from .residual_heat import (
+    ac_heat_min_run_blocks,
     advance_rebound,
     build_residual_series,
     compute_residual_heat,
@@ -247,6 +248,18 @@ def simulate_prediction(
         q_rebound=q_rebound,
         run_system=rules,
         capped=is_mpc_enabled(settings) and not is_slow_heat(get_min_run_blocks(rules, PLAN_DT_MINUTES)),
+        compressor_groups=settings.get("compressor_groups", []),
+    )
+
+
+def _group_heat_min_run(room_config: dict, groups: list[dict], rules: str, heating_system_type: str) -> int | None:
+    """Heating min run the room's compressor groups set (None: the usual rule), as the controller's."""
+    return ac_heat_min_run_blocks(
+        room_config.get("devices", []),
+        groups,
+        run_system=rules,
+        room_system=heating_system_type,
+        dt_minutes=PLAN_DT_MINUTES,
     )
 
 
@@ -384,13 +397,18 @@ def _simulate_mpc(
     )
 
     rules = heating_system_type if run_system is None else run_system
-    min_run = heat_min_run_blocks(
-        rules,
-        PLAN_DT_MINUTES,
-        q_heat=model.Q_heat,
-        scale=residual_scale,
-        tau_minutes=residual_tau,
-        fast_heater=acs_can_heat,
+    heat_group_run = _group_heat_min_run(room_config, settings.get("compressor_groups", []), rules, heating_system_type)
+    min_run = (
+        heat_min_run_blocks(
+            rules,
+            PLAN_DT_MINUTES,
+            q_heat=model.Q_heat,
+            scale=residual_scale,
+            tau_minutes=residual_tau,
+            fast_heater=acs_can_heat,
+        )
+        if heat_group_run is None
+        else heat_group_run
     )
     cool_min_run = get_min_run_blocks("", PLAN_DT_MINUTES)
     slow_heat = is_slow_heat(min_run)
@@ -619,6 +637,7 @@ def _simulate_bangbang(
     q_rebound: float | None = None,
     run_system: str | None = None,
     capped: bool = True,
+    compressor_groups: list[dict] | None = None,
 ) -> list[float]:
     """Bang-bang fallback simulation with mode stickiness + idle rate cap.
 
@@ -630,7 +649,8 @@ def _simulate_bangbang(
     has_cool = bool(get_ac_eids(room_config.get("devices", [])))
 
     rules = heating_system_type if run_system is None else run_system
-    min_run = get_min_run_blocks(rules, PLAN_DT_MINUTES)
+    heat_group_run = _group_heat_min_run(room_config, compressor_groups or [], rules, heating_system_type)
+    min_run = get_min_run_blocks(rules, PLAN_DT_MINUTES) if heat_group_run is None else heat_group_run
     # Cooling always runs on an AC, also in a UFH room
     cool_min_run = get_min_run_blocks("", PLAN_DT_MINUTES)
 

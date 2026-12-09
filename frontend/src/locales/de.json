@@ -494,7 +494,7 @@
   "compressor.members_hint": "Alle Geräte, die an dieser Außeneinheit oder diesem Kessel hängen: Innengeräte, Thermostate, Gebläsekonvektoren.",
   "compressor.draft_no_members": "Wird gespeichert, sobald ein Innengerät drin ist.",
   "compressor.min_run": "Mindestlaufzeit",
-  "compressor.min_run_hint": "So lange läuft der Kompressor nach dem Start mindestens.",
+  "compressor.min_run_hint": "So lange läuft der Kompressor nach dem Start mindestens. Bei 5 Minuten oder weniger dauern Heizläufe, die nur Klimageräte dieser Gruppe tragen, auch selbst mindestens 5 statt 10 Minuten (etwa bei einem Ofen, der immer mit voller Leistung heizt).",
   "compressor.min_run_suffix": "min",
   "compressor.min_off": "Mindestpause",
   "compressor.min_off_hint": "So lange bleibt der Kompressor nach dem Stopp mindestens aus.",

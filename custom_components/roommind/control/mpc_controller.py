@@ -90,7 +90,7 @@ from .mpc_optimizer import (
     visible_heat_cool,
     visible_targets,
 )
-from .residual_heat import get_min_run_blocks, heat_min_run_blocks, mean_rebound
+from .residual_heat import ac_heat_min_run_blocks, get_min_run_blocks, heat_min_run_blocks, mean_rebound
 from .thermal_model import RoomModelManager
 
 if TYPE_CHECKING:
@@ -1765,6 +1765,7 @@ class MPCController:
 
         s = settings or {}
         self._mpc_enabled = is_mpc_enabled(s)
+        self._compressor_groups: list[dict] = s.get("compressor_groups", [])
         self.outdoor_cooling_min = s.get("outdoor_cooling_min", DEFAULT_OUTDOOR_COOLING_MIN)
         self.outdoor_heating_max = s.get("outdoor_heating_max", DEFAULT_OUTDOOR_HEATING_MAX)
 
@@ -1872,6 +1873,15 @@ class MPCController:
 
     def _heat_min_run(self, system: str) -> int:
         """Heating min run in blocks; one block for radiators whose learned stored heat is large."""
+        group_run = ac_heat_min_run_blocks(
+            self._devices,
+            self._compressor_groups,
+            run_system=system,
+            room_system=self._heating_system_type,
+            dt_minutes=PLAN_DT_MINUTES,
+        )
+        if group_run is not None:
+            return group_run
         if not self._mpc_enabled:
             return get_min_run_blocks(system, PLAN_DT_MINUTES)
         return heat_min_run_blocks(

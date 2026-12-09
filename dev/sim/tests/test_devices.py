@@ -144,6 +144,19 @@ def test_ecobee_fahrenheit_range_and_whole_degrees():
     assert d.running_mode == "heat"  # 18 °C = 64.4 °F < 70 °F
 
 
+def test_furnace_heat_output_lags_the_burner_610():
+    w, d = _one("ecobee_homekit", temp=18.0, heat_output_tau_s=90, defrost_interval_s=0)
+    d.call("set_temperature", {"temperature": 30, "hvac_mode": "heat"}, w.now)
+    run(w, 30)
+    assert d.running_mode == "heat"
+    assert 0 < d.lagged_heat_w < 0.5 * d.spec.params["heat_capacity_w"]  # exchanger still warming up
+    run(w, 600)
+    d.call("set_hvac_mode", {"hvac_mode": "off"}, w.now)
+    run(w, 60)
+    assert d.running_mode is None
+    assert d.lagged_heat_w > 0.3 * d.spec.params["heat_capacity_w"]  # blower run-on and duct heat
+
+
 def test_split_ac_holds_internal_min_run_and_reads_warm_while_heating():
     w, d = _one("generic_split_ac", temp=20.5)
     d.call("set_temperature", {"temperature": 21, "hvac_mode": "heat"}, w.now)

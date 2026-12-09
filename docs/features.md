@@ -76,6 +76,8 @@ Settings > Shared system (boiler, outdoor unit). Define groups of climate device
 
 Enforces minimum run and off times to prevent short-cycling. Until `min_run_minutes` has elapsed, a device keeps its last active setpoint, including a boost setpoint, so the room can overshoot its target further than without protection. A target that changes on purpose in the meantime (override, vacation, schedule off, presence) is passed on to the device right away (a device with a single heat/cool setpoint only when that cannot push the room the wrong way).
 
+RoomMind's own minimum run is 10 minutes. A group with `min_run_minutes` of 5 or less shortens it to 5 minutes for heating runs the room's ACs carry alone (no TRVs heating along). Every AC of the room must be in such a group. This suits a single-stage furnace behind an AC-type thermostat, which heats at full power whatever the setpoint and overheated small zones in 10-minute runs. Cooling keeps 10 minutes: shorter cooling runs only pull the air down, and the room warms back past the target. Radiator and underfloor heating keep their own minimum run.
+
 ### Idle modes
 
 AC and heat pump devices can switch to fan-only or setback mode instead of turning off, keeping air circulation or low-load operation active. Optionally, setback turns the device off after a long pause with no demand ahead. A device that does not take its setback (for example an AC whose real minimum in heat mode is above the one it reports) gets the closest value it takes, or is turned off when none short of the target works.

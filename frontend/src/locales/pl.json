@@ -494,7 +494,7 @@
   "compressor.members_hint": "Wszystkie urządzenia podłączone do tej jednostki zewnętrznej lub kotła: jednostki wewnętrzne, termostaty, klimakonwektory.",
   "compressor.draft_no_members": "Zostanie zapisana po dodaniu jednostki wewnętrznej.",
   "compressor.min_run": "Minimalny czas pracy",
-  "compressor.min_run_hint": "Sprężarka pracuje co najmniej tyle czasu po uruchomieniu.",
+  "compressor.min_run_hint": "Sprężarka pracuje co najmniej tyle po uruchomieniu. Przy 5 minutach lub mniej cykle grzania prowadzone tylko przez klimatyzatory z tej grupy również trwają co najmniej 5 zamiast 10 minut (np. piec nadmuchowy, który zawsze grzeje pełną mocą).",
   "compressor.min_run_suffix": "min",
   "compressor.min_off": "Minimalny czas postoju",
   "compressor.min_off_hint": "Sprężarka pozostaje wyłączona co najmniej tyle czasu po zatrzymaniu.",

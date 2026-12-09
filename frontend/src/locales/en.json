@@ -494,7 +494,7 @@
   "compressor.members_hint": "All devices on this outdoor unit or boiler: indoor units, thermostats, fan coils.",
   "compressor.draft_no_members": "Saved once it has an indoor unit.",
   "compressor.min_run": "Minimum run time",
-  "compressor.min_run_hint": "The compressor runs at least this long after it starts.",
+  "compressor.min_run_hint": "The compressor runs at least this long after it starts. At 5 minutes or less, heating runs that only this group's ACs carry also last at least 5 instead of 10 minutes (for example a furnace that heats at full power).",
   "compressor.min_run_suffix": "min",
   "compressor.min_off": "Minimum off time",
   "compressor.min_off_hint": "The compressor stays off at least this long after it stops.",

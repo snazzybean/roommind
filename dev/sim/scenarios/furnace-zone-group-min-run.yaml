@@ -1,0 +1,56 @@
+name: furnace-zone-group-min-run
+description: >
+  Single-stage furnace behind an Ecobee (type ac, proportional) heating a small upstairs zone
+  alone; the burner runs at full output whatever the setpoint. The compressor group allows
+  5-min runs, RoomMind still held every heating run 10 min and carried the zone to the hard
+  ceiling (target + 1 K) in the learning phase (#610). The group's min run now sets the
+  room's run when it is shorter than RoomMind's own. Heat exchanger and blower run-on keep
+  warming the zone after the burner stops (heat_output_tau_s).
+refs: [610]
+tags: [fahrenheit, heat-pump, compressor]
+start: 2026-01-12T00:00
+duration: 3d
+location: {latitude: 44.9, longitude: -93.3, time_zone: America/Chicago, unit_system: us_customary, country: US}
+weather: {profile: winter-cold}
+house:
+  building: us_wood_frame
+  outdoor: {sensors: {temperature: sensor.outdoor_temp}}
+  rooms:
+    upstairs:
+      floor_area_m2: 30
+      exterior_wall_m2: 20
+      initial: {temperature: 20.0}
+      windows: [{orientation: N, area_m2: 3}]
+      devices:
+        - entity_id: climate.upstairs
+          profile: ecobee_homekit
+          heat_capacity_w: 1500
+          cool_capacity_w: 1500
+          defrost_interval_s: 0
+          heat_output_tau_s: 120
+          initial_mode: heat
+      sensors: {temperature: {entity_id: sensor.upstairs_temp}}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.outdoor_temp
+    compressor_groups:
+      - {id: furnace, name: Furnace, members: [climate.upstairs], min_run_minutes: 5, min_off_minutes: 5}
+  rooms:
+    upstairs:
+      devices: [{entity_id: climate.upstairs, type: ac, idle_action: setback}]
+      temperature_sensor: sensor.upstairs_temp
+      climate_mode: heat_only
+      comfort_temp: 22.8
+      eco_temp: 18.0
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  # v2.1.0: every MPC run held 10 min and peaked 0.64 K over the target after the stop (max 23.63 °C);
+  # with the group's 5 min 0.07 K (max 22.97), the low after the stop about the same (-0.31 / -0.35 K)
+  - {metric: room.temp_max, room: upstairs, max: 23.3, label: run ends with the group's min run}
+  - {metric: comfort.in_band_pct, room: upstairs, min: 90}
+  # shorter runs start more often (71 -> 127 a day, 8.5 -> 12.4 commands/h) within the 5/5 min the
+  # group allows, and the zone sits a little lower (undershoot 8.1 -> 14.3 Kh)
+  - {metric: device.starts_per_day, entity_id: climate.upstairs, max: 150}
+  - {metric: device.commands_per_hour, entity_id: climate.upstairs, max: 15}
+  - {metric: comfort.undershoot_kh, room: upstairs, max: 17}

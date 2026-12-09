@@ -494,7 +494,7 @@
   "compressor.members_hint": "Tous les appareils reliés à cette unité extérieure ou à cette chaudière : unités intérieures, thermostats, ventilo-convecteurs.",
   "compressor.draft_no_members": "Enregistré dès qu'il contient une unité intérieure.",
   "compressor.min_run": "Durée minimale de fonctionnement",
-  "compressor.min_run_hint": "Le compresseur tourne au moins aussi longtemps après son démarrage.",
+  "compressor.min_run_hint": "Le compresseur tourne au moins aussi longtemps après son démarrage. À 5 minutes ou moins, les cycles de chauffe assurés uniquement par les climatiseurs de ce groupe durent aussi au moins 5 au lieu de 10 minutes (par exemple une chaudière à air pulsé qui chauffe toujours à pleine puissance).",
   "compressor.min_run_suffix": "min",
   "compressor.min_off": "Durée minimale d'arrêt",
   "compressor.min_off_hint": "Le compresseur reste arrêté au moins aussi longtemps après son arrêt.",

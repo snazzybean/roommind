@@ -492,7 +492,12 @@ class SplitAc(SimDevice):
 
 @dataclass
 class HeatPump(SimDevice):
-    """Central ducted heat pump behind a thermostat (Ecobee-like), range setpoint."""
+    """Central ducted heat pump behind a thermostat (Ecobee-like), range setpoint.
+
+    ``heat_output_tau_s`` lags the delivered heat behind the burner or compressor: a furnace's
+    heat exchanger and ducts warm up after the start, and blower run-on plus duct heat keep
+    warming the room for minutes after the stop (#610). 0 (default) delivers at once.
+    """
 
     model = "heat_pump"
 
@@ -502,6 +507,7 @@ class HeatPump(SimDevice):
         self.on_since = 0.0
         self.frost = 0.0
         self.defrost_until = -1e12
+        self.lagged_heat_w = 0.0
 
     def _physics(self, dt: float, env: DeviceEnv) -> dict[str, Gains]:
         p = self.spec.params
@@ -545,7 +551,13 @@ class HeatPump(SimDevice):
                 if defrosting
                 else heat_w / max(1.5, a + b * env.outdoor.temp_c)
             )
-        elif self.running_mode == "cool":
+        tau = float(p.get("heat_output_tau_s", 0.0))
+        if tau > 0 and self.running_mode != "cool":
+            self.lagged_heat_w += (heat_w - self.lagged_heat_w) * (1 - math.exp(-dt / tau))
+            heat_w = self.lagged_heat_w
+        else:
+            self.lagged_heat_w = heat_w if self.running_mode == "heat" else 0.0
+        if self.running_mode == "cool":
             q = float(p.get("cool_capacity_w", 7000))
             electric = q / float(p.get("eer", 3.2))
             shr = float(p.get("shr", 0.7))
@@ -566,6 +578,7 @@ class HeatPump(SimDevice):
             "on_since": self.on_since,
             "frost": self.frost,
             "defrost_until": self.defrost_until,
+            "lagged_heat_w": self.lagged_heat_w,
         }
 
     def _restore_model_state(self, data: dict[str, Any]) -> None:
@@ -573,6 +586,7 @@ class HeatPump(SimDevice):
         self.on_since = data.get("on_since", 0.0)
         self.frost = data.get("frost", 0.0)
         self.defrost_until = data.get("defrost_until", -1e12)
+        self.lagged_heat_w = data.get("lagged_heat_w", 0.0)
 
 
 @dataclass
