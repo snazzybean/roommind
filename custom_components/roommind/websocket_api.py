@@ -640,7 +640,7 @@ async def websocket_list_rooms(
         vol.Optional("heat_source_orchestration"): bool,
         vol.Optional("heat_source_primary_delta"): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=5.0)),
         vol.Optional("heat_source_outdoor_threshold"): vol.All(vol.Coerce(float), vol.Range(min=-20, max=25)),
-        vol.Optional("heat_source_ac_min_outdoor"): vol.All(vol.Coerce(float), vol.Range(min=-30, max=5)),
+        vol.Optional("heat_source_ac_min_outdoor"): vol.All(vol.Coerce(float), vol.Range(min=-30, max=40)),
         vol.Optional("heat_source_price_aware"): bool,
         vol.Optional("climate_control_enabled"): bool,
         vol.Optional("co2_sensor"): str,

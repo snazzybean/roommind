@@ -619,7 +619,7 @@
   "heat_source.outdoor_threshold": "Klimagerät ab Außentemperatur",
   "heat_source.outdoor_threshold_hint": "Ist es draußen wärmer, heizt das Klimagerät, ist es kälter, die Heizkörper.",
   "heat_source.ac_min_outdoor": "Klimagerät heizt nie unter",
-  "heat_source.ac_min_outdoor_hint": "Unter dieser Außentemperatur heizen nur die Heizkörper, zum Schutz des Geräts.",
+  "heat_source.ac_min_outdoor_hint": "Unter dieser Außentemperatur heizen nur die Heizkörper, zum Schutz des Geräts. Ab dem Wert von „Kein Heizen über“ (Einstellungen › Steuerung) heizt das Klimagerät nie und kühlt nur.",
   "heat_source.summary_disabled": "Aus: Heizkörper und Klimagerät heizen gemeinsam",
   "heat_source.summary_disabled_heat_only": "Aus: nur die Heizkörper heizen",
   "heat_source.rule_outdoor": "Klimagerät über {temp} draußen, sonst Heizkörper",

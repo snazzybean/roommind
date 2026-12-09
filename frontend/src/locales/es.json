@@ -619,7 +619,7 @@
   "heat_source.outdoor_threshold": "A/A si fuera hace más de",
   "heat_source.outdoor_threshold_hint": "Si fuera hace más calor, calienta el aire acondicionado; si hace más frío, los radiadores.",
   "heat_source.ac_min_outdoor": "El A/A nunca calienta por debajo de",
-  "heat_source.ac_min_outdoor_hint": "Por debajo de esta temperatura exterior solo calientan los radiadores, para proteger el aparato.",
+  "heat_source.ac_min_outdoor_hint": "Por debajo de esta temperatura exterior solo calientan los radiadores, para proteger el aparato. A partir de «No calentar por encima de» en los ajustes (Control), el aire acondicionado nunca calienta y solo enfría.",
   "heat_source.summary_disabled": "Desactivado: radiadores y aire acondicionado calientan juntos",
   "heat_source.summary_disabled_heat_only": "Desactivado: solo calientan los radiadores",
   "heat_source.rule_outdoor": "A/A si fuera hace más de {temp}; si no, radiadores",

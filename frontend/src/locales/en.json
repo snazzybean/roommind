@@ -619,7 +619,7 @@
   "heat_source.outdoor_threshold": "AC above outdoor",
   "heat_source.outdoor_threshold_hint": "Warmer outside, the AC heats; colder, the radiators.",
   "heat_source.ac_min_outdoor": "AC never heats below",
-  "heat_source.ac_min_outdoor_hint": "Below this outdoor temperature only the radiators heat, to protect the device.",
+  "heat_source.ac_min_outdoor_hint": "Below this outdoor temperature only the radiators heat, to protect the device. At or above \"No heating above\" in the settings (Control) the AC never heats and only cools.",
   "heat_source.summary_disabled": "Off: radiators and AC heat together",
   "heat_source.summary_disabled_heat_only": "Off: only the radiators heat",
   "heat_source.rule_outdoor": "AC above {temp} outside, else radiators",

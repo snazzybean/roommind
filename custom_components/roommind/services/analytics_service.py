@@ -369,7 +369,11 @@ async def build_analytics_data(
             pred_std_heat = est.prediction_std(rc.Q_heat, 20.0, 10.0, 5.0)
             has_ext_sensor = bool(room_config.get("temperature_sensor"))
             if has_ext_sensor:
-                acs_heat = check_acs_can_heat(hass, room_config)
+                acs_heat = check_acs_can_heat(
+                    hass,
+                    room_config,
+                    outdoor_heating_max=settings.get("outdoor_heating_max", DEFAULT_OUTDOOR_HEATING_MAX),
+                )
                 can_heat, can_cool = get_can_heat_cool(
                     room_config,
                     coordinator.outdoor_temp_effective,
@@ -433,7 +437,16 @@ async def build_analytics_data(
                     rc.Q_solar * clear_sky_peak_today(hass.config.latitude, hass.config.longitude, time.time()),
                     3,
                 ),
-                **_afterglow_figures(room_config, est, rc.Q_heat, check_acs_can_heat(hass, room_config)),
+                **_afterglow_figures(
+                    room_config,
+                    est,
+                    rc.Q_heat,
+                    check_acs_can_heat(
+                        hass,
+                        room_config,
+                        outdoor_heating_max=settings.get("outdoor_heating_max", DEFAULT_OUTDOOR_HEATING_MAX),
+                    ),
+                ),
                 "backtest": backtest_figures,
             }
 
@@ -548,7 +561,11 @@ async def build_analytics_data(
                         settings=settings,
                         all_points=all_points,
                         solar_series=solar_series,
-                        acs_can_heat=check_acs_can_heat(hass, room_config),
+                        acs_can_heat=check_acs_can_heat(
+                            hass,
+                            room_config,
+                            outdoor_heating_max=settings.get("outdoor_heating_max", DEFAULT_OUTDOOR_HEATING_MAX),
+                        ),
                         q_residual=sim_q_residual,
                         heating_system_type=system_type,
                         heating_duration_minutes=sim_heat_dur,

@@ -3763,9 +3763,9 @@ class TestMasterOptionsFollowUp:
             active_sources="secondary",
             reason="",
         )
-        assert coordinator._delivering_eids(room, "heating", ac_only) == ["climate.ac"]
-        assert coordinator._delivering_eids(room, "heating", None) == ["climate.trv", "climate.ac"]
-        assert coordinator._delivering_eids(room, "cooling", None) == ["climate.ac"]
+        assert coordinator._delivering_eids(room, "heating", ac_only, 22.0) == ["climate.ac"]
+        assert coordinator._delivering_eids(room, "heating", None, 22.0) == ["climate.trv", "climate.ac"]
+        assert coordinator._delivering_eids(room, "cooling", None, 22.0) == ["climate.ac"]
 
     @pytest.mark.asyncio
     async def test_an_ac_sitting_heating_out_does_not_count_as_heat(self, hass, mock_config_entry, monkeypatch):

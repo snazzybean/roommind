@@ -619,7 +619,7 @@
   "heat_source.outdoor_threshold": "Climatiseur au-dessus de",
   "heat_source.outdoor_threshold_hint": "Plus chaud dehors, le climatiseur chauffe ; plus froid, les radiateurs.",
   "heat_source.ac_min_outdoor": "Le climatiseur ne chauffe jamais sous",
-  "heat_source.ac_min_outdoor_hint": "Sous cette température extérieure, seuls les radiateurs chauffent, pour protéger l'appareil.",
+  "heat_source.ac_min_outdoor_hint": "Sous cette température extérieure, seuls les radiateurs chauffent, pour protéger l'appareil. À partir de la valeur de « Pas de chauffage au-dessus de » dans les paramètres (Contrôle), le climatiseur ne chauffe jamais et ne fait que refroidir.",
   "heat_source.summary_disabled": "Désactivé : radiateurs et climatiseur chauffent ensemble",
   "heat_source.summary_disabled_heat_only": "Désactivé : seuls les radiateurs chauffent",
   "heat_source.rule_outdoor": "Climatiseur au-dessus de {temp} dehors, sinon radiateurs",

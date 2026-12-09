@@ -1,0 +1,29 @@
+name: ac-heating-limit-cool-only
+extends: heat-source-orchestration
+description: >
+  Auto room with a radiator and a heat-pump split AC under heat source orchestration, the AC
+  heating limit (25 °C) at or above the outdoor heating limit (22 °C): the AC may only cool.
+  On day 2 the outdoor sensor goes unavailable and no weather entity stands in. Before, the
+  limit ended at 5 °C and the orchestrator applied it only to a known outdoor reading: with
+  the reading gone the AC heated (v2.1.0 at 5 °C: 4.6 h, 76 starts). Now the radiator heats
+  alone; with the reading kept (timeline=[]) the run is the same as with the AC not configured
+  at all. While the reading is missing, the auto room's cooling side opens (#464) and the
+  room runs bang-bang until the AC has cooling data, so that part differs from a room
+  without an AC.
+refs: [476]
+tags: [orchestration, trv, ac, outdoor-gate]
+roommind:
+  settings:
+    weather_entity-: ~
+  rooms:
+    wohnzimmer:
+      climate_mode: auto
+      heat_source_ac_min_outdoor: 25.0
+timeline:
+  - {at: "+1d", do: entity.unavailable, entity_id: sensor.aussen_temp}
+expect:
+  - {invariant: target_never_empty}
+  - {invariant: no_rejected_commands}
+  - {metric: device.active_h, entity_id: climate.wz_split, max: 0, label: the AC never heats}
+  - {metric: device.active_h, entity_id: climate.wz_trv, min: 10, label: the radiator heats the room}
+  - {metric: room.heating_without_source_h, room: wohnzimmer, max: 0.25}

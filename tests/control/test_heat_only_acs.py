@@ -66,30 +66,58 @@ def _heats(hass, eid) -> bool:
 
 
 def test_excluded_only_in_heat_only_rooms_with_thermostats():
-    assert ac_heating_excluded(make_room(climate_mode="heat_only", acs=[AC]))
-    assert not ac_heating_excluded(make_room(climate_mode="auto", acs=[AC]))
-    assert not ac_heating_excluded(make_room(climate_mode="heat_only", thermostats=[], acs=[AC]))
+    assert ac_heating_excluded(make_room(climate_mode="heat_only", acs=[AC]), outdoor_heating_max=22.0)
+    assert not ac_heating_excluded(make_room(climate_mode="auto", acs=[AC]), outdoor_heating_max=22.0)
+    assert not ac_heating_excluded(
+        make_room(climate_mode="heat_only", thermostats=[], acs=[AC]), outdoor_heating_max=22.0
+    )
 
 
 def test_orchestration_keeps_the_ac_as_heat_source():
     orchestrated = make_room(climate_mode="heat_only", acs=[AC], heat_source_orchestration=True)
-    assert not ac_heating_excluded(orchestrated)
+    assert not ac_heating_excluded(orchestrated, outdoor_heating_max=22.0)
     # Without an external sensor orchestration does not run, so the flag changes nothing.
-    assert ac_heating_excluded({**orchestrated, "temperature_sensor": ""})
+    assert ac_heating_excluded({**orchestrated, "temperature_sensor": ""}, outdoor_heating_max=22.0)
+
+
+@pytest.mark.parametrize("mode", ["auto", "heat_only"])
+def test_ac_limit_at_the_heating_limit_keeps_the_ac_from_heating(mode):
+    orchestrated = make_room(climate_mode=mode, acs=[AC], heat_source_orchestration=True)
+    assert ac_heating_excluded({**orchestrated, "heat_source_ac_min_outdoor": 22.0}, outdoor_heating_max=22.0)
+    assert ac_heating_excluded({**orchestrated, "heat_source_ac_min_outdoor": 30.0}, outdoor_heating_max=22.0)
+    assert not ac_heating_excluded({**orchestrated, "heat_source_ac_min_outdoor": 21.5}, outdoor_heating_max=22.0)
+    assert not check_acs_can_heat(
+        _hass(), {**orchestrated, "heat_source_ac_min_outdoor": 25.0}, outdoor_heating_max=22.0
+    )
+
+
+def test_ac_limit_needs_orchestration_and_thermostats():
+    stale = make_room(climate_mode="auto", acs=[AC], heat_source_ac_min_outdoor=30.0)
+    assert not ac_heating_excluded(stale, outdoor_heating_max=22.0)
+    ac_only = make_room(
+        climate_mode="auto", thermostats=[], acs=[AC], heat_source_orchestration=True, heat_source_ac_min_outdoor=30.0
+    )
+    assert not ac_heating_excluded(ac_only, outdoor_heating_max=22.0)
+    unsensored = make_room(
+        climate_mode="auto", acs=[AC], heat_source_orchestration=True, heat_source_ac_min_outdoor=30.0
+    )
+    assert not ac_heating_excluded({**unsensored, "temperature_sensor": ""}, outdoor_heating_max=22.0)
 
 
 def test_heat_only_room_with_thermostats_does_not_count_the_ac_as_heater():
     hass = _hass()
     mixed = make_room(climate_mode="heat_only", acs=[AC])
-    assert not check_acs_can_heat(hass, mixed)
-    assert check_acs_can_heat(hass, make_room(climate_mode="auto", acs=[AC]))
-    assert check_acs_can_heat(hass, make_room(climate_mode="heat_only", thermostats=[], acs=[AC]))
+    assert not check_acs_can_heat(hass, mixed, outdoor_heating_max=22.0)
+    assert check_acs_can_heat(hass, make_room(climate_mode="auto", acs=[AC]), outdoor_heating_max=22.0)
+    assert check_acs_can_heat(
+        hass, make_room(climate_mode="heat_only", thermostats=[], acs=[AC]), outdoor_heating_max=22.0
+    )
 
 
 def test_ac_only_heat_only_room_can_still_heat():
     hass = _hass()
     room = make_room(climate_mode="heat_only", thermostats=[], acs=[AC])
-    can_heat, can_cool = get_can_heat_cool(room, acs_can_heat=check_acs_can_heat(hass, room))
+    can_heat, can_cool = get_can_heat_cool(room, acs_can_heat=check_acs_can_heat(hass, room, outdoor_heating_max=22.0))
     assert can_heat and not can_cool
 
 
@@ -156,3 +184,47 @@ async def test_auto_room_still_heats_with_the_ac():
     await ctrl.async_apply("heating", 21.0, power_fraction=1.0, current_temp=18.0)
 
     assert _heats(hass, AC)
+
+
+def _barred_room(**overrides):
+    return make_room(
+        climate_mode="auto", acs=[AC], heat_source_orchestration=True, heat_source_ac_min_outdoor=25.0, **overrides
+    )
+
+
+@pytest.mark.asyncio
+async def test_ac_barred_from_heating_sits_heating_out_but_cools():
+    hass = _hass()
+    ctrl = _ctrl(hass, _barred_room())
+    await ctrl.async_apply("heating", 21.0, power_fraction=1.0, current_temp=18.0)
+    assert _heats(hass, TRV)
+    assert not _heats(hass, AC)
+
+    hass = _hass()
+    ctrl = _ctrl(hass, _barred_room())
+    await ctrl.async_apply("cooling", 24.0, power_fraction=1.0, current_temp=26.0)
+    assert any(c.get("hvac_mode") == "cool" for c in _calls(hass, AC, "set_hvac_mode"))
+
+
+@pytest.mark.asyncio
+async def test_idle_keeps_the_cooling_setback_of_an_ac_barred_from_heating():
+    """In an auto room the barred AC still cools, so its cooling setback must not end in off."""
+    hass = _hass(ac_state="cool")
+    room = _barred_room()
+    room["devices"][1]["idle_action"] = "setback"
+    ctrl = _ctrl(hass, room)
+    await ctrl.async_apply("idle", 21.0, power_fraction=0.0, current_temp=22.0)
+
+    assert {"entity_id": AC, "hvac_mode": "off"} not in _calls(hass, AC, "set_hvac_mode")
+
+
+@pytest.mark.asyncio
+async def test_idle_ends_a_heating_setback_of_an_ac_barred_from_heating():
+    """A unit left in heat (earlier orchestrated run, remote) would go on heating in its setback."""
+    hass = _hass(ac_state="heat")
+    room = _barred_room()
+    room["devices"][1]["idle_action"] = "setback"
+    ctrl = _ctrl(hass, room)
+    await ctrl.async_apply("idle", 21.0, power_fraction=0.0, current_temp=22.0)
+
+    assert {"entity_id": AC, "hvac_mode": "off"} in _calls(hass, AC, "set_hvac_mode")

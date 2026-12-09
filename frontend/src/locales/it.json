@@ -619,7 +619,7 @@
   "heat_source.outdoor_threshold": "Climatizzatore sopra",
   "heat_source.outdoor_threshold_hint": "Più caldo fuori, riscalda il climatizzatore; più freddo, i termosifoni.",
   "heat_source.ac_min_outdoor": "Il climatizzatore non riscalda mai sotto",
-  "heat_source.ac_min_outdoor_hint": "Sotto questa temperatura esterna riscaldano solo i radiatori, per proteggere il dispositivo.",
+  "heat_source.ac_min_outdoor_hint": "Sotto questa temperatura esterna riscaldano solo i radiatori, per proteggere il dispositivo. Con un valore pari o superiore a «Niente riscaldamento sopra» nelle impostazioni (Controllo) il climatizzatore non riscalda mai e raffresca soltanto.",
   "heat_source.summary_disabled": "Spento: termosifoni e climatizzatore riscaldano insieme",
   "heat_source.summary_disabled_heat_only": "Disattivato: riscaldano solo i radiatori",
   "heat_source.rule_outdoor": "Climatizzatore sopra {temp} fuori, altrimenti termosifoni",

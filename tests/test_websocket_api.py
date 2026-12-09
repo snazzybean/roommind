@@ -2070,6 +2070,16 @@ def test_save_room_override_duration_invalid_rejected(field):
         schema({"id": 1, "type": "roommind/rooms/save", "area_id": "kitchen", **field})
 
 
+def test_save_room_ac_min_outdoor_reaches_the_heating_limit_range():
+    import voluptuous as vol
+
+    schema = websocket_save_room._ws_schema
+    base = {"id": 1, "type": "roommind/rooms/save", "area_id": "kitchen"}
+    assert schema({**base, "heat_source_ac_min_outdoor": 40})["heat_source_ac_min_outdoor"] == 40
+    with pytest.raises(vol.Invalid):
+        schema({**base, "heat_source_ac_min_outdoor": 41})
+
+
 # ---------------------------------------------------------------------------
 # Heating system type field tests
 # ---------------------------------------------------------------------------

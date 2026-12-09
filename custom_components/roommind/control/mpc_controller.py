@@ -31,6 +31,7 @@ from ..const import (
     CONTROL_MODE_BANGBANG,
     DEFAULT_COMFORT_WEIGHT,
     DEFAULT_CONTROL_MODE,
+    DEFAULT_HEAT_SOURCE_AC_MIN_OUTDOOR,
     DEFAULT_OUTDOOR_COOLING_MIN,
     DEFAULT_OUTDOOR_HEATING_MAX,
     HEATING_BOOST_TARGET,
@@ -1368,24 +1369,26 @@ MIN_ACTIVE_UPDATES = 20  # ~1 h of heating or cooling data
 _SETBACK_RELEASE_ALL = frozenset(("heat", "cool"))
 
 
-def ac_heating_excluded(room_config: dict) -> bool:
-    """Heat only with thermostats in the room: the ACs sit heating out (#476).
+def ac_heating_excluded(room_config: dict, *, outdoor_heating_max: float) -> bool:
+    """The room's ACs never heat, its thermostats heat alone.
 
-    A room with ACs only keeps heating with its heat pumps. Heat source
-    orchestration is the explicit choice to heat with the AC as well, so it
-    keeps routing to it (it runs with an external sensor only).
+    Heat only with thermostats (#476): a room with ACs only keeps heating with its heat
+    pumps, and heat source orchestration is the explicit choice to heat with the AC as
+    well (it runs with an external sensor only). Under orchestration an AC heating limit
+    at or above the outdoor heating limit (``outdoor_heating_max``) means the AC may only
+    cool: above that limit nothing heats, so the AC could never heat at all.
     """
-    orchestrated = bool(room_config.get("heat_source_orchestration") and room_config.get("temperature_sensor"))
-    return (
-        room_config.get("climate_mode") == CLIMATE_MODE_HEAT_ONLY
-        and not orchestrated
-        and bool(get_trv_eids(room_config.get("devices", [])))
-    )
+    if not get_trv_eids(room_config.get("devices", [])):
+        return False
+    if room_config.get("heat_source_orchestration") and room_config.get("temperature_sensor"):
+        ac_min_outdoor = room_config.get("heat_source_ac_min_outdoor", DEFAULT_HEAT_SOURCE_AC_MIN_OUTDOOR)
+        return bool(ac_min_outdoor >= outdoor_heating_max)
+    return bool(room_config.get("climate_mode") == CLIMATE_MODE_HEAT_ONLY)
 
 
-def check_acs_can_heat(hass: HomeAssistant, room_config: dict) -> bool:
+def check_acs_can_heat(hass: HomeAssistant, room_config: dict, *, outdoor_heating_max: float) -> bool:
     """Check if any AC entity in the room supports heating and may heat."""
-    if ac_heating_excluded(room_config):
+    if ac_heating_excluded(room_config, outdoor_heating_max=outdoor_heating_max):
         return False
     for eid in get_ac_eids(room_config.get("devices", [])):
         state = hass.states.get(eid)
@@ -1739,7 +1742,9 @@ def _valve_action(
     return MODE_IDLE, 0.0
 
 
-def infer_running_mode(hass: HomeAssistant, room_config: dict, before: float | None = None) -> str | None:
+def infer_running_mode(
+    hass: HomeAssistant, room_config: dict, before: float | None = None, *, outdoor_heating_max: float
+) -> str | None:
     """Mode the room's devices run in right now, to seed the controller after a start.
 
     The previous mode lives in memory only: after a reload or restart a run inside the
@@ -1752,10 +1757,16 @@ def infer_running_mode(hass: HomeAssistant, room_config: dict, before: float | N
     unavailable for a while after a restart): the caller asks again in the next cycle.
     """
     heating = cooling = False
-    # An AC sitting heating out may still run from an older release; that is no run of this room
-    sitting_out = set(get_ac_eids(room_config.get("devices", []))) if ac_heating_excluded(room_config) else set()
+    # An AC sitting heating out may still run from an older release; that is no run of this
+    # room. Where it still cools (an AC barred from heating in an auto room), its cooling counts.
+    sitting_out = (
+        set(get_ac_eids(room_config.get("devices", [])))
+        if ac_heating_excluded(room_config, outdoor_heating_max=outdoor_heating_max)
+        else set()
+    )
+    cools = room_config.get("climate_mode") != CLIMATE_MODE_HEAT_ONLY
     for eid in get_all_entity_ids(room_config.get("devices", [])):
-        if eid in sitting_out:
+        if eid in sitting_out and not cools:
             continue
         state = hass.states.get(eid)
         if state is None:
@@ -1768,7 +1779,7 @@ def infer_running_mode(hass: HomeAssistant, room_config: dict, before: float | N
             continue
         action = state.attributes.get("hvac_action")
         if action in ("heating", "preheating"):
-            heating = True
+            heating = heating or eid not in sitting_out
         elif action == "cooling":
             cooling = True
     if heating and not cooling:
@@ -1957,7 +1968,9 @@ class MPCController:
         )
         self._approach_rate = min(1.0, APPROACH_RATE_MIN + (1.0 - APPROACH_RATE_MIN) * cw / DEFAULT_COMFORT_WEIGHT)
         self._valve_modulating = is_valve_modulating(
-            self._devices, check_acs_can_heat(hass, room_config), self.has_external_sensor
+            self._devices,
+            check_acs_can_heat(hass, room_config, outdoor_heating_max=self.outdoor_heating_max),
+            self.has_external_sensor,
         )
         self._ac_boost_delta = ac_boost_delta(cw)
 
@@ -2066,7 +2079,7 @@ class MPCController:
             q_heat=self._model_manager.get_model(self._area_id).Q_heat,
             scale=self._residual_scale,
             tau_minutes=self._residual_tau,
-            fast_heater=check_acs_can_heat(self.hass, self.room_config),
+            fast_heater=check_acs_can_heat(self.hass, self.room_config, outdoor_heating_max=self.outdoor_heating_max),
         )
 
     def _direct_unit_running(self, mode: str, current_temp: float, targets: TargetTemps) -> bool:
@@ -2134,6 +2147,7 @@ class MPCController:
             and self.has_external_sensor
             and self.thermostats
             and self.acs
+            and not ac_heating_excluded(self.room_config, outdoor_heating_max=self.outdoor_heating_max)
         ):
             plan = evaluate_heat_sources(
                 room_config=self.room_config,
@@ -2271,7 +2285,7 @@ class MPCController:
                 self.outdoor_heating_max,
             )
 
-            acs_can_heat = check_acs_can_heat(self.hass, self.room_config)
+            acs_can_heat = check_acs_can_heat(self.hass, self.room_config, outdoor_heating_max=self.outdoor_heating_max)
             optimizer = MPCOptimizer(
                 model=model,
                 can_heat=can_heat,
@@ -2366,7 +2380,8 @@ class MPCController:
                 can_heat=can_heat,
                 can_cool=can_cool,
                 heat_hysteresis=heat_start_hysteresis(
-                    check_acs_can_heat(self.hass, self.room_config), bool(self.thermostats)
+                    check_acs_can_heat(self.hass, self.room_config, outdoor_heating_max=self.outdoor_heating_max),
+                    bool(self.thermostats),
                 ),
                 idle_drift=lambda minutes: self._predict_idle_drift(current_temp, minutes),
                 continuation_power=partial(self._gentle_power, optimizer, current_temp, outdoor_now),
@@ -2576,7 +2591,7 @@ class MPCController:
             self.outdoor_temp,
             self.outdoor_cooling_min,
             self.outdoor_heating_max,
-            acs_can_heat=check_acs_can_heat(self.hass, self.room_config),
+            acs_can_heat=check_acs_can_heat(self.hass, self.room_config, outdoor_heating_max=self.outdoor_heating_max),
             override_active=_override,
         )
 
@@ -2792,7 +2807,12 @@ class MPCController:
         # ACs were previously never filtered because exclude_eids only ever
         # carried TRVs (valve protection is TRV-only).  Coil dry excludes ACs.
         acs = [e for e in self.acs if e not in _exclude]
-        sitting_out = set(acs) if ac_heating_excluded(self.room_config) else set()
+        # ACs barred from heating sit heating runs out; in idle their setback ends in off only
+        # where they never cool (heat only), a cooling setback of an auto room stays
+        no_heat = (
+            set(acs) if ac_heating_excluded(self.room_config, outdoor_heating_max=self.outdoor_heating_max) else set()
+        )
+        sitting_out = no_heat if mode == MODE_HEATING or self.climate_mode == CLIMATE_MODE_HEAT_ONLY else set()
 
         if not self.has_external_sensor:
             for eid in thermostats:
@@ -3257,7 +3277,7 @@ class MPCController:
                     use_setpoint_offset=self.has_external_sensor,
                     head_offset=self._head_offset(eid, "idle"),
                     force_off=force_off,
-                    release_setback=self._release_setback_for(eid, sitting_out),
+                    release_setback=self._release_setback_for(eid, sitting_out, no_heat),
                     window_open=window_open,
                 ):
                     self.setback_eids.append(eid)
@@ -3279,11 +3299,13 @@ class MPCController:
                 until = None
         return {"devices": list(self.setback_eids), "until": until}
 
-    def _release_setback_for(self, eid: str, sitting_out: set[str]) -> frozenset[str]:
-        """Modes in which ``eid``'s setback ends in off: always while sitting out, else when opted in (#255) or against its group (#533)."""
+    def _release_setback_for(self, eid: str, sitting_out: set[str], no_heat: set[str]) -> frozenset[str]:
+        """Modes in which ``eid``'s setback ends in off: always while sitting out, heat for an AC barred from heating, else when opted in (#255) or against its group (#533)."""
         if eid in sitting_out:
             return _SETBACK_RELEASE_ALL | self._group_conflicts(eid)
         release = self._setback_release if get_setback_auto_off(self._devices, eid) else frozenset()
+        if eid in no_heat:
+            release = release | {"heat"}
         return release | self._group_conflicts(eid)
 
     def _group_conflicts(self, eid: str) -> frozenset[str]:
