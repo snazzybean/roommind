@@ -113,7 +113,7 @@ Example: the room target is 24°C. While cooling, the device thinks the room is 
 
 A TRV that measures on its body, next to the radiator, can read several degrees above the room once the radiator is hot and close on its own before the room is warm. A larger positive offset keeps its valve open, so the room sensor decides when to stop.
 
-On an AC with the `Setback` idle action the idle setpoint is the target + offset - 2 °C while heating (target + offset + 2 °C while cooling), so a large offset keeps the AC working while idle: offset +10 and target 21 °C give 29 °C. With large offsets use `Turn off` as the idle action. TRVs only offer `Turn off` and `Low setpoint`, which do not use the offset.
+On an AC with the `Setback` idle action the idle setpoint is the target + offset - 2 °C while heating (target + offset + 2 °C while cooling), so a large offset keeps the AC working while idle: offset +10 and target 21 °C give 29 °C. With large offsets use `Turn off` as the idle action. The same applies to a TRV in `Setback`; `Turn off` and `Low setpoint` do not use the offset.
 
 The offset is applied before the device limits (`min_temp`/`max_temp`) and the step rounding, and it is kept for the `Setback` idle action. It has no effect in `Proportional` mode. The field is only offered in rooms with an external room sensor, because Managed rooms have no reference to correct against; an old value stays ignored there. On Fahrenheit systems the field is shown in °F.
 
@@ -201,23 +201,22 @@ Useful when you want:
 
 RoomMind keeps the current HVAC mode active, but moves the target away from the room target:
 
-- heating setback = `heat target - 2°C`
-- cooling setback = `cool target + 2°C`
+- heating setback = `heat target - distance`
+- cooling setback = `cool target + distance`
+
+The distance is set per device in **Distance from target** (below the idle setting, 0-10 °C). Left empty it is 2 °C, or 0 °C for a TRV in `Direct` mode in a room with an external sensor: that TRV then holds the target itself and evens out small dips between RoomMind's runs on its own sensor. A small distance suits devices that stop their compressor with a large one, or underfloor heating that should hold close to the target. While the room heats or cools without the device (another heat source runs, the room cools, a compressor group holds it off), the distance is at least 2 °C, so a device set to hold the target does not heat along.
 
 A `Direct` device's own offset and, for ACs, the learned idle sensor offset (see [Learned sensor offset](#learned-sensor-offset-acs)) are added to it.
 
 This lets the device back off instead of shutting off completely, so short pauses between runs don't turn into off/on cycles.
 
-Some devices take a narrower range than they report: an AC that reports 16 °C as its minimum may keep heating at its last setpoint when sent 16 °C in heat mode. RoomMind checks the setpoint the device reports at least three minutes after each setback. If the device still shows its setpoint from before, RoomMind tries one step closer to the target (the device's step, at least 0.5 °C or 1 °F), up to one step below the target (above it while cooling). If the device holds a value of its own in between (for example 17 °C), that value is the setback. If no value short of the target is taken, the device is turned off for that setback. A command that times out counts as no answer, and after an error the same value is sent once more before RoomMind moves on. RoomMind remembers the value per device and heating/cooling side, so it does not try again every night, and a higher target (comfort instead of eco) still idles at its normal setback when the device takes it.
+Some ACs take a narrower range than they report: an AC that reports 16 °C as its minimum may keep heating at its last setpoint when sent 16 °C in heat mode. RoomMind checks the setpoint the device reports at least three minutes after each setback. If the device still shows its setpoint from before, RoomMind tries one step closer to the target (the device's step, at least 0.5 °C or 1 °F), up to one step below the target (above it while cooling). A setback within one step of the target is sent without this check. If the device holds a value of its own in between (for example 17 °C), that value is the setback. If no value short of the target is taken, the device is turned off for that setback. A command that times out counts as no answer, and after an error the same value is sent once more before RoomMind moves on. RoomMind remembers the value per device and heating/cooling side, so it does not try again every night, and a higher target (comfort instead of eco) still idles at its normal setback when the device takes it.
 
 By default the device stays on in setback however long the pause is. With **Turn off after an hour without demand** (below the idle setting) long pauses end in off: once the room has had no heating or cooling demand for an hour, and RoomMind's plan expects no run in the device's mode for the next hour, the device is turned off. When demand returns, RoomMind switches it back on as usual. This needs the predictive control (Full Control with an external sensor and a trained model). In Managed Mode, with `Simple` control, or while the model is still learning, the setback stays until the next run.
 
-Important:
+While a window is open, a device in setback goes to its minimum (its maximum while cooling) instead of the setback, so it does not heat or cool into the open window. A minimum the device does not take is replaced by the value RoomMind has learned for it; the step-by-step check above does not run while the window is open. A value the device keeps by itself is accepted down to its normal setback, anything closer to the target is sent again.
 
-- the setback offset is currently fixed at `2°C`
-- it is **not configurable** in the current UI
-
-## Idle Behavior for Thermostats: Off, Low
+## Idle Behavior for Thermostats: Off, Low, Setback
 
 `When idle` also applies to `Thermostat` / TRV entries, with different options.
 
@@ -232,6 +231,10 @@ Some integrations show `off` as soon as the command is sent, whether or not the 
 RoomMind keeps the TRV in its current heating mode but lowers the setpoint to the device's minimum temperature.
 
 Useful for battery-powered Zigbee TRVs that enter deep sleep when set to `off` and then stop reacting to commands. `Low` keeps the valve responsive while effectively stopping heating.
+
+### Setback
+
+Works as for ACs (see [Setback](#setback) above): the TRV stays in heat with its setpoint at the distance below the room target, so it evens out small dips itself. A TRV in `auto` is set to `heat` with the setback. TRVs take any setpoint in their range, so RoomMind does not step towards the target for them: a TRV that still shows the raised setpoint of the run that just ended (above the target) three minutes after the setback is turned off for that pause, and nothing is remembered. A TRV that still shows an earlier target or setback, for example after the switch to eco at night, gets the setback again after ten minutes. A value the TRV shows by itself short of the target (for example a firmware minimum while the window is open) is kept and not sent again.
 
 ## Evaporator Drying
 

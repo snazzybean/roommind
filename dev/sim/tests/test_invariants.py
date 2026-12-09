@@ -15,6 +15,7 @@ from roommind_sim.analysis.invariants import (
     min_run_respected,
     no_cooling_below_outdoor_min,
     no_cover_lowered_over_open_window,
+    no_device_heat_over_open_window,
     no_failed_device_calls,
     no_full_ac_heating_at_target,
     no_full_cooling_at_target,
@@ -103,6 +104,15 @@ def test_cooling_below_outdoor_min_unless_override():
     assert len(no_cooling_below_outdoor_min(run)) == 1
     run.observer[0]["rooms"]["r"]["override_active"] = True
     assert no_cooling_below_outdoor_min(run) == []
+
+
+def test_device_heat_over_open_window():
+    windows = [False] * 5 + [True] * 25
+    # heating 3 min into the window: radiator grace, then still heating at 10 min
+    assert no_device_heat_over_open_window(_run([True] * 8 + [False] * 22, windows=windows)) == []
+    found = no_device_heat_over_open_window(_run([False] * 14 + [True] * 2 + [False] * 14, windows=windows))
+    assert len(found) == 1 and AC in found[0].detail
+    assert no_device_heat_over_open_window(_run([True] * 30)) == []
 
 
 def test_window_open_pause():

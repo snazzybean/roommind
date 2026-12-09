@@ -69,6 +69,8 @@ from .utils.device_utils import (
     DEFAULT_COIL_DRY_MINUTES,
     MAX_BOOST_MAX,
     MAX_BOOST_MIN,
+    SETBACK_OFFSET_MAX,
+    SETBACK_OFFSET_MIN,
     SETPOINT_OFFSET_MAX,
     SETPOINT_OFFSET_MIN,
     VALVE_CLOSING_MODES,
@@ -554,6 +556,10 @@ async def websocket_list_rooms(
                     vol.Optional("idle_fan_mode", default="low"): str,
                     # No default: devices without it keep their stored form (#255)
                     vol.Optional("setback_auto_off"): bool,
+                    # No default: missing or None = 2 K, 0 K for a direct TRV with room sensor
+                    vol.Optional("setback_offset"): vol.Any(
+                        None, vol.All(vol.Coerce(float), vol.Range(min=SETBACK_OFFSET_MIN, max=SETBACK_OFFSET_MAX))
+                    ),
                     vol.Optional("setpoint_mode", default="proportional"): vol.In(["proportional", "direct"]),
                     vol.Optional("setpoint_offset", default=0.0): vol.All(
                         vol.Coerce(float), vol.Range(min=SETPOINT_OFFSET_MIN, max=SETPOINT_OFFSET_MAX)

@@ -47,6 +47,8 @@ from ..const import (
     PROPORTIONAL_SETPOINT_DWELL_SECONDS,
     PROPORTIONAL_SETPOINT_REPORT_SECONDS,
     PROPORTIONAL_SETPOINT_REPORT_TOLERANCE,
+    SETBACK_CONFIRM_SECONDS,
+    SETBACK_PROBE_RESEND_SECONDS,
     VALVE_OVERSHOOT_STOP_K,
     VALVE_PROPORTIONAL_BAND_K,
     TargetTemps,
@@ -61,6 +63,7 @@ from ..managers.setback_limit_tracker import WAIT as SETBACK_WAIT
 from ..managers.setback_limit_tracker import SetbackLimits
 from ..utils.device_utils import (
     DEFAULT_IDLE_SETBACK_OFFSET,
+    DEVICE_TYPE_TRV,
     IDLE_ACTION_FAN_ONLY,
     IDLE_ACTION_LOW,
     IDLE_ACTION_OFF,
@@ -68,10 +71,12 @@ from ..utils.device_utils import (
     ValveEntities,
     get_ac_eids,
     get_all_entity_ids,
+    get_device_by_eid,
     get_direct_setpoint_eids,
     get_idle_action,
     get_max_boosts,
     get_setback_auto_off,
+    get_setback_offset,
     get_setpoint_offset,
     get_setpoint_offsets,
     get_trv_eids,
@@ -115,6 +120,11 @@ _last_by_service: dict[tuple[str, str], dict[str, Any]] = {}
 # When each (entity, service) entry was last sent or confirmed.  Kept apart from the
 # entries because those are exposed in diagnostics.
 _sent_at: dict[tuple[str, str], float] = {}
+# Setback sent without a #619 probe (within a step of the target): value, the setpoint shown
+# before it, and whether that lay past the target of the last active command (a boost)
+_setback_before: dict[str, tuple[float, float, bool]] = {}
+# Last setback value each device showed as taken
+_setback_shown: dict[str, float] = {}
 _setpoint_override_warned: set[str] = set()
 # Resolved (heat, cool) targets at each device's last active command, so the compressor
 # hold can tell a deliberate target change from a room that merely reached its target.
@@ -229,6 +239,7 @@ def _remember_command(
     _proportional_sent.pop(entity_id, None)
     if not setback:
         setback_limits.forget_probe(entity_id)
+        _setback_before.pop(entity_id, None)
     if not proportional:
         boost_limits.forget_probe(entity_id)
     if data.get("hvac_mode") not in (None, "off"):
@@ -386,6 +397,8 @@ def clear_command_cache() -> None:
     _overshoot_sent.clear()
     _hold_modulated.clear()
     _off_sent.clear()
+    _setback_before.clear()
+    _setback_shown.clear()
     _reports_stop.clear()
     setback_limits.clear()
     boost_limits.clear()
@@ -767,18 +780,28 @@ async def async_idle_device(
     use_setpoint_offset: bool = True,
     release_setback: frozenset[str] = frozenset(),
     head_offset: float = 0.0,
+    window_open: bool = False,
+    room_running: bool = False,
 ) -> bool:
     """Idle a climate device per its configured idle_action.
 
     "off"      -> async_turn_off_climate() (existing behavior)
     "fan_only" -> hvac_mode=fan_only + set_fan_mode(idle_fan_mode)
-    "setback"  -> keep current hvac_mode, shift target by offset
+    "setback"  -> keep current hvac_mode, shift target by the device's setback offset
     "low"      -> lower setpoint to device min_temp, never send set_hvac_mode(off)
     Falls back to off when the configured action is not applicable.
     Returns True when the device is held at its setback target (#509).
 
     ``use_setpoint_offset`` lets the setback keep a direct device's sensor
-    offset (#369); the controller turns it off in Managed mode.
+    offset (#369); the controller turns it off in Managed mode, where a direct
+    TRV's setback offset is no longer 0 by default either.
+
+    ``window_open``: a setback goes to the device's limit (min_temp heating,
+    max_temp cooling, or the limit learned for it), not into the open window.
+
+    ``room_running``: the room heats or cools without this device (orchestration parks it,
+    the room cools, a compressor group holds it off); its setback keeps at least
+    ``DEFAULT_IDLE_SETBACK_OFFSET``, so a TRV set to hold the target does not heat along.
 
     ``release_setback`` lists hvac modes the device must not stay in: those the MPC
     plan expects no run of for ``SETBACK_RELEASE_BLOCKS`` (#255) and those its
@@ -830,19 +853,28 @@ async def async_idle_device(
     if idle_action == IDLE_ACTION_SETBACK:
         state = hass.states.get(entity_id)
         current_hvac = state.state if state else None
+        device = get_device_by_eid(devices, entity_id)
+        is_trv = device is not None and device.get("type") == DEVICE_TYPE_TRV
+        # A TRV has only the heat side; its auto often runs the head's own program
+        set_mode = (
+            is_trv
+            and current_hvac in ("auto", "heat_cool")
+            and "heat" in (state.attributes.get("hvac_modes") or [] if state else [])
+        )
+        side_hvac = "heat" if set_mode else current_hvac
 
-        if current_hvac in release_setback:
+        if side_hvac in release_setback:
             _LOGGER.debug(
                 "Area '%s': setback of '%s' in %s ends in off "
                 "(no run planned within the hour, or its compressor group runs the other mode)",
                 area_id,
                 entity_id,
-                current_hvac,
+                side_hvac,
             )
             await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
             return False
 
-        if current_hvac not in ("heat", "cool") or targets is None:
+        if side_hvac not in ("heat", "cool") or targets is None:
             _LOGGER.debug(
                 "Area '%s': setback not applicable for '%s' (hvac=%s, targets=%s), falling back to off",
                 area_id,
@@ -856,10 +888,15 @@ async def async_idle_device(
         # Direct devices keep their sensor offset (#369), but only where the active
         # path applies it too (Full Control).
         sensor_offset = get_setpoint_offset(devices, entity_id) if use_setpoint_offset else 0.0
-        if current_hvac == "heat" and targets.heat is not None:
-            setback_temp = targets.heat + sensor_offset + head_offset - DEFAULT_IDLE_SETBACK_OFFSET
-        elif current_hvac == "cool" and targets.cool is not None:
-            setback_temp = targets.cool + sensor_offset + head_offset + DEFAULT_IDLE_SETBACK_OFFSET
+        offset = get_setback_offset(device, external_sensor=use_setpoint_offset)
+        if window_open or room_running:
+            offset = max(offset, DEFAULT_IDLE_SETBACK_OFFSET)
+        if side_hvac == "heat" and targets.heat is not None:
+            device_target = targets.heat + sensor_offset + head_offset
+            setback_temp = device_target - offset
+        elif side_hvac == "cool" and targets.cool is not None:
+            device_target = targets.cool + sensor_offset + head_offset
+            setback_temp = device_target + offset
         else:
             await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
             return False
@@ -869,6 +906,10 @@ async def async_idle_device(
         ha_t = celsius_to_ha_temp(hass, setback_temp)
         min_t = state.attributes.get("min_temp")
         max_t = state.attributes.get("max_temp")
+        if window_open and side_hvac == "heat" and min_t is not None:
+            ha_t = float(min_t)
+        elif window_open and side_hvac == "cool" and max_t is not None:
+            ha_t = float(max_t)
         if min_t is not None:
             ha_t = max(ha_t, float(min_t))
         if max_t is not None:
@@ -884,17 +925,26 @@ async def async_idle_device(
                 ha_t = min(ha_t, float(max_t))
 
         current_temp_attr = state.attributes.get("temperature")
-        side = "heat" if current_hvac == "heat" else "cool"
+        side = "heat" if side_hvac == "heat" else "cool"
         probe_start = ha_t
-        if current_temp_attr is not None:
+        min_step = 1.0 if hass.config.units.temperature_unit == UnitOfTemperature.FAHRENHEIT else 0.5
+        probe_step = max(step, min_step) if step else _learned_setback_step(hass, state.attributes)
+        target_ha = celsius_to_ha_temp(hass, device_target)
+        # Under an open window a device's own value counts only down to the normal setback
+        own_bound = (
+            celsius_to_ha_temp(hass, device_target - offset if side == "heat" else device_target + offset)
+            if window_open
+            else target_ha
+        )
+        last_allowed = target_ha - probe_step if side == "heat" else target_ha + probe_step
+        # Within a step of the target there is nothing to step towards: no probe (#619)
+        probing = ha_t <= last_allowed + 1e-6 if side == "heat" else ha_t >= last_allowed - 1e-6
+        # TRVs take any setpoint in their range; a sleeping head answers late and the probe
+        # would learn off for good (#183), so they hold or end in off below without one.
+        # An airing rarely lasts a whole series, so no probe under an open window either.
+        if current_temp_attr is not None and probing and not is_trv and not window_open:
             # A setback the device does not take leaves it at its last setpoint, e.g. the boost of
             # the run that just ended (#619): step towards the target, past target - one step off.
-            min_step = 1.0 if hass.config.units.temperature_unit == UnitOfTemperature.FAHRENHEIT else 0.5
-            probe_step = max(step, min_step) if step else _learned_setback_step(hass, state.attributes)
-            target_ha = celsius_to_ha_temp(
-                hass,
-                setback_temp + (DEFAULT_IDLE_SETBACK_OFFSET if side == "heat" else -DEFAULT_IDLE_SETBACK_OFFSET),
-            )
             action, ha_t = setback_limits.decide(
                 entity_id,
                 side,
@@ -903,7 +953,7 @@ async def async_idle_device(
                 reported_at=_reported_at(state),
                 now=_now(),
                 step=probe_step,
-                last_allowed=target_ha - probe_step if side == "heat" else target_ha + probe_step,
+                last_allowed=last_allowed,
             )
             if action == SETBACK_OFF:
                 _LOGGER.debug(
@@ -918,6 +968,78 @@ async def async_idle_device(
                 return setback_limits.waiting_ok(entity_id)
             if action != SETBACK_SEND:
                 return True
+        else:
+            probing = False
+            setback_limits.forget_probe(entity_id)
+            learned = setback_limits.limit(entity_id, side) if window_open and not is_trv else None
+            if learned is not None:
+                if learned > last_allowed + 1e-6 if side == "heat" else learned < last_allowed - 1e-6:
+                    await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+                    return False
+                ha_t = max(ha_t, learned) if side == "heat" else min(ha_t, learned)
+            last = _last_commands.get(entity_id)
+            last_at = _sent_at.get((entity_id, "set_temperature"))
+            tried = last is not None and last.get("service") == "set_temperature" and last.get("temperature") == ha_t
+            # Within half a step: the device rounds the value; a TRV left in auto by its
+            # integration keeps the value without the mode, it gets it once
+            if (
+                current_temp_attr is not None
+                and abs(float(current_temp_attr) - ha_t) <= probe_step / 2 + 1e-6
+                and (not set_mode or tried)
+            ):
+                _setback_before.pop(entity_id, None)
+                _setback_shown[entity_id] = float(current_temp_attr)
+                return True
+            if tried and last_at is not None:
+                reported_at = _reported_at(state)
+                before = _setback_before.get(entity_id)
+                kept_beyond = (
+                    current_temp_attr is not None
+                    and before is not None
+                    and before[0] == ha_t
+                    and before[2]
+                    and abs(float(current_temp_attr) - before[1]) < 1e-6
+                    and (
+                        float(current_temp_attr) > target_ha + probe_step / 2
+                        if side == "heat"
+                        else float(current_temp_attr) < target_ha - probe_step / 2
+                    )
+                )
+                if (
+                    kept_beyond
+                    and not set_mode
+                    and _now() - last_at >= SETBACK_CONFIRM_SECONDS
+                    and (reported_at is None or reported_at >= last_at + SETBACK_CONFIRM_SECONDS)
+                ):
+                    # Still on a setpoint past the target (the boost of the run that ended): it would
+                    # go on heating, so off as for a setback it does not take (#619)
+                    _LOGGER.debug(
+                        "Area '%s': '%s' keeps %s past its target instead of the setback, turning it off",
+                        area_id,
+                        entity_id,
+                        current_temp_attr,
+                    )
+                    await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+                    return False
+                if _now() - last_at < SETBACK_PROBE_RESEND_SECONDS:
+                    # Sent already; a device that rounds or reports late shows another value for a while
+                    return True
+                own_value = (
+                    current_temp_attr is not None
+                    and before is not None
+                    and before[0] == ha_t
+                    and abs(float(current_temp_attr) - before[1]) > probe_step / 2
+                    and (
+                        float(current_temp_attr) <= own_bound + probe_step / 2
+                        if side == "heat"
+                        else float(current_temp_attr) >= own_bound - probe_step / 2
+                    )
+                    and (reported_at is None or reported_at >= last_at + SETBACK_CONFIRM_SECONDS)
+                )
+                if own_value:
+                    # Neither the setback nor the value before it, and not past the target: the
+                    # device's own limit (firmware minimum under an open window), kept
+                    return True
 
         # Cache check (only for devices without reliable state feedback)
         if _should_use_cache(state):
@@ -929,18 +1051,33 @@ async def async_idle_device(
             "Area '%s': setback on '%s' — target %.1f → %.1f",
             area_id,
             entity_id,
-            targets.heat if current_hvac == "heat" else targets.cool,
+            targets.heat if side == "heat" else targets.cool,
             ha_t,
+        )
+        svc_data: dict[str, Any] = {"entity_id": entity_id, "temperature": ha_t}
+        if set_mode:
+            svc_data["hvac_mode"] = "heat"
+        # Only a boost kept past the target means a device that refuses the setback; a slow head
+        # still showing the run's own target or a setback it took (eco drop at night) just gets it again
+        active = _active_targets.get(entity_id)
+        active_t = None if active is None else (active[0] if side == "heat" else active[1])
+        shown = _setback_shown.get(entity_id)
+        was_boost = (
+            current_temp_attr is not None and (shown is None or abs(float(current_temp_attr) - shown) > 1e-6)
+        ) and (
+            active_t is None
+            or (
+                float(current_temp_attr)
+                > celsius_to_ha_temp(hass, active_t + sensor_offset + head_offset) + probe_step / 2
+                if side == "heat"
+                else float(current_temp_attr)
+                < celsius_to_ha_temp(hass, active_t + sensor_offset + head_offset) - probe_step / 2
+            )
         )
         # Before the call: an integration may write its echo while the call still runs
         sent_at = _now()
         try:
-            await async_device_call(
-                hass,
-                "climate",
-                "set_temperature",
-                {"entity_id": entity_id, "temperature": ha_t},
-            )
+            await async_device_call(hass, "climate", "set_temperature", svc_data)
             _remember_command(entity_id, "set_temperature", {"temperature": ha_t}, setback=True)
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning(
@@ -953,14 +1090,16 @@ async def async_idle_device(
             if isinstance(err, TimeoutError):
                 # says nothing about the value: the series starts over
                 setback_limits.forget_probe(entity_id)
-            elif current_temp_attr is not None:
+            elif probing and current_temp_attr is not None:
                 # may be the device refusing the value
                 setback_limits.sent(
                     entity_id, side, probe_start, ha_t, sent_at, before=float(current_temp_attr), ok=False
                 )
             return False
-        if current_temp_attr is not None:
+        if probing and current_temp_attr is not None:
             setback_limits.sent(entity_id, side, probe_start, ha_t, sent_at, before=float(current_temp_attr))
+        elif current_temp_attr is not None:
+            _setback_before[entity_id] = (ha_t, float(current_temp_attr), was_boost)
         return True
 
     # --- OFF branch ---  (fan_only too while the compressor group heats, #533)
@@ -2546,8 +2685,11 @@ class MPCController:
         compressor_conflicting_modes: dict[str, frozenset[str]] | None = None,
         compressor_group_modes: dict[str, str] | None = None,
         force_off: bool = False,
+        window_open: bool = False,
     ) -> None:
         """Apply the determined mode with proportional valve control.
+
+        ``window_open``: the room idles for an open window, a setback device goes to its limit.
 
         ``force_off`` signals that the room was shut down on purpose
         (schedule_off_action / presence_away_action = "off") rather than merely
@@ -2646,6 +2788,7 @@ class MPCController:
                         use_setpoint_offset=self.has_external_sensor,
                         head_offset=self._head_offset(eid, "idle"),
                         release_setback=self._group_conflicts(eid),
+                        room_running=True,
                     )
                     continue
                 if can_heat and ha_heat_target is not None:
@@ -2673,6 +2816,7 @@ class MPCController:
                         use_setpoint_offset=self.has_external_sensor,
                         head_offset=self._head_offset(eid, "idle"),
                         release_setback=self._group_conflicts(eid),
+                        room_running=True,
                     )
                     continue
                 ac_state = self.hass.states.get(eid)
@@ -2802,6 +2946,7 @@ class MPCController:
                         use_setpoint_offset=self.has_external_sensor,
                         head_offset=self._head_offset(cmd.entity_id, "idle"),
                         release_setback=self._group_conflicts(cmd.entity_id),
+                        room_running=True,
                     )
                     await self._async_release_valve(cmd.entity_id)
                     continue
@@ -2879,6 +3024,7 @@ class MPCController:
                             use_setpoint_offset=self.has_external_sensor,
                             head_offset=self._head_offset(cmd.entity_id, "idle"),
                             release_setback=self._group_conflicts(cmd.entity_id),
+                            room_running=True,
                         )
                         await self._async_release_valve(cmd.entity_id)
                     else:
@@ -2915,6 +3061,7 @@ class MPCController:
                         use_setpoint_offset=self.has_external_sensor,
                         head_offset=self._head_offset(eid, "idle"),
                         release_setback=self._group_conflicts(eid),
+                        room_running=True,
                     )
                     await self._async_release_valve(eid)
                     continue
@@ -2961,6 +3108,7 @@ class MPCController:
                         use_setpoint_offset=self.has_external_sensor,
                         head_offset=self._head_offset(eid, "idle"),
                         release_setback=self._group_conflicts(eid),
+                        room_running=True,
                     )
                     continue
                 shift = self._head_offset(eid, "heat")
@@ -3012,6 +3160,7 @@ class MPCController:
                         use_setpoint_offset=self.has_external_sensor,
                         head_offset=self._head_offset(eid, "idle"),
                         release_setback=self._group_conflicts(eid),
+                        room_running=True,
                     )
                     continue
                 direct_t = self._direct_setpoint_ha(eid, direct_target)
@@ -3040,6 +3189,7 @@ class MPCController:
                         use_setpoint_offset=self.has_external_sensor,
                         head_offset=self._head_offset(eid, "idle"),
                         release_setback=self._group_conflicts(eid),
+                        room_running=True,
                     )
                     await self._async_release_valve(eid)
                     continue
@@ -3071,6 +3221,7 @@ class MPCController:
                     head_offset=self._head_offset(eid, "idle"),
                     force_off=force_off,
                     release_setback=self._release_setback_for(eid, sitting_out),
+                    window_open=window_open,
                 ):
                     self.setback_eids.append(eid)
                 await self._async_release_valve(eid)
@@ -3640,6 +3791,7 @@ class MPCController:
                 head_offset=self._head_offset(eid, "idle"),
                 force_off=self._force_off,
                 release_setback=self._group_conflicts(eid),
+                room_running=True,
             )
             return _CALL_SKIPPED
 

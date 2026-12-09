@@ -400,6 +400,41 @@ def window_open_pauses(run: RunData, grace_s: float = 120.0) -> list[Violation]:
     return out
 
 
+def no_device_heat_over_open_window(run: RunData, grace_s: float = 300.0) -> list[Violation]:
+    """No device of a room heats or cools while its window is open (past its delay), also
+    not one held at its setback: that goes to its limit instead.
+
+    The grace covers a radiator still giving off what is in it after the valve closed.
+    """
+    out: list[Violation] = []
+    rooms_cfg = run.rooms_config()
+    sample_s = float(run.scenario.sample_interval)
+    for area, intervals in run.window_open_intervals().items():
+        cfg = rooms_cfg.get(area) or {}
+        if not cfg.get("window_sensors"):
+            continue
+        eids = [d["entity_id"] for d in cfg.get("devices") or [] if d.get("entity_id")]
+        delay = float(cfg.get("window_open_delay", 0)) + grace_s
+        for iv in intervals:
+            for s in run.samples:
+                if not iv.start + delay <= s["t"] <= iv.end - sample_s:
+                    continue
+                running = [
+                    eid
+                    for eid in eids
+                    if (dev := s["devices"].get(eid)) and dev.get("active") and dev.get("action") in ("heating", "cooling")
+                ]
+                if running:
+                    out.append(
+                        Violation(
+                            s["t"],
+                            f"{', '.join(running)} running with {area}'s window open since {(s['t'] - iv.start) / 60:.0f} min",
+                        )
+                    )
+                    break
+    return out
+
+
 def no_cover_lowered_over_open_window(run: RunData, grace_s: float = COORDINATOR_CYCLE_S) -> list[Violation]:
     """No cover of a room goes down while one of its window sensors is open (#268).
 
@@ -609,6 +644,7 @@ INVARIANTS: dict[str, Callable[..., list[Violation]]] = {
         no_rejected_commands,
         no_failed_device_calls,
         window_open_pauses,
+        no_device_heat_over_open_window,
         no_cover_lowered_over_open_window,
         no_heat_and_cool_same_group,
         uniform_group_one_mode,

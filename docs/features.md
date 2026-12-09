@@ -80,7 +80,7 @@ RoomMind's own minimum run is 10 minutes. A group with `min_run_minutes` of 5 or
 
 ### Idle modes
 
-AC and heat pump devices can switch to fan-only or setback mode instead of turning off, keeping air circulation or low-load operation active. Optionally, setback turns the device off after a long pause with no demand ahead. A device that does not take its setback (for example an AC whose real minimum in heat mode is above the one it reports) gets the closest value it takes, or is turned off when none short of the target works.
+AC and heat pump devices can switch to fan-only or setback mode instead of turning off, keeping air circulation or low-load operation active. TRVs can stay on at a setback too. The setback distance is set per device (empty = 2 °C, or 0 °C for a Direct TRV with a room sensor, which then holds the target itself). Optionally, setback turns the device off after a long pause with no demand ahead. A device that does not take its setback (for example an AC whose real minimum in heat mode is above the one it reports) gets the closest value it takes, or is turned off when none short of the target works.
 
 ### Setpoint mode per device
 

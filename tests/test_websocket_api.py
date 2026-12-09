@@ -4405,6 +4405,25 @@ async def test_save_settings_compressor_master_not_roommind_itself(ws_hass, stor
 
 
 @pytest.mark.asyncio
+async def test_setback_offset_schema_optional_and_range():
+    """setback_offset has no default and is limited to 0..10 K (D490/D594)."""
+    import voluptuous as vol
+
+    schema = websocket_save_room._ws_schema
+
+    def _validate(device):
+        return schema({"type": "roommind/rooms/save", "id": 1, "area_id": "lr", "devices": [device]})["devices"][0]
+
+    trv = {"entity_id": "climate.trv", "type": "trv", "idle_action": "setback"}
+    assert "setback_offset" not in _validate(trv)
+    assert _validate({**trv, "setback_offset": None})["setback_offset"] is None
+    assert _validate({**trv, "setback_offset": "0"})["setback_offset"] == 0.0
+    for bad in (-0.5, 10.5):
+        with pytest.raises(vol.Invalid):
+            _validate({**trv, "setback_offset": bad})
+
+
+@pytest.mark.asyncio
 async def test_max_boost_schema_optional_and_range():
     """max_boost has no default and is limited to 2..15 K (#601)."""
     import voluptuous as vol

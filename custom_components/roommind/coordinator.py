@@ -1774,6 +1774,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     compressor_conflicting_modes=compressor_conflicting_modes or None,
                     compressor_group_modes=compressor_group_modes or None,
                     force_off=force_off,
+                    window_open=window_open,
                 )
             except Exception:  # noqa: BLE001
                 _LOGGER.warning(

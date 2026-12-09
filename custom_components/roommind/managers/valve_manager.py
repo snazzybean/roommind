@@ -82,8 +82,9 @@ class ValveManager:
         """Close a valve respecting the device's idle_action when possible.
 
         When rooms_devices provides the device list for this entity, delegates
-        to async_idle_device so idle_action="low" TRVs stay awake. Otherwise
-        falls back to async_turn_off_climate for backward compatibility.
+        to async_idle_device so idle_action="low" TRVs stay awake; any other idle
+        action ends in off (a setback would hold heat in a room nobody controls).
+        Otherwise falls back to async_turn_off_climate for backward compatibility.
         """
         try:
             devices = rooms_devices.get(eid) if rooms_devices else None
@@ -100,6 +101,7 @@ class ValveManager:
                     devices,
                     area_id="valve_protection",
                     targets=fallback_targets,
+                    force_off=True,
                 )
             else:
                 await async_turn_off_climate(self.hass, eid, area_id="valve_protection")

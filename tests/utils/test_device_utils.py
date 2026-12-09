@@ -881,3 +881,24 @@ def test_get_max_boost():
     assert get_max_boost({**ac, "max_boost": 3, "setpoint_mode": "direct"}) is None
     assert get_max_boost({"entity_id": "climate.trv", "type": "trv", "max_boost": 3}) is None
     assert get_max_boosts([{**ac, "max_boost": 4}, {"entity_id": "climate.b", "type": "ac"}]) == {"climate.ac": 4.0}
+
+
+def test_get_setback_offset():
+    from custom_components.roommind.utils.device_utils import get_setback_offset
+
+    ac = {"entity_id": "climate.ac", "type": "ac"}
+    trv = {"entity_id": "climate.trv", "type": "trv"}
+    direct_trv = {**trv, "setpoint_mode": "direct"}
+    assert get_setback_offset(None, external_sensor=True) == 2.0
+    assert get_setback_offset(ac, external_sensor=True) == 2.0
+    assert get_setback_offset({**ac, "setback_offset": None}, external_sensor=True) == 2.0
+    assert get_setback_offset({**ac, "setback_offset": "x"}, external_sensor=True) == 2.0
+    assert get_setback_offset({**ac, "setback_offset": 0.5}, external_sensor=True) == 0.5
+    assert get_setback_offset({**ac, "setback_offset": 20}, external_sensor=True) == 10.0
+    assert get_setback_offset({**ac, "setback_offset": -1}, external_sensor=True) == 0.0
+    assert get_setback_offset(trv, external_sensor=True) == 2.0
+    assert get_setback_offset(direct_trv, external_sensor=True) == 0.0
+    assert get_setback_offset(direct_trv, external_sensor=False) == 2.0
+    assert get_setback_offset({**direct_trv, "setback_offset": 1.5}, external_sensor=True) == 1.5
+    # a direct AC holds its target with its own deadband: no automatic 0 K
+    assert get_setback_offset({**ac, "setpoint_mode": "direct"}, external_sensor=True) == 2.0

@@ -20,6 +20,9 @@ import "./shared/rs-segmented";
 
 // Mirrors DEFAULT_IDLE_SETBACK_OFFSET in utils/device_utils.py.
 const IDLE_SETBACK_OFFSET_C = 2;
+/** Range of the per-device setback distance, °C (websocket_api schema). */
+const SETBACK_OFFSET_MIN = 0;
+const SETBACK_OFFSET_MAX = 10;
 // Mirrors MAX_BOOST_MIN/MAX in utils/device_utils.py (#601)
 const MAX_BOOST_MIN = 2;
 const MAX_BOOST_MAX = 15;
@@ -680,7 +683,7 @@ export class RsDeviceSection extends LitElement {
       label: localize(`devices.idle_action_${value}`, l),
     });
     const options = isTrv
-      ? [option("off"), option("low")]
+      ? [option("off"), option("low"), option("setback")]
       : [
           option("off"),
           ...(hvacModes.includes("fan_only") ? [option("fan_only")] : []),
@@ -691,11 +694,7 @@ export class RsDeviceSection extends LitElement {
         ${localize("devices.idle_action", l)}
         <rs-info-icon
           .text=${
-            isTrv
-              ? localize("devices.idle_info_trv", l)
-              : localize("devices.idle_info_ac", l, {
-                  delta: `${formatNumber(toDisplayDelta(IDLE_SETBACK_OFFSET_C, this.hass), this.hass)}\u00a0${tempUnit(this.hass)}`,
-                })
+            isTrv ? localize("devices.idle_info_trv", l) : localize("devices.idle_info_ac", l)
           }
         ></rs-info-icon>
       </h4>
@@ -732,6 +731,24 @@ export class RsDeviceSection extends LitElement {
                 )}
               </ha-select>
             </rs-field>`
+          : nothing
+      }
+      ${
+        idle === "setback"
+          ? html`<rs-number-field
+              .hass=${this.hass}
+              kind="temperature-delta"
+              allow-empty
+              .label=${localize("devices.setback_offset", l)}
+              .info=${localize("devices.setback_offset_info", l, {
+                delta: `${formatNumber(toDisplayDelta(this._autoSetbackOffset(device), this.hass), this.hass)}\u00a0${tempUnit(this.hass)}`,
+              })}
+              .value=${device.setback_offset ?? null}
+              .min=${SETBACK_OFFSET_MIN}
+              .max=${SETBACK_OFFSET_MAX}
+              @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
+                this._onSetbackOffsetChange(id, e.detail.value)}
+            ></rs-number-field>`
           : nothing
       }
       ${
@@ -1156,6 +1173,31 @@ export class RsDeviceSection extends LitElement {
       return updated;
     });
     this._fireDeviceChanged(newDevices);
+  }
+
+  /** Setback distance without an own value, as the backend picks it (device_utils.get_setback_offset). */
+  private _autoSetbackOffset(device: DeviceConfig): number {
+    const direct = device.setpoint_mode === "direct" && !hasDirectValve(device);
+    return device.type === "trv" && direct && this.selectedTempSensor ? 0 : IDLE_SETBACK_OFFSET_C;
+  }
+
+  private _onSetbackOffsetChange(entityId: string, value: number | null): void {
+    this._fireDeviceChanged(
+      this.devices.map((d) => {
+        if (d.entity_id !== entityId) return d;
+        // Emptied: drop the key, so an older release still accepts the device on save
+        const next: DeviceConfig = { ...d };
+        delete next.setback_offset;
+        if (value === null) return next;
+        return {
+          ...next,
+          setback_offset: Math.max(
+            SETBACK_OFFSET_MIN,
+            Math.min(SETBACK_OFFSET_MAX, Math.round(value * 100) / 100),
+          ),
+        };
+      }),
+    );
   }
 
   private _onSetbackAutoOffChange(entityId: string, enabled: boolean): void {
