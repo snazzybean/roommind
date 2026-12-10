@@ -115,6 +115,13 @@ def _current(hass: HomeAssistant, entity_id: str) -> float | None:
         return None
 
 
+def _shows(hass: HomeAssistant, entity_id: str, pct: int) -> bool:
+    """Whether the entity shows ``pct`` % of its range, or has no state to tell."""
+    limits = _number_range(hass, entity_id)
+    current = _current(hass, entity_id)
+    return limits is None or current is None or abs(current - _scaled(pct, *limits)) < limits[2] / 2
+
+
 async def _async_set_number(
     hass: HomeAssistant, entity_id: str, pct: int, area_id: str, *, force: bool = False
 ) -> bool | None:
@@ -181,6 +188,10 @@ async def async_set_valve(
     if held is not None and held.valve == (opening_eid, closing_eid, idle_opening):
         target_moved = target is not None and (held.target is None or abs(target - held.target) > 0.05)
         resend = single and _now() - held.at >= VALVE_SINGLE_RESEND_SECONDS
+        if not single and _now() - held.at >= VALVE_DWELL_SECONDS:
+            # A write the device never got still reads as sent: send again what the entities do not show
+            closing_pct = held.pct if idle_opening else 100 - held.pct
+            resend = not (_shows(hass, opening_eid, held.pct) and _shows(hass, closing_eid, closing_pct))
         if abs(pct - held.pct) < VALVE_DEADBAND_PCT:
             if not resend:
                 if target_moved or held.thermostat_off != thermostat_off:

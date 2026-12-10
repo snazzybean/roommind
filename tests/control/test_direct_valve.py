@@ -839,6 +839,23 @@ async def test_two_entity_valve_is_not_sent_again():
 
 
 @pytest.mark.asyncio
+async def test_two_entity_valve_resends_a_position_that_never_arrived():
+    states = {OPEN: _number(9), CLOSE: _number(91)}
+    hass = _hass(states)
+    with patch.object(direct_valve, "_now", return_value=1000.0):
+        await async_set_valve(hass, TRV, OPEN, CLOSE, 100, area_id="a", target=21.0, urgent=True)
+    hass.services.async_call.reset_mock()
+
+    with patch.object(direct_valve, "_now", return_value=1000.0 + VALVE_DWELL_SECONDS - 1):
+        await async_set_valve(hass, TRV, OPEN, CLOSE, 100, area_id="a", target=21.0)
+    assert _number_calls(hass) == []
+
+    with patch.object(direct_valve, "_now", return_value=1000.0 + VALVE_DWELL_SECONDS):
+        await async_set_valve(hass, TRV, OPEN, CLOSE, 100, area_id="a", target=21.0)
+    assert _number_calls(hass) == [(OPEN, 100.0), (CLOSE, 0.0)]
+
+
+@pytest.mark.asyncio
 async def test_single_entity_release_closes_the_valve():
     """100 % is no device default here, it is a fully open valve."""
     hass = _hass({PI: _number(30)})
