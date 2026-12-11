@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build && vite build -c vite.card.config.ts && node scripts/check-bundles.mjs",
+    "typecheck": "node node_modules/typescript-native/bin/tsc --noEmit",
+    "build": "npm run typecheck && vite build && vite build -c vite.card.config.ts && node scripts/check-bundles.mjs",
     "preview": "vite preview",
     "lint": "eslint src/",
     "format": "prettier --write src/",
@@ -23,7 +24,8 @@
     "eslint-plugin-lit": "^2.3.1",
     "happy-dom": "^21.0.4",
     "prettier": "^3.10.2",
-    "typescript": "^6.0.3",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "typescript-native": "npm:typescript@^7.0.2",
     "vite": "^8.4.1",
     "vitest": "^5.1.2"
   }

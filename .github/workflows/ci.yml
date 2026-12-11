@@ -85,7 +85,7 @@ jobs:
 
       - name: Type check
         working-directory: frontend
-        run: npx tsc --noEmit
+        run: npm run typecheck
 
       - name: ESLint
         working-directory: frontend

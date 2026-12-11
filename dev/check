@@ -75,7 +75,7 @@ step "ruff format" "$PY_BIN/ruff" format --check custom_components/ tests/
 step "mypy" "$PY_BIN/mypy" custom_components/roommind/
 step "pytest + coverage >= 95 %" "$PY_BIN/pytest" tests/ -q -p no:sugar \
   --cov=custom_components/roommind --cov-report=term --cov-fail-under=95
-step "tsc" in_frontend "$NODE_BIN/tsc" --noEmit
+step "tsc" in_frontend npm run typecheck --silent
 step "eslint" in_frontend "$NODE_BIN/eslint" src/
 step "prettier" in_frontend "$NODE_BIN/prettier" --check src/
 step "vitest" in_frontend "$NODE_BIN/vitest" run
