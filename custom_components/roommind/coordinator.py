@@ -1297,7 +1297,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         residual_scale = self._model_manager.get_residual_scale(area_id) if radiator else 1.0
         # Learned afterglow decay time (radiators); None uses the profile's
         residual_tau_learned = self._model_manager.get_residual_tau(area_id) if radiator else None
-        q_residual = self._residual_tracker.get_q_residual(
+        q_residual, q_residual_uncapped = self._residual_tracker.get_afterglow(
             area_id,
             system_type,
             self._previous_modes.get(area_id, MODE_IDLE),
@@ -1361,6 +1361,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             longitude=self.hass.config.longitude,
             cloud_series=WeatherManager.extract_cloud_series(outdoor_forecast),
             q_residual=q_residual,
+            q_residual_uncapped=q_residual_uncapped,
             heating_system_type=system_type,
             residual_scale=residual_scale,
             residual_tau=residual_tau_learned,
