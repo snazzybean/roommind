@@ -1,0 +1,111 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "RoomMind",
+        "description": "Nastavte RoomMind na reguláciu teploty v miestnostiach. Jednotlivé miestnosti potom nastavíte na paneli RoomMind v bočnej ponuke."
+      }
+    },
+    "abort": {
+      "already_configured": "RoomMind je už nastavený."
+    }
+  },
+  "issues": {
+    "restart_required": {
+      "title": "Vyžaduje sa reštart",
+      "fix_flow": {
+        "step": {
+          "confirm_restart": {
+            "title": "Reštartovať Home Assistant?",
+            "description": "RoomMind {version} je nainštalovaný, ale Home Assistant stále používa predchádzajúcu verziu. Aktualizácia sa dokončí po reštarte."
+          }
+        }
+      }
+    },
+    "deprecated_entities": {
+      "title": "Entity RoomMind, ktoré treba nahradiť",
+      "description": "Každá miestnosť má entitu klimatizácie (`climate.roommind_` a ID miestnosti), ktorá zobrazuje a ovláda cieľovú teplotu, predvoľby Komfort a Eko a režim. Zobrazuje aj aktuálnu činnosť RoomMind. Staré entity ešte fungujú a v budúcej verzii budú odstránené. Tieto entity sa ešte používajú priamo v automatizáciách alebo skriptoch:\n\n{entities}\n\nČím ich nahradiť:\n- Snímač cieľovej teploty → cieľová teplota entity klimatizácie\n- Snímač režimu → atribút `hvac_action` entity klimatizácie\n- Entita dočasného nastavenia → `climate.set_temperature` alebo predvoľba entity klimatizácie. Trvanie určuje voľba Ručné zmeny, predvolene do ďalšej zmeny časového plánu. Predvoľba Časový plán (`none`) obnoví riadenie podľa plánu.\n\nOznámenie zmizne, keď sa staré entity prestanú používať. Kontrola prebieha pri spustení Home Assistant."
+    }
+  },
+  "entity": {
+    "climate": {
+      "room": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "none": "Časový plán",
+              "manual": "Ručne"
+            }
+          }
+        }
+      }
+    },
+    "binary_sensor": {
+      "air_quality": {
+        "name": "{room} – zhoršená kvalita vzduchu"
+      }
+    }
+  },
+  "services": {
+    "set_override": {
+      "name": "Nastaviť dočasnú teplotu",
+      "description": "Nastaví teplotu alebo predvoľbu miestnosti RoomMind do zvoleného času. Bez zadania teplôt ponechá aktuálne hodnoty, takže môžete predĺžiť alebo skrátiť aktívne nastavenie.",
+      "fields": {
+        "preset": {
+          "name": "Predvoľba",
+          "description": "Komfortné alebo úsporné teploty miestnosti. Ponechajte prázdne, ak chcete zadať teploty alebo ponechať aktuálne hodnoty."
+        },
+        "temperature": {
+          "name": "Teplota",
+          "description": "Cieľová teplota v režime Len vykurovanie alebo Len chladenie. V automatickom režime určuje cieľ vykurovania."
+        },
+        "target_temp_low": {
+          "name": "Vykurovať na",
+          "description": "Cieľ vykurovania v automatickom režime."
+        },
+        "target_temp_high": {
+          "name": "Chladiť nad",
+          "description": "Cieľ chladenia v automatickom režime."
+        },
+        "duration": {
+          "name": "Trvanie",
+          "description": "Ako dlho platí dočasné nastavenie."
+        },
+        "until": {
+          "name": "Do",
+          "description": "Kedy sa dočasné nastavenie skončí."
+        },
+        "until_next_change": {
+          "name": "Do ďalšej zmeny časového plánu",
+          "description": "Platí do najbližšej zmeny aktívneho časového plánu. Bez plánu platí do ďalšej ručnej zmeny. Ak plán nemožno načítať, nastavenie sa skončí po 6 hodinách."
+        }
+      }
+    }
+  },
+  "selector": {
+    "override_preset": {
+      "options": {
+        "comfort": "Komfort",
+        "eco": "Eko"
+      }
+    }
+  },
+  "common": {
+    "notifications": {
+      "not_configured": "(nenastavené)",
+      "outdoor_unavailable": {
+        "title": "RoomMind: chýba vonkajšia teplota",
+        "message": "RoomMind nemá údaj o vonkajšej teplote, preto je učenie vo všetkých miestnostiach pozastavené, kým bude teplota opäť dostupná.\n\n• Vonkajší snímač: `{sensor}`\n• Entita počasia: `{weather}`\n\nSkontrolujte hodnoty snímača alebo v RoomMind nastavte predpoveď počasia cez Nastavenia › Snímače a zdroje údajov."
+      },
+      "mold_risk": {
+        "title": "RoomMind: riziko plesní",
+        "message": "Riziko plesní v miestnosti {area}: vlhkosť vzduchu {room_humidity:.0f} %, na najchladnejšom mieste steny približne {surface_humidity:.0f} %",
+        "critical_title": "RoomMind: kritické riziko plesní"
+      },
+      "mold_prevention": {
+        "title": "RoomMind: prevencia plesní",
+        "message": "Prevencia plesní v miestnosti {area}: cieľová teplota vykurovania sa zvýšila o {delta:.0f} {unit}"
+      }
+    }
+  }
+}

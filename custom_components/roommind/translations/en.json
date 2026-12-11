@@ -89,5 +89,23 @@
         "eco": "Eco"
       }
     }
+  },
+  "common": {
+    "notifications": {
+      "not_configured": "(not configured)",
+      "outdoor_unavailable": {
+        "title": "RoomMind: no outdoor temperature",
+        "message": "RoomMind gets no outdoor temperature, so learning is paused in every room until one arrives again.\n\n• Outdoor sensor: `{sensor}`\n• Weather entity: `{weather}`\n\nCheck that the sensor reports values, or set a weather forecast in RoomMind under Settings › Sensors & data sources."
+      },
+      "mold_risk": {
+        "title": "RoomMind: mold risk",
+        "message": "Mold risk in {area}: {room_humidity:.0f}% humidity in the room, about {surface_humidity:.0f}% at the coldest spot of the wall",
+        "critical_title": "RoomMind: critical mold risk"
+      },
+      "mold_prevention": {
+        "title": "RoomMind: mold prevention",
+        "message": "Mold prevention in {area}: heating target raised by {delta:.0f}{unit}"
+      }
+    }
   }
 }

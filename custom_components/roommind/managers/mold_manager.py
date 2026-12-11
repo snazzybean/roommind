@@ -25,6 +25,7 @@ from ..const import (
 from ..utils.mold_utils import calculate_mold_risk, mold_prevention_delta
 from ..utils.notification_utils import (
     NotificationThrottler,
+    async_notification_text,
     async_send_mold_notification,
     dismiss_mold_notification,
 )
@@ -169,17 +170,21 @@ class MoldManager:
                     remind_after=max(cooldown, MOLD_NOTIFY_REMIND_HOURS * 3600),
                 ):
                     targets = settings.get("mold_notification_targets", [])
+                    title, message = await async_notification_text(
+                        self.hass,
+                        "mold_risk",
+                        critical=severity == 2,
+                        area=area_name,
+                        room_humidity=current_humidity,
+                        surface_humidity=surface_rh,
+                    )
                     await async_send_mold_notification(
                         self.hass,
                         area_id,
                         area_name,
                         targets,
-                        message=(
-                            f"Mold risk in {area_name}: "
-                            f"{current_humidity:.0f}% humidity in the room, "
-                            f"about {surface_rh:.0f}% at the coldest spot of the wall"
-                        ),
-                        title="RoomMind: critical mold risk" if severity == 2 else "RoomMind: mold risk",
+                        message=message,
+                        title=title,
                         tag_suffix="risk",
                     )
                     self._throttler.record_sent(f"detect_{area_id}", now, severity)
@@ -257,17 +262,20 @@ class MoldManager:
             and ha_temp_unit_str_fn is not None
             and self._throttler.should_send(f"prevent_{area_id}", cooldown, now)
         ):
+            title, message = await async_notification_text(
+                self.hass,
+                "mold_prevention",
+                area=area_name,
+                delta=celsius_delta_to_ha_fn(result.prevention_delta),
+                unit=ha_temp_unit_str_fn(),
+            )
             await async_send_mold_notification(
                 self.hass,
                 area_id,
                 area_name,
                 settings.get("mold_prevention_notify_targets", []),
-                message=(
-                    f"Mold prevention in {area_name}: "
-                    f"heating target raised by "
-                    f"{celsius_delta_to_ha_fn(result.prevention_delta):.0f}{ha_temp_unit_str_fn()}"
-                ),
-                title="RoomMind: mold prevention",
+                message=message,
+                title=title,
                 tag_suffix="prevention",
             )
             self._throttler.record_sent(f"prevent_{area_id}", now)

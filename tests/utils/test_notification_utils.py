@@ -14,9 +14,47 @@ from homeassistant.components.notify.const import NOTIFY_SERVICE_SCHEMA
 
 from custom_components.roommind.utils.notification_utils import (
     NotificationThrottler,
+    async_notification_text,
     async_send_mold_notification,
     dismiss_mold_notification,
 )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("language", "expected_title", "missing"),
+    [
+        ("sk", "RoomMind: chýba vonkajšia teplota", "(nenastavené)"),
+        ("sk-SK", "RoomMind: chýba vonkajšia teplota", "(nenastavené)"),
+        ("de", "RoomMind: no outdoor temperature", "(not configured)"),
+    ],
+)
+async def test_notification_uses_system_language(hass, language, expected_title, missing):
+    """Translate the title and format both configured and missing sources."""
+    hass.config.language = language
+
+    title, message = await async_notification_text(hass, "outdoor_unavailable", sensor="sensor.outdoor", weather=None)
+
+    assert title == expected_title
+    assert "`sensor.outdoor`" in message
+    assert f"`{missing}`" in message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("language", "expected_title"),
+    [("sk", "RoomMind: kritické riziko plesní"), ("en", "RoomMind: critical mold risk")],
+)
+async def test_critical_mold_notification_keeps_severity(hass, language, expected_title):
+    hass.config.language = language
+
+    title, message = await async_notification_text(
+        hass, "mold_risk", critical=True, area="Test", room_humidity=70, surface_humidity=80
+    )
+
+    assert title == expected_title
+    assert all(value in message for value in ("Test", "70", "80"))
+
 
 # --- NotificationThrottler ---
 
