@@ -101,6 +101,16 @@ def test_v1_export_imports_with_assumptions(tmp_path):
     assert "thermal_data" not in data["seed_data"] and "history_dir" in data["seed_data"]
 
 
+def test_persons_exported_as_aliases_become_person_entities(tmp_path):
+    export = v1_export()
+    export["data"]["settings"]["presence_persons"] = ["person_1"]
+    export["data"]["presence"] = {"person_states": {"person_1": "not_home"}}
+    data, scn = _import(tmp_path, export)
+    assert data["roommind"]["settings"]["presence_persons"] == ["person.person_1"]
+    assert scn.people[0].id == "person_1"
+    assert scn.people[0].plan["presence"]["weekday"] == ["away@00:00"]
+
+
 def test_v2_export_seeds_ekf_history_and_schedule(tmp_path):
     data, scn = _import(tmp_path, v2_export())
     assert scn.location.time_zone == "Europe/Vienna"

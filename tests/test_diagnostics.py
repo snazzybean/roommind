@@ -176,7 +176,9 @@ async def test_diagnostics_with_coordinator_and_model(hass, mock_config_entry):
     assert result["outdoor"]["temp"] == 5.0
     assert result["outdoor"]["forecast_available"] is False
     assert result["presence"]["enabled"] is True
-    assert result["presence"]["person_states"]["person.alice"] == "home"
+    assert result["presence"]["persons"] == ["person_1"]
+    assert result["presence"]["person_states"] == {"person_1": "home"}
+    assert "person.alice" not in str(result)  # exports are public: no person entity ids
     # control_mode was never saved: the export shows the effective default
     assert result["settings"]["control_mode"] == "mpc"
 
@@ -256,7 +258,7 @@ async def test_diagnostics_presence_person_unavailable(hass, mock_config_entry):
     hass.data[DOMAIN] = {"store": store}
 
     result = await async_get_config_entry_diagnostics(hass, mock_config_entry)
-    assert result["presence"]["person_states"]["person.ghost"] == "unavailable"
+    assert result["presence"]["person_states"]["person_1"] == "unavailable"
 
 
 @pytest.mark.asyncio
@@ -792,3 +794,26 @@ async def test_diagnostics_radiator_room_reports_its_learned_afterglow(hass, moc
     # Other systems keep the profile and show no learned afterglow
     assert calls["hall"][3:] == (1.0, None)
     assert "residual_scale" not in result["rooms"]["hall"]["live"]
+
+
+@pytest.mark.asyncio
+async def test_diagnostics_show_persons_as_aliases_everywhere(hass, mock_config_entry):
+    """Settings, room config and presence name persons person_1, person_2, ... in the same way."""
+    store = MagicMock()
+    store.get_settings.return_value = {"presence_enabled": True, "presence_persons": ["person.alice", "person.bob"]}
+    store.get_rooms.return_value = {
+        "room_a": {"presence_persons": ["person.bob"]},
+        "room_b": {"presence_persons": ["person.carol"]},  # a person only this room names
+    }
+    hass.data[DOMAIN] = {"store": store}
+    hass.states.get = MagicMock(return_value=None)
+    mock_config_entry.runtime_data = None
+
+    result = await async_get_config_entry_diagnostics(hass, mock_config_entry)
+
+    assert result["settings"]["presence_persons"] == ["person_1", "person_2"]
+    assert result["rooms"]["room_a"]["config"]["presence_persons"] == ["person_2"]
+    assert result["rooms"]["room_b"]["config"]["presence_persons"] == ["person_3"]
+    assert list(result["presence"]["person_states"]) == ["person_1", "person_2"]
+    assert "person." not in str(result)
+    assert store.get_rooms.return_value["room_a"]["presence_persons"] == ["person.bob"]  # store untouched
