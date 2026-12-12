@@ -886,9 +886,44 @@ async def test_a_boost_that_ended_while_ha_was_down_ends_its_notice_too(hass, mm
 
 
 @pytest.mark.asyncio
-async def test_switching_mold_off_forgets_the_room(mm, clock):
+async def test_switching_mold_off_and_on_keeps_the_cooldown(mm, clock):
+    settings = _notify_settings()
+    off = {**settings, "mold_detection_enabled": False}
+    assert await _sent(mm, "warning", 72.0, settings) == ["risk"]
+    await _sent(mm, "warning", 72.0, off)
+    assert "bath" not in mm._risk_since
+    assert await _sent(mm, "warning", 72.0, settings) == []
+    clock["t"] += COOLDOWN_S
+    assert await _sent(mm, "warning", 72.0, settings) == ["risk"]
+
+
+@pytest.mark.asyncio
+async def test_switching_mold_off_clears_the_push_that_went_out(mm, clock):
+    targets = [{"entity_id": "notify.mobile_app_pixel"}]
+    settings = _notify_settings(mold_notification_targets=targets)
+    off = {**settings, "mold_detection_enabled": False}
+    with patch("custom_components.roommind.managers.mold_manager.async_clear_mold_notification") as clear:
+        assert await _sent(mm, "warning", 72.0, settings) == ["risk"]
+        await _sent(mm, "warning", 72.0, off)
+        clear.assert_awaited_once_with(mm.hass, "bath", targets, "risk")
+        await _sent(mm, "warning", 72.0, off)
+        clear.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_switching_mold_off_clears_no_push_when_only_the_sidebar_got_the_message(mm, clock):
+    settings = _notify_settings()
+    with patch("custom_components.roommind.managers.mold_manager.async_clear_mold_notification") as clear:
+        await _sent(mm, "warning", 72.0, settings)
+        mm._pushed.clear()  # the sender fell back to the sidebar
+        await _sent(mm, "warning", 72.0, {**settings, "mold_detection_enabled": False})
+    clear.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_removing_a_room_forgets_its_push_and_cooldown(mm, clock):
     settings = _notify_settings()
     assert await _sent(mm, "warning", 72.0, settings) == ["risk"]
-    await _sent(mm, "warning", 72.0, {**settings, "mold_detection_enabled": False})
-    assert mm.get_state() == {}
+    mm.remove_room("bath")
+    assert mm.get_state() == {} and not mm._pushed
     assert await _sent(mm, "warning", 72.0, settings) == ["risk"]

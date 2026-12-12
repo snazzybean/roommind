@@ -268,3 +268,43 @@ def dismiss_mold_notification(
     """Dismiss the persistent mold notification for a room."""
     notification_id = f"{prefix}{area_id}_{tag_suffix}"
     async_dismiss(hass, notification_id)
+
+
+def _mobile_app_service(hass: HomeAssistant, target: str) -> str | None:
+    """The Companion app notify service behind a notify entity or a legacy service name, if it is one."""
+    if hass.states.get(target) is not None:
+        service = _companion_service(hass, target)
+    else:
+        domain, _, service = target.partition(".")
+        if domain != "notify" or not hass.services.has_service("notify", service):
+            return None
+    return service if service and service.startswith("mobile_app_") else None
+
+
+async def async_clear_mold_notification(
+    hass: HomeAssistant,
+    area_id: str,
+    targets: list[dict],
+    tag_suffix: str = "risk",
+    prefix: str = NOTIF_PREFIX,
+) -> None:
+    """Take the push with this room's tag off the phones of the targets (Companion app ``clear_notification``).
+
+    The home/away filter does not apply: clearing a push that never arrived does nothing.
+    """
+    tag = f"{prefix}{area_id}_{tag_suffix}"
+    for target in targets:
+        entity_id = target.get("entity_id", "")
+        service = _mobile_app_service(hass, entity_id) if entity_id else None
+        if service is None:
+            continue
+        try:
+            async with asyncio.timeout(NOTIFY_TIMEOUT_S):
+                await hass.services.async_call(
+                    "notify",
+                    service,
+                    {"message": "clear_notification", "data": {"tag": tag}},
+                    blocking=True,
+                )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Failed to clear notification on %s: %s", entity_id, repr(err))
