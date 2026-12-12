@@ -5,18 +5,47 @@
  */
 import type { HomeAssistant } from "../types";
 
-/** What a clock time needs: the language and `hass.locale.time_format`. */
+/** What a clock time needs: the language, `hass.locale.time_format` and the zone to show it in. */
 export interface TimeLocale {
   language: string;
   time_format?: string;
+  /** IANA zone, undefined = the browser's own (see `displayTimeZone`). */
+  time_zone?: string;
+}
+
+/** Home Assistant's time zone when the browser knows it, else undefined (the browser's own). */
+export function haTimeZone(
+  hass: Partial<Pick<HomeAssistant, "config">> | undefined,
+): string | undefined {
+  const zone = hass?.config?.time_zone;
+  if (!zone) return undefined;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+    return zone;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The zone times are shown in, decided like Home Assistant's frontend (`resolveTimeZone`):
+ * profile "Time zone" "server" is HA's zone, anything else (default "local") the browser's.
+ * Only for display. Day boundaries and schedule helpers stay in `haTimeZone`.
+ */
+export function displayTimeZone(
+  hass: (Pick<HomeAssistant, "locale"> & Partial<Pick<HomeAssistant, "config">>) | undefined,
+): string | undefined {
+  return hass?.locale?.time_zone === "server" ? haTimeZone(hass) : undefined;
 }
 
 /** `language` for components that get their language separately from `hass`. */
 export function timeLocale(
-  hass: Pick<HomeAssistant, "language" | "locale"> | undefined,
+  hass:
+    | (Pick<HomeAssistant, "language" | "locale"> & Partial<Pick<HomeAssistant, "config">>)
+    | undefined,
   language = hass?.language ?? "en",
 ): TimeLocale {
-  return { language, time_format: hass?.locale?.time_format };
+  return { language, time_format: hass?.locale?.time_format, time_zone: displayTimeZone(hass) };
 }
 
 const amPmCache = new Map<string, boolean>();
@@ -61,7 +90,8 @@ function formatter(language: string, options: Intl.DateTimeFormatOptions): Intl.
 }
 
 /**
- * A time of day ("18:05", "6:05 PM"), with `options` for weekday, date or time zone.
+ * A time of day ("18:05", "6:05 PM"), with `options` for weekday or date; the zone is the
+ * locale's unless `options` bring their own.
  * h23 instead of `hour12: false`, which shows midnight as 24:05 in some browsers.
  */
 export function formatTimeOfDay(
@@ -69,7 +99,7 @@ export function formatTimeOfDay(
   locale: TimeLocale,
   options: Intl.DateTimeFormatOptions = {},
 ): string {
-  return clockFormatter(locale, options).format(when);
+  return clockFormatter(locale, { timeZone: locale.time_zone, ...options }).format(when);
 }
 
 function clockFormatter(locale: TimeLocale, options: Intl.DateTimeFormatOptions) {

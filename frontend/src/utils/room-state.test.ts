@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { RoomConfig, RoomLiveData } from "../types";
-import { hintText, roomHints, type RoomHintContext } from "./room-state";
+import { formatClock, hintText, roomHints, type RoomHintContext } from "./room-state";
 
 const ctx: RoomHintContext = {
   climateControlActive: true,
@@ -372,5 +372,16 @@ describe("roomHints off held after a device was switched off (#637)", () => {
     expect(hint.icon).toBe("mdi:power");
     expect(hintText(hint, "de")).toContain("Aus");
     expect(hintText(hint, "de")).toContain("17:30");
+  });
+});
+
+describe("formatClock zone", () => {
+  const at = Date.UTC(2026, 10, 12, 23, 30) / 1000;
+  const now = Date.UTC(2026, 10, 12, 12);
+  const base = { language: "en", time_format: "24" };
+
+  test("same day is judged in the shown zone", () => {
+    expect(formatClock(at, { ...base, time_zone: "UTC" }, now)).toBe("23:30");
+    expect(formatClock(at, { ...base, time_zone: "Asia/Tokyo" }, now)).toBe("Fri 08:30");
   });
 });

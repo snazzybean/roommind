@@ -17,6 +17,7 @@ import type { EffectiveOverride } from "./override";
 import { formatMinutes, formatNumber, formatRemaining } from "./format";
 import { VACATION_SENTINEL } from "./constants";
 import { serverNow } from "./server-clock";
+import { sameDayInZone } from "./analytics-time";
 import { formatTimeOfDay, type TimeLocale } from "./time-format";
 
 /**
@@ -197,6 +198,8 @@ export interface RoomHintContext {
   language: string;
   /** `hass.locale.time_format` (see utils/time-format.ts). */
   timeFormat: string | undefined;
+  /** Zone to show times in (`displayTimeZone`), undefined = the browser's. */
+  timeZone?: string;
   /** °C delta in the display unit (°F installs). */
   displayDelta: (celsiusDelta: number) => number;
   /** °C as display text without unit (°F installs). */
@@ -214,9 +217,8 @@ const OVERRIDE_TYPE_KEYS: Record<OverrideType, TranslationKey> = {
 
 /** "18:00", or "Fr 18:00" when the time is not today. */
 export function formatClock(unixS: number, locale: TimeLocale, now = Date.now()): string {
-  const d = new Date(unixS * 1000);
-  const sameDay = new Date(now).toDateString() === d.toDateString();
-  return formatTimeOfDay(d, locale, sameDay ? {} : { weekday: "short" });
+  const sameDay = sameDayInZone(now, unixS * 1000, locale.time_zone);
+  return formatTimeOfDay(unixS * 1000, locale, sameDay ? {} : { weekday: "short" });
 }
 
 /**
@@ -233,7 +235,7 @@ export function roomHints(
   const live = config?.live;
   if (!config || !live) return [];
   const hints: RoomHint[] = [];
-  const clock = { language: ctx.language, time_format: ctx.timeFormat };
+  const clock = { language: ctx.language, time_format: ctx.timeFormat, time_zone: ctx.timeZone };
   if (live.mold_risk_level === "warning" || live.mold_risk_level === "critical") {
     const critical = live.mold_risk_level === "critical";
     hints.push({
@@ -605,6 +607,8 @@ export interface TargetReasonContext {
   language: string;
   /** `hass.locale.time_format` (see utils/time-format.ts). */
   timeFormat: string | undefined;
+  /** Zone to show times in (`displayTimeZone`), undefined = the browser's. */
+  timeZone?: string;
   states: Record<string, HassEntity> | undefined;
   vacationActive: boolean;
   vacationUntil: number | null;
@@ -624,7 +628,7 @@ export function targetReason(
   ctx: TargetReasonContext,
 ): TargetReason {
   const l = ctx.language;
-  const clock = { language: l, time_format: ctx.timeFormat };
+  const clock = { language: l, time_format: ctx.timeFormat, time_zone: ctx.timeZone };
   const live = config.live;
   const nowMs = ctx.now ?? serverNow();
   const suppressed = !!live?.override_suppressed && !!live?.override_active;

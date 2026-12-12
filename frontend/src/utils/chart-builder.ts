@@ -5,7 +5,7 @@ import type { AnalyticsDataPoint } from "../types";
 import { localize, type TranslationKey } from "./localize";
 import { tempUnit, toDisplay, toDisplayDelta } from "./temperature";
 import { formatNumber, formatPercent } from "./format";
-import { formatClock, formatDayTime, haTimeZone, sameDayInZone } from "./analytics-time";
+import { formatClock, formatDayTime, sameDayInZone } from "./analytics-time";
 import { timeLocale } from "./time-format";
 import type { HomeAssistant } from "../types";
 import { HUMIDITY_LEVELS, humidityAxis, humidityLevel } from "./humidity";
@@ -810,13 +810,11 @@ export function buildChartOptions(
         }>,
       ) => {
         if (!Array.isArray(params) || params.length === 0) return "";
-        const zone = haTimeZone(hass);
+        const clock = timeLocale(hass, l);
         // Over more than one day the time alone is ambiguous
-        const time = (sameDayInZone(rangeStart, rangeEnd, zone) ? formatClock : formatDayTime)(
-          params[0].value[0],
-          timeLocale(hass, l),
-          zone,
-        );
+        const time = (
+          sameDayInZone(rangeStart, rangeEnd, clock.time_zone) ? formatClock : formatDayTime
+        )(params[0].value[0], clock);
         const hidden = ctx.hidden ?? new Set<string>();
         let markup = `<div style="font-weight:500;margin-bottom:4px">${time}</div>`;
         // Rows per panel, each panel under its own heading, so a value reads with its plot

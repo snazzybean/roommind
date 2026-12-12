@@ -9,7 +9,7 @@ import { localize } from "../../utils/localize";
 import { formatHours, formatNumber, formatPercent } from "../../utils/format";
 import { tempUnit, toDisplayDelta } from "../../utils/temperature";
 import { timeSpans } from "../../utils/analytics-spans";
-import { formatClock, formatDay, haTimeZone, sameDayInZone } from "../../utils/analytics-time";
+import { formatClock, formatDay, sameDayInZone } from "../../utils/analytics-time";
 import { timeLocale } from "../../utils/time-format";
 import { tokens } from "../../styles/tokens";
 import "../shared/rs-list-card";
@@ -278,12 +278,11 @@ export class RsAnalyticsSummary extends LitElement {
     const start = this.rangeStart;
     const length = Math.max(this.rangeEnd - start, 1);
     const pct = (ms: number) => Math.min(Math.max(((ms - start) / length) * 100, 0), 100);
-    const zone = haTimeZone(this.hass);
     const clock = timeLocale(this.hass, this.language);
     const format = (ms: number) =>
-      sameDayInZone(start, this.rangeEnd, zone)
-        ? formatClock(ms, clock, zone)
-        : formatDay(ms, this.language, zone);
+      sameDayInZone(start, this.rangeEnd, clock.time_zone)
+        ? formatClock(ms, clock)
+        : formatDay(ms, this.language, clock.time_zone);
     return html`<div slot="visual" aria-hidden="true">
       <div class="strip">
         ${spans

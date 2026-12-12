@@ -19,6 +19,7 @@ import {
   priceShiftInfo,
 } from "../../utils/room-state";
 import { localize } from "../../utils/localize";
+import { displayTimeZone } from "../../utils/time-format";
 import { formatTempLocale, tempUnit, toDisplayDelta } from "../../utils/temperature";
 import { formatMinutes, formatNumber, formatPercent } from "../../utils/format";
 import { buildSparkline, type RecentTemp, type SparklinePaths } from "../../utils/sparkline";
@@ -628,6 +629,7 @@ export class RsRoomHero extends LitElement {
       controlMode: this.controlMode,
       language: l,
       timeFormat: this.hass.locale?.time_format,
+      timeZone: displayTimeZone(this.hass),
       displayDelta: (d) => toDisplayDelta(d, this.hass),
       formatTemp: (c) => formatTempLocale(c, this.hass, 0, 1),
       unit: tempUnit(this.hass),
@@ -747,6 +749,7 @@ export class RsRoomHero extends LitElement {
       : targetReason(this.config!, ov, {
           language: l,
           timeFormat: this.hass.locale?.time_format,
+          timeZone: displayTimeZone(this.hass),
           states: this.hass.states,
           vacationActive: this.vacationActive,
           vacationUntil: this.vacationUntil,

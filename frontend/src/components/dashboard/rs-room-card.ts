@@ -12,6 +12,7 @@ import {
   type RoomKind,
 } from "../../utils/room-state";
 import { localize } from "../../utils/localize";
+import { displayTimeZone } from "../../utils/time-format";
 import { errorText } from "../../utils/errors";
 import { formatTempLocale, tempUnit, toDisplayDelta } from "../../utils/temperature";
 import { formatPercent } from "../../utils/format";
@@ -557,6 +558,7 @@ export class RsRoomCard extends LitElement {
       controlMode: this.controlMode,
       language: this._lang,
       timeFormat: this.hass.locale?.time_format,
+      timeZone: displayTimeZone(this.hass),
       displayDelta: (d) => toDisplayDelta(d, this.hass),
       formatTemp: (c) => formatTempLocale(c, this.hass, 0, 1),
       unit: tempUnit(this.hass),

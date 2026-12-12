@@ -127,6 +127,7 @@ export class RsScheduleSettings extends RsScheduleBase {
   }
 
   private _tick() {
+    // Schedule helpers run in HA's zone whatever the profile shows
     this._now = nowInZone(this.hass?.config?.time_zone);
   }
 

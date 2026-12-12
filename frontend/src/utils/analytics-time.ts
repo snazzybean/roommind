@@ -1,23 +1,11 @@
 /**
- * Days and times on the analytics page in Home Assistant's time zone, the zone the backend
- * cuts its days in (rhythm rows, "today"). One day format for the whole page.
+ * Days and times on the analytics page. Day cuts (rhythm rows, "today", quick ranges) are in
+ * Home Assistant's time zone like the backend's; shown times follow the profile's time zone.
+ * One day format for the whole page.
  */
-import type { HomeAssistant } from "../types";
 import { formatTimeOfDay, type TimeLocale } from "./time-format";
 
 const DAY_MS = 86_400_000;
-
-/** HA's time zone when the browser knows it, else undefined (the browser's own). */
-export function haTimeZone(hass: Pick<HomeAssistant, "config"> | undefined): string | undefined {
-  const zone = hass?.config?.time_zone;
-  if (!zone) return undefined;
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: zone });
-    return zone;
-  } catch {
-    return undefined;
-  }
-}
 
 function parts(ms: number, timeZone: string | undefined) {
   const out: Record<string, number> = {};
@@ -84,18 +72,14 @@ export function formatDay(ms: number, language: string, timeZone: string | undef
   return new Intl.DateTimeFormat(language, { day: "numeric", month: "short", timeZone }).format(ms);
 }
 
-/** "14:20" */
-export function formatClock(ms: number, locale: TimeLocale, timeZone: string | undefined): string {
-  return formatTimeOfDay(ms, locale, { timeZone });
+/** "14:20", in the locale's zone. */
+export function formatClock(ms: number, locale: TimeLocale): string {
+  return formatTimeOfDay(ms, locale);
 }
 
-/** "11. Nov., 14:20" */
-export function formatDayTime(
-  ms: number,
-  locale: TimeLocale,
-  timeZone: string | undefined,
-): string {
-  return formatTimeOfDay(ms, locale, { day: "numeric", month: "short", timeZone });
+/** "11. Nov., 14:20", in the locale's zone. */
+export function formatDayTime(ms: number, locale: TimeLocale): string {
+  return formatTimeOfDay(ms, locale, { day: "numeric", month: "short" });
 }
 
 /** A calendar date ("2026-11-11") in the user's language, independent of any zone. */

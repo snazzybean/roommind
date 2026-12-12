@@ -1,9 +1,11 @@
 import { describe, expect, test } from "vitest";
 import {
   axisHour,
+  displayTimeZone,
   formatHour,
   formatMinuteOfDay,
   formatTimeOfDay,
+  haTimeZone,
   timeLocale,
   useAmPm,
 } from "./time-format";
@@ -118,5 +120,49 @@ describe("hour labels", () => {
     expect(axisHour(15, { language: "en", time_format: "24" })).toBe("15");
     expect(plain(axisHour(15, { language: "en", time_format: "12" }))).toBe("3 PM");
     expect(plain(axisHour(24, { language: "en", time_format: "12" }))).toBe("12 AM");
+  });
+});
+
+describe("displayTimeZone", () => {
+  const config = { unit_system: { temperature: "°C" }, time_zone: "Asia/Tokyo" };
+
+  test("profile server uses Home Assistant's zone", () => {
+    expect(displayTimeZone({ config, locale: { language: "en", time_zone: "server" } })).toBe(
+      "Asia/Tokyo",
+    );
+  });
+
+  test("local, unset or no locale use the browser's zone", () => {
+    expect(displayTimeZone({ config, locale: { language: "en", time_zone: "local" } })).toBe(
+      undefined,
+    );
+    expect(displayTimeZone({ config, locale: { language: "en" } })).toBe(undefined);
+    expect(displayTimeZone({ config })).toBe(undefined);
+    expect(displayTimeZone(undefined)).toBe(undefined);
+  });
+
+  test("an unknown server zone falls back to the browser's", () => {
+    const bad = { ...config, time_zone: "Mars/Olympus" };
+    expect(haTimeZone({ config: bad })).toBe(undefined);
+    expect(displayTimeZone({ config: bad, locale: { language: "en", time_zone: "server" } })).toBe(
+      undefined,
+    );
+  });
+
+  test("timeLocale carries the zone and formatTimeOfDay shows in it", () => {
+    const hass = {
+      language: "en",
+      config,
+      locale: { language: "en", time_format: "24", time_zone: "server" },
+    };
+    expect(formatTimeOfDay(evening, timeLocale(hass))).toBe("03:05");
+    const local = { ...hass, locale: { ...hass.locale, time_zone: "local" } };
+    expect(timeLocale(local).time_zone).toBe(undefined);
+  });
+
+  test("an explicit zone in the options wins", () => {
+    expect(
+      formatTimeOfDay(evening, { language: "en", time_format: "24", time_zone: "Asia/Tokyo" }, utc),
+    ).toBe("18:05");
   });
 });

@@ -4,6 +4,7 @@ import { repeat } from "lit/directives/repeat.js";
 import type { HomeAssistant, PriceStatus } from "../../types";
 import { floorGroups, type AreaInfo, type FloorOrder } from "../../utils/dashboard";
 import { hasDevices } from "../../utils/room-state";
+import { displayTimeZone } from "../../utils/time-format";
 import { localize, type TranslationKey } from "../../utils/localize";
 import { formatTempLocale, tempUnit } from "../../utils/temperature";
 import { VACATION_SENTINEL } from "../../utils/constants";
@@ -107,9 +108,11 @@ export class RsDashboard extends LitElement {
     const level = s.priceEntity ? s.priceStatus?.level : null;
     const vacationUntil =
       s.vacationActive && s.vacationUntil && s.vacationUntil < VACATION_SENTINEL
-        ? new Intl.DateTimeFormat(l, { day: "numeric", month: "short" }).format(
-            new Date(s.vacationUntil * 1000),
-          )
+        ? new Intl.DateTimeFormat(l, {
+            day: "numeric",
+            month: "short",
+            timeZone: displayTimeZone(this.hass),
+          }).format(new Date(s.vacationUntil * 1000))
         : null;
 
     const pills = [
