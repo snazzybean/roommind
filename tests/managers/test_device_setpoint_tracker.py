@@ -803,3 +803,46 @@ def test_prune_forgets_mode_readings():
     tracker.prune(set())
     clock.t += 30
     assert _mode(tracker, "off") is None
+
+
+def test_a_switch_that_went_through_after_failed_sends_settles_from_that_send():
+    """#626 backoff: fails at 0/60/180, goes through at 420; the setpoint the unit restores is no turn (#637)."""
+    tracker, clock = _tracker()
+    start = clock.t
+    _observe(tracker, 21.0, state="off")
+    for at in (0, 60, 180, 420):
+        clock.t = start + at
+        tracker.note_command(
+            EID, "set_hvac_mode", {"entity_id": EID, "hvac_mode": "heat"}, switch_to="heat", retry=at > 0
+        )
+        _observe(tracker, 21.0, state="off")
+    clock.t = start + 450
+    assert _observe(tracker, 21.0, state="heat") == {}
+    clock.t = start + 480
+    assert _observe(tracker, 24.0, state="heat") == {}
+
+
+def test_track_tells_a_send_after_a_failed_one():
+    from custom_components.roommind.control import mpc_controller
+
+    tracker, clock = _tracker()
+    hass = MagicMock()
+    hass.states.get.return_value = MagicMock(state="off")
+    tracker.async_track(hass)
+    _, record = hass.bus.async_listen.call_args_list[0].args
+    data = {"entity_id": EID, "hvac_mode": "heat"}
+
+    def call():
+        event = {"domain": "climate", "service": "set_hvac_mode", "service_data": data}
+        record(Event("call_service", event, context=make_roommind_context()))
+
+    _observe(tracker, 21.0, state="off")
+    call()
+    mpc_controller.command_backoff.failed(EID, "set_hvac_mode", data, mpc_controller._now())
+    clock.t += DEVICE_SETPOINT_SETTLE_SECONDS
+    call()
+    mpc_controller.command_backoff.succeeded(EID, "set_hvac_mode")
+    clock.t += 30
+    _observe(tracker, 21.0, state="heat")
+    clock.t += 30
+    assert _observe(tracker, 24.0, state="heat") == {}

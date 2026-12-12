@@ -82,6 +82,10 @@ class CommandBackoff:
         failures = command.failures + 1 if command is not None else 1
         entry.commands[sig] = _Failed(failures, now + _wait(failures, COMMAND_BACKOFF_MAX_SECONDS))
 
+    def failing(self, entity_id: str, service: str) -> bool:
+        """Whether the last command of the service failed (none went through since)."""
+        return (entity_id, service) in self._failed
+
     def succeeded(self, entity_id: str, service: str) -> None:
         self._failed.pop((entity_id, service), None)
 

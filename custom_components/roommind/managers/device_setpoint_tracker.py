@@ -50,6 +50,7 @@ from ..const import (
     DEVICE_SETPOINT_SETTLE_SECONDS,
     ROOMMIND_CONTEXT_ID,
 )
+from ..control.mpc_controller import command_backoff
 
 SETPOINT_ATTRS = ("temperature", "target_temp_low", "target_temp_high")
 
@@ -164,7 +165,13 @@ class DeviceSetpointTracker:
             for eid in [eids] if isinstance(eids, str) else list(eids or []):
                 # Fired before the service runs, so the state is still the one the command changes
                 state = hass.states.get(eid)
-                self.note_command(eid, service, data, switch_to=_mode_switched_to(service, data, state and state.state))
+                self.note_command(
+                    eid,
+                    service,
+                    data,
+                    switch_to=_mode_switched_to(service, data, state and state.state),
+                    retry=command_backoff.failing(eid, service),
+                )
 
         @callback
         def _is_climate_back(event_data: Mapping[str, Any]) -> bool:
@@ -192,19 +199,30 @@ class DeviceSetpointTracker:
         return _unsub
 
     def note_command(
-        self, entity_id: str, service: str, data: Mapping[str, Any], *, switch_to: str | None = None
+        self,
+        entity_id: str,
+        service: str,
+        data: Mapping[str, Any],
+        *,
+        switch_to: str | None = None,
+        retry: bool = False,
     ) -> None:
-        """Remember a command RoomMind sent to *entity_id*; *switch_to* is the mode it switches to."""
+        """Remember a command RoomMind sent to *entity_id*; *switch_to* is the mode it switches to.
+
+        *retry*: the command before it of the same service failed (#626 backoff).
+        """
         now = self._now()
         commands = [t for t in self._commands.get(entity_id, []) if now - t < DEVICE_SETPOINT_ECHO_SECONDS]
         self._commands[entity_id] = [*commands, now]
         pending = self._switch.get(entity_id)
-        # Resent every cycle while the device does not show it yet; the first send starts the setpoint
-        # settling, the last one the own-switch windows
+        # Resent while the device does not show it yet; the first send starts the setpoint settling,
+        # the last one the own-switch windows. A send after a failed one may be the first to arrive (#637)
         if switch_to is not None and not (pending is not None and pending.mode == switch_to and not pending.shown):
             self._switch[entity_id] = _ModeSwitch(now, switch_to)
         elif switch_to is not None and pending is not None:
             pending.last = now
+            if retry:
+                pending.at = now
         if service != "set_temperature":
             return
         for attr in SETPOINT_ATTRS:
