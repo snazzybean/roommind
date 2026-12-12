@@ -30,7 +30,7 @@
 | custom\_components/roommind/managers/compressor\_group\_manager.py |      326 |        3 |     99% |171, 334, 424 |
 | custom\_components/roommind/managers/cover\_manager.py             |      227 |        0 |    100% |           |
 | custom\_components/roommind/managers/cover\_orchestrator.py        |      302 |        1 |     99% |       218 |
-| custom\_components/roommind/managers/device\_setpoint\_tracker.py  |      195 |        0 |    100% |           |
+| custom\_components/roommind/managers/device\_setpoint\_tracker.py  |      202 |        0 |    100% |           |
 | custom\_components/roommind/managers/ekf\_training\_manager.py     |       71 |        0 |    100% |           |
 | custom\_components/roommind/managers/head\_offset\_tracker.py      |       67 |        2 |     97% |    97, 99 |
 | custom\_components/roommind/managers/heat\_source\_orchestrator.py |      126 |        1 |     99% |        69 |
@@ -65,7 +65,7 @@
 | custom\_components/roommind/utils/sensor\_utils.py                 |       29 |        1 |     97% |        25 |
 | custom\_components/roommind/utils/temp\_utils.py                   |       26 |        0 |    100% |           |
 | custom\_components/roommind/websocket\_api.py                      |      411 |        3 |     99% |862, 1122-1127 |
-| **TOTAL**                                                          | **13189** |  **217** | **98%** |           |
+| **TOTAL**                                                          | **13196** |  **217** | **98%** |           |
 
 
 ## Setup coverage badge
