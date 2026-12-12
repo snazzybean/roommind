@@ -257,6 +257,7 @@ class RoomMindStore:
             "occupancy_eco_enabled": config.get("occupancy_eco_enabled", False),
             "occupancy_eco_delay": config.get("occupancy_eco_delay", DEFAULT_OCCUPANCY_ECO_DELAY_MINUTES),
             "preheat_enabled": config.get("preheat_enabled", True),
+            "preheat_max_minutes": config.get("preheat_max_minutes"),
             "price_shift": config.get("price_shift", 0.0),
             "follow_device_setpoint": config.get("follow_device_setpoint", False),
             "climate_mode": config.get("climate_mode", "auto"),

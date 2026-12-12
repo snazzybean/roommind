@@ -27,7 +27,12 @@ import {
   type BlockPreheat,
   type ScheduleBlock,
 } from "../../utils/schedule-week";
-import type { PreheatSides } from "../../utils/preheat-sides";
+import {
+  blockSliderPreheatLimit,
+  sliderPreheatText,
+  type PreheatSides,
+  type RoomPreheat,
+} from "../../utils/preheat-sides";
 import "../shared/rs-segmented";
 import "../shared/rs-stepper";
 import "../shared/rs-number-field";
@@ -74,6 +79,10 @@ export class RsBlockForm extends LitElement {
   @property({ type: Boolean }) public gateOnly = false;
   /** What the block's pre-heat choice controls in the rooms using it; "" hides it (no room starts early). */
   @property({ type: String }) public preheatSides: PreheatSides = "heat";
+  /** Priority slider (settings): limits the pre-heat lead below its default. */
+  @property({ type: Number }) public comfortWeight = 70;
+  /** Pre-heat choices of the rooms using the schedule, for "Like the room". */
+  @property({ attribute: false }) public roomPreheats: RoomPreheat[] = [];
 
   @state() private _start = 0;
   @state() private _end = 60;
@@ -276,6 +285,7 @@ export class RsBlockForm extends LitElement {
     const l = this.hass.language;
     const kind = typeof this._preheat === "number" ? "limit" : this._preheat;
     const title = localize(PREHEAT_TITLES[this.preheatSides || "heat"], l);
+    const slider = blockSliderPreheatLimit(this._preheat, this.roomPreheats, this.comfortWeight);
     return html`<div class="section">
       <p class="section-title">${title}</p>
       <rs-segmented
@@ -305,6 +315,7 @@ export class RsBlockForm extends LitElement {
           : nothing
       }
       <p class="hint">${localize(`schedule_editor.preheat_hint_${kind}`, l)}</p>
+      ${slider !== null ? html`<p class="hint">${sliderPreheatText(slider, l)}</p>` : nothing}
     </div>`;
   }
 

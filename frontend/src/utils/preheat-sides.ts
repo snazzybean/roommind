@@ -1,5 +1,9 @@
 import type { ClimateMode, DeviceConfig, RoomConfig } from "../types";
+import { DEFAULT_COMFORT_WEIGHT, preheatLeadHours } from "./constants";
 import { resolveHeatingSystemType } from "./device-utils";
+import { formatMinutes } from "./format";
+import { localize } from "./localize";
+import type { BlockPreheat } from "./schedule-week";
 
 /** Which lead the pre-heat switch controls in a room: none, heating, cooling or both. */
 export type PreheatSides = "" | "heat" | "cool" | "both";
@@ -47,4 +51,52 @@ export function joinPreheatSides(sides: PreheatSides[]): PreheatSides {
   const heat = sides.some((s) => s === "heat" || s === "both");
   const cool = sides.some((s) => s === "cool" || s === "both");
   return heat && cool ? "both" : heat ? "heat" : cool ? "cool" : "";
+}
+
+/** A room's pre-heat choice: on without a limit of its own, off, or a lead limit in minutes. */
+export type RoomPreheat = "on" | "off" | number;
+
+/** The room's choice from its stored `preheat_enabled` and `preheat_max_minutes`. */
+export function roomPreheat(enabled: boolean, maxMinutes: number | null | undefined): RoomPreheat {
+  if (!enabled) return "off";
+  return maxMinutes != null && maxMinutes > 0 ? maxMinutes : "on";
+}
+
+/**
+ * Lead the Priority slider allows (minutes, 0 = none) where it caps the chosen one, else null.
+ * It caps only a lead without minutes of its own ("No limit"): minutes set on the room or the
+ * block apply as set (`_lead_allows` in the backend's optimizer).
+ */
+export function sliderPreheatLimit(choice: RoomPreheat, comfortWeight: number): number | null {
+  return choice === "on" ? priorityLeadCap(comfortWeight) : null;
+}
+
+/** Lead the Priority slider allows (minutes, 0 = none); null from its default weight up. */
+export function priorityLeadCap(comfortWeight: number): number | null {
+  if (comfortWeight >= DEFAULT_COMFORT_WEIGHT) return null;
+  return Math.round(preheatLeadHours(comfortWeight) * 60);
+}
+
+/**
+ * The same for a schedule block. "Like the room" takes the choices of the rooms using the
+ * schedule: the slider's lead if at least one of them has no limit, none without rooms.
+ */
+export function blockSliderPreheatLimit(
+  choice: BlockPreheat,
+  rooms: RoomPreheat[],
+  comfortWeight: number,
+): number | null {
+  if (choice !== "room") return sliderPreheatLimit(choice, comfortWeight);
+  for (const room of rooms) {
+    const limit = sliderPreheatLimit(room, comfortWeight);
+    if (limit !== null) return limit;
+  }
+  return null;
+}
+
+/** Note under "No limit" while the slider caps it: "The Priority slider … caps the lead at 50 min". */
+export function sliderPreheatText(minutes: number, l: string): string {
+  return minutes > 0
+    ? localize("schedule_editor.preheat_slider", l, { time: formatMinutes(minutes, l) })
+    : localize("schedule_editor.preheat_slider_none", l);
 }

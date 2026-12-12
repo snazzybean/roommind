@@ -1,0 +1,69 @@
+name: preheat-room-limit
+description: >
+  Pre-heating limited per room with preheat_max_minutes. Two identical rooms on the same
+  evening block (comfort 21 from 16:30, eco 18 before), both rooms limited to 45 minutes:
+  Buero's block has no preheat, so the room's limit applies; Kueche's block says
+  preheat: true and pre-heats as far as it needs. Radiators get reserve (design_factor 2.5),
+  as in preheat-schedule-block. From the evening of day 4 the Priority slider caps the lead
+  at 100 minutes (comfort_weight 10) and Buero's limit goes to 4 hours, above that cap: the
+  minutes apply as set, so Buero starts well before 14:30, while Kueche's block without
+  minutes is capped by the slider and starts only about 100 minutes ahead (#615).
+tags: [mpc, schedule, preheat]
+refs: [478, 521, 615]
+start: 2026-01-12T00:00
+duration: 5d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: temperate}
+house:
+  building: bestand_teilsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    kueche:
+      floor_area_m2: 18
+      initial: {temperature: 19.0}
+      devices: [{entity_id: climate.ku_trv, profile: generic_trv, design_factor: 2.5}]
+      sensors: {temperature: {entity_id: sensor.ku_temp}}
+    buero:
+      floor_area_m2: 18
+      initial: {temperature: 19.0}
+      devices: [{entity_id: climate.bu_trv, profile: generic_trv, design_factor: 2.5}]
+      sensors: {temperature: {entity_id: sensor.bu_temp}}
+helpers:
+  schedule:
+    plan_abend: {weekdays: ["16:30-22:30"], weekend: ["16:30-22:30"]}
+    plan_abend_an:
+      weekdays: [{from: "16:30", to: "22:30", data: {preheat: true}}]
+      weekend: [{from: "16:30", to: "22:30", data: {preheat: true}}]
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+  rooms:
+    kueche:
+      devices: [{entity_id: climate.ku_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.ku_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_abend_an}]
+      comfort_temp: 21.0
+      eco_temp: 18.0
+      preheat_max_minutes: 45
+    buero:
+      devices: [{entity_id: climate.bu_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.bu_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_abend}]
+      comfort_temp: 21.0
+      eco_temp: 18.0
+      preheat_max_minutes: 45
+timeline:
+  - {at: "+3d18h", do: roommind.ws, type: roommind/settings/save, comfort_weight: 10}
+  - {at: "+3d18h", do: roommind.ws, type: roommind/rooms/save, area_id: buero, preheat_max_minutes: 240}
+expect:
+  - {check: "room.kueche.mode == 'heating'", at: "+1d15h30m", label: the block pre-heats earlier than the room's limit (day 2)}
+  - {check: "room.buero.mode == 'idle'", at: "+1d15h30m", label: room lead of 45 minutes not started yet (day 2)}
+  - {check: "room.buero.mode == 'heating'", at: "+1d16h00m", label: room lead of 45 minutes running (day 2)}
+  - {check: "room.kueche.mode == 'heating'", at: "+3d15h30m", label: the block pre-heats earlier than the room's limit (day 4)}
+  - {check: "room.buero.mode == 'idle'", at: "+3d15h30m", label: room lead of 45 minutes not started yet (day 4)}
+  - {check: "room.buero.mode == 'heating'", at: "+3d16h00m", label: room lead of 45 minutes running (day 4)}
+  - {check: "room.buero.preheat is not None", at: "+4d14h20m", label: "room lead of 4 h above the slider's cap of 100 min running (day 5)"}
+  - {check: "room.kueche.preheat is None", at: "+4d14h20m", label: "block without minutes capped by the slider, not started yet (day 5)"}
+  - {invariant: target_never_empty}

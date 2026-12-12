@@ -18,6 +18,7 @@ from custom_components.roommind.utils.schedule_utils import (
     _UNSET,
     make_preheat_lead_resolver,
     parse_block_preheat,
+    room_preheat_lead,
 )
 from tests.control.conftest import build_hass, make_room
 
@@ -134,8 +135,10 @@ def test_block_lead_shorter_than_the_rise_waits():
     assert plan.preheat_blocks == 36
 
 
-def test_slider_limit_still_applies_on_top():
+def test_slider_caps_a_lead_without_minutes():
+    """A block (or room) with no limit of its own stays capped by the slider."""
     assert _plan(18.0, rise_at=36, lead_at_rise=None, preheat_max_blocks=12).actions[0] == MODE_IDLE
+    assert _plan(18.0, rise_at=36, lead_at_rise=None, preheat_max_blocks=48).actions[0] == MODE_HEATING
 
 
 # ---------------------------------------------------------------------------
@@ -227,13 +230,14 @@ async def test_forecast_carries_the_block_lead():
 SMALL_AC = RCModel(C=1.0, U=0.05, Q_heat=3.0, Q_cool=2.0)
 
 
-def _precool(lead_at_fall, *, n=72, fall_at=18):
+def _precool(lead_at_fall, *, n=72, fall_at=18, preheat_max_blocks=None):
     cool = [27.0] * fall_at + [24.0] * (n - fall_at)
     opt = MPCOptimizer(
         SMALL_AC,
         can_heat=False,
         can_cool=True,
         cool_min_run_blocks=2,
+        preheat_max_blocks=preheat_max_blocks,
         preheat_lead_blocks=[None] * fall_at + [lead_at_fall] * (n - fall_at),
     )
     return opt.optimize(
@@ -250,6 +254,12 @@ def test_block_lead_limits_the_precool():
     assert _precool(0).actions[0] == MODE_IDLE  # preheat: false
     assert _precool(12).actions[0] == MODE_IDLE  # 1 h lead, block 1.5 h away
     assert _precool(18).actions[0] == MODE_COOLING
+
+
+def test_lead_minutes_win_over_the_slider_for_pre_cooling():
+    # Block 1.5 h away, 1 h slider: no limit of its own waits, 2 h set on the block cools now
+    assert _precool(None, preheat_max_blocks=12).actions[0] == MODE_IDLE
+    assert _precool(24, preheat_max_blocks=12).actions[0] == MODE_COOLING
 
 
 def test_controller_passes_the_block_leads_to_the_optimizer(monkeypatch):
@@ -284,3 +294,131 @@ def test_controller_passes_the_block_leads_to_the_optimizer(monkeypatch):
     assert leads[:6] == [0] * 6
     assert set(leads[6:]) == {9}
     assert seen["max_blocks"] is None
+
+
+# ---------------------------------------------------------------------------
+# The room's own lead limit (preheat_max_minutes)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("room", "expected"),
+    [
+        ({}, None),
+        ({"preheat_enabled": True}, None),
+        ({"preheat_enabled": False}, 0.0),
+        ({"preheat_max_minutes": None}, None),
+        ({"preheat_max_minutes": 45}, 2700.0),
+        ({"preheat_enabled": False, "preheat_max_minutes": 45}, 0.0),  # off wins
+        ({"preheat_max_minutes": 0}, None),
+        ({"preheat_max_minutes": float("inf")}, None),
+        ({"preheat_max_minutes": "x"}, None),
+    ],
+)
+def test_room_preheat_lead(room, expected):
+    assert room_preheat_lead(room) == expected
+
+
+def test_rooms_without_a_limit_keep_the_switch_alone():
+    """Stored rooms with only preheat_enabled get no resolver, exactly as before."""
+    assert make_preheat_lead_resolver(None, {"preheat_max_minutes": None}) is None
+    assert make_preheat_lead_resolver(_blocks({"temperature": 21}), {"preheat_enabled": True}) is None
+    off = {"preheat_enabled": False, "preheat_max_minutes": 45}
+    assert make_preheat_lead_resolver(_blocks({"temperature": 21}), off) is None
+
+
+def test_room_limit_applies_without_any_block_preheat():
+    lead = make_preheat_lead_resolver(_blocks({"temperature": 21}), {"preheat_max_minutes": 45})
+    assert lead is not None
+    assert lead(_ts(7)) == 2700.0
+    assert lead(_ts(12)) == 2700.0
+    no_schedule = make_preheat_lead_resolver(None, {"preheat_max_minutes": 45})
+    assert no_schedule is not None
+    assert no_schedule(_ts(7)) == 2700.0
+
+
+def test_block_preheat_replaces_the_room_limit():
+    room = {"preheat_max_minutes": 45}
+    lead = make_preheat_lead_resolver(_blocks({"preheat": True}, {"preheat": 20}), room)
+    assert lead is not None
+    assert lead(_ts(7)) is None  # on: no limit of its own, not the room's 45
+    assert lead(_ts(18)) == 1200.0  # its own 20 minutes, also below the room's
+    assert lead(_ts(12)) == 2700.0  # outside blocks: the room
+    off_block = make_preheat_lead_resolver(_blocks({"preheat": False}, {"preheat": 90}), room)
+    assert off_block is not None
+    assert off_block(_ts(7)) == 0.0
+    assert off_block(_ts(18)) == 5400.0  # longer than the room's limit: the block decides
+
+
+def test_block_like_the_room_inherits_the_minutes():
+    lead = make_preheat_lead_resolver(_blocks({"temperature": 21}, {"preheat": 20}), {"preheat_max_minutes": 45})
+    assert lead is not None
+    assert lead(_ts(7)) == 2700.0  # no preheat key: the room's 45 minutes
+    assert lead(_ts(18)) == 1200.0
+
+
+def test_room_limit_and_slider_both_reach_the_optimizer(monkeypatch):
+    """The slider keeps its own cap for leads without minutes; the room's limit comes as the lead."""
+    seen: dict = {}
+
+    def fake_optimize(self, **kwargs):
+        seen["leads"] = self.preheat_lead_blocks
+        seen["max_blocks"] = self.preheat_max_blocks
+        n = len(kwargs["heat_target_series"])
+        return MPCPlan(actions=[MODE_IDLE] * n, temperatures=[18.0] * (n + 1), power_fractions=[0.0] * n)
+
+    monkeypatch.setattr(
+        "custom_components.roommind.control.mpc_controller.MPCOptimizer.optimize",
+        fake_optimize,
+    )
+    room = make_room(climate_mode="heat_only", preheat_max_minutes=45)
+    ctrl = MPCController(
+        build_hass(),
+        room,
+        model_manager=RoomModelManager(),
+        outdoor_temp=0.0,
+        settings={"comfort_weight": 35},  # slider: 6 h
+        has_external_sensor=True,
+        target_resolver=lambda ts: TargetTemps(heat=21.0, cool=None),
+        preheat_lead=make_preheat_lead_resolver(None, room),
+    )
+    ctrl._evaluate_mpc(18.0, TargetTemps(heat=21.0, cool=None))
+    assert seen["max_blocks"] == 72
+    assert set(seen["leads"]) == {9}
+
+
+def test_lead_minutes_win_over_the_slider():
+    """Minutes set on the room or the block apply as set, above or below the slider's cap."""
+    # Block 3 h away, 1 h slider: a 3 h lead runs, a 2 h lead waits for its own limit
+    plan = _plan(18.0, rise_at=36, lead_at_rise=36, preheat_max_blocks=12)
+    assert plan.actions[0] == MODE_HEATING
+    assert plan.preheat_blocks == 36
+    assert _plan(18.0, rise_at=36, lead_at_rise=24, preheat_max_blocks=12).actions[0] == MODE_IDLE
+    # 4 h slider: a 2 h lead still waits
+    assert _plan(18.0, rise_at=36, lead_at_rise=24, preheat_max_blocks=48).actions[0] == MODE_IDLE
+    # A slider at full Efficiency (no lead) does not stop minutes set by hand
+    assert _plan(18.0, rise_at=36, lead_at_rise=36, preheat_max_blocks=0).actions[0] == MODE_HEATING
+
+
+@pytest.mark.asyncio
+async def test_forecast_carries_the_room_limit():
+    from unittest.mock import AsyncMock, MagicMock
+
+    from custom_components.roommind.services import analytics_service
+
+    hass = MagicMock()
+    hass.config.units.temperature_unit = "°C"
+    room = {
+        "comfort_heat": 21.0,
+        "eco_heat": 17.0,
+        "schedules": [{"entity_id": "schedule.x"}],
+        "preheat_max_minutes": 45,
+    }
+    all_day = {d: [{"from": "00:00:00", "to": "23:59:59", "data": {}}] for d in _blocks({})}
+    with (
+        patch("custom_components.roommind.utils.schedule_utils.get_active_schedule_entity", return_value="schedule.x"),
+        patch("custom_components.roommind.utils.schedule_utils.read_schedule_blocks", AsyncMock(return_value=all_day)),
+        patch("custom_components.roommind.utils.presence_utils.is_presence_away", return_value=False),
+    ):
+        forecast = await analytics_service._compute_target_forecast(hass, room, {}, hours=0.5)
+    assert forecast and all(p["preheat_lead"] == 2700.0 for p in forecast)

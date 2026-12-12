@@ -50,7 +50,7 @@ const PREHEAT_KEYS = {
 } as const;
 
 /** Which dialog a row of the card opens (`edit-click` detail `{ part }`). */
-export type ScheduleCardPart = "schedule" | "temperatures" | "price" | "manual";
+export type ScheduleCardPart = "schedule" | "temperatures" | "price" | "manual" | "preheat";
 
 /**
  * The room's "Schedule & temperatures" card. View mode: one row per schedule, comfort, eco,
@@ -82,6 +82,8 @@ export class RsScheduleSettings extends RsScheduleBase {
   @property({ type: String }) public climateMode: ClimateMode = "auto";
   @property({ attribute: false }) public scheduleTempWarnings: ScheduleTempWarning[] = [];
   @property({ type: Boolean }) public preheatEnabled = true;
+  /** The room's lead limit while pre-heating is on (minutes); null = no limit of its own. */
+  @property({ attribute: false }) public preheatMaxMinutes: number | null = null;
   /** Which lead the pre-heat switch controls here ("" hides it). */
   @property({ type: String }) public preheatSides: "" | "heat" | "cool" | "both" = "";
   @property({ type: Boolean }) public followDeviceSetpoint = false;
@@ -315,6 +317,23 @@ export class RsScheduleSettings extends RsScheduleBase {
                 .text=${localize(PREHEAT_KEYS[this.preheatSides].hint, l)}
               ></rs-info-icon>
             </rs-list-row>`
+          : nothing
+      }
+      ${
+        this.preheatSides && this.preheatEnabled
+          ? html`<rs-list-row
+              clickable
+              chevron
+              wrap
+              icon="mdi:timer-sand"
+              .heading=${localize("schedule.preheat_limit_label", l)}
+              .value=${
+                this.preheatMaxMinutes != null
+                  ? formatMinutes(this.preheatMaxMinutes, l)
+                  : localize("schedule_editor.preheat_on", l)
+              }
+              @row-click=${open("preheat")}
+            ></rs-list-row>`
           : nothing
       }
       <rs-list-row
