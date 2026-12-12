@@ -90,10 +90,14 @@ class CompressorGroupState:
     # Start delay / run-on: the action the rooms want, and since when (monotonic)
     delay_wanted: str | None = None
     delay_wanted_since: float | None = None
-    # Overheat protection: rooms that stopped while the master heated (valves kept open until the
-    # master decides), and rooms whose valves stay open after it stopped, until (monotonic, wall clock)
-    overheat_pending: set[str] = field(default_factory=set)
+    # Overheat protection: rooms that stopped this cycle while the master heated (left as they are
+    # until the master decides), the last rooms waiting for the master to stop (valves open, until
+    # a monotonic deadline), and rooms whose valves stay open after it stopped, until (monotonic,
+    # wall clock). overheat_changed asks for a refresh, so the valves follow the decision at once.
+    overheat_new: set[str] = field(default_factory=set)
+    overheat_pending: dict[str, float] = field(default_factory=dict)
     overheat_hold: dict[str, tuple[float, float]] = field(default_factory=dict)
+    overheat_changed: bool = False
 
 
 class CompressorGroupManager:
@@ -139,6 +143,7 @@ class CompressorGroupManager:
                 for stale in set(state.member_started_at) - state.active_members:
                     del state.member_started_at[stale]
                 if not g.get("overheat_protection", False):
+                    state.overheat_new.clear()
                     state.overheat_pending.clear()
                     state.overheat_hold.clear()
         # Remove state for deleted groups
@@ -348,7 +353,7 @@ class CompressorGroupManager:
             return
         if not readable:
             state.desired_action = None
-            state.overheat_pending.clear()
+            self._drop_overheat_waiting(state)
             # A start delay or run-on counts only while the master can follow it
             self.clear_delay(group_id)
         state.master_unreadable = not readable and group.enforce_uniform_mode
@@ -402,49 +407,110 @@ class CompressorGroupManager:
                 return gid
         return None
 
-    def room_overheat_hold(self, group_id: str, area_id: str, *, was_heating: bool, heating: bool) -> float | None:
-        """Whether a room's valves in this group stay open this cycle, and until when.
+    def room_overheat_hold(
+        self, group_id: str, area_id: str, *, was_heating: bool, heating: bool
+    ) -> tuple[str, float | None] | None:
+        """What overheat protection does with a room's valves in this group this cycle.
 
-        Returns None when they don't, 0.0 while the room waits for the master's decision (it
-        stopped while the master heated), else the wall-clock end of the hold. A room heating
-        again ends its hold: it runs normally.
+        None: nothing, the room runs as usual. ``("wait", None)``: the room stopped while the
+        master heated, its valves stay as they are until the master decides (only the last
+        rooms are held). ``("open", None)``: one of the last rooms, the valves stay open until
+        the master stops. ``("open", until)``: the master stopped, the valves stay open until the
+        wall-clock ``until``. A room heating again, or the master heating again, ends it.
         """
         group = self._groups.get(group_id)
         state = self._states.get(group_id)
         if group is None or state is None or not group.overheat_protection:
             return None
         if heating:
-            state.overheat_pending.discard(area_id)
-            state.overheat_hold.pop(area_id, None)
+            self._drop_room_overheat(state, area_id)
             return None
+        now = monotonic()
         hold = state.overheat_hold.get(area_id)
         if hold is not None:
-            if monotonic() < hold[0]:
-                return hold[1]
+            if now < hold[0] and state.master_action != "heat":
+                return ("open", hold[1])
             del state.overheat_hold[area_id]
-        if was_heating and state.master_action == "heat":
-            state.overheat_pending.add(area_id)
-        return 0.0 if area_id in state.overheat_pending else None
+            return None
+        deadline = state.overheat_pending.get(area_id)
+        if deadline is not None:
+            if now < deadline and state.master_action == "heat":
+                return ("open", None)
+            # The master did not stop in time (no off mode, a failed call, a skipped cycle)
+            del state.overheat_pending[area_id]
+            return None
+        if area_id in state.overheat_new or (was_heating and state.master_action == "heat"):
+            state.overheat_new.add(area_id)
+            return ("wait", None)
+        return None
 
-    def drop_overheat_pending(self, group_id: str) -> None:
-        """The master keeps heating for other rooms (or can't be judged): stopped rooms close as usual."""
+    @staticmethod
+    def _drop_room_overheat(state: CompressorGroupState, area_id: str) -> None:
+        state.overheat_new.discard(area_id)
+        state.overheat_pending.pop(area_id, None)
+        state.overheat_hold.pop(area_id, None)
+
+    @staticmethod
+    def _drop_overheat_waiting(state: CompressorGroupState) -> None:
+        if state.overheat_new or state.overheat_pending:
+            state.overheat_changed = True
+        state.overheat_new.clear()
+        state.overheat_pending.clear()
+
+    def note_overheat_wish(self, group_id: str, action: str) -> None:
+        """The master's decision for the rooms that stopped this cycle.
+
+        Others still want heat: they close as usual. Nobody does: they are the last rooms and
+        keep their valves open until the master stops, at most the master's remaining minimum
+        run plus the hold time.
+        """
+        group = self._groups.get(group_id)
         state = self._states.get(group_id)
-        if state is not None:
-            state.overheat_pending.clear()
+        if group is None or state is None:
+            return
+        if action != "idle":
+            self._drop_overheat_waiting(state)
+            return
+        if not state.overheat_new:
+            return
+        now = monotonic()
+        run_left = 0.0
+        if state.master_on_since is not None:
+            run_left = max(0.0, group.min_run_seconds - (now - state.master_on_since))
+        for area_id in state.overheat_new:
+            state.overheat_pending[area_id] = now + run_left + group.overheat_hold_seconds
+        state.overheat_new.clear()
+        state.overheat_changed = True
+
+    def end_overheat_cycle(self, group_id: str) -> bool:
+        """After the master's turn: forget undecided rooms; whether the valves need a refresh now."""
+        state = self._states.get(group_id)
+        if state is None:
+            return False
+        if state.overheat_new:
+            # The master's turn ended before a decision: the rooms close as usual
+            state.overheat_new.clear()
+            state.overheat_changed = True
+        changed, state.overheat_changed = state.overheat_changed, False
+        return changed
 
     def clear_overheat(self, group_id: str) -> None:
-        """Climate control off: nothing is held open."""
+        """Climate control off (or no master to decide): nothing is held open."""
         state = self._states.get(group_id)
         if state is not None:
-            state.overheat_pending.clear()
+            self._drop_overheat_waiting(state)
             state.overheat_hold.clear()
+            state.overheat_changed = False
 
     def overheat_hold_left(self, group_id: str) -> float:
-        """Seconds until the group's next valve hold ends (0 without one)."""
+        """Seconds until the group's next valve hold or wait for the master ends (0 without one)."""
         state = self._states.get(group_id)
-        if state is None or not state.overheat_hold:
+        if state is None:
             return 0.0
-        return max(0.0, min(until for until, _ in state.overheat_hold.values()) - monotonic())
+        ends = [until for until, _ in state.overheat_hold.values()] + list(state.overheat_pending.values())
+        if not ends:
+            return 0.0
+        return max(0.0, min(ends) - monotonic())
 
     def supply_withheld(self, entity_ids: Iterable[str], action: str) -> bool:
         """Whether rooms needed or a start delay keeps the master from *action* for all these units.
@@ -539,12 +605,22 @@ class CompressorGroupManager:
             state.last_mode_action = action
             state.master_last_active = action
         group = self._groups.get(group_id)
-        if prev == "heat" and action == "idle" and group is not None and group.overheat_protection:
-            # The master stopped heating: the rooms that stopped last keep their valves open a while
-            now = monotonic()
-            for area_id in state.overheat_pending:
-                state.overheat_hold[area_id] = (now + group.overheat_hold_seconds, time() + group.overheat_hold_seconds)
-            state.overheat_pending.clear()
+        if group is not None and group.overheat_protection:
+            if prev == "heat" and action == "idle":
+                # The master stopped heating: the rooms that stopped last keep their valves open a while
+                now = monotonic()
+                for area_id in state.overheat_new | set(state.overheat_pending):
+                    state.overheat_hold[area_id] = (
+                        now + group.overheat_hold_seconds,
+                        time() + group.overheat_hold_seconds,
+                    )
+                state.overheat_new.clear()
+                state.overheat_pending.clear()
+                state.overheat_changed = bool(state.overheat_hold)
+            elif action == "heat" and prev != "heat" and state.overheat_hold:
+                # Heating again for another room: the held valves close while it fires
+                state.overheat_hold.clear()
+                state.overheat_changed = True
         if action != "idle" and (prev is None or prev == "idle"):
             state.master_on_since = monotonic()
             state.master_off_since = None

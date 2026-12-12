@@ -1296,3 +1296,22 @@ async def test_overheat_hold_also_while_the_room_cools():
 
     assert {"entity_id": TRV, "hvac_mode": "off"} not in _climate_calls(hass, "set_hvac_mode")
     assert [c["temperature"] for c in _climate_calls(hass, "set_temperature") if c["entity_id"] == TRV] == [29.5]
+
+
+@pytest.mark.asyncio
+async def test_overheat_hold_of_a_valve_only_trv_keeps_it_off():
+    """A TRV that takes the position only while off (#537) is not switched to heat, its valve opens."""
+    hass = _hass({TRV: _trv("off"), VP: _number(0)})
+    ctrl = _controller(hass, _off_room())
+
+    await ctrl.async_apply(
+        MODE_IDLE,
+        TargetTemps(heat=17.0, cool=None),
+        current_temp=21.0,
+        heating_boost_target=30.0,
+        valves_held_open={TRV},
+    )
+
+    assert "heat" not in _hvac_modes(hass)
+    assert _number_calls(hass) == [(VP, 100.0)]
+    assert _climate_calls(hass, "set_temperature") == []

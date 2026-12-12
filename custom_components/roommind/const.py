@@ -472,6 +472,8 @@ MAX_MASTER_DELAY_S = 3600
 DEFAULT_OVERHEAT_HOLD_S = 300
 MIN_OVERHEAT_HOLD_S = 60
 MAX_OVERHEAT_HOLD_S = 1800
+# Seconds until the valves follow an overheat protection decision (refresh after the boiler's turn)
+OVERHEAT_REFRESH_S = 1.0
 # Setpoints sent to a climate master (its own unit, e.g. a boiler's flow temperature)
 MIN_MASTER_TEMPERATURE = 5.0
 MAX_MASTER_TEMPERATURE = 90.0

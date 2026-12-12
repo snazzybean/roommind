@@ -1,11 +1,14 @@
 name: boiler-overheat-protection
 description: >
-  Gas boiler (water and heat exchanger with their own heat, pump run-on, safety limit) as
-  the main device of a shared system with overheat protection. Every morning the house
-  warms up from the night setback and the last person leaves while the boiler heats at
-  full load: all rooms stop at once. The boiler is switched off right away, the valves of
-  the rooms stay open 5 minutes so the boiler hands its heat on; the rooms count as off.
-  boiler-overheat-no-protection is the same house without the option.
+  Mechanism test of overheat protection: a gas boiler (water and heat exchanger with their
+  own heat, pump run-on, safety limit) is the main device of a shared system with the
+  option on. Every morning the house warms up from the night setback and the last person
+  leaves: all rooms stop at once. The boiler is switched off right away, the valves of the
+  rooms stay open 5 minutes, then close; the rooms count as off meanwhile.
+  The small house never loads the 18 kW boiler beyond its minimum, so the boiler does not
+  trip with or without the option: the scenario shows the valves are held, not that the
+  hold prevents a trip. boiler-overheat-no-protection is the same house without the option.
+  Compare the boiler's energy counters, not fuel per start.
 tags: [trv, compressor-group, master, presence]
 start: 2026-01-12T00:00
 duration: 3d
@@ -23,7 +26,8 @@ house:
         - entity_id: climate.kessel
           profile: generic_boiler
           # Wall-hung gas boiler: ~3 l of water in the exchanger plus its metal, 18 kW burner
-          # modulating down to 3.5 kW, ~150 kJ left in the hot exchanger when it stops
+          # modulating down to 3.5 kW (below that it overshoots 5 K and waits 3 min before it
+          # fires again), ~150 kJ left in the hot exchanger when it stops at full load
           water_capacity_kj_k: 12
           burner_w: 18000
           burner_min_w: 3500
@@ -81,6 +85,7 @@ timeline:
 expect:
   - {invariant: target_never_empty}
   - {invariant: no_rejected_commands}
+  - {check: "dev('climate.kessel').trips == 0", at: "+0d07h00m", label: no overheat trip}
   # Measured with boiler-overheat-no-protection (same leave at 06:20): the held valves add
   # 3-5 % to the rooms' afterglow in the hour after the stop, so residual heat learns those stops as usual
   - {check: "dev('climate.kessel').mode == 'off'", at: "+0d06h22m", label: boiler off at once (no run-on)}

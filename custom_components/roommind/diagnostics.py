@@ -230,7 +230,9 @@ def _build_compressor_state(coordinator: Any) -> dict[str, Any]:
                     entry["delay_pending"] = {"action": pending[0], "left_s": round(pending[1])}
             if group_cfg.overheat_protection:
                 entry["overheat_hold_s"] = group_cfg.overheat_hold_seconds
-                entry["overheat_pending"] = sorted(state.overheat_pending)
+                entry["overheat_pending_left_s"] = {
+                    area: round(max(0.0, deadline - now)) for area, deadline in state.overheat_pending.items()
+                }
                 entry["overheat_hold_left_s"] = {
                     area: round(max(0.0, until - now)) for area, (until, _) in state.overheat_hold.items()
                 }

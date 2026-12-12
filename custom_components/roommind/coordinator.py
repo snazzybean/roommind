@@ -51,6 +51,7 @@ from .const import (
     MODE_IDLE,
     OUTDOOR_UNAVAILABLE_NOTIFICATION_ID,
     OUTDOOR_UNAVAILABLE_NOTIFY_CYCLES,
+    OVERHEAT_REFRESH_S,
     OVERRIDE_CUSTOM,
     OVERRIDE_TURN_ON_REFRESH_DELAY_S,
     PRESENCE_OVERRIDE_END,
@@ -407,6 +408,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._master_delay_timers: dict[str, Callable[[], None]] = {}
         # Overheat protection: refresh when a group's valve hold ends
         self._overheat_timers: dict[str, Callable[[], None]] = {}
+        # Rooms overheat protection keeps on their boiler's heat while it still fires (residual heat)
+        self._overheat_boiler_rooms: set[str] = set()
         # Groups whose master refused a setpoint, warned about once
         self._master_setpoint_warned: set[str] = set()
         # Rooms whose group master held back their heat last cycle (residual heat sees them idle)
@@ -1649,16 +1652,20 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         )
         delivered_mode = MODE_IDLE if supply_withheld else mode
 
-        # Overheat protection (boiler): a room that stops while its group's boiler heats keeps its
-        # valves open until the boiler is off and the hold time has passed. The room itself is off
-        # (idle for the plan, the residual heat and the display); window, away and off hold all the same.
+        # Overheat protection (boiler): a room that stops while its group's boiler heats is left as
+        # it is until the boiler decides; the last rooms keep their valves open until the boiler is
+        # off and the hold time has passed. The room itself is off (idle for the plan and the
+        # display); window, away and off hold all the same.
         overheat_held_eids: set[str] = set()
+        overheat_waiting_eids: set[str] = set()
         overheat_hold_active = False
         overheat_hold_until: float | None = None
+        # The boiler still heats for the room (undecided or waiting for the boiler to stop)
+        overheat_boiler_on = False
         trv_eids = get_trv_eids(room.get("devices", []))
         overheat_gid = self._compressor_manager.overheat_group(trv_eids) if climate_active else None
         if overheat_gid is not None:
-            held_until = self._compressor_manager.room_overheat_hold(
+            overheat = self._compressor_manager.room_overheat_hold(
                 overheat_gid,
                 area_id,
                 was_heating=(
@@ -1666,14 +1673,21 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 ),
                 heating=mode == MODE_HEATING,
             )
-            if held_until is not None:
-                overheat_held_eids = {
+            if overheat is not None:
+                group_eids = {
                     eid
                     for eid in trv_eids
                     if self._compressor_manager.get_group_for_entity(eid) == overheat_gid and eid not in cycling_eids
                 }
-                overheat_hold_active = bool(overheat_held_eids)
-                overheat_hold_until = (held_until or None) if overheat_hold_active else None
+                overheat_boiler_on = overheat[1] is None and bool(group_eids)
+                if overheat[0] == "wait":
+                    overheat_waiting_eids = group_eids
+                else:
+                    overheat_held_eids = group_eids
+                    overheat_hold_active = bool(group_eids)
+                    overheat_hold_until = overheat[1] if overheat_hold_active else None
+        # The residual heat counts the stop once the boiler is off: until then the room still gets its heat
+        residual_mode = MODE_HEATING if overheat_boiler_on else delivered_mode
 
         # --- Residual heat transition tracking ---
         # After compressor constraints may have changed mode to IDLE.
@@ -1682,7 +1696,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             area_id,
             model=self._model_manager.get_model(area_id),
             system_type=system_type if radiator else "",
-            mode=delivered_mode,
+            mode=residual_mode,
             current_temp=current_temp_raw,
             T_outdoor=self.outdoor_temp_effective,
             dt_minutes=UPDATE_INTERVAL / 60.0,
@@ -1724,14 +1738,20 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             # A radiator's stored heat follows how long it ran, not the commanded pf: a TRV
             # with a boosted setpoint opens fully from a low pf on, and many never report
             # hvac_action. Its runs count at full power; the learned scale covers the rest.
-            residual_pf = 0.0 if supply_withheld else 1.0 if radiator and mode == MODE_HEATING else power_fraction
-            self._residual_tracker.update(
-                area_id,
-                delivered_mode,
-                residual_pf,
-                MODE_IDLE if area_id in self._supply_withheld_rooms else self._previous_modes.get(area_id, MODE_IDLE),
-                q_residual=q_residual,
+            residual_pf = (
+                0.0 if supply_withheld else 1.0 if radiator and residual_mode == MODE_HEATING else power_fraction
             )
+            if area_id in self._overheat_boiler_rooms:
+                residual_prev = MODE_HEATING
+            elif area_id in self._supply_withheld_rooms:
+                residual_prev = MODE_IDLE
+            else:
+                residual_prev = self._previous_modes.get(area_id, MODE_IDLE)
+            self._residual_tracker.update(area_id, residual_mode, residual_pf, residual_prev, q_residual=q_residual)
+        if overheat_boiler_on:
+            self._overheat_boiler_rooms.add(area_id)
+        else:
+            self._overheat_boiler_rooms.discard(area_id)
 
         if supply_withheld:
             self._supply_withheld_rooms.add(area_id)
@@ -1815,7 +1835,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     targets,
                     power_fraction=power_fraction,
                     current_temp=current_temp,
-                    exclude_eids=cycling_eids | coil_dry.controlled_eids | ac_dry.excluded_eids,
+                    exclude_eids=cycling_eids | coil_dry.controlled_eids | ac_dry.excluded_eids | overheat_waiting_eids,
                     heating_boost_target=device_max_temp,
                     ac_heating_boost_target=ac_device_max_temp,
                     cooling_boost_target=device_min_temp,
@@ -1948,7 +1968,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             supply_withheld=supply_withheld,
             ac_drying=ac_dry.active or (ac_dry.settling and mode == MODE_IDLE),
             compressor_held=compressor_forced_on,
-            overheat_hold=overheat_hold_active,
+            overheat_hold=bool(overheat_held_eids or overheat_waiting_eids),
         )
 
         room_state = self._build_room_state_dict(
@@ -4204,6 +4224,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return
         for gid, group in self._compressor_manager.get_groups().items():
             if not group.master_entity and not group.action_script and not group.enforce_uniform_mode:
+                self._compressor_manager.clear_overheat(gid)
                 continue
             try:
                 has_master = bool(group.master_entity)
@@ -4243,9 +4264,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 )
 
                 self._compressor_manager.set_desired_action(gid, new_action)
-                if new_action != "idle":
-                    # Others still want the master: rooms that stopped close their valves as usual
-                    self._compressor_manager.drop_overheat_pending(gid)
+                # Others still want the master: rooms that stopped close as usual; else they are the last
+                self._compressor_manager.note_overheat_wish(gid, new_action)
 
                 # Startup guard: don't idle the master while a member room is
                 # still waiting for its first temperature reading.
@@ -4346,13 +4366,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 self._schedule_overheat_refresh(gid)
 
     def _schedule_overheat_refresh(self, group_id: str) -> None:
-        """Refresh when a group's valve hold after an overheat-protected stop ends, so the valves close then."""
-        left = self._compressor_manager.overheat_hold_left(group_id)
+        """Refresh after an overheat protection decision, and when a valve hold or wait ends."""
+        changed = self._compressor_manager.end_overheat_cycle(group_id)
+        left = OVERHEAT_REFRESH_S if changed else self._compressor_manager.overheat_hold_left(group_id)
+        if (old := self._overheat_timers.pop(group_id, None)) is not None:
+            old()
         if left <= 0:
-            if (old := self._overheat_timers.pop(group_id, None)) is not None:
-                old()
-            return
-        if group_id in self._overheat_timers:
             return
 
         async def _due(_now: Any) -> None:

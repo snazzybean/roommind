@@ -3401,7 +3401,10 @@ class MPCController:
         """Keep a TRV fully open (heat mode, boost setpoint, a direct valve at 100 %).
 
         No retarget like the compressor hold: a target lowered when everyone left would close it.
+        A TRV that takes a valve position only while off (#537) stays off, its valve opens.
         """
+        if await self._async_drive_valve_only(eid, 1.0, effective_target):
+            return
         await self._call("set_hvac_mode", {"entity_id": eid, "hvac_mode": "heat"})
         await self._async_drive_valve(eid, 1.0, effective_target)
         await self._call(

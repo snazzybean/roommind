@@ -3,7 +3,8 @@ extends: boiler-overheat-protection
 description: >
   The house of boiler-overheat-protection without the option: when the last person leaves
   all valves close while the boiler stops (here without run-on), its remaining heat stays
-  in the boiler. Reference for the trips and for the residual heat the held valves add.
+  in the boiler. Reference for the residual heat the held valves add (mechanism test: the
+  boiler does not trip here either, the house is too small to load it).
 tags: [trv, compressor-group, master, presence]
 roommind:
   settings:

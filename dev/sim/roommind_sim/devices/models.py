@@ -643,7 +643,8 @@ class Boiler(SimDevice):
     burner fires while switched on and someone draws heat.
 
     With ``water_capacity_kj_k`` the boiler keeps an energy balance of its own water and
-    heat exchanger: a modulating burner (``burner_w``, cycling below ``burner_min_w``),
+    heat exchanger: a modulating burner (``burner_w``; below ``burner_min_w`` it overshoots
+    by ``cycle_hysteresis_k``, stops and waits ``burner_anti_cycle_s`` before it fires again),
     heat stored in the exchanger that reaches the water after the burner stops
     (``afterheat_kj``), a pump that runs on for ``pump_run_on_s`` after the burner (no
     flow to the radiators once it stops) and a safety limit ``overheat_c`` whose trips
@@ -664,6 +665,8 @@ class Boiler(SimDevice):
         self._afterheat_j = 0.0
         self._pump_until = 0.0
         self._tripped = False
+        self._burning = False
+        self._burner_off_at = float("-inf")
 
     def serves(self, entity_id: str) -> bool:
         serves = self.spec.params.get("serves", "all")
@@ -692,12 +695,24 @@ class Boiler(SimDevice):
             return {}
         capacity = float(p["water_capacity_kj_k"]) * 1000
         firing = 0.0
+        hysteresis = float(p.get("cycle_hysteresis_k", 5))
         if on:
             want = self.load_w + capacity * (target - self.t_water) / max(warmup, dt)
-            if want >= float(p.get("burner_min_w", 3500)):
-                firing = min(want, float(p.get("burner_w", 18000)))
-            elif self.t_water < target - float(p.get("cycle_hysteresis_k", 5)):
-                firing = float(p.get("burner_min_w", 3500))  # below its minimum it cycles
+            if self._burning and self.t_water >= target + hysteresis:
+                # Below its minimum load the water overshoots: the burner stops
+                self._burning = False
+                self._burner_off_at = env.now
+            elif (
+                not self._burning
+                and self.t_water < target - hysteresis
+                and env.now - self._burner_off_at >= float(p.get("burner_anti_cycle_s", 180))
+            ):
+                self._burning = True
+            if self._burning:
+                firing = clamp(want, float(p.get("burner_min_w", 3500)), float(p.get("burner_w", 18000)))
+        elif self._burning:
+            self._burning = False
+            self._burner_off_at = env.now
         # The hot exchanger holds heat in proportion to the burner load and hands it to the
         # water with its own time constant: taken from the flame while it charges, given back
         # after a stop (energy is kept, a cycling burner gets no heat for free)
@@ -741,6 +756,8 @@ class Boiler(SimDevice):
             "pump_until": self._pump_until,
             "overheat_trips": self.overheat_trips,
             "t_water_max": self.t_water_max,
+            "burning": self._burning,
+            "burner_off_at": self._burner_off_at if self._burner_off_at != float("-inf") else None,
         }
 
     def _restore_model_state(self, data: dict[str, Any]) -> None:
@@ -750,6 +767,9 @@ class Boiler(SimDevice):
         self._pump_until = data.get("pump_until", 0.0)
         self.overheat_trips = data.get("overheat_trips", 0)
         self.t_water_max = data.get("t_water_max")
+        self._burning = data.get("burning", False)
+        off_at = data.get("burner_off_at")
+        self._burner_off_at = float("-inf") if off_at is None else off_at
 
 
 MODELS: dict[str, type[SimDevice]] = {

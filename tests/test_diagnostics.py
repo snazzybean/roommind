@@ -817,7 +817,7 @@ async def test_diagnostics_compressor_overheat_protection(hass, mock_config_entr
         overheat_hold_seconds=300,
     )
     group_state = CompressorGroupState(
-        overheat_pending={"office"}, overheat_hold={"living": (now + 120, time.time() + 120)}
+        overheat_pending={"office": now + 600}, overheat_hold={"living": (now + 120, time.time() + 120)}
     )
     coordinator = _make_coordinator(compressor_groups={"g1": group_cfg}, compressor_states={"g1": group_state})
     hass.data[DOMAIN] = {"store": store, "coordinator": coordinator}
@@ -826,5 +826,5 @@ async def test_diagnostics_compressor_overheat_protection(hass, mock_config_entr
 
     cg = result["compressor_groups"]["g1"]
     assert cg["overheat_hold_s"] == 300
-    assert cg["overheat_pending"] == ["office"]
+    assert 598 <= cg["overheat_pending_left_s"]["office"] <= 600
     assert 118 <= cg["overheat_hold_left_s"]["living"] <= 120
