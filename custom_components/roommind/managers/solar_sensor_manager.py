@@ -188,6 +188,7 @@ class SolarSensorManager:
         q_model: float,
         shading_factor: float,
         now: float,
+        covers_known: bool = True,
     ) -> RoomSolar | None:
         """Solar input of the room this cycle; None while it runs on the weather model (no or new sensor)."""
         if not entity_id:
@@ -212,7 +213,8 @@ class SolarSensorManager:
         capped = raw is not None and self._at_cap(st, raw, _sun_day(now, lon))
         b = _bin(solar_azimuth(lat, lon, now))
         is_open = shading_factor >= SOLAR_SENSOR_OPEN_SHADING
-        learn = raw is not None and not capped and is_open and q_model >= SOLAR_SENSOR_LEARN_MIN_Q
+        # Covers that report nothing (after a restart) give no sample for calibration, profile or position
+        learn = raw is not None and not capped and is_open and covers_known and q_model >= SOLAR_SENSOR_LEARN_MIN_Q
 
         if st.scale is None:
             # Unsupported only once the sensor shows a unit RoomMind cannot use, not while it has no state
@@ -241,7 +243,7 @@ class SolarSensorManager:
         if learn and m is not None:
             self._learn(st, b, m / q_model, dt_h, now)
             self.learned = True
-        elif m is not None and not capped and not is_open and q_model >= SOLAR_SENSOR_LEARN_MIN_Q:
+        elif m is not None and not capped and covers_known and not is_open and q_model >= SOLAR_SENSOR_LEARN_MIN_Q:
             self._judge_position(st, b, m / q_model, shading_factor, q_model * dt_h)
 
         dev = _fade(st.deviation, now - st.deviation_ts) if st.deviation_ts is not None else 1.0

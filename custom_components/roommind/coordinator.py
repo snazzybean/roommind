@@ -1382,7 +1382,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         shading_factor = cover_pos_result.shading_factor
         # Sun sensor (#303): None runs the room on the weather model, as without one
         room_solar = self._solar_sensors.update(
-            area_id, room.get("solar_sensor", ""), self._current_q_solar, shading_factor, time.time()
+            area_id,
+            room.get("solar_sensor", ""),
+            self._current_q_solar,
+            shading_factor,
+            time.time(),
+            covers_known=not cover_pos_result.unreadable,
         )
         if room_solar is None:
             self._room_solar.pop(area_id, None)

@@ -58,7 +58,7 @@ def _east(ts):
     return 2.0 if solar_azimuth(LAT, LON, ts) < 180.0 else 0.0
 
 
-def _run(mgr, hass, start, hours, value_of, shading_of=lambda ts: 1.0, area="room", **state_kw):
+def _run(mgr, hass, start, hours, value_of, shading_of=lambda ts: 1.0, area="room", covers_known=True, **state_kw):
     """Drive the manager for *hours*; value_of(ts, q_model, shading) is the sensor reading."""
     out = None
     ts = start
@@ -67,7 +67,7 @@ def _run(mgr, hass, start, hours, value_of, shading_of=lambda ts: 1.0, area="roo
         q = _q(ts)
         sf = shading_of(ts)
         hass.set(SENSOR, _state(value_of(ts, q, sf), reported=ts, **state_kw))
-        out = mgr.update(area, SENSOR, q, sf, ts)
+        out = mgr.update(area, SENSOR, q, sf, ts, covers_known=covers_known)
         ts += STEP
     return out, ts
 
@@ -188,6 +188,30 @@ def test_closed_covers_never_teach_the_forecast():
     assert mgr._rooms["room"].profile == before
     f = out.factors(noon, 12, 5.0)
     assert min(f) > 0.9
+
+
+def test_covers_without_a_position_teach_nothing():
+    """Unavailable covers (after a restart) are not open: no calibration sample, no profile update, no position."""
+    hass = _Hass()
+    mgr = SolarSensorManager(hass)
+    _, ts = _run(mgr, hass, DAY0, 48, lambda ts, q, sf: 1000.0 * q, covers_known=False)
+    assert mgr.status("room")["state"] == "learning"
+
+    mgr, hass, ts = _calibrated()
+    before = list(mgr._rooms["room"].profile)
+    noon = ts + 12 * 3600
+    _run(mgr, hass, noon - 2 * 3600, 2, lambda ts, q, sf: 500.0 * q, covers_known=False)
+    assert mgr._rooms["room"].profile == before
+    _run(
+        mgr,
+        hass,
+        noon - 2 * 3600,
+        2,
+        lambda ts, q, sf: 1000.0 * q * CLOSED,
+        shading_of=lambda ts: CLOSED,
+        covers_known=False,
+    )
+    assert mgr.status("room")["position"] is None
 
 
 def test_unknown_position_uses_the_model_while_shaded():

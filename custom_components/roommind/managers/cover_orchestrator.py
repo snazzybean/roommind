@@ -58,6 +58,7 @@ class CoverPositionResult:
 
     shading_factor: float
     positions: list[int]
+    unreadable: bool = False  # covers configured, none reports a position
 
 
 @dataclass
@@ -117,7 +118,11 @@ class CoverOrchestrator:
             )
 
         shading_factor = compute_shading_factor(cover_positions)
-        return CoverPositionResult(shading_factor=shading_factor, positions=cover_positions)
+        return CoverPositionResult(
+            shading_factor=shading_factor,
+            positions=cover_positions,
+            unreadable=bool(cover_eids) and not cover_positions,
+        )
 
     async def async_process(
         self,
