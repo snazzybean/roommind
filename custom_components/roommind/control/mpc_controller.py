@@ -87,7 +87,7 @@ from ..utils.device_utils import (
     has_reliable_hvac_modes,
 )
 from ..utils.temp_utils import celsius_delta_to_ha, celsius_to_ha_temp
-from .direct_valve import async_release_valve, async_set_valve, clear_valve_cache
+from .direct_valve import async_release_valve, async_set_valve, clear_valve_cache, held_off_opening
 from .mpc_optimizer import (
     MPCOptimizer,
     MPCPlan,
@@ -566,6 +566,10 @@ async def _confirm_off(
     """
     sent = _off_sent.get(entity_id)
     if sent is None:
+        return
+    if held_off_opening(entity_id) is not None:
+        # A TRV kept off while RoomMind holds its valve (#537) runs on that valve, not on a lost off
+        del _off_sent[entity_id]
         return
     action = state.attributes.get("hvac_action")
     now = _now()
