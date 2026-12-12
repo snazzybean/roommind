@@ -319,8 +319,9 @@ async def async_release_valve(
     A valve RoomMind holds is always sent (its state may still show the old degrees or
     lag behind the last send) and stays on record until the entities answered. Degrees
     that after the dwell still show the held position, or what they showed when the release
-    went out, get it again with the next call (#640). One it does not hold is checked once after the start (a restart forgets what
-    was held), so degrees set by hand while RoomMind does not control the TRV stay. ``hand_back``
+    went out, get it again with the next call (#640). One it does not hold is checked once
+    after the start (a restart forgets what was held), so degrees set by hand while
+    RoomMind does not control the TRV stay. ``hand_back``
     (RoomMind lets go for good: climate control off, room removed, unload) also sets the
     TRV to the room target it was pinned for; its proportional setpoint would otherwise
     heat the room flat out once the valve is free. A TRV that was kept off while its valve
