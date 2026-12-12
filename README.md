@@ -64,7 +64,7 @@
 | custom\_components/roommind/utils/schedule\_utils.py               |      348 |        3 |     99% |   538-540 |
 | custom\_components/roommind/utils/sensor\_utils.py                 |       29 |        1 |     97% |        25 |
 | custom\_components/roommind/utils/temp\_utils.py                   |       26 |        0 |    100% |           |
-| custom\_components/roommind/websocket\_api.py                      |      411 |        3 |     99% |862, 1122-1127 |
+| custom\_components/roommind/websocket\_api.py                      |      411 |        3 |     99% |864, 1124-1129 |
 | **TOTAL**                                                          | **13228** |  **218** | **98%** |           |
 
 
