@@ -1159,6 +1159,7 @@
   "sensors.humidity_max_info": "Od tej wartości pomieszczenie jest zbyt wilgotne, a ponownie prawidłowe 5 % poniżej. W łazience 70 % ogranicza pracę wentylatora do czasu po prysznicu.",
   "sensors.ac_dry": "Klimatyzator może osuszać",
   "sensors.ac_dry_info": "Bez własnego osuszacza RoomMind uruchamia dostępny tryb dry klimatyzatora, gdy pomieszczenie jest zbyt wilgotne i nie potrzebuje ogrzewania ani chłodzenia. Kończy krótko powyżej dolnego celu, aby pomieszczenie się nie wychłodziło. Jeśli jest osuszacz, klimatyzator zastępuje go dopiero po 10 minutach niedostępności.",
+  "sensors.ac_dry_heat_only_note": "W trybie Tylko ogrzewanie klimatyzator nie osusza powietrza. Użyj osuszacza albo trybu Auto.",
   "sensors.humidity_min": "Dolny limit",
   "sensors.humidity_min_info": "Od tej wartości pomieszczenie jest zbyt suche, a ponownie prawidłowe 5 % powyżej. Co najmniej 10 % poniżej górnego limitu.",
   "detail.sensors.dehumidifier": "Osuszacz",

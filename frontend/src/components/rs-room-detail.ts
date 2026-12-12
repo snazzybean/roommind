@@ -858,6 +858,7 @@ export class RsRoomDetail extends LitElement {
         .roomFanChoice=${this._roomFanChoice()}
         .acDryEnabled=${this._acDryEnabled}
         .acDryChoice=${this._acDryChoice()}
+        .acDryHeatOnly=${this._climateMode === "heat_only" && this._devices.some((d) => d.type === "ac")}
         .moldDetectionEnabled=${this.moldDetectionEnabled}
         .moldPreventionEnabled=${this.moldPreventionEnabled}
         .moldPreventionIntensityGlobal=${this.moldPreventionIntensityGlobal}
@@ -1128,6 +1129,7 @@ export class RsRoomDetail extends LitElement {
             .roomFanChoice=${this._roomFanChoice()}
             .acDryEnabled=${this._acDryEnabled}
             .acDryChoice=${this._acDryChoice()}
+            .acDryHeatOnly=${this._climateMode === "heat_only" && this._devices.some((d) => d.type === "ac")}
             .moldDetectionEnabled=${this.moldDetectionEnabled}
             .moldPreventionEnabled=${this.moldPreventionEnabled}
             .moldPreventionIntensityGlobal=${this.moldPreventionIntensityGlobal}

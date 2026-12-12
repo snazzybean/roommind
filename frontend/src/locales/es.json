@@ -1159,6 +1159,7 @@
   "sensors.humidity_max_info": "A partir de este valor la habitación se considera demasiado húmeda, y vuelve a estar bien un 5 % por debajo. En un baño, con un 70 % el extractor solo funciona después de la ducha.",
   "sensors.ac_dry": "El aire acondicionado puede deshumidificar",
   "sensors.ac_dry_info": "Si la habitación no tiene deshumidificador propio, RoomMind pone en modo deshumidificación un aire acondicionado que lo ofrezca, mientras la habitación esté demasiado húmeda y no necesite ni calefacción ni refrigeración. Se detiene poco por encima del objetivo inferior para que la habitación no se enfríe. Con deshumidificador, el aire acondicionado solo interviene cuando este lleva 10 minutos sin estar disponible.",
+  "sensors.ac_dry_heat_only_note": "En el modo Solo calor, el aire acondicionado no deshumidifica. Usa un deshumidificador o el modo Automático.",
   "sensors.humidity_min": "Límite inferior",
   "sensors.humidity_min_info": "A partir de este valor la habitación se considera demasiado seca, y vuelve a estar bien un 5 % por encima. Al menos un 10 % por debajo del límite superior.",
   "detail.sensors.dehumidifier": "Deshumidificador",

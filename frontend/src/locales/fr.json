@@ -1159,6 +1159,7 @@
   "sensors.humidity_max_info": "À partir de cette valeur, la pièce est trop humide, de nouveau correcte 5 % en dessous. Dans une salle de bains, 70 % limite le ventilateur à l’après-douche.",
   "sensors.ac_dry": "Le climatiseur peut déshumidifier",
   "sensors.ac_dry_info": "Sans déshumidificateur propre à la pièce, RoomMind passe un climatiseur qui propose le mode déshumidification dans ce mode tant que la pièce est trop humide et n’a besoin ni de chauffage ni de refroidissement. Il s’arrête un peu au-dessus de la consigne basse pour que la pièce ne refroidisse pas. Avec un déshumidificateur, le climatiseur ne prend le relais que si celui-ci est injoignable depuis 10 minutes.",
+  "sensors.ac_dry_heat_only_note": "En mode Chauffer seulement, le climatiseur ne déshumidifie pas. Utilisez un déshumidificateur ou le mode Auto.",
   "sensors.humidity_min": "Limite basse",
   "sensors.humidity_min_info": "À partir de cette valeur, la pièce est trop sèche, de nouveau correcte 5 % au-dessus. Au moins 10 % sous la limite haute.",
   "detail.sensors.dehumidifier": "Déshumidificateur",

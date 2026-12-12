@@ -1159,6 +1159,7 @@
   "sensors.humidity_max_info": "Da questo valore la stanza è troppo umida, di nuovo a posto 5 % sotto. In bagno con 70 % il ventilatore funziona solo dopo la doccia.",
   "sensors.ac_dry": "Il condizionatore può deumidificare",
   "sensors.ac_dry_info": "Senza un deumidificatore proprio, RoomMind mette in modalità deumidificazione un condizionatore che la offre, finché la stanza è troppo umida e non ha bisogno né di riscaldare né di raffrescare. Si ferma poco sopra la temperatura obiettivo inferiore, così la stanza non si raffredda. Con un deumidificatore il condizionatore interviene solo se questo non è raggiungibile da 10 minuti.",
+  "sensors.ac_dry_heat_only_note": "In modalità Solo riscaldamento il climatizzatore non deumidifica. Usa un deumidificatore o la modalità Auto.",
   "sensors.humidity_min": "Limite inferiore",
   "sensors.humidity_min_info": "Da questo valore la stanza è troppo secca, di nuovo a posto 5 % sopra. Almeno 10 % sotto il limite superiore.",
   "detail.sensors.dehumidifier": "Deumidificatore",

@@ -1159,6 +1159,7 @@
   "sensors.humidity_max_info": "Ab diesem Wert gilt der Raum als zu feucht, wieder gut 5 % darunter. Im Bad sorgen 70 % dafür, dass der Lüfter nur nach dem Duschen läuft.",
   "sensors.ac_dry": "Klimaanlage darf entfeuchten",
   "sensors.ac_dry_info": "Ohne eigenen Entfeuchter stellt RoomMind eine Klimaanlage mit Entfeuchtungsmodus darauf, solange der Raum zu feucht ist und weder Heizen noch Kühlen braucht. Sie hört kurz über der unteren Zieltemperatur auf, damit der Raum nicht auskühlt. Mit Entfeuchter springt sie nur ein, wenn er 10 Minuten nicht erreichbar ist.",
+  "sensors.ac_dry_heat_only_note": "Im Modus Nur Heizen entfeuchtet die Klimaanlage nicht. Nimm einen Entfeuchter oder den Modus Automatisch.",
   "sensors.humidity_min": "Untergrenze",
   "sensors.humidity_min_info": "Ab diesem Wert gilt der Raum als zu trocken, wieder gut 5 % darüber. Mindestens 10 % unter der Obergrenze.",
   "detail.sensors.dehumidifier": "Entfeuchter",

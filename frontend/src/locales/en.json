@@ -1159,6 +1159,7 @@
   "sensors.humidity_max_info": "From this value on the room counts as too humid, fine again 5 % below. In a bathroom 70 % keeps the fan to the time after a shower.",
   "sensors.ac_dry": "Air conditioner may dehumidify",
   "sensors.ac_dry_info": "Without a dehumidifier of its own, RoomMind puts an air conditioner that offers dry mode into it while the room is too humid and needs neither heating nor cooling. It stops shortly above the lower target so the room does not cool down. With a dehumidifier the air conditioner only steps in once that has been unreachable for 10 minutes.",
+  "sensors.ac_dry_heat_only_note": "In Heat Only mode the air conditioner does not dehumidify. Use a dehumidifier, or the Auto mode.",
   "sensors.humidity_min": "Lower limit",
   "sensors.humidity_min_info": "From this value on the room counts as too dry, fine again 5 % above. At least 10 % below the upper limit.",
   "detail.sensors.dehumidifier": "Dehumidifier",
