@@ -8,10 +8,10 @@
 | custom\_components/roommind/binary\_sensor.py                      |       80 |        0 |    100% |           |
 | custom\_components/roommind/climate.py                             |      489 |        1 |     99% |       743 |
 | custom\_components/roommind/config\_flow.py                        |       11 |       11 |      0% |      3-23 |
-| custom\_components/roommind/const.py                               |      281 |        0 |    100% |           |
+| custom\_components/roommind/const.py                               |      282 |        0 |    100% |           |
 | custom\_components/roommind/control/\_\_init\_\_.py                |        0 |        0 |    100% |           |
 | custom\_components/roommind/control/analytics\_simulator.py        |      256 |        2 |     99% |   93, 126 |
-| custom\_components/roommind/control/direct\_valve.py               |      142 |        0 |    100% |           |
+| custom\_components/roommind/control/direct\_valve.py               |      215 |        0 |    100% |           |
 | custom\_components/roommind/control/mpc\_controller.py             |     1842 |       53 |     97% |330, 464-465, 471-472, 484-494, 1047-1049, 1160-1167, 1204-1206, 1261-1262, 1285, 1550, 2472, 2712, 2715, 2835-2837, 2863-2865, 2867-2878, 2907, 3022, 3108-3110, 3207-3209, 3236-3238, 3802, 3823, 3958, 3960, 3971, 3973, 3978, 3983, 4005, 4007 |
 | custom\_components/roommind/control/mpc\_optimizer.py              |      509 |        2 |     99% |  764, 875 |
 | custom\_components/roommind/control/residual\_heat.py              |       61 |        0 |    100% |           |
@@ -64,7 +64,7 @@
 | custom\_components/roommind/utils/sensor\_utils.py                 |       29 |        1 |     97% |        25 |
 | custom\_components/roommind/utils/temp\_utils.py                   |       26 |        0 |    100% |           |
 | custom\_components/roommind/websocket\_api.py                      |      411 |        3 |     99% |861, 1121-1126 |
-| **TOTAL**                                                          | **12923** |  **222** | **98%** |           |
+| **TOTAL**                                                          | **12997** |  **222** | **98%** |           |
 
 
 ## Setup coverage badge
