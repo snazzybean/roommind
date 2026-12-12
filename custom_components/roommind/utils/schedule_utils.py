@@ -297,6 +297,7 @@ def resolve_targets_at_time(
     away_heat: float | None = None,
     away_cool: float | None = None,
     override_off: bool = False,
+    shift_at_home: Callable[[TargetTemps], TargetTemps] | None = None,
 ) -> TargetTemps:
     """Resolve dual heat/cool target temps at a specific timestamp.
 
@@ -304,6 +305,8 @@ def resolve_targets_at_time(
     ``room_vacant`` caps the schedule result at eco (occupancy eco, #180).
     With presence_away_action "away", nobody home uses away_heat/away_cool (see away_target_temps).
     ``override_off``: the override holds the room off (#637).
+    ``shift_at_home`` moves the at-home targets with the electricity price, so the away level is
+    bounded by what applies at home right then.
     """
     # 1. Override — split heat/cool dead-band (skipped when presence-away suppresses it)
     held = override_off or override_heat is not None or override_cool is not None
@@ -328,12 +331,16 @@ def resolve_targets_at_time(
         )
         return cap_to_eco(targets, eco_heat, eco_cool) if room_vacant else targets
 
+    def at_home_shifted() -> TargetTemps:
+        targets = at_home()
+        return shift_at_home(targets) if shift_at_home is not None and not room_vacant else targets
+
     # 2.5 Presence
     if presence_away:
         if presence_away_action == "off":
             return TargetTemps(heat=None, cool=None)
         if presence_away_action == "away":
-            return away_target_temps(away_heat, away_cool, eco_heat, eco_cool, at_home)
+            return away_target_temps(away_heat, away_cool, eco_heat, eco_cool, at_home_shifted)
         return TargetTemps(heat=eco_heat, cool=eco_cool)
     # 3. Schedule blocks
     return at_home()
@@ -686,6 +693,21 @@ def price_shifted(
     return shifted, (delta(shifted.heat, targets.heat), delta(shifted.cool, targets.cool))
 
 
+def at_home_price_shift(
+    ts: float, room: dict, settings: dict, price_signal: PriceSignal | None
+) -> Callable[[TargetTemps], TargetTemps]:
+    """Moves at-home schedule targets with the price at ``ts``, the bound for the away level.
+
+    Unlike ``price_shifted`` it ignores an override that absence suspends: at home the
+    schedule target would be moving with the price.
+    """
+    shift = float(room.get("price_shift") or 0.0)
+    if price_signal is None or shift <= 0 or room.get("is_outdoor"):
+        return lambda targets: targets
+    direction = price_signal.direction_at(ts)
+    return lambda targets: apply_price_shift(targets, direction, shift)
+
+
 def make_target_resolver(
     schedule_blocks: dict | None,
     room: dict,
@@ -744,6 +766,7 @@ def make_target_resolver(
             away_heat=room.get("away_heat"),
             away_cool=room.get("away_cool"),
             override_off=is_override_off(room),
+            shift_at_home=at_home_price_shift(ts, room, settings, price_signal),
         )
         if targets.heat is None and targets.cool is None:
             return targets

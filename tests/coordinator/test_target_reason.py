@@ -13,6 +13,7 @@ from custom_components.roommind.const import (
     TARGET_REASON_VACANT,
     TARGET_REASON_VACATION,
 )
+from custom_components.roommind.utils.price_utils import LEVEL_EXPENSIVE, PriceSignal
 
 from .conftest import SAMPLE_ROOM, _create_coordinator, _make_store_mock, make_mock_states_get
 
@@ -135,3 +136,17 @@ def test_presence_away_level_is_capped_by_the_schedule(hass, mock_config_entry):
     coordinator._resolve_schedule_targets = lambda *a: _targets(21.0, 24.0)
     targets, _ = coordinator._resolve_target_temps_and_reason(room, settings, room_vacant=True)
     assert targets.heat == 17.0
+
+
+def test_presence_away_level_follows_the_price_shift_at_home(hass, mock_config_entry):
+    """#530: an expensive hour lowers home to 20; away 20.5 must not stay above it."""
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    coordinator._is_presence_away = lambda room, settings: True
+    coordinator._price_manager.signal = PriceSignal(current_level=LEVEL_EXPENSIVE, now=time.time())
+    settings = {"presence_away_action": "away"}
+    room = {**SAMPLE_ROOM, "eco_heat": 17.0, "eco_cool": 27.0, "away_heat": 20.5, "price_shift": 1.0}
+    coordinator._resolve_schedule_targets = lambda *a: _targets(21.0, 27.0)
+    targets, _ = coordinator._resolve_target_temps_and_reason(room, settings)
+    assert targets.heat == 20.0
+    targets, _ = coordinator._resolve_target_temps_and_reason({**room, "price_shift": 0}, settings)
+    assert targets.heat == 20.5

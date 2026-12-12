@@ -132,3 +132,22 @@ def test_resolve_targets_caps_away_at_the_schedule_block():
         time.time(), **off, presence_away=True, presence_away_action="away", schedule_off_action="off", away_heat=16.0
     )
     assert result == TargetTemps(heat=None, cool=None)
+
+
+def test_away_is_capped_by_the_price_shifted_home_target():
+    """#530: home 21 coasts to 20 in an expensive hour; away 20.5 must not stay above it."""
+    from custom_components.roommind.utils.price_utils import LEVEL_EXPENSIVE, PriceSignal
+
+    room = {"comfort_heat": 21.0, "eco_heat": 17.0, "away_heat": 20.5, "price_shift": 1.0, "climate_mode": "heat_only"}
+    settings = {"presence_away_action": "away"}
+    now = time.time()
+    signal = PriceSignal(current_level=LEVEL_EXPENSIVE, now=now)
+    away = make_target_resolver(None, room, settings, presence_away=True, price_signal=signal)(now)
+    home = make_target_resolver(None, room, settings, price_signal=signal)(now)
+    assert home.heat == 20.0
+    assert away.heat == 20.0
+    plain = make_target_resolver(None, {**room, "price_shift": 0}, settings, presence_away=True, price_signal=signal)
+    assert plain(now).heat == 20.5
+    # an empty room stays at eco and never takes the shift
+    vacant = make_target_resolver(None, room, settings, presence_away=True, room_vacant=True, price_signal=signal)(now)
+    assert vacant.heat == 17.0

@@ -3065,8 +3065,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         room_vacant: bool,
     ) -> TargetTemps:
         """What step 3 would resolve if someone were home, the bound for the away level."""
+        from .utils.schedule_utils import at_home_price_shift
+
         targets = self._resolve_schedule_targets(room, settings, schedule_blocks, schedule_entity_id)
-        return self._cap_vacant(room, targets) if room_vacant else targets
+        if room_vacant:
+            return self._cap_vacant(room, targets)
+        return at_home_price_shift(time.time(), room, settings, self._price_manager.signal)(targets)
 
     def _resolve_schedule_targets(
         self,

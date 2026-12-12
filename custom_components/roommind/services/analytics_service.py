@@ -181,6 +181,7 @@ async def _compute_target_forecast(
     """
     from ..utils.presence_utils import is_presence_away
     from ..utils.schedule_utils import (
+        at_home_price_shift,
         cap_cool_only_heat,
         get_active_schedule_entity,
         make_preheat_lead_resolver,
@@ -237,6 +238,7 @@ async def _compute_target_forecast(
             away_heat=room.get("away_heat"),
             away_cool=room.get("away_cool"),
             override_off=is_override_off(room),
+            shift_at_home=at_home_price_shift(ts, room, settings, price_signal),
         )
         targets, (shift_heat, shift_cool) = price_shifted(
             targets, ts, room, settings, price_signal, presence_away=presence_away, room_vacant=room_vacant
