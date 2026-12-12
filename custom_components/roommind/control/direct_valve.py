@@ -19,7 +19,7 @@ found open after a start is closed once.
 Zigbee2MQTT takes a write as done once it is published, also when the delivery to the TRV
 fails (#640). Degrees that do not show the held position go out again after the dwell, then
 ever more rarely up to ``VALVE_RESEND_MAX_SECONDS``; so does a release while the room keeps
-releasing the valve every cycle (idle, climate control off), not a release sent only once
+releasing the valve every cycle (e.g. idle, climate control off), not a release sent only once
 (room deleted or resting, entities removed, unload).
 """
 
@@ -296,9 +296,8 @@ async def async_release_valve(
     A valve RoomMind holds is always sent (its state may still show the old degrees or
     lag behind the last send) and stays on record until the entities answered. Degrees
     that still show the released position after the dwell go out again with the next call
-    (#640). One it
-    does not hold is checked once after the start (a restart forgets what was held), so
-    degrees set by hand while RoomMind does not control the TRV stay. ``hand_back``
+    (#640). One it does not hold is checked once after the start (a restart forgets what
+    was held), so degrees set by hand while RoomMind does not control the TRV stay. ``hand_back``
     (RoomMind lets go for good: climate control off, room removed, unload) also sets the
     TRV to the room target it was pinned for; its proportional setpoint would otherwise
     heat the room flat out once the valve is free. A TRV that was kept off while its valve
@@ -350,8 +349,8 @@ async def _async_release_again(
     """Send a release again to the degrees that still show the position it released (#640).
 
     Same timing as a lost position in ``async_set_valve``. A degree that shows anything else
-    got the release or was set by hand after it and stays (one set by hand to the very value
-    released looks like a lost release); the record ends with the last one.
+    got the release or was set by hand after it and stays (one set by hand to the position
+    held before the release looks like a lost release); the record ends with the last one.
     """
     record = _releasing.get(climate_eid)
     if record is None:
