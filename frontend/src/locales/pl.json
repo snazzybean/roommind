@@ -625,6 +625,7 @@
   "heat_source.ac_min_outdoor_hint": "Poniżej tej temperatury zewnętrznej grzeją tylko grzejniki, aby chronić urządzenie. Od wartości „Nie grzej powyżej” w ustawieniach (Sterowanie) klimatyzator nigdy nie grzeje, tylko chłodzi.",
   "heat_source.summary_disabled": "Wyłączone: grzejniki i klimatyzator grzeją razem",
   "heat_source.summary_disabled_heat_only": "Wyłączone: grzeją tylko grzejniki",
+  "heat_source.summary_ac_cool_only": "Klimatyzator tylko chłodzi, grzeją grzejniki",
   "heat_source.rule_outdoor": "Klimatyzator powyżej {temp} na zewnątrz, w innym razie grzejniki",
   "heat_source.rule_gap": "Grzejniki od {delta} poniżej celu, w innym razie klimatyzator",
   "heat_source.both_from": "Oba grzeją od {delta} poniżej celu",

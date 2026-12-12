@@ -625,6 +625,7 @@
   "heat_source.ac_min_outdoor_hint": "Unter dieser Außentemperatur heizen nur die Heizkörper, zum Schutz des Geräts. Ab dem Wert von „Kein Heizen über“ (Einstellungen › Steuerung) heizt das Klimagerät nie und kühlt nur.",
   "heat_source.summary_disabled": "Aus: Heizkörper und Klimagerät heizen gemeinsam",
   "heat_source.summary_disabled_heat_only": "Aus: nur die Heizkörper heizen",
+  "heat_source.summary_ac_cool_only": "Klimagerät kühlt nur, die Heizkörper heizen",
   "heat_source.rule_outdoor": "Klimagerät über {temp} draußen, sonst Heizkörper",
   "heat_source.rule_gap": "Heizkörper ab {delta} unter dem Ziel, sonst Klimagerät",
   "heat_source.both_from": "Beide heizen ab {delta} unter dem Ziel",

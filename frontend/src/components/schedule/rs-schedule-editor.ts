@@ -113,6 +113,8 @@ export class RsScheduleEditor extends LitElement {
   @property({ type: String }) public scheduleOffAction: "eco" | "off" = "eco";
   /** Global control mode: only MPC rooms pre-heat (block `preheat`). */
   @property({ type: String }) public controlMode: "mpc" | "bangbang" = "mpc";
+  /** Global "No heating above" in °C. */
+  @property({ type: Number }) public outdoorHeatingMax = 22;
 
   @state() private _loaded: LoadedSchedule | null = null;
   @state() private _loadError = "";
@@ -1262,7 +1264,9 @@ export class RsScheduleEditor extends LitElement {
     const comfortText = modeRooms.length ? this._bandList(modeRooms, "comfort") : "";
     // Without a room to go by, the block's pre-heat choice stays available as in a heating room
     const preheatSides = modeRooms.length
-      ? joinPreheatSides(modeRooms.map((r) => roomPreheatSides(r, this.controlMode)))
+      ? joinPreheatSides(
+          modeRooms.map((r) => roomPreheatSides(r, this.controlMode, this.outdoorHeatingMax)),
+        )
       : "heat";
     const form = html`<rs-block-form
       .hass=${this.hass}

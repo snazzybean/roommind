@@ -1,5 +1,5 @@
 import type { ClimateMode, DeviceConfig, RoomConfig } from "../types";
-import { resolveHeatingSystemType } from "./device-utils";
+import { acHeatingLocked, resolveHeatingSystemType } from "./device-utils";
 
 /** Which lead the pre-heat switch controls in a room: none, heating, cooling or both. */
 export type PreheatSides = "" | "heat" | "cool" | "both";
@@ -12,17 +12,20 @@ export interface PreheatRoom {
   climateMode: ClimateMode;
   devices: DeviceConfig[];
   heatSourceOrchestration: boolean;
+  /** `heat_source_ac_min_outdoor` and the global `outdoor_heating_max`. */
+  acMinOutdoor: number;
+  outdoorHeatingMax: number;
 }
 
 /**
  * Where the pre-heat/pre-cool lead applies: MPC with a room sensor and something to start early
  * for. Heating: not cool_only; underfloor heating pre-heats through its own control, unless an
- * orchestrated AC heats the room. Cooling: an AC, not heat_only.
+ * orchestrated AC heats the room (it does not above the heating limit, #476). Cooling: an AC, not heat_only.
  */
 export function preheatSides(room: PreheatRoom): PreheatSides {
   if (!room.startsEarly || room.controlMode !== "mpc" || !room.tempSensor) return "";
   const hasAc = room.devices.some((d) => d.type === "ac");
-  const acHeats = room.heatSourceOrchestration && hasAc;
+  const acHeats = room.heatSourceOrchestration && hasAc && !acHeatingLocked(room);
   const heat =
     room.climateMode !== "cool_only" &&
     (resolveHeatingSystemType(room.devices) !== "underfloor" || acHeats);
@@ -31,7 +34,11 @@ export function preheatSides(room: PreheatRoom): PreheatSides {
 }
 
 /** Sides of a saved room that uses a schedule. */
-export function roomPreheatSides(room: RoomConfig, controlMode: string): PreheatSides {
+export function roomPreheatSides(
+  room: RoomConfig,
+  controlMode: string,
+  outdoorHeatingMax: number,
+): PreheatSides {
   return preheatSides({
     controlMode,
     tempSensor: room.temperature_sensor ?? "",
@@ -39,6 +46,8 @@ export function roomPreheatSides(room: RoomConfig, controlMode: string): Preheat
     climateMode: room.climate_mode ?? "auto",
     devices: room.devices ?? [],
     heatSourceOrchestration: room.heat_source_orchestration ?? false,
+    acMinOutdoor: room.heat_source_ac_min_outdoor ?? -15,
+    outdoorHeatingMax,
   });
 }
 

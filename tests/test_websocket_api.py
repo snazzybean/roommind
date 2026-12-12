@@ -91,6 +91,7 @@ async def test_list_rooms_empty(ws_hass, store, connection):
             "presence_enabled": False,
             "price_entity": "",
             "price_status": None,
+            "outdoor_heating_max": 22,
             "presence_persons": [],
             "presence_away_action": "eco",
             "presence_clears_override": False,
@@ -3681,6 +3682,17 @@ async def test_analytics_reports_the_price_unit(ws_hass, store, connection):
     await _get_analytics(ws_hass, connection, msg)
 
     assert connection.send_result.call_args[0][1]["price_unit"] == "ct/kWh"
+
+
+@pytest.mark.asyncio
+async def test_list_rooms_reports_the_heating_limit(ws_hass, store, connection):
+    """The room pages need "No heating above" to know when an AC limit locks AC heating (#476)."""
+    await store.async_load()
+    await store.async_save_settings({"outdoor_heating_max": 18.5})
+
+    await _list_rooms(ws_hass, connection, {"id": 65, "type": "roommind/rooms/list"})
+
+    assert connection.send_result.call_args[0][1]["outdoor_heating_max"] == 18.5
 
 
 @pytest.mark.asyncio

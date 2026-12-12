@@ -47,7 +47,12 @@ import { localize, type TranslationKey } from "../utils/localize";
 import { errorText } from "../utils/errors";
 import { showToast } from "../utils/toast";
 import { fireSaveStatus } from "../utils/events";
-import { deviceAbilities, modeFits, resolveHeatingSystemType } from "../utils/device-utils";
+import {
+  acHeatingLocked,
+  deviceAbilities,
+  modeFits,
+  resolveHeatingSystemType,
+} from "../utils/device-utils";
 import { preheatSides, type PreheatSides } from "../utils/preheat-sides";
 import { DEFAULT_CO2_THRESHOLD, DEFAULT_OCCUPANCY_ECO_DELAY } from "../utils/constants";
 import { NO_OVERRIDE, type EffectiveOverride } from "../utils/override";
@@ -265,6 +270,8 @@ export class RsRoomDetail extends LitElement {
   @property({ type: String }) public coilDryMode = "fan_only";
   @property({ type: String }) public coilDryFanMode = "low";
   @property({ attribute: false }) public outdoorTemp: number | null = null;
+  /** Global "No heating above" in °C. */
+  @property({ type: Number }) public outdoorHeatingMax = 22;
   @property({ type: Boolean }) public vacationActive = false;
   @property({ attribute: false }) public vacationUntil: number | null = null;
   @property({ type: Boolean }) public moldDetectionEnabled = false;
@@ -812,6 +819,7 @@ export class RsRoomDetail extends LitElement {
                 .priceConfigured=${this.priceConfigured}
                 .outdoorTemp=${this.outdoorTemp}
                 .climateMode=${this._climateMode}
+                .acCoolOnly=${this._acHeatingLocked()}
               ></rs-heat-source-section>
             </rs-list-card>`
           : nothing
@@ -1223,6 +1231,7 @@ export class RsRoomDetail extends LitElement {
             .priceConfigured=${this.priceConfigured}
             .outdoorTemp=${this.outdoorTemp}
             .climateMode=${this._climateMode}
+            .acCoolOnly=${this._acHeatingLocked()}
             @setting-changed=${this._onHeatSourceSettingChanged}
           ></rs-heat-source-section>
         </rs-edit-dialog>`;
@@ -1346,6 +1355,19 @@ export class RsRoomDetail extends LitElement {
       climateMode: this._climateMode,
       devices: this._devices,
       heatSourceOrchestration: this._heatSourceOrchestration,
+      acMinOutdoor: this._heatSourceAcMinOutdoor,
+      outdoorHeatingMax: this.outdoorHeatingMax,
+    });
+  }
+
+  /** The AC limit is at the heating limit: the AC only cools, the thermostats heat. */
+  private _acHeatingLocked(): boolean {
+    return acHeatingLocked({
+      devices: this._devices,
+      heatSourceOrchestration: this._heatSourceOrchestration,
+      tempSensor: this._selectedTempSensor,
+      acMinOutdoor: this._heatSourceAcMinOutdoor,
+      outdoorHeatingMax: this.outdoorHeatingMax,
     });
   }
 
