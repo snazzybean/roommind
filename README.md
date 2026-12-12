@@ -60,12 +60,12 @@
 | custom\_components/roommind/utils/mold\_utils.py                   |       34 |        0 |    100% |           |
 | custom\_components/roommind/utils/notification\_utils.py           |      128 |        0 |    100% |           |
 | custom\_components/roommind/utils/presence\_utils.py               |       59 |        0 |    100% |           |
-| custom\_components/roommind/utils/price\_utils.py                  |      201 |        2 |     99% |   90, 176 |
+| custom\_components/roommind/utils/price\_utils.py                  |      231 |        3 |     99% |99, 207, 221 |
 | custom\_components/roommind/utils/schedule\_utils.py               |      348 |        3 |     99% |   538-540 |
 | custom\_components/roommind/utils/sensor\_utils.py                 |       29 |        1 |     97% |        25 |
 | custom\_components/roommind/utils/temp\_utils.py                   |       26 |        0 |    100% |           |
 | custom\_components/roommind/websocket\_api.py                      |      411 |        3 |     99% |862, 1122-1127 |
-| **TOTAL**                                                          | **13196** |  **217** | **98%** |           |
+| **TOTAL**                                                          | **13226** |  **218** | **98%** |           |
 
 
 ## Setup coverage badge
