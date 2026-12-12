@@ -25,14 +25,15 @@ const PANEL_BOTTOM = 24;
  * shows while its series has data and is not hidden in the legend. A new panel = an entry
  * here plus its series tagged with `panel` in buildChartSeries.
  */
-export type SubPanel = "outdoor" | "humidity" | "co2" | "price";
+export type SubPanel = "outdoor" | "flow" | "humidity" | "co2" | "price";
 export const SUB_PANELS: Record<SubPanel, { height: number; series: string }> = {
   outdoor: { height: 68, series: "outdoor_temp" },
+  flow: { height: 68, series: "flow_temp" },
   humidity: { height: 84, series: "humidity" },
   co2: { height: 68, series: "co2" },
   price: { height: 68, series: "price" },
 };
-export const SUB_PANEL_ORDER: readonly SubPanel[] = ["outdoor", "humidity", "co2", "price"];
+export const SUB_PANEL_ORDER: readonly SubPanel[] = ["outdoor", "flow", "humidity", "co2", "price"];
 // Neutral: the line and area take the level colours (priceVisualMap), gold is the price target
 const PRICE_COLOR = "rgb(128, 128, 128)";
 /** Mirrors COMFORT_TOLERANCE_K (analytics_stats): the summary counts this far outside as on target. */
@@ -143,6 +144,7 @@ function zoomOptions(axes: number[], touch: boolean, zoomed: boolean): Record<st
 const PANEL_TITLE_KEYS: Record<SubPanel | "main", TranslationKey> = {
   main: "analytics.temperature",
   outdoor: "analytics.panel_outdoor",
+  flow: "analytics.panel_flow",
   humidity: "analytics.humidity",
   co2: "analytics.co2",
   price: "analytics.price",
@@ -305,6 +307,7 @@ export function buildChartSeries(
   // The model one hour ahead from the reading an hour before; null breaks the line where it has no inputs
   const backtestData: Array<[number, number | null]> = [];
   const outdoorData: Array<[number, number]> = [];
+  const flowData: Array<[number, number]> = [];
   const deviceTargetData: Array<[number, number]> = [];
   const humidityData: Array<[number, number]> = [];
   const co2Data: Array<[number, number]> = [];
@@ -342,6 +345,7 @@ export function buildChartSeries(
     if (!isOutdoor && p.target_temp !== null) targetData.push([ts, d(p.target_temp)]);
     if (!isOutdoor) backtestData.push([ts, p.predicted_temp != null ? d(p.predicted_temp) : null]);
     if (p.outdoor_temp !== null) outdoorData.push([ts, d(p.outdoor_temp)]);
+    if (p.flow_temp != null) flowData.push([ts, d(p.flow_temp)]);
     if (!isOutdoor && p.device_setpoint != null) deviceTargetData.push([ts, d(p.device_setpoint)]);
     if (p.humidity != null) humidityData.push([ts, p.humidity]);
     if (p.co2 != null) co2Data.push([ts, p.co2]);
@@ -496,6 +500,20 @@ export function buildChartSeries(
       smooth: true,
       lineStyle: { width: 1.5 },
       panel: "outdoor",
+    });
+  }
+
+  if (flowData.length > 0) {
+    series.push({
+      id: "flow_temp",
+      type: "line",
+      name: localize("analytics.flow", l),
+      color: colors.neutral,
+      data: flowData,
+      showSymbol: false,
+      smooth: true,
+      lineStyle: { width: 1.5 },
+      panel: "flow",
     });
   }
 
@@ -912,13 +930,15 @@ function unitLabel(unit: string, hass: HomeAssistant, digits: Intl.NumberFormatO
   };
 }
 
-function outdoorAxis(
+/** Outdoor or flow temperature on its own scale, in the display unit. */
+function tempPanelAxis(
   points: AnalyticsDataPoint[],
+  value: (p: AnalyticsDataPoint) => number | null | undefined,
   gridIndex: number,
   hass: HomeAssistant,
 ): Record<string, unknown> {
   const temps = points
-    .map((p) => p.outdoor_temp)
+    .map(value)
     .filter((t): t is number => t != null)
     .map((t) => toDisplay(t, hass));
   const min = temps.length > 0 ? temps.reduce((a, b) => Math.min(a, b)) : 0;
@@ -960,7 +980,8 @@ function panelAxis(
 ): Record<string, unknown> {
   if (panel === "humidity")
     return { ...humidityAxis(points, gridIndex), axisLabel: unitLabel("%", hass) };
-  if (panel === "outdoor") return outdoorAxis(points, gridIndex, hass);
+  if (panel === "outdoor") return tempPanelAxis(points, (p) => p.outdoor_temp, gridIndex, hass);
+  if (panel === "flow") return tempPanelAxis(points, (p) => p.flow_temp, gridIndex, hass);
   if (panel === "co2") return co2Axis(points, gridIndex, hass);
   // Price: whatever unit the source uses; bounds from the prices, the level bands reach far above
   const prices = points.map((p) => p.price).filter((v): v is number => v != null);

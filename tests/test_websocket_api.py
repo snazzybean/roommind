@@ -1481,6 +1481,22 @@ async def test_save_settings_mold_f_rsi_range(ws_hass, store, connection):
 
 
 @pytest.mark.asyncio
+async def test_save_settings_flow_temp_sensor(ws_hass, store, connection):
+    """The boiler flow sensor is stored like the outdoor sensor (#251)."""
+    import voluptuous as vol
+
+    await store.async_load()
+    schema = websocket_save_settings._ws_schema
+    msg = schema({"id": 40, "type": "roommind/settings/save", "flow_temp_sensor": "sensor.boiler_flow"})
+    await _save_settings(ws_hass, connection, msg)
+    assert connection.send_result.call_args[0][1]["settings"]["flow_temp_sensor"] == "sensor.boiler_flow"
+    await _save_settings(ws_hass, connection, {"id": 41, "type": "roommind/settings/save", "flow_temp_sensor": ""})
+    assert connection.send_result.call_args[0][1]["settings"]["flow_temp_sensor"] == ""
+    with pytest.raises(vol.Invalid):
+        schema({"id": 42, "type": "roommind/settings/save", "flow_temp_sensor": 5})
+
+
+@pytest.mark.asyncio
 async def test_save_settings_mold_partial_update(ws_hass, store, connection):
     """Updating only one mold field should not affect others (merge behavior)."""
     await store.async_load()
@@ -1590,6 +1606,8 @@ def test_csv_to_points_normal():
     assert p["room_temp_max"] is None
     bucket = _csv_to_points([{**rows[0], "room_temp_max": "21.9", "room_temp_min": "21.1"}])[0]
     assert (bucket["room_temp_max"], bucket["room_temp_min"]) == (21.9, 21.1)
+    assert p["flow_temp"] is None
+    assert _csv_to_points([{**rows[0], "flow_temp": "48.5"}])[0]["flow_temp"] == 48.5
 
 
 def test_csv_to_points_window_open_true():
@@ -2050,6 +2068,16 @@ def test_save_room_override_duration_invalid_rejected(field):
     schema = websocket_save_room._ws_schema
     with pytest.raises(vol.Invalid):
         schema({"id": 1, "type": "roommind/rooms/save", "area_id": "kitchen", **field})
+
+
+def test_save_room_ac_min_outdoor_reaches_the_heating_limit_range():
+    import voluptuous as vol
+
+    schema = websocket_save_room._ws_schema
+    base = {"id": 1, "type": "roommind/rooms/save", "area_id": "kitchen"}
+    assert schema({**base, "heat_source_ac_min_outdoor": 40})["heat_source_ac_min_outdoor"] == 40
+    with pytest.raises(vol.Invalid):
+        schema({**base, "heat_source_ac_min_outdoor": 41})
 
 
 # ---------------------------------------------------------------------------
@@ -3913,6 +3941,35 @@ async def test_list_rooms_forwards_air_quality(ws_hass, store, connection):
     }
 
 
+@pytest.mark.asyncio
+async def test_list_rooms_forwards_battery_problems(ws_hass, store, connection):
+    """Hint in card and hero: devices with a low or empty battery (#229); none known = []."""
+    await store.async_load()
+    await _save_room(ws_hass, connection, {"id": 2, "type": "roommind/rooms/save", "area_id": "office"})
+    await _save_room(ws_hass, connection, {"id": 3, "type": "roommind/rooms/save", "area_id": "bad"})
+    issue = {"entity_id": "climate.office_trv", "name": "TRV", "state": "low", "level": 12}
+    mock_coordinator = MagicMock()
+    mock_coordinator.rooms = {"office": {"battery": [issue]}}
+    mock_coordinator.async_request_refresh = AsyncMock()
+    ws_hass.data[DOMAIN]["coordinator"] = mock_coordinator
+
+    await _list_rooms(ws_hass, connection, {"id": 4, "type": "roommind/rooms/list"})
+
+    rooms = connection.send_result.call_args[0][1]["rooms"]
+    assert rooms["office"]["live"]["battery"] == [issue]
+    assert rooms["bad"]["live"]["battery"] == []
+
+
+@pytest.mark.asyncio
+async def test_save_settings_battery_notify(ws_hass, store, connection):
+    """Battery messages are off unless switched on, the switch is stored (#229)."""
+    await store.async_load()
+    await _save_settings(
+        ws_hass, connection, {"id": 30, "type": "roommind/settings/save", "battery_notify_enabled": True}
+    )
+    assert connection.send_result.call_args[0][1]["settings"]["battery_notify_enabled"] is True
+
+
 def test_humidity_schema():
     """Limits in % RH, dehumidifier/humidifier as humidifier/switch/input_boolean (#518, #526)."""
     import voluptuous as vol
@@ -4399,3 +4456,40 @@ async def test_save_settings_compressor_master_not_roommind_itself(ws_hass, stor
     )
     await _save_settings(ws_hass, connection, validated)
     assert connection.send_error.call_args[0][1] == "invalid_master_entity"
+
+
+@pytest.mark.asyncio
+async def test_setback_offset_schema_optional_and_range():
+    """setback_offset has no default and is limited to 0..10 K (D490/D594)."""
+    import voluptuous as vol
+
+    schema = websocket_save_room._ws_schema
+
+    def _validate(device):
+        return schema({"type": "roommind/rooms/save", "id": 1, "area_id": "lr", "devices": [device]})["devices"][0]
+
+    trv = {"entity_id": "climate.trv", "type": "trv", "idle_action": "setback"}
+    assert "setback_offset" not in _validate(trv)
+    assert _validate({**trv, "setback_offset": None})["setback_offset"] is None
+    assert _validate({**trv, "setback_offset": "0"})["setback_offset"] == 0.0
+    for bad in (-0.5, 10.5):
+        with pytest.raises(vol.Invalid):
+            _validate({**trv, "setback_offset": bad})
+
+
+@pytest.mark.asyncio
+async def test_max_boost_schema_optional_and_range():
+    """max_boost has no default and is limited to 2..15 K (#601)."""
+    import voluptuous as vol
+
+    schema = websocket_save_room._ws_schema
+
+    def _validate(device):
+        return schema({"type": "roommind/rooms/save", "id": 1, "area_id": "lr", "devices": [device]})["devices"][0]
+
+    assert "max_boost" not in _validate({"entity_id": "climate.ac", "type": "ac"})
+    assert _validate({"entity_id": "climate.ac", "type": "ac", "max_boost": None})["max_boost"] is None
+    assert _validate({"entity_id": "climate.ac", "type": "ac", "max_boost": "2.5"})["max_boost"] == 2.5
+    for bad in (1.5, 15.5):
+        with pytest.raises(vol.Invalid):
+            _validate({"entity_id": "climate.ac", "type": "ac", "max_boost": bad})

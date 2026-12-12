@@ -1,0 +1,9 @@
+description: Bosch Radiator Thermostat II (BTH-RA) via Zigbee2MQTT, one valve position entity (#566).
+extends: generic_trv
+# valve_numbers: number.<object_id>_pi_heating_demand (0-100 %), the valve position itself.
+# A written position holds 15 min after the last write, also while the TRV is off and across
+# an HA restart; then the TRV's own controller has the valve again (PR #566, measured on a
+# BTH-RA in operating mode manual). The entity then shows the TRV's own demand.
+capabilities: {min_temp: 5, max_temp: 30, valve_numbers: true, valve_single_position: pi_heating_demand}
+params:
+  valve_hold_s: 900

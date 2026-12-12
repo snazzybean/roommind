@@ -17,11 +17,13 @@ import math
 from ..const import (
     AC_REBOUND_CUTOFF,
     AC_REBOUND_TAU_MINUTES,
+    DEFAULT_COMPRESSOR_MIN_RUN_MINUTES,
     HEATING_SYSTEM_PROFILES,
     HEATING_SYSTEM_RADIATOR,
     RADIATOR_SHORT_RUN_AFTERGLOW_K,
     RESIDUAL_HEAT_CUTOFF,
 )
+from ..utils.device_utils import get_ac_eids, get_trv_eids
 
 
 def compute_residual_heat(
@@ -127,6 +129,39 @@ def get_min_run_blocks(system_type: str, dt_minutes: float = 5.0) -> int:
     return max(2, math.ceil(profile["min_run_minutes"] / dt_minutes))
 
 
+def ac_heat_min_run_blocks(
+    devices: list[dict],
+    groups: list[dict],
+    *,
+    run_system: str = "",
+    room_system: str = "",
+    dt_minutes: float = 5.0,
+) -> int | None:
+    """Min run in blocks of a heating run the room's ACs carry alone, set by their compressor groups (#610).
+
+    A group allowing runs shorter than RoomMind's default (``get_min_run_blocks("")``) shortens
+    the run to its own min run: the default overshot small zones on a full-output furnace behind
+    an AC-type thermostat. The longest group min run over the ACs decides, never above the
+    default. Only under the rules of ``""`` and without TRVs heating along (none in the room, or
+    orchestration gave the run to the ACs). Cooling keeps the default: shorter runs only pulled
+    the air down and the room rebounded past the target (sim). None when that does not apply or
+    an AC is in no group: the caller keeps its own rule.
+    """
+    acs = get_ac_eids(devices)
+    if not acs or dt_minutes <= 0 or run_system or (get_trv_eids(devices) and not room_system):
+        return None
+    longest = 0.0
+    for eid in acs:
+        minutes = [
+            g.get("min_run_minutes", DEFAULT_COMPRESSOR_MIN_RUN_MINUTES) for g in groups if eid in g.get("members", [])
+        ]
+        if not minutes:
+            return None
+        longest = max(longest, *minutes)
+    default = get_min_run_blocks("", dt_minutes)
+    return max(1, min(default, math.ceil(longest / dt_minutes)))
+
+
 def heat_min_run_blocks(
     system_type: str,
     dt_minutes: float = 5.0,
@@ -143,7 +178,7 @@ def heat_min_run_blocks(
     ``RADIATOR_SHORT_RUN_AFTERGLOW_K`` makes the run a single block: the heat of the
     regular one alone would carry the room past its target. Not with a heat-capable AC
     in the room (``fast_heater``): ``q_heat`` is then the split's, and its compressor
-    must not run 5-min cycles.
+    must not run 5-min cycles (unless its group allows them, ``ac_heat_min_run_blocks``).
     """
     base = get_min_run_blocks(system_type, dt_minutes)
     if fast_heater or system_type != HEATING_SYSTEM_RADIATOR or q_heat <= 0 or dt_minutes <= 0:

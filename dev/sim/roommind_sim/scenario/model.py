@@ -15,6 +15,7 @@ class Location:
     time_zone: str = "Europe/Berlin"
     unit_system: str = "metric"  # or "us_customary"
     country: str = "DE"
+    language: str = "en"
 
 
 @dataclass
@@ -35,17 +36,30 @@ class DeviceSpec:
 
         TRVZB: ``*_valve_opening_degree`` / ``*_valve_closing_degree``. With ``valve_idle_position``
         (TRV-ZBT) the second one is the opening while idle: ``*_heating_valve_position`` /
-        ``*_idle_valve_position``, still keyed opening/closing.
+        ``*_idle_valve_position``, still keyed opening/closing. ``valve_single_position: <suffix>``
+        (Bosch BTH-RA ``pi_heating_demand``, Shelly TRV BLE ``valve_position``): one entity, the
+        valve position itself, keyed opening.
         """
         if self.model != "trv" or not self.capabilities.get("valve_numbers"):
             return {}
         object_id = self.entity_id.split(".", 1)[1]
+        if single := self.capabilities.get("valve_single_position"):
+            return {"opening": f"number.{object_id}_{single}"}
         if self.capabilities.get("valve_idle_position"):
             return {
                 "opening": f"number.{object_id}_heating_valve_position",
                 "closing": f"number.{object_id}_idle_valve_position",
             }
         return {kind: f"number.{object_id}_valve_{kind}_degree" for kind in ("opening", "closing")}
+
+    def battery_entity(self) -> str | None:
+        """``sensor.<object_id>_battery`` of a device with the ``battery_pct`` param (#229), else None.
+
+        The sensor exists only when the scenario starts with the param; ``sim.param`` moves it.
+        """
+        if self.params.get("battery_pct") is None:
+            return None
+        return f"sensor.{self.entity_id.split('.', 1)[1]}_battery"
 
 
 @dataclass
@@ -63,7 +77,7 @@ class ApplianceSpec:
 @dataclass
 class SensorSpec:
     entity_id: str
-    kind: str  # temperature | humidity | occupancy | solar | outdoor_temperature | outdoor_humidity
+    kind: str  # temperature | humidity | occupancy | solar | supply | outdoor_temperature | outdoor_humidity
     room: str | None
     name: str
     params: dict[str, Any] = field(default_factory=dict)
@@ -144,6 +158,7 @@ class Scenario:
     expect: list[dict[str, Any]]
     known_failure: str | None = None
     external_entities: list[str] = field(default_factory=list)
+    notify: list[str] = field(default_factory=list)  # notify entities that record what they get
     assumptions: list[str] = field(default_factory=list)
     replay: dict[str, Any] = field(default_factory=dict)
     source_path: Path | None = None
@@ -164,6 +179,7 @@ class Scenario:
         ids |= {eid for d in self.all_devices() for eid in d.valve_numbers().values()}
         ids |= {s.entity_id for s in self.all_sensors()}
         ids |= {a.entity_id for a in self.all_appliances()}
+        ids |= set(self.notify)
         for room in self.rooms.values():
             ids |= {w.sensor for w in room.windows if w.sensor}
             ids |= {c.entity_id for c in room.covers}

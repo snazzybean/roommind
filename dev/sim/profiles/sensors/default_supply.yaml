@@ -1,0 +1,6 @@
+description: Flow (supply) temperature of a boiler, e.g. an OpenTherm or eBUS reading.
+noise: 0.1           # K standard deviation
+resolution: 0.1
+offset: 0.0
+report: {min_delta: 0.5, heartbeat_s: 600, min_interval_s: 30}
+time_constant_s: 0

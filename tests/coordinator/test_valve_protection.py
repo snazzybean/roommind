@@ -572,6 +572,22 @@ class TestValveProtectionRespectsIdleAction:
         assert len(off_calls) >= 1
 
     @pytest.mark.asyncio
+    async def test_setback_ends_in_off_after_a_cycle(self, hass, mock_config_entry):
+        """A setback would hold heat in a room nobody controls here: the TRV goes off."""
+        coordinator = _create_coordinator(hass, mock_config_entry)
+        hass.services.async_call = AsyncMock()
+        hass.states.get = MagicMock(return_value=self._trv_state(min_temp=5.0))
+
+        coordinator._valve_manager._cycling["climate.trv_sb"] = time.time() - 120
+        devices = [{"entity_id": "climate.trv_sb", "type": "trv", "role": "auto", "idle_action": "setback"}]
+
+        await coordinator._valve_manager.async_finish_cycles({"climate.trv_sb": devices})
+
+        calls = [c[0] for c in hass.services.async_call.call_args_list if c[0][2].get("entity_id") == "climate.trv_sb"]
+        assert any(c[1] == "set_hvac_mode" and c[2].get("hvac_mode") == "off" for c in calls)
+        assert not any(c[1] == "set_temperature" and c[2].get("temperature", 0) > 5.0 for c in calls)
+
+    @pytest.mark.asyncio
     async def test_low_with_broken_min_temp_uses_fallback_target(self, hass, mock_config_entry):
         """When a 'low' TRV reports min_temp <= 0, valve protection uses the synthetic
         comfort-heat fallback so the device does not remain stuck on boost after cycle end.

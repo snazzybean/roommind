@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 
 from homeassistant.core import HomeAssistant
 
-from ..const import MODE_COOLING, MODE_HEATING, TargetTemps, make_roommind_context
+from ..const import MODE_COOLING, MODE_HEATING, TargetTemps, async_device_call
 from ..control.mpc_controller import async_idle_device, match_fan_mode
 from ..utils.device_utils import (
     COIL_DRY_MODE_DRY,
@@ -435,12 +435,11 @@ class AcCoilDryManager:
 
     async def _call(self, eid: str, service: str, data: dict, area_id: str) -> None:
         try:
-            await self.hass.services.async_call(
+            await async_device_call(
+                self.hass,
                 "climate",
                 service,
                 {"entity_id": eid, **data},
-                blocking=True,
-                context=make_roommind_context(),
             )
         except Exception:  # noqa: BLE001
             _LOGGER.warning("Area '%s': coil dry climate.%s failed on '%s'", area_id, service, eid, exc_info=True)

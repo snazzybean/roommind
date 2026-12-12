@@ -30,7 +30,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
 
 
 def valve_device_info(dev: SimDevice) -> DeviceInfo:
-    """One device for the TRV and its degree numbers, as Zigbee2MQTT creates it (the panel looks there)."""
+    """One device for the TRV and its degree numbers or battery, as Zigbee2MQTT creates it (the panel looks there)."""
     return DeviceInfo(identifiers={(DOMAIN, dev.entity_id)}, name=dev.spec.name, model=dev.spec.model)
 
 
@@ -43,7 +43,9 @@ class SimValveNumber(SimEntity, NumberEntity):
 
     def __init__(self, rt: Any, dev: SimDevice, kind: str, entity_id: str) -> None:
         name = {"opening": "heating valve position", "closing": "idle valve position"}[kind]
-        if not dev.spec.capabilities.get("valve_idle_position"):
+        if single := dev.spec.capabilities.get("valve_single_position"):
+            name = single.replace("_", " ")
+        elif not dev.spec.capabilities.get("valve_idle_position"):
             name = f"valve {kind} degree"
         super().__init__(rt, entity_id, f"{dev.spec.name} {name}")
         self.dev = dev

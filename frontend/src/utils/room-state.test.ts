@@ -298,3 +298,80 @@ describe("roomHints overheat protection", () => {
     expect(ids(room({ overheat_hold_active: false }))).not.toContain("overheat_hold");
   });
 });
+
+describe("roomHints outdoor limit (#269)", () => {
+  const ids = (r: RoomConfig) => roomHints(r, "controlled", ctx).map((h) => h.id);
+
+  test("names the outdoor temperature and the limit", () => {
+    const r = room({ outdoor_pause: { mode: "heating", outdoor: 23.4, limit: 22 } });
+    const hint = roomHints(r, "controlled", ctx).find((h) => h.id === "outdoor_pause")!;
+    expect(hint.severity).toBe("info");
+    expect(hintText(hint, "de")).toBe("Heizen pausiert: draußen 23,4 °C (Grenze 22,0 °C)");
+    expect(hintText(hint, "en")).toBe("Heating paused: 23,4 °C outside (limit 22,0 °C)");
+  });
+
+  test("cooling held back by a cold day", () => {
+    const r = room({ outdoor_pause: { mode: "cooling", outdoor: 12, limit: 16 } });
+    const hint = roomHints(r, "controlled", ctx).find((h) => h.id === "outdoor_pause")!;
+    expect(hint.icon).toBe("mdi:snowflake-thermometer");
+    expect(hintText(hint, "de")).toBe("Kühlen pausiert: draußen 12,0 °C (Grenze 16,0 °C)");
+  });
+
+  test("comes right after the window and before the learning hint", () => {
+    const r = room({
+      mpc_active: false,
+      outdoor_pause: { mode: "heating", outdoor: 23, limit: 22 },
+      window_open: true,
+    });
+    expect(ids(r)).toEqual(["window_open", "outdoor_pause", "mpc_learning"]);
+  });
+
+  test("no hint without a pause", () => {
+    expect(ids(room({ outdoor_pause: null }))).not.toContain("outdoor_pause");
+    expect(ids(room({}))).not.toContain("outdoor_pause");
+  });
+});
+
+describe("roomHints battery (#229)", () => {
+  const low = { entity_id: "climate.a", name: "Thermostat Bad", state: "low" as const, level: 12 };
+  const battery = (r: RoomConfig) =>
+    roomHints(r, "controlled", ctx).find((h) => h.id === "battery");
+
+  test("names the device and its level", () => {
+    const hint = battery(room({ battery: [low] }))!;
+    expect(hint.severity).toBe("warn");
+    expect(hintText(hint, "de")).toBe("Batterie schwach (12 %): Thermostat Bad");
+  });
+
+  test("empty and unreachable are errors, further devices are counted", () => {
+    const empty = { entity_id: "climate.b", name: "TRV", state: "empty" as const, level: 4 };
+    const hint = battery(room({ battery: [empty, low] }))!;
+    expect(hint.severity).toBe("error");
+    expect(hintText(hint, "de")).toBe("Batterie leer (4 %): TRV und 1 weitere");
+    const gone = {
+      entity_id: "climate.c",
+      name: "TRV 2",
+      state: "unreachable" as const,
+      level: null,
+    };
+    const unreachable = battery(room({ battery: [gone] }))!;
+    expect(unreachable.icon).toBe("mdi:battery-unknown");
+    expect(hintText(unreachable, "de")).toBe("Batterie leer? TRV 2 antwortet nicht");
+  });
+
+  test("without a level only the device is named", () => {
+    const flagged = { ...low, level: null };
+    expect(hintText(battery(room({ battery: [flagged] }))!, "de")).toBe(
+      "Batterie schwach: Thermostat Bad",
+    );
+    const empty = { ...low, state: "empty" as const, level: null };
+    expect(hintText(battery(room({ battery: [empty] }))!, "en")).toBe(
+      "Battery empty: Thermostat Bad",
+    );
+  });
+
+  test("no hint without a problem", () => {
+    expect(battery(room({ battery: [] }))).toBeUndefined();
+    expect(battery(room({}))).toBeUndefined();
+  });
+});

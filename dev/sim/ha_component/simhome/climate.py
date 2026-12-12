@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from homeassistant.components.climate import ClimateEntity, ClimateEntityFeature, HVACAction, HVACMode
@@ -37,8 +38,6 @@ class SimClimate(SimEntity, ClimateEntity):
         super().__init__(rt, dev.entity_id, dev.spec.name)
         self.dev = dev
         self._attr_hvac_modes = [HVACMode(m) for m in dev.hvac_modes]
-        self._attr_min_temp = dev.min_temp
-        self._attr_max_temp = dev.max_temp
         self._attr_target_temperature_step = dev.step_size
         features = ClimateEntityFeature.TARGET_TEMPERATURE
         if dev.range_setpoint:
@@ -49,7 +48,7 @@ class SimClimate(SimEntity, ClimateEntity):
         if "off" in dev.hvac_modes:
             features |= ClimateEntityFeature.TURN_OFF | ClimateEntityFeature.TURN_ON
         self._attr_supported_features = features
-        if dev.spec.valve_numbers():
+        if dev.spec.valve_numbers() or dev.spec.battery_entity():
             self._attr_device_info = valve_device_info(dev)
 
     @property
@@ -59,6 +58,14 @@ class SimClimate(SimEntity, ClimateEntity):
     @property
     def _attrs(self) -> dict[str, Any]:
         return self.dev.attributes(self.now)
+
+    @property
+    def min_temp(self) -> float:
+        return self.dev.limits()[0]
+
+    @property
+    def max_temp(self) -> float:
+        return self.dev.limits()[1]
 
     @property
     def hvac_mode(self) -> HVACMode | None:
@@ -110,21 +117,30 @@ class SimClimate(SimEntity, ClimateEntity):
         if not result.ok:
             raise HomeAssistantError(f"{self.entity_id}: {result.reason}")
 
+    async def _async_command(self, service: str, data: dict[str, Any]) -> None:
+        # device.hang: the call waits until the hang ends and is lost (gateway reconnecting, #567)
+        remaining = self.rt.world.hang_remaining(self.entity_id, self.now)
+        if remaining > 0:
+            self.rt.log_command(self.entity_id, service, data, "no_answer")
+            await asyncio.sleep(remaining)
+            raise HomeAssistantError(f"{self.entity_id}: no answer")
+        self._command(service, data)
+
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
-        self._command("set_hvac_mode", {"hvac_mode": str(hvac_mode)})
+        await self._async_command("set_hvac_mode", {"hvac_mode": str(hvac_mode)})
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         data: dict[str, Any] = {}
         for key in (ATTR_TEMPERATURE, "target_temp_low", "target_temp_high", "hvac_mode"):
             if kwargs.get(key) is not None:
                 data[key] = str(kwargs[key]) if key == "hvac_mode" else float(kwargs[key])
-        self._command("set_temperature", data)
+        await self._async_command("set_temperature", data)
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
-        self._command("set_fan_mode", {"fan_mode": fan_mode})
+        await self._async_command("set_fan_mode", {"fan_mode": fan_mode})
 
     async def async_turn_on(self) -> None:
-        self._command("turn_on", {})
+        await self._async_command("turn_on", {})
 
     async def async_turn_off(self) -> None:
-        self._command("turn_off", {})
+        await self._async_command("turn_off", {})

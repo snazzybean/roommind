@@ -2,6 +2,7 @@
  * Shared utilities for reading and formatting RoomMind room state.
  */
 import type {
+  BatteryIssue,
   HassDeviceRegistryEntry,
   HassEntity,
   HassEntityRegistryEntry,
@@ -167,6 +168,7 @@ export type RoomHintId =
   | "window_open"
   | "not_controlled"
   | "override"
+  | "outdoor_pause"
   | "compressor"
   | "uniform_mode"
   | "setback"
@@ -178,7 +180,8 @@ export type RoomHintId =
   | "preheat"
   | "learning_paused"
   | "mpc_learning"
-  | "room_fan";
+  | "room_fan"
+  | "battery";
 
 export interface RoomHint {
   id: RoomHintId;
@@ -218,10 +221,11 @@ export function formatClock(unixS: number, language: string, now = Date.now()): 
 }
 
 /**
- * Everything worth a hint for a room, most important first: mold risk, air quality, window
- * open, not controlled, override (with end), compressor protection, away / room empty, mold
- * prevention, overheat protection (valves held open), price shift, setback, pre-heat, learning, room fan on. Rooms without control only get the
- * measured ones (mold risk, air quality).
+ * Everything worth a hint for a room, most important first: mold risk, air quality, humidity,
+ * device battery, window open, not controlled, override (with end), outdoor limit, compressor
+ * protection, away / room empty, mold prevention, overheat protection (valves held open), price
+ * shift, setback, pre-heat, learning, room fan on.
+ * Rooms without control only get the measured ones (mold risk, air quality, humidity, battery).
  */
 export function roomHints(
   config: RoomConfig | null,
@@ -244,6 +248,8 @@ export function roomHints(
   if (air) hints.push(air);
   const humidity = humidityHint(live, ctx.language);
   if (humidity) hints.push(humidity);
+  const battery = batteryHint(live, ctx.language);
+  if (battery) hints.push(battery);
   if (kind !== "controlled") return hints;
 
   if (live.window_open) {
@@ -296,6 +302,8 @@ export function roomHints(
       });
     }
   }
+  const pause = outdoorPauseHint(live, ctx.formatTemp, ctx.unit);
+  if (pause) hints.push(pause);
   if (live.compressor_protection_reason === "uniform_mode") {
     hints.push({
       id: "uniform_mode",
@@ -413,6 +421,31 @@ export function roomHints(
 }
 
 /**
+ * The room needs heating (cooling) but the outdoor temperature is past the global limit
+ * (#269): "Heating paused: 23 °C outside (limit 22 °C)". The backend leaves it out under
+ * override, which lifts the limits.
+ */
+export function outdoorPauseHint(
+  live: RoomLiveData,
+  formatTemp: (celsius: number) => string,
+  unit: string,
+): RoomHint | null {
+  const pause = live.outdoor_pause;
+  if (!pause) return null;
+  const heating = pause.mode === "heating";
+  return {
+    id: "outdoor_pause",
+    icon: heating ? "mdi:sun-thermometer-outline" : "mdi:snowflake-thermometer",
+    severity: "info",
+    key: heating ? "card.hint.heating_paused_outdoor" : "card.hint.cooling_paused_outdoor",
+    params: {
+      outdoor: `${formatTemp(pause.outdoor)}\u00a0${unit}`,
+      limit: `${formatTemp(pause.limit)}\u00a0${unit}`,
+    },
+  };
+}
+
+/**
  * Devices kept on at their setback target while the room is idle (#509). The time is the
  * earliest switch-off; past it the plan keeps the device as long as it expects a run.
  */
@@ -450,6 +483,43 @@ function airQualityHint(live: NonNullable<RoomConfig["live"]>, language: string)
     icon: "mdi:air-filter",
     severity: "warn",
     key: venting ? "card.hint.air_venting" : "card.hint.air_bad",
+  };
+}
+
+const BATTERY_KEYS: Record<BatteryIssue["state"], TranslationKey> = {
+  low: "card.hint.battery_low",
+  empty: "card.hint.battery_empty",
+  unreachable: "card.hint.battery_unreachable",
+};
+const BATTERY_ICONS: Record<BatteryIssue["state"], string> = {
+  low: "mdi:battery-low",
+  empty: "mdi:battery-alert-variant-outline",
+  unreachable: "mdi:battery-unknown",
+};
+
+/**
+ * A device with a low or empty battery (#229): the worst one by name and level, the others
+ * counted. Empty and unreachable are errors, the device takes no commands anymore.
+ */
+export function batteryHint(live: RoomLiveData, language: string): RoomHint | null {
+  const [worst, ...rest] = live.battery ?? [];
+  if (!worst) return null;
+  // The level goes before the name: a long device name is what the hint chip cuts off
+  const level =
+    worst.level != null
+      ? `\u00a0(${new Intl.NumberFormat(language, { style: "percent", maximumFractionDigits: 0 }).format(worst.level / 100)})`
+      : "";
+  return {
+    id: "battery",
+    icon: BATTERY_ICONS[worst.state],
+    severity: worst.state === "low" ? "warn" : "error",
+    key: BATTERY_KEYS[worst.state],
+    params: {
+      level,
+      device: rest.length
+        ? localize("card.hint.battery_more", language, { device: worst.name, count: rest.length })
+        : worst.name,
+    },
   };
 }
 

@@ -11,7 +11,7 @@ from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import HomeAssistant
 
 from .const import DEFAULT_CONTROL_MODE, DOMAIN, HEATING_SYSTEM_RADIATOR, VERSION
-from .control.mpc_controller import _active_targets, _last_commands, _now, _sent_at
+from .control.mpc_controller import _active_targets, _last_commands, _now, _sent_at, boost_limits, setback_limits
 from .control.residual_heat import residual_tau
 from .utils.history_store import DETAIL_FIELDS
 
@@ -67,6 +67,8 @@ def _build_device_states(hass: HomeAssistant, devices: list[dict]) -> list[dict[
             "setback_auto_off": dev.get("setback_auto_off", False),
             "setpoint_mode": dev.get("setpoint_mode", "proportional"),
             "setpoint_offset": dev.get("setpoint_offset", 0.0),
+            "max_boost": dev.get("max_boost"),
+            "setback_offset": dev.get("setback_offset"),
             "coil_dry": dev.get("coil_dry", "inherit"),
             "coil_dry_minutes": dev.get("coil_dry_minutes", 0),
             "coil_dry_mode": dev.get("coil_dry_mode", ""),
@@ -74,6 +76,7 @@ def _build_device_states(hass: HomeAssistant, devices: list[dict]) -> list[dict[
             "valve_opening_entity": dev.get("valve_opening_entity", ""),
             "valve_closing_entity": dev.get("valve_closing_entity", ""),
             "valve_closing_mode": dev.get("valve_closing_mode", "closing_degree"),
+            "valve_thermostat_off": dev.get("valve_thermostat_off", False),
         }
         if state:
             attrs = state.attributes
@@ -457,6 +460,10 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
         "coil_dry_state": (coordinator._coil_dry_manager.get_state() if coordinator is not None else {}),
         # Live AC sensor offsets {entity: {"heat"|"cool"|"idle": [offset K, readings]}}; settings hold the last save
         "ac_head_offsets": (coordinator._head_offsets.get_state() if coordinator is not None else {}),
+        # Setback values devices take {entity: {"heat"|"cool": value, "unit": HA unit}} (#619)
+        "setback_limits": setback_limits.get_state(),
+        # Proportional AC setpoints refused/taken since the start {entity: {"heat"|"cool": [refused, taken]}} (#624)
+        "boost_limits": boost_limits.get_state(),
         "presence": {
             "enabled": settings.get("presence_enabled", False),
             "persons": settings.get("presence_persons", []),

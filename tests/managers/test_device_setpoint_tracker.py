@@ -8,6 +8,7 @@ import pytest
 from homeassistant.core import Context, Event
 
 from custom_components.roommind.const import (
+    DEVICE_SETPOINT_CLAMP_SECONDS,
     DEVICE_SETPOINT_ECHO_SECONDS,
     DEVICE_SETPOINT_GAP_SECONDS,
     DEVICE_SETPOINT_MODE_REPORT_SECONDS,
@@ -18,6 +19,7 @@ from custom_components.roommind.managers.device_setpoint_tracker import DeviceSe
 
 EID = "climate.trv"
 TOL = 0.25
+DAIKIN = {"min_temp": 7.0, "max_temp": 35.0}
 
 
 class Clock:
@@ -287,3 +289,206 @@ def test_a_mode_switch_resent_every_cycle_keeps_its_start():
         clock.t += 30
         _observe(tracker, 21.0, state="auto")
     assert _observe(tracker, 23.0, state="auto") == {"temperature": (21.0, 23.0)}
+
+
+# A device without target_temp_step: RoomMind sends unrounded values, echo tolerance is a full step
+NO_STEP = 0.5
+
+
+def test_own_value_shown_as_sent_then_rounded_by_the_device_is_no_change():
+    """ZHA shows the written 23.9 at once, the TRVZB reports its own 23.5 a minute later (#589)."""
+    tracker, clock = _tracker()
+    _observe(tracker, 21.0, echo_tolerance=NO_STEP)
+    _send(tracker, 23.9)
+    clock.t += 30
+    assert _observe(tracker, 23.9, echo_tolerance=NO_STEP) == {}
+    clock.t += 30
+    assert _observe(tracker, 23.5, echo_tolerance=NO_STEP) == {}
+    assert tracker.rounded_to(EID, "temperature", 23.9) == 23.5
+    clock.t += 30
+    # A turn after that counts, also one that lands close to the sent value
+    assert _observe(tracker, 24.0, echo_tolerance=NO_STEP) == {"temperature": (23.5, 24.0)}
+    assert tracker.rounded_to(EID, "temperature", 23.9) is None
+
+
+def test_a_send_explains_only_one_rounded_value():
+    tracker, clock = _tracker()
+    _observe(tracker, 21.0, echo_tolerance=NO_STEP)
+    _send(tracker, 23.9)
+    clock.t += 30
+    _observe(tracker, 23.9, echo_tolerance=NO_STEP)
+    clock.t += 30
+    _observe(tracker, 23.5, echo_tolerance=NO_STEP)
+    clock.t += 30
+    assert _observe(tracker, 23.9, echo_tolerance=NO_STEP) == {"temperature": (23.5, 23.9)}
+
+
+def test_one_step_up_before_the_device_reports_its_rounding_counts():
+    tracker, clock = _tracker()
+    _observe(tracker, 21.0, echo_tolerance=NO_STEP)
+    _send(tracker, 23.7)
+    clock.t += 30
+    assert _observe(tracker, 23.7, echo_tolerance=NO_STEP) == {}
+    clock.t += 30
+    # The TRV kept 23.5, one step up is 24.0: less than a full step above the send
+    assert _observe(tracker, 24.0, echo_tolerance=NO_STEP) == {"temperature": (23.7, 24.0)}
+    assert tracker.rounded_to(EID, "temperature", 23.7) is None
+
+
+def test_rounding_up_within_the_tolerance_is_remembered():
+    tracker, clock = _tracker()
+    _observe(tracker, 21.0, echo_tolerance=NO_STEP)
+    _send(tracker, 23.8)
+    clock.t += 30
+    _observe(tracker, 23.8, echo_tolerance=NO_STEP)
+    clock.t += 30
+    assert _observe(tracker, 24.0, echo_tolerance=NO_STEP) == {}
+    assert tracker.rounded_to(EID, "temperature", 23.8) == 24.0
+
+
+def test_one_step_from_a_value_the_device_keeps_as_sent_counts():
+    tracker, clock = _tracker()
+    _observe(tracker, 18.0, echo_tolerance=NO_STEP)
+    _send(tracker, 21.0)
+    clock.t += 30
+    assert _observe(tracker, 21.0, echo_tolerance=NO_STEP) == {}
+    clock.t += 30
+    assert _observe(tracker, 21.5, echo_tolerance=NO_STEP) == {"temperature": (21.0, 21.5)}
+
+
+def test_own_value_reported_rounded_right_away_is_remembered():
+    tracker, clock = _tracker()
+    _observe(tracker, 21.0, echo_tolerance=NO_STEP)
+    _send(tracker, 23.9)
+    clock.t += 30
+    assert _observe(tracker, 23.5, echo_tolerance=NO_STEP) == {}
+    assert tracker.rounded_to(EID, "temperature", 23.9) == 23.5
+    assert tracker.rounded_to(EID, "temperature", 24.0) is None
+    tracker.forget_readings(EID)
+    assert tracker.rounded_to(EID, "temperature", 23.9) is None
+
+
+def test_a_value_shown_as_sent_long_ago_explains_no_later_change():
+    tracker, clock = _tracker()
+    _observe(tracker, 21.0, echo_tolerance=NO_STEP)
+    _send(tracker, 23.9)
+    clock.t += 30
+    _observe(tracker, 23.9, echo_tolerance=NO_STEP)
+    for _ in range(DEVICE_SETPOINT_ECHO_SECONDS // 60):
+        clock.t += 60
+        _observe(tracker, 23.9, echo_tolerance=NO_STEP)
+    assert _observe(tracker, 23.5, echo_tolerance=NO_STEP) == {"temperature": (23.9, 23.5)}
+
+
+def test_fahrenheit_device_rounding_a_shown_value_is_no_change():
+    tracker, clock = _tracker()
+    tracker.observe(EID, "heat", {"temperature": 68.0}, 0.5, 1.0)
+    _send(tracker, 72.7)
+    clock.t += 30
+    assert tracker.observe(EID, "heat", {"temperature": 72.7}, 0.5, 1.0) == {}
+    clock.t += 30
+    assert tracker.observe(EID, "heat", {"temperature": 72.0}, 0.5, 1.0) == {}
+    clock.t += 30
+    assert tracker.observe(EID, "heat", {"temperature": 73.0}, 0.5, 1.0) == {"temperature": (72.0, 73.0)}
+
+
+def test_a_send_the_device_holds_short_of_is_no_change():
+    """A Daikin heats up to 31 while HA reports 7..35: RoomMind's 34 comes back as 31 (#620)."""
+    tracker, clock = _tracker()
+    tracker.observe(EID, "heat", {"temperature": 24.0, **DAIKIN}, 0.5, 0.5, narrower_range=True)
+    _send(tracker, 34.0)
+    clock.t += 30
+    assert tracker.observe(EID, "heat", {"temperature": 31.0, **DAIKIN}, 0.5, 0.5, narrower_range=True) == {}
+    # Not kept as the device's rounding: RoomMind sends its value again, and undoes a turn
+    assert tracker.rounded_to(EID, "temperature", 34.0) is None
+    clock.t += 60
+    assert tracker.observe(EID, "heat", {"temperature": 25.0, **DAIKIN}, 0.5, 0.5, narrower_range=True) == {
+        "temperature": (31.0, 25.0)
+    }
+
+
+def test_a_send_shown_first_and_then_held_short_of_is_no_change():
+    """A Gree shows the 8 RoomMind sent before its off and reports 16 a minute later (#617)."""
+    tracker, clock = _tracker()
+    gree = {"min_temp": 8.0, "max_temp": 30.0}
+    tracker.observe(EID, "heat", {"temperature": 22.0, **gree}, 0.5, 0.5, narrower_range=True)
+    _send(tracker, 8.0)
+    clock.t += 5
+    assert tracker.observe(EID, "off", {"temperature": 8.0, **gree}, 0.5, 0.5, narrower_range=True) == {}
+    clock.t += 60
+    assert tracker.observe(EID, "off", {"temperature": 16.0, **gree}, 0.5, 0.5, narrower_range=True) == {}
+
+
+def test_a_send_shown_first_and_then_dropped_for_the_value_before_is_no_change():
+    tracker, clock = _tracker()
+    tracker.observe(EID, "heat", {"temperature": 31.0, **DAIKIN}, 0.5, 0.5, narrower_range=True)
+    _send(tracker, 34.0)
+    clock.t += 5
+    assert tracker.observe(EID, "heat", {"temperature": 34.0, **DAIKIN}, 0.5, 0.5, narrower_range=True) == {}
+    clock.t += 60
+    assert tracker.observe(EID, "heat", {"temperature": 31.0, **DAIKIN}, 0.5, 0.5, narrower_range=True) == {}
+
+
+def test_a_turn_right_after_a_send_inside_the_range_counts():
+    tracker, clock = _tracker()
+    limits = {"min_temp": 5.0, "max_temp": 30.0}
+    tracker.observe(EID, "heat", {"temperature": 17.0, **limits}, TOL, TOL)
+    _send(tracker, 21.0)
+    clock.t += 30
+    assert tracker.observe(EID, "heat", {"temperature": 21.0, **limits}, TOL, TOL) == {}
+    clock.t += 70
+    assert tracker.observe(EID, "heat", {"temperature": 19.0, **limits}, TOL, TOL) == {"temperature": (21.0, 19.0)}
+
+
+def test_a_value_between_long_after_the_send_counts():
+    tracker, clock = _tracker()
+    tracker.observe(EID, "heat", {"temperature": 24.0, **DAIKIN}, 0.5, 0.5, narrower_range=True)
+    _send(tracker, 34.0)
+    clock.t += DEVICE_SETPOINT_CLAMP_SECONDS
+    assert tracker.observe(EID, "heat", {"temperature": 31.0, **DAIKIN}, 0.5, 0.5, narrower_range=True) == {
+        "temperature": (24.0, 31.0)
+    }
+
+
+def test_a_turn_past_the_value_before_the_send_counts():
+    tracker, clock = _tracker()
+    tracker.observe(EID, "heat", {"temperature": 21.0, **DAIKIN}, 0.5, 0.5, narrower_range=True)
+    _send(tracker, 34.0)
+    clock.t += 30
+    assert tracker.observe(EID, "heat", {"temperature": 19.0, **DAIKIN}, 0.5, 0.5, narrower_range=True) == {
+        "temperature": (21.0, 19.0)
+    }
+
+
+@pytest.mark.parametrize("value", [30.0, 5.0])
+def test_a_jump_to_the_device_limit_is_no_change(value):
+    """A Siterwell TRV jumped to its maximum 30 minutes after a heating start (#605)."""
+    tracker, clock = _tracker()
+    limits = {"min_temp": 5.0, "max_temp": 30.0}
+    tracker.observe(EID, "heat", {"temperature": 20.5, **limits}, TOL, TOL)
+    clock.t += 30
+    assert tracker.observe(EID, "heat", {"temperature": value, **limits}, TOL, TOL) == {}
+    clock.t += 30
+    # The device going back to its own value is no turn either
+    assert tracker.observe(EID, "heat", {"temperature": 20.5, **limits}, TOL, TOL) == {}
+    clock.t += 30
+    assert tracker.observe(EID, "heat", {"temperature": value, **limits}, TOL, TOL) == {}
+    clock.t += 30
+    assert tracker.observe(EID, "heat", {"temperature": 22.0, **limits}, TOL, TOL) == {"temperature": (20.5, 22.0)}
+
+
+def test_a_thermostat_turned_right_after_a_boost_or_idle_send_counts():
+    """A TRV gets RoomMind's boost (one step below its maximum) and idle value at the edge of its range."""
+    tracker, clock = _tracker()
+    limits = {"min_temp": 5.0, "max_temp": 30.0}
+    tracker.observe(EID, "heat", {"temperature": 21.0, **limits}, TOL, TOL)
+    _send(tracker, 29.5)
+    clock.t += 30
+    assert tracker.observe(EID, "heat", {"temperature": 29.5, **limits}, TOL, TOL) == {}
+    clock.t += 60
+    assert tracker.observe(EID, "heat", {"temperature": 23.0, **limits}, TOL, TOL) == {"temperature": (29.5, 23.0)}
+    _send(tracker, 5.0)
+    clock.t += 30
+    assert tracker.observe(EID, "heat", {"temperature": 5.0, **limits}, TOL, TOL) == {}
+    clock.t += 60
+    assert tracker.observe(EID, "heat", {"temperature": 22.0, **limits}, TOL, TOL) == {"temperature": (5.0, 22.0)}

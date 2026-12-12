@@ -39,6 +39,7 @@ from .const import (
     CLIMATE_MODE_HEAT_ONLY,
     DEFAULT_COMFORT_COOL,
     DEFAULT_COMFORT_HEAT,
+    DEFAULT_OUTDOOR_HEATING_MAX,
     DOMAIN,
     MAX_TARGET_TEMP,
     MIN_TARGET_TEMP,
@@ -483,7 +484,16 @@ class RoomMindRoomClimate(_RoomPerWrite, CoordinatorEntity, ClimateEntity):
             return [HVACMode.OFF]
         devices = room.get("devices", [])
         can_cool = bool(get_ac_eids(devices))
-        can_heat = bool(get_trv_eids(devices)) or (can_cool and check_acs_can_heat(self.coordinator.hass, room))
+        can_heat = bool(get_trv_eids(devices)) or (
+            can_cool
+            and check_acs_can_heat(
+                self.coordinator.hass,
+                room,
+                outdoor_heating_max=self._store()
+                .get_settings()
+                .get("outdoor_heating_max", DEFAULT_OUTDOOR_HEATING_MAX),
+            )
+        )
         current = _CLIMATE_MODE_TO_HVAC.get(self._climate_mode(), HVACMode.HEAT_COOL)
         modes = [HVACMode.OFF]
         for hvac, available in (

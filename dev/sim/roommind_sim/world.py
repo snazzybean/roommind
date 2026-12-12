@@ -37,6 +37,13 @@ def _load_replay(path: str) -> list[tuple[float, float]]:
     return rows
 
 
+def _valve_share(dev: SimDevice) -> float:
+    """How far a water-fed device is open (TRV flow share, UFH actuator), 0 for others."""
+    if hasattr(dev, "flow_share"):
+        return float(dev.flow_share())
+    return float(getattr(dev, "actuator", 0.0))
+
+
 def _replay_value(rows: list[tuple[float, float]] | None, t: float) -> float | None:
     if not rows or t < rows[0][0] or t > rows[-1][0]:
         return None
@@ -81,6 +88,7 @@ class World:
         self.devices: dict[str, SimDevice] = {}
         self.appliances: dict[str, SimAppliance] = {}
         self.valve_numbers: dict[str, tuple[str, str]] = {}  # number entity -> (TRV, opening|closing)
+        self.batteries: dict[str, str] = {}  # battery sensor -> device (#229)
         self.sensors: dict[str, SimSensor] = {}
         self.occupancy: dict[str, SimOccupancy] = {}
         self.windows: dict[str, list[SimWindow]] = {}
@@ -92,6 +100,7 @@ class World:
         self.occupancy_force: dict[str, tuple[int, float | None]] = {}
         self.moisture_events: list[tuple[str, float, float]] = []  # (room, until, kg/s)
         self.marks: list[tuple[float, str]] = []
+        self.hung_until: dict[str, float] = {}  # device -> end of a device.hang
         anchor = scenario.weather.get("anchor_temperature")
         if anchor is not None:
             # Imported setups: keep the profile's shape, but start at the reporter's outdoor temperature.
@@ -126,6 +135,8 @@ class World:
                 self.devices[dev.entity_id] = create_device(dev, random.Random(f"{scn.seed}:{dev.entity_id}"))
                 for kind, number in dev.valve_numbers().items():
                     self.valve_numbers[number] = (dev.entity_id, kind)
+                if battery := dev.battery_entity():
+                    self.batteries[battery] = dev.entity_id
             for a in room.appliances:
                 self.appliances[a.entity_id] = SimAppliance(a)
             for s in room.sensors:
@@ -141,6 +152,11 @@ class World:
                 self.neighbors.append((area_id, other, value))
         for s in scn.outdoor_sensors:
             self.sensors[s.entity_id] = SimSensor(s, scn.seed)
+        for sensor in self.sensors.values():
+            if sensor.spec.kind == "supply" and not isinstance(
+                self.devices.get(sensor.spec.params.get("device", "")), Boiler
+            ):
+                raise ValueError(f"supply sensor {sensor.entity_id}: 'device' must name a boiler of the house")
         for p in scn.people:
             self.people[p.id] = SimPerson(p, p.rooms, self.tz)
         for dev in self.devices.values():
@@ -184,6 +200,7 @@ class World:
             mixing[app.room] = max(mixing[app.room], app.mixing_factor())
         boilers = [d for d in self.devices.values() if isinstance(d, Boiler)]
         loads = {b.entity_id: 0.0 for b in boilers}
+        demands = {b.entity_id: 0.0 for b in boilers}
         for dev in self.devices.values():
             if isinstance(dev, Boiler):
                 continue
@@ -204,10 +221,13 @@ class World:
                     gains[area].add(g)
             if server is not None:
                 loads[server.entity_id] += getattr(dev, "water_draw_w", 0.0)
+                demands[server.entity_id] = max(demands[server.entity_id], _valve_share(dev))
             changed.add(dev.entity_id)
             changed.update(dev.spec.valve_numbers().values())
+        changed.update(self.batteries)
         for b in boilers:
             b.load_w = loads[b.entity_id]
+            b.demand = demands[b.entity_id]
             b.step(dt, DeviceEnv(now=now, zone=self.zones[b.room], outdoor=out, zones=self.zones))
             changed.add(b.entity_id)
         for app in self.appliances.values():
@@ -315,6 +335,9 @@ class World:
             true = self.zones[sensor.spec.room].rh
         elif kind == "solar":
             true = self._solar_sensor_value(sensor)
+        elif kind == "supply":
+            boiler = self.devices[sensor.spec.params["device"]]
+            true = boiler.supply_temp(self.zones[boiler.room].t_air)
         else:
             return False
         return sensor.update(true, now, self.boot_time)
@@ -350,6 +373,8 @@ class World:
             return self.devices[entity_id].available
         if entity_id in self.valve_numbers:
             return self.devices[self.valve_numbers[entity_id][0]].available
+        if entity_id in self.batteries:
+            return self.devices[self.batteries[entity_id]].available
         if entity_id in self.sensors:
             return self.sensors[entity_id].available(now) and self.sensors[entity_id].value is not None
         if entity_id in self.occupancy:
@@ -372,6 +397,7 @@ class World:
         "occupancy.set",
         "cover.manual",
         "device.manual",
+        "device.hang",
         "entity.unavailable",
         "entity.available",
         "weather.set",
@@ -425,6 +451,13 @@ class World:
             if "fan_mode" in args:
                 dev.fan_mode = args["fan_mode"]
             return {eid}
+        if action == "device.hang":
+            if eid not in self.devices:
+                raise WorldError(f"unknown device {eid!r}")
+            if until is None:
+                raise WorldError("device.hang needs 'for'")
+            self.hung_until[eid] = until
+            return set()
         if action in ("entity.unavailable", "entity.available"):
             down = action == "entity.unavailable"
             self._set_available(eid, not down, until if down else 0.0)
@@ -456,6 +489,10 @@ class World:
             self._set_param(args["path"], args["value"])
             return set()
         raise WorldError(f"unknown world action {action!r}")
+
+    def hang_remaining(self, eid: str, now: float) -> float:
+        """Seconds a hung device (``device.hang``) still leaves a call waiting; 0 when it answers."""
+        return max(0.0, self.hung_until.get(eid, 0.0) - now)
 
     def _window(self, eid: str | None) -> SimWindow:
         if eid not in self.window_sensors:
@@ -597,6 +634,7 @@ class World:
             "moisture_events": [list(e) for e in self.moisture_events],
             "weather_overrides": [[o.start, o.end, o.values] for o in self.weather._overrides],
             "forecast_available": self.weather.forecast_available,
+            **({"hung_until": self.hung_until} if self.hung_until else {}),
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -625,3 +663,4 @@ class World:
         for start, end, values in data.get("weather_overrides", []):
             self.weather.set_override(start, end, values)
         self.weather.forecast_available = data.get("forecast_available", True)
+        self.hung_until = dict(data.get("hung_until", {}))

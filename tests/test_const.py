@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from custom_components.roommind import const
 from custom_components.roommind.const import (
+    ROOMMIND_CONTEXT_ID,
+    async_device_call,
     build_override_live,
     is_override_active,
     is_override_suppressed,
@@ -128,3 +133,42 @@ class TestBuildOverrideLive:
         assert live["override_active"] is False
         assert live["override_heat"] is None
         assert live["override_cool"] is None
+
+
+class TestAsyncDeviceCall:
+    """A device call waits for the device, but not forever (#567)."""
+
+    @pytest.mark.asyncio
+    async def test_passes_the_call_on_blocking_with_roommind_context(self):
+        hass = MagicMock()
+        hass.services.async_call = AsyncMock()
+        await async_device_call(hass, "climate", "set_temperature", {"entity_id": "climate.trv", "temperature": 21})
+        args, kwargs = hass.services.async_call.call_args
+        assert args == ("climate", "set_temperature", {"entity_id": "climate.trv", "temperature": 21})
+        assert kwargs["blocking"] is True
+        assert kwargs["context"].parent_id == ROOMMIND_CONTEXT_ID
+
+    @pytest.mark.asyncio
+    async def test_a_device_that_never_answers_fails_after_the_timeout(self, monkeypatch):
+        monkeypatch.setattr(const, "DEVICE_CALL_TIMEOUT_S", 0.01)
+        cancelled = asyncio.Event()
+
+        async def never_answers(*_args, **_kwargs):
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        hass = MagicMock()
+        hass.services.async_call = AsyncMock(side_effect=never_answers)
+        with pytest.raises(TimeoutError, match="no answer from the device within"):
+            await asyncio.wait_for(async_device_call(hass, "climate", "set_hvac_mode", {}), timeout=5)
+        assert cancelled.is_set()
+
+    @pytest.mark.asyncio
+    async def test_a_timeout_raised_by_the_device_itself_passes_unchanged(self):
+        hass = MagicMock()
+        hass.services.async_call = AsyncMock(side_effect=TimeoutError("integration timeout"))
+        with pytest.raises(TimeoutError, match="integration timeout"):
+            await async_device_call(hass, "number", "set_value", {})

@@ -106,7 +106,7 @@ def screenshot(
 
 
 def _run_ui_action(page: Any, action: str) -> None:
-    """``click:<text>`` / ``css:<selector>`` / ``hover:<selector>`` / ``wait:<ms>`` / ``scroll:<px>`` before the shot.
+    """``click:<text>`` / ``css:<selector>`` / ``hover:<selector>`` / ``type:<text>`` / ``wait:<ms>`` / ``scroll:<px>``.
 
     ``css:`` clicks the first match of a selector (Playwright pierces shadow roots), for
     icon buttons without text, e.g. ``css:rs-section-card:has-text("Sensoren") .edit-btn``.
@@ -127,10 +127,14 @@ def _run_ui_action(page: Any, action: str) -> None:
         else:
             page.locator(selector).first.hover()
         page.wait_for_timeout(800)
+    elif kind == "type":
+        # Into whatever has focus, e.g. a name field clicked with css: before
+        page.keyboard.type(arg)
+        page.wait_for_timeout(600)
     elif kind == "wait":
         page.wait_for_timeout(float(arg))
     elif kind == "scroll":
         page.mouse.wheel(0, float(arg))
         page.wait_for_timeout(600)
     else:
-        raise ValueError(f"unknown ui action {action!r} (click:, css:, hover:, wait:, scroll:)")
+        raise ValueError(f"unknown ui action {action!r} (click:, css:, hover:, type:, wait:, scroll:)")
