@@ -954,6 +954,111 @@ async def test_a_degree_the_entity_shows_rounded_counts_as_arrived():
 
 
 @pytest.mark.asyncio
+async def test_no_resend_while_one_degree_has_no_state():
+    """Half a resend would drop the held position and retry the other entity every cycle."""
+    states = {OPEN: _number(9), CLOSE: _number(91)}
+    hass = _hass(states)
+    await _set_at(hass, 1000.0, urgent=True)
+    states[OPEN] = _number(state="unavailable")
+
+    assert await _set_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == []
+    assert direct_valve.held_opening(TRV) == 1.0
+
+
+@pytest.mark.asyncio
+async def test_a_failing_resend_warns_once(caplog):
+    hass = _hass({OPEN: _number(9), CLOSE: _number(91)})
+    await _set_at(hass, 0.0, urgent=True)
+
+    with caplog.at_level("DEBUG", logger=direct_valve.__name__):
+        for t in (VALVE_DWELL_SECONDS, 3 * VALVE_DWELL_SECONDS):
+            assert await _set_at(hass, float(t))
+
+    levels = [r.levelname for r in caplog.records if "sending it again" in r.getMessage()]
+    assert levels == ["WARNING", "DEBUG"]
+
+
+async def _release_at(hass, t, **kwargs):
+    with patch.object(direct_valve, "_now", return_value=t):
+        await async_release_valve(hass, TRV, OPEN, CLOSE, area_id="a", **kwargs)
+    calls = _number_calls(hass)
+    hass.services.async_call.reset_mock()
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_a_release_the_trv_never_got_is_sent_again():
+    states = {OPEN: _number(30), CLOSE: _number(70)}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    assert await _release_at(hass, 1000.0) == [(OPEN, 100.0), (CLOSE, 100.0)]
+
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS - 1) == []
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == [(OPEN, 100.0), (CLOSE, 100.0)]
+    assert await _release_at(hass, 1000.0 + 2 * VALVE_DWELL_SECONDS) == []
+    assert await _release_at(hass, 1000.0 + 3 * VALVE_DWELL_SECONDS) == [(OPEN, 100.0), (CLOSE, 100.0)]
+
+    states[OPEN], states[CLOSE] = _number(100), _number(100)
+    assert await _release_at(hass, 1000.0 + 10 * VALVE_DWELL_SECONDS) == []
+    assert TRV not in direct_valve._releasing
+
+
+@pytest.mark.asyncio
+async def test_a_lost_idle_opening_release_goes_out_in_its_mode():
+    hass = _hass({OPEN: _number(30), CLOSE: _number(30)})
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, None, OPEN, CLOSE, True)
+    assert await _release_at(hass, 1000.0, idle_opening=True) == [(OPEN, 100.0), (CLOSE, 0.0)]
+
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS, idle_opening=True) == [(OPEN, 100.0), (CLOSE, 0.0)]
+
+
+@pytest.mark.asyncio
+async def test_degrees_set_by_hand_after_a_release_stay():
+    states = {OPEN: _number(30), CLOSE: _number(70)}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 1000.0)
+    states[OPEN], states[CLOSE] = _number(50), _number(80)
+
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == []
+    assert TRV not in direct_valve._releasing
+
+
+@pytest.mark.asyncio
+async def test_a_new_position_ends_the_release_resend():
+    states = {OPEN: _number(30), CLOSE: _number(70)}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 1000.0)
+    await _set_at(hass, 1030.0, pct=30)
+
+    assert TRV not in direct_valve._releasing
+
+
+@pytest.mark.asyncio
+async def test_a_release_record_for_other_entities_is_dropped():
+    hass = _hass({OPEN: _number(30), CLOSE: _number(70), "number.other": _number(30)})
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 1000.0)
+
+    with patch.object(direct_valve, "_now", return_value=1000.0 + VALVE_DWELL_SECONDS):
+        await async_release_valve(hass, TRV, "number.other", CLOSE, area_id="a")
+    assert TRV not in direct_valve._releasing
+
+
+@pytest.mark.asyncio
+async def test_no_release_resend_while_the_degrees_have_no_state():
+    states = {OPEN: _number(30), CLOSE: _number(70)}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 1000.0)
+    states[OPEN] = _number(state="unavailable")
+
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == []
+    assert TRV in direct_valve._releasing
+
+
+@pytest.mark.asyncio
 async def test_single_entity_release_closes_the_valve():
     """100 % is no device default here, it is a fully open valve."""
     hass = _hass({PI: _number(30)})
