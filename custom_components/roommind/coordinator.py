@@ -4180,12 +4180,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return
 
         try:
-            await async_device_call(
-                self.hass,
-                "climate",
-                "set_hvac_mode",
-                {"entity_id": wake_eid, "hvac_mode": "fan_only"},
-            )
+            if not await self._async_backed_off_call(
+                "climate", "set_hvac_mode", {"entity_id": wake_eid, "hvac_mode": "fan_only"}
+            ):
+                return
             # Only a room's own cycle reports the zone stopped again; a zone of no room
             # would stay a running member for good and cancel the group's min run
             if any(wake_eid in get_all_entity_ids(r.get("devices", [])) for r in rooms_config.values()):
@@ -4220,12 +4218,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if state is None or state.state != "fan_only":
             return
         try:
-            await async_device_call(
-                self.hass,
-                "climate",
-                "set_hvac_mode",
-                {"entity_id": eid, "hvac_mode": "off"},
-            )
+            if not await self._async_backed_off_call(
+                "climate", "set_hvac_mode", {"entity_id": eid, "hvac_mode": "off"}
+            ):
+                self._woken_zones.setdefault(gid, eid)
         except Exception:  # noqa: BLE001
             self._woken_zones.setdefault(gid, eid)
             _LOGGER.warning("Group '%s': failed to switch woken zone '%s' off", gid, eid, exc_info=True)
@@ -4510,17 +4506,32 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         _LOGGER.debug("Master '%s' (group '%s'): %s at %s", entity_id, group.name, mode, setpoint)
         return True
 
+    async def _async_backed_off_call(self, domain: str, service: str, data: dict) -> bool:
+        """Device call that waits after a failed one, same wait as the rooms' commands (#626).
+
+        False when it waits; raises when the call fails.
+        """
+        entity_id = data["entity_id"]
+        if command_backoff.waiting(entity_id, service, data, time.monotonic()):
+            return False
+        try:
+            await async_device_call(self.hass, domain, service, data)
+        except Exception:
+            command_backoff.failed(entity_id, service, data, time.monotonic())
+            raise
+        command_backoff.succeeded(entity_id, service)
+        return True
+
     async def _async_master_call(
         self, group: CompressorGroupConfig, domain: str, service: str, data: dict, *, quiet: bool = False
     ) -> bool:
-        """Call one service on the master; *quiet* warns about a failure only once per group."""
+        """Call one service on the master; *quiet* warns about a failure only once per group.
+
+        False for a failed call and for one that waits after an earlier failure (#626).
+        """
         try:
-            await async_device_call(
-                self.hass,
-                domain,
-                service,
-                {"entity_id": group.master_entity, **data},
-            )
+            if not await self._async_backed_off_call(domain, service, {"entity_id": group.master_entity, **data}):
+                return False
         except Exception:  # noqa: BLE001
             if not quiet or group.id not in self._master_setpoint_warned:
                 _LOGGER.warning(
