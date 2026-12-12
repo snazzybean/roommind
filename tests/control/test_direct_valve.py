@@ -1593,6 +1593,94 @@ async def test_compressor_hold_of_a_valve_only_trv_keeps_it_off():
     assert _climate_calls(hass, "set_hvac_mode") == []
 
 
+@pytest.mark.asyncio
+async def test_orchestrated_valve_only_trv_is_switched_off_and_gets_the_valve_only():
+    hass = _hass({TRV: _trv("heat"), VP: _number(0)})
+    ctrl = _controller(hass, _off_room())
+
+    await ctrl.async_apply(
+        MODE_HEATING, TargetTemps(heat=21.0, cool=24.0), current_temp=20.5, heat_source_plan=_plan(True, 0.4)
+    )
+
+    calls = [(c[0][0], c[0][1]) for c in hass.services.async_call.call_args_list]
+    assert calls.index(("climate", "set_hvac_mode")) < calls.index(("number", "set_value"))
+    assert _hvac_modes(hass) == ["off"]
+    assert _number_calls(hass) == [(VP, 40.0)]
+    # Only the minimum that goes out before the off, no heating setpoint
+    assert [c["temperature"] for c in _climate_calls(hass, "set_temperature")] == [5.0]
+    assert direct_valve._valve_sent[TRV].thermostat_off
+
+
+@pytest.mark.asyncio
+async def test_orchestrated_parked_valve_only_trv_closes_the_valve_and_stays_off():
+    hass = _hass({TRV: _trv("off"), VP: _number(40)})
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 40, 21.0, VP, "", False, True)
+    ctrl = _controller(hass, _off_room())
+
+    await ctrl.async_apply(
+        MODE_HEATING, TargetTemps(heat=21.0, cool=24.0), current_temp=20.5, heat_source_plan=_plan(False)
+    )
+
+    assert _number_calls(hass) == [(VP, 0.0)]
+    assert "heat" not in _hvac_modes(hass)
+    assert _climate_calls(hass, "set_temperature") == []
+    assert TRV not in direct_valve._valve_sent
+
+
+@pytest.mark.asyncio
+async def test_orchestrated_parked_valve_only_trv_in_a_hold_stays_off_at_the_minimum():
+    hass = _hass({TRV: _trv("off"), VP: _number(40)})
+    ctrl = _controller(hass, _off_room())
+
+    await ctrl.async_apply(
+        MODE_HEATING,
+        TargetTemps(heat=21.0, cool=24.0),
+        current_temp=20.5,
+        heat_source_plan=_plan(False),
+        compressor_forced_on={TRV},
+    )
+
+    assert _number_calls(hass) == [(VP, 15.0)]
+    assert _climate_calls(hass, "set_hvac_mode") == []
+    assert direct_valve._valve_sent[TRV].thermostat_off
+
+
+@pytest.mark.asyncio
+async def test_orchestrated_forced_off_valve_only_trv_closes_the_valve():
+    hass = _hass({TRV: _trv("off"), VP: _number(40)})
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 40, 21.0, VP, "", False, True)
+    ctrl = _controller(hass, _off_room())
+
+    await ctrl.async_apply(
+        MODE_HEATING,
+        TargetTemps(heat=21.0, cool=24.0),
+        current_temp=20.5,
+        heat_source_plan=_plan(True),
+        compressor_forced_off={TRV},
+    )
+
+    assert _number_calls(hass) == [(VP, 0.0)]
+    assert "heat" not in _hvac_modes(hass)
+
+
+@pytest.mark.asyncio
+async def test_valve_protection_ends_a_valve_only_trv_in_off():
+    """The cycle heats through the TRV's own control; afterwards it is kept off again, not left in heat."""
+    from custom_components.roommind.managers.valve_manager import ValveManager
+
+    room = _off_room()
+    room["devices"][0]["idle_action"] = "low"
+    hass = _hass({TRV: _trv("heat"), VP: _number(100)})
+    vm = ValveManager(hass)
+    vm._cycling[TRV] = 0.0
+
+    await vm.async_finish_cycles({TRV: room["devices"]})
+
+    assert _hvac_modes(hass) == ["off"]
+    assert _number_calls(hass) == []
+    assert TRV not in vm.cycling_eids
+
+
 def test_valve_keeps_thermostat_off_needs_a_valve():
     trv = {"entity_id": TRV, "type": "trv", "valve_thermostat_off": True}
     single = {**trv, "valve_opening_entity": VP, "valve_closing_mode": "single"}
