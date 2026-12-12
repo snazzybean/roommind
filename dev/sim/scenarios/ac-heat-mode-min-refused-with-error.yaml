@@ -1,0 +1,35 @@
+name: ac-heat-mode-min-refused-with-error
+extends: ac-heat-eco-setback-floor
+description: >
+  The AC room of ac-heat-eco-setback-floor, but the unit reports min_temp 10 and refuses
+  every setpoint below 18 in heat with an error (#628): the eco setback of 16 and also 17
+  fail, the unit keeps the setpoint of the run that just ended. v2.1.0 sent 16 every cycle
+  (2799 refused calls in 3 days) and the unit heated on through every eco night (57 Kh past
+  heat + 0.5, up to 23.7 °C). Since #619 RoomMind sees the unit keep its old setpoint, steps
+  to 17, then turns it off; the first night it does so twice (about 15 min each, the boost
+  of the run before kept), from the second series on it turns the unit off at once.
+  Left: the min_temp of 10 sent before every off is refused too (one error per eco stop).
+refs: [628, 619]
+tags: [ac]
+house:
+  rooms:
+    wohnzimmer:
+      devices:
+        - entity_id: climate.wz_ac
+          profile: generic_split_ac
+          heat_capacity_w: 2500
+          capabilities: {min_temp: 10}
+          quirks:
+            # as in ac-heat-eco-setback-floor: no hvac_action reported
+            - {type: no_state_feedback, beep_per_command: false, current_temperature: true}
+            - {type: reject_values, mode_min: {heat: 18}, message: "below the 18.0 °C minimum for hvac_mode heat"}
+expect:
+  - {invariant: target_never_empty}
+  # v2.1.0: 57.1 Kh; after 1.23 Kh
+  - {metric: comfort.heat_overshoot_kh, room: wohnzimmer, max: 8, label: the unit stops after an eco run}
+  # v2.1.0: 23.66 °C; after 20.9 °C
+  - {metric: comfort.temp_max, room: wohnzimmer, max: 22.0, label: the room stays near its target}
+  # v2.1.0: 2799; after 68 (four setbacks in the first night, then the min_temp before each off)
+  - {metric: device.rejected_commands, entity_id: climate.wz_ac, max: 150, label: the refused setback is not sent every cycle}
+  # v2.1.0 keeps the comfort day's setpoint and heats on at the start of the first eco evening
+  - {check: "dev('climate.wz_ac').mode == 'off'", at: "+0d22h40m", label: the unit is off in the first eco evening}
