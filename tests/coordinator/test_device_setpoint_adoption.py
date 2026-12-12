@@ -248,6 +248,78 @@ async def test_direct_offset_comes_off_and_the_biggest_turn_wins(hass, mock_conf
     assert override["override_heat"] == 23.0
 
 
+def _offset_room(offset):
+    return {
+        **FOLLOW_ROOM,
+        "devices": [{"entity_id": TRV, "type": "trv", "setpoint_mode": "direct", "setpoint_offset": offset}],
+    }
+
+
+async def _turn(hass, coordinator, clock, first, second):
+    _devices(hass, **{TRV: ("heat", first)})
+    await _cycle(coordinator, clock)
+    _devices(hass, **{TRV: ("heat", {**first, **second})})
+    await _cycle(coordinator, clock)
+    return store_override(coordinator)
+
+
+def store_override(coordinator):
+    store = coordinator.hass.data["roommind"]["store"]
+    return store.async_update_room.await_args.args[1]["override_heat"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("offset", "first", "second", "expected"),
+    [
+        # target 21: +10 wants 31, the device holds 30 and gets turned to 29 -> 20, not 19
+        (10.0, {"temperature": 30.0, "max_temp": 30.0, "min_temp": 5.0}, {"temperature": 29.0}, 20.0),
+        # the boost cap sits a step below max_temp
+        (10.0, {"temperature": 29.5, "max_temp": 30.0, "min_temp": 5.0}, {"temperature": 29.0}, 20.5),
+        # negative offset clamped at min_temp: wants 11, shown 15
+        (-10.0, {"temperature": 15.0, "max_temp": 30.0, "min_temp": 15.0}, {"temperature": 16.0}, 22.0),
+        # not clamped: the full offset comes off as before
+        (10.0, {"temperature": 31.0, "max_temp": 35.0, "min_temp": 5.0}, {"temperature": 33.0}, 23.0),
+        # at max but the wanted value is not beyond it: unchanged
+        (9.0, {"temperature": 30.0, "max_temp": 30.0, "min_temp": 5.0}, {"temperature": 28.0}, 19.0),
+        # no range reported
+        (10.0, {"temperature": 30.0}, {"temperature": 29.0}, 19.0),
+    ],
+)
+async def test_offset_of_a_clamped_send_is_what_the_device_showed(
+    hass, mock_config_entry, offset, first, second, expected
+):
+    coordinator, store, clock = _setup(hass, mock_config_entry, _offset_room(offset))
+    assert await _turn(hass, coordinator, clock, first, second) == expected
+
+
+@pytest.mark.asyncio
+async def test_offset_of_a_clamped_send_in_fahrenheit(hass, mock_config_entry):
+    hass.config.units.temperature_unit = "°F"
+    coordinator, store, clock = _setup(hass, mock_config_entry, _offset_room(10.0))
+    # target 21 °C: +10 wants 31 °C = 87.8 °F, the device holds 86 °F (30 °C); turned to 84 °F (28.9 °C)
+    first = {"temperature": 86.0, "max_temp": 86.0, "min_temp": 41.0, "target_temp_step": 1.0}
+    override = await _turn(hass, coordinator, clock, first, {**first, "temperature": 84.0})
+    assert override == 19.9  # 18.9 with the full offset
+
+
+@pytest.mark.asyncio
+async def test_offset_of_a_clamped_range_device_side(hass, mock_config_entry):
+    room_cfg = {
+        **_offset_room(10.0),
+        "devices": [{"entity_id": AC, "type": "ac", "setpoint_mode": "direct", "setpoint_offset": 10.0}],
+        "thermostats": [],
+        "acs": [AC],
+    }
+    coordinator, store, clock = _setup(hass, mock_config_entry, room_cfg)
+    base = {"max_temp": 30.0, "min_temp": 5.0}
+    _devices(hass, **{AC: ("heat_cool", {**base, "target_temp_low": 30.0, "target_temp_high": 30.0})})
+    await _cycle(coordinator, clock)
+    _devices(hass, **{AC: ("heat_cool", {**base, "target_temp_low": 29.0, "target_temp_high": 30.0})})
+    await _cycle(coordinator, clock)
+    assert store.async_update_room.await_args.args[1]["override_heat"] == 20.0
+
+
 class FakeTrv:
     """A TRV that takes RoomMind's commands, so its own sends reach the tracker like on the HA bus."""
 

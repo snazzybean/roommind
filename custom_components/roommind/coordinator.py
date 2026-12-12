@@ -1080,7 +1080,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     continue
                 size = abs(after - before)
                 if size > chosen.get(side, (0.0, 0.0))[0]:
-                    chosen[side] = (size, ha_temp_to_celsius(self.hass, after) - offset)
+                    taken = self._offset_taken(room, state, side, before, offset, self._setpoint_tolerances(state)[0])
+                    chosen[side] = (size, ha_temp_to_celsius(self.hass, after) - taken)
                 changed_on.append(eid)
         if not (changed_on or switched_off or switched_on) or not room.get("follow_device_setpoint", False):
             return room
@@ -1132,6 +1133,33 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         await store.async_update_room(area_id, override)
         self.clear_override_seed(area_id)
         return {**room, **override}
+
+    def _offset_taken(self, room: dict, state: Any, side: str, before: float, offset: float, tolerance: float) -> float:
+        """The offset (°C) that was in effect on the setpoint *before* the turn (#543).
+
+        A send the device clamped at its max_temp (min_temp for a negative offset) carried
+        less of the offset than configured; the turn counts from what the device showed.
+        """
+        if not offset:
+            return offset
+        live = ((self.data or {}).get("rooms") or {}).get(room.get("area_id", "unknown")) or {}
+        band = band_in_force(room, live)
+        target = band[0] if side == "heat" else band[1]
+        limit = state.attributes.get("max_temp" if offset > 0 else "min_temp")
+        try:
+            limit = float(limit) if limit is not None else None
+        except (TypeError, ValueError):
+            limit = None
+        if target is None or limit is None:
+            return offset
+        wanted = celsius_to_ha_temp(self.hass, target + offset)
+        sign = 1 if offset > 0 else -1
+        # One step of margin, as the boost cap sits a step below max_temp; a wanted value beyond the shown one
+        # separates a clamp from a send that simply was this value
+        if sign * (limit - before) > 2 * tolerance + 0.01 or sign * (wanted - before) <= tolerance:
+            return offset
+        shown = ha_temp_to_celsius(self.hass, before) - target
+        return max(0.0, min(offset, shown)) if offset > 0 else min(0.0, max(offset, shown))
 
     def _setpoint_tolerances(self, state: Any) -> tuple[float, float]:
         """Smallest setpoint change that counts, and how far a device may round a sent value.
