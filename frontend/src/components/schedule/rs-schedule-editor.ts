@@ -22,7 +22,6 @@ import {
   copyDay,
   createBlock,
   emptyWeek,
-  hm,
   nowInZone,
   parseWeek,
   removeBlock,
@@ -39,8 +38,10 @@ import {
   withTemps,
   type BlockPreheat,
   type ScheduleBlock,
+  timeRange,
   type Week,
 } from "../../utils/schedule-week";
+import { timeLocale } from "../../utils/time-format";
 import {
   deleteSchedule,
   fetchScheduleItem,
@@ -768,6 +769,10 @@ export class RsScheduleEditor extends LitElement {
   }
 
   /** Text of a block's temperature: "Komfort", "21–24 °C" (long) or "21–24°" (short). */
+  private _range(block: ScheduleBlock): string {
+    return timeRange(block.start, block.end, timeLocale(this.hass));
+  }
+
   private _tempText(block: ScheduleBlock, long: boolean): string {
     const l = this.hass.language;
     if (usesComfort(block)) return localize("override.comfort", l);
@@ -798,7 +803,7 @@ export class RsScheduleEditor extends LitElement {
       return {
         label: text,
         short: text,
-        description: `${days[day]} ${hm(block.start)}–${hm(block.end)}, ${text}`,
+        description: `${days[day]} ${this._range(block)}, ${text}`,
         color: "var(--primary-color)",
         tint: Math.round(14 + ((COVER_OPEN - pos) / COVER_OPEN) * 30),
       };
@@ -831,7 +836,7 @@ export class RsScheduleEditor extends LitElement {
       return {
         label: this._tempText(block, false),
         short: comfort ? "" : this._tempText(block, false),
-        description: `${days[day]} ${hm(block.start)}–${hm(block.end)}, ${this._tempText(block, true)}`,
+        description: `${days[day]} ${this._range(block)}, ${this._tempText(block, true)}`,
         color,
         tint: Math.round(Math.max(10, Math.min(45, tint))),
       };
@@ -1191,7 +1196,7 @@ export class RsScheduleEditor extends LitElement {
           ?chevron=${editable}
           icon=${this._cover ? "mdi:blinds" : usesComfort(b) ? "mdi:sofa" : "mdi:thermometer"}
           icon-color=${lk.color}
-          .heading=${`${hm(b.start)}–${hm(b.end)}`}
+          .heading=${this._range(b)}
           .value=${this._cover ? this._positionText(b) : this._tempText(b, true)}
           data-day=${day}
           data-index=${index}
@@ -1279,7 +1284,7 @@ export class RsScheduleEditor extends LitElement {
       @block-delete=${() => this._deleteBlock(open.day, open.index)}
       @block-done=${() => this._closeBlock()}
     ></rs-block-form>`;
-    const range = `${hm(block.start)}–${hm(block.end)}`;
+    const range = this._range(block);
     if (this._mobile) {
       return html`<rs-edit-dialog
         open
@@ -1517,7 +1522,7 @@ export class RsScheduleEditor extends LitElement {
     this._withUndo(
       localize("schedule_editor.block_deleted", l, {
         day: names[day],
-        range: `${hm(block.start)}–${hm(block.end)}`,
+        range: this._range(block),
       }),
       removeBlock(this._week, day, index),
       [day],

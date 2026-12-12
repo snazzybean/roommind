@@ -17,6 +17,8 @@ import {
   hasPositions,
   createBlock,
   COVER_TEMPLATES,
+  TEMPLATES,
+  templateRanges,
   type Week,
 } from "./schedule-week";
 
@@ -231,6 +233,30 @@ describe("cover positions", () => {
   });
 });
 
+describe("templateRanges", () => {
+  const h24 = { language: "de", time_format: "24" };
+  const ranges = (id: string) =>
+    templateRanges(
+      [...TEMPLATES, ...COVER_TEMPLATES].find((t) => t.id === id)!,
+      h24,
+    );
+
+  test("weekdays first, the weekend only when it differs", () => {
+    expect(ranges("split")).toEqual(["06:00–08:30", "17:00–22:30", "08:00–23:00"]);
+    expect(ranges("day")).toEqual(["07:00–22:00"]);
+    expect(ranges("home")).toEqual(["07:00–22:00", "08:00–23:00"]);
+  });
+
+  test("a night split at midnight reads as one range", () => {
+    expect(ranges("night")).toEqual(["22:00–07:00"]);
+    expect(
+      templateRanges(COVER_TEMPLATES[0], { language: "en", time_format: "12" }).map((r) =>
+        r.replace(/\u202f/g, " "),
+      ),
+    ).toEqual(["10:00 PM–7:00 AM"]);
+  });
+});
+
 describe("dayTimes", () => {
   test("lists the blocks of a day in order, empty without blocks", () => {
     const week = parseWeek({
@@ -239,8 +265,16 @@ describe("dayTimes", () => {
         { from: "06:00:00", to: "08:00:00" },
       ],
     });
-    expect(dayTimes(week[0])).toBe("06:00–08:00, 16:30–24:00");
-    expect(dayTimes(week[1])).toBe("");
+    const h24 = { language: "en", time_format: "24" };
+    expect(dayTimes(week[0], h24)).toBe("06:00–08:00, 16:30–24:00");
+    expect(dayTimes(week[1], h24)).toBe("");
+  });
+
+  test("follows the time format of the profile (#657)", () => {
+    const week = parseWeek({ monday: [{ from: "16:30:00", to: "23:59:59.999999" }] });
+    expect(dayTimes(week[0], { language: "en", time_format: "12" }).replace(/\u202f/g, " ")).toBe(
+      "4:30 PM–12:00 AM",
+    );
   });
 });
 

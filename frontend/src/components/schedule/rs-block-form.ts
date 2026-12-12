@@ -22,12 +22,13 @@ import {
   blockPosition,
   blockPreheat,
   blockTemps,
-  hm,
+  timeRange,
   usesComfort,
   type BlockPreheat,
   type ScheduleBlock,
 } from "../../utils/schedule-week";
 import type { PreheatSides } from "../../utils/preheat-sides";
+import { formatMinuteOfDay, timeLocale } from "../../utils/time-format";
 import "../shared/rs-segmented";
 import "../shared/rs-stepper";
 import "../shared/rs-number-field";
@@ -400,15 +401,22 @@ export class RsBlockForm extends LitElement {
     for (let m = from; m <= to; m += SNAP_MINUTES) values.push(m);
     if (!values.includes(current)) values.push(current);
     values.sort((a, b) => a - b);
+    const clock = timeLocale(this.hass);
     return values.map(
-      (m) => html`<option value=${String(m)} ?selected=${m === current}>${hm(m)}</option>`,
+      (m) =>
+        html`<option value=${String(m)} ?selected=${m === current}>
+          ${formatMinuteOfDay(m, clock)}
+        </option>`,
     );
   }
 
   private _timeError(): string {
     const l = this.hass.language;
     if (this._end < this._start) {
+      const clock = timeLocale(this.hass);
       return localize("schedule_editor.error_before_start_midnight", l, {
+        end: formatMinuteOfDay(DAY_MINUTES, clock),
+        start: formatMinuteOfDay(0, clock),
         day: this.nextDayName,
       });
     }
@@ -416,7 +424,7 @@ export class RsBlockForm extends LitElement {
     const clash = this.others.find((b) => b.start < this._end && this._start < b.end);
     if (clash) {
       return localize("schedule_editor.error_overlap", l, {
-        range: `${hm(clash.start)}–${hm(clash.end)}`,
+        range: timeRange(clash.start, clash.end, timeLocale(this.hass)),
       });
     }
     return "";

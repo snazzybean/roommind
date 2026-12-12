@@ -17,6 +17,7 @@ import type { EffectiveOverride } from "./override";
 import { formatMinutes, formatNumber, formatRemaining } from "./format";
 import { VACATION_SENTINEL } from "./constants";
 import { serverNow } from "./server-clock";
+import { formatTimeOfDay, type TimeLocale } from "./time-format";
 
 /**
  * Resolve the effective area_id for an entity.
@@ -194,6 +195,8 @@ export interface RoomHintContext {
   climateControlActive: boolean;
   controlMode: "mpc" | "bangbang";
   language: string;
+  /** `hass.locale.time_format` (see utils/time-format.ts). */
+  timeFormat: string | undefined;
   /** °C delta in the display unit (°F installs). */
   displayDelta: (celsiusDelta: number) => number;
   /** °C as display text without unit (°F installs). */
@@ -209,14 +212,10 @@ const OVERRIDE_TYPE_KEYS: Record<OverrideType, TranslationKey> = {
 };
 
 /** "18:00", or "Fr 18:00" when the time is not today. */
-export function formatClock(unixS: number, language: string, now = Date.now()): string {
+export function formatClock(unixS: number, locale: TimeLocale, now = Date.now()): string {
   const d = new Date(unixS * 1000);
   const sameDay = new Date(now).toDateString() === d.toDateString();
-  return new Intl.DateTimeFormat(language, {
-    ...(sameDay ? {} : { weekday: "short" }),
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(d);
+  return formatTimeOfDay(d, locale, sameDay ? {} : { weekday: "short" });
 }
 
 /**
@@ -233,6 +232,7 @@ export function roomHints(
   const live = config?.live;
   if (!config || !live) return [];
   const hints: RoomHint[] = [];
+  const clock = { language: ctx.language, time_format: ctx.timeFormat };
   if (live.mold_risk_level === "warning" || live.mold_risk_level === "critical") {
     const critical = live.mold_risk_level === "critical";
     hints.push({
@@ -288,7 +288,7 @@ export function roomHints(
         icon,
         severity: "info",
         key: "card.hint.override_until",
-        params: { type, time: formatClock(live.override_until, ctx.language, ctx.now) },
+        params: { type, time: formatClock(live.override_until, clock, ctx.now) },
       });
     } else {
       hints.push({
@@ -370,7 +370,7 @@ export function roomHints(
       key: cooling ? "card.hint.precool" : "card.hint.preheat",
       params: {
         temp: `${ctx.formatTemp(live.preheat.target)}\u00a0${ctx.unit}`,
-        time: formatClock(live.preheat.at, ctx.language, ctx.now),
+        time: formatClock(live.preheat.at, clock, ctx.now),
       },
     });
   }
@@ -607,6 +607,8 @@ export interface TargetReason {
 
 export interface TargetReasonContext {
   language: string;
+  /** `hass.locale.time_format` (see utils/time-format.ts). */
+  timeFormat: string | undefined;
   states: Record<string, HassEntity> | undefined;
   vacationActive: boolean;
   vacationUntil: number | null;
@@ -626,6 +628,7 @@ export function targetReason(
   ctx: TargetReasonContext,
 ): TargetReason {
   const l = ctx.language;
+  const clock = { language: l, time_format: ctx.timeFormat };
   const live = config.live;
   const nowMs = ctx.now ?? serverNow();
   const suppressed = !!live?.override_suppressed && !!live?.override_active;
@@ -637,10 +640,10 @@ export function targetReason(
       const left = formatRemaining(until, l, nowMs / 1000);
       detail = left
         ? localize("detail.reason.until_left", l, {
-            time: formatClock(until, l, nowMs),
+            time: formatClock(until, clock, nowMs),
             left,
           })
-        : localize("detail.reason.until", l, { time: formatClock(until, l, nowMs) });
+        : localize("detail.reason.until", l, { time: formatClock(until, clock, nowMs) });
     }
     return {
       icon: OVERRIDE_ICONS[override.type],
@@ -656,12 +659,10 @@ export function targetReason(
       detail:
         until && until < VACATION_SENTINEL
           ? localize("detail.reason.until", l, {
-              time: new Intl.DateTimeFormat(l, {
+              time: formatTimeOfDay(new Date(until * 1000), clock, {
                 day: "numeric",
                 month: "short",
-                hour: "2-digit",
-                minute: "2-digit",
-              }).format(new Date(until * 1000)),
+              }),
             })
           : localize("detail.reason.permanent", l),
     };
@@ -703,7 +704,7 @@ export function targetReason(
     : localize(on && !vacant ? "override.comfort" : "override.eco", l);
   const next = scheduleNextChange(config, ctx.states);
   let detail = next
-    ? localize("detail.reason.phase_until", l, { phase, time: formatClock(next, l, nowMs) })
+    ? localize("detail.reason.phase_until", l, { phase, time: formatClock(next, clock, nowMs) })
     : phase;
   if (vacant && on) detail = `${localize("card.hint.vacant", l)} · ${detail}`;
   return { icon: "mdi:calendar-clock", label: name, detail };

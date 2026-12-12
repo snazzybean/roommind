@@ -556,6 +556,7 @@ export class RsRoomCard extends LitElement {
       climateControlActive: this.climateControlActive,
       controlMode: this.controlMode,
       language: this._lang,
+      timeFormat: this.hass.locale?.time_format,
       displayDelta: (d) => toDisplayDelta(d, this.hass),
       formatTemp: (c) => formatTempLocale(c, this.hass, 0, 1),
       unit: tempUnit(this.hass),

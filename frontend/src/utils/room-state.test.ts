@@ -6,6 +6,7 @@ const ctx: RoomHintContext = {
   climateControlActive: true,
   controlMode: "mpc",
   language: "de",
+  timeFormat: "language",
   displayDelta: (d) => d,
   formatTemp: (c) => c.toFixed(1).replace(".", ","),
   unit: "°C",
@@ -31,6 +32,19 @@ describe("roomHints pre-heat", () => {
     const hint = hints.find((h) => h.id === "preheat");
     expect(hint).toBeDefined();
     expect(hintText(hint!, "de")).toBe("Heizt vor auf 21,5 °C ab 06:00");
+  });
+
+  test("the start follows the time format of the HA profile (#657)", () => {
+    const preheat = room({
+      mode: "heating",
+      preheat: { mode: "heating", target: 21.5, at: sixAm },
+    });
+    const at = (language: string, timeFormat: string) =>
+      roomHints(preheat, "controlled", { ...ctx, language, timeFormat }).find(
+        (h) => h.id === "preheat",
+      )!.params!.time;
+    expect(at("en", "24")).toBe("06:00");
+    expect(String(at("de", "12")).replace("\u202f", " ")).toBe("6:00 AM");
   });
 
   test("pre-cooling has its own text", () => {

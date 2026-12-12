@@ -3,6 +3,7 @@
  * cuts its days in (rhythm rows, "today"). One day format for the whole page.
  */
 import type { HomeAssistant } from "../types";
+import { formatTimeOfDay, type TimeLocale } from "./time-format";
 
 const DAY_MS = 86_400_000;
 
@@ -84,21 +85,17 @@ export function formatDay(ms: number, language: string, timeZone: string | undef
 }
 
 /** "14:20" */
-export function formatClock(ms: number, language: string, timeZone: string | undefined): string {
-  return new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit", timeZone }).format(
-    ms,
-  );
+export function formatClock(ms: number, locale: TimeLocale, timeZone: string | undefined): string {
+  return formatTimeOfDay(ms, locale, { timeZone });
 }
 
 /** "11. Nov., 14:20" */
-export function formatDayTime(ms: number, language: string, timeZone: string | undefined): string {
-  return new Intl.DateTimeFormat(language, {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone,
-  }).format(ms);
+export function formatDayTime(
+  ms: number,
+  locale: TimeLocale,
+  timeZone: string | undefined,
+): string {
+  return formatTimeOfDay(ms, locale, { day: "numeric", month: "short", timeZone });
 }
 
 /** A calendar date ("2026-11-11") in the user's language, independent of any zone. */

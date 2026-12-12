@@ -10,6 +10,7 @@ import { formatHours, formatNumber, formatPercent } from "../../utils/format";
 import { tempUnit, toDisplayDelta } from "../../utils/temperature";
 import { timeSpans } from "../../utils/analytics-spans";
 import { formatClock, formatDay, haTimeZone, sameDayInZone } from "../../utils/analytics-time";
+import { timeLocale } from "../../utils/time-format";
 import { tokens } from "../../styles/tokens";
 import "../shared/rs-list-card";
 import "../shared/rs-stat-tile";
@@ -278,7 +279,11 @@ export class RsAnalyticsSummary extends LitElement {
     const length = Math.max(this.rangeEnd - start, 1);
     const pct = (ms: number) => Math.min(Math.max(((ms - start) / length) * 100, 0), 100);
     const zone = haTimeZone(this.hass);
-    const format = sameDayInZone(start, this.rangeEnd, zone) ? formatClock : formatDay;
+    const clock = timeLocale(this.hass, this.language);
+    const format = (ms: number) =>
+      sameDayInZone(start, this.rangeEnd, zone)
+        ? formatClock(ms, clock, zone)
+        : formatDay(ms, this.language, zone);
     return html`<div slot="visual" aria-hidden="true">
       <div class="strip">
         ${spans
@@ -290,10 +295,7 @@ export class RsAnalyticsSummary extends LitElement {
               ></i>`,
           )}
       </div>
-      <div class="axis">
-        <span>${format(start, this.language, zone)}</span
-        ><span>${format(this.rangeEnd, this.language, zone)}</span>
-      </div>
+      <div class="axis"><span>${format(start)}</span><span>${format(this.rangeEnd)}</span></div>
     </div>`;
   }
 

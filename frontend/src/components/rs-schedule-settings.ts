@@ -21,7 +21,8 @@ import { RsScheduleBase } from "./shared/rs-schedule-base";
 import { inputStyles } from "../styles/input-styles";
 import { priceShiftLabel } from "./room-detail/rs-price-shift";
 import { isAdmin, isEditableSchedule, readWeek } from "../utils/schedule-api";
-import { dayTimes, nowInZone, type Week } from "../utils/schedule-week";
+import { dayTimes, nowInZone, parseTime, type Week } from "../utils/schedule-week";
+import { formatMinuteOfDay, timeLocale } from "../utils/time-format";
 import "./shared/rs-list-row";
 import "./shared/rs-info-icon";
 import "./schedule/rs-schedule-create";
@@ -366,10 +367,12 @@ export class RsScheduleSettings extends RsScheduleBase {
     if (!this._week) return nothing;
     const l = this.hass.language;
     const blocks = this._week[this._now.day] ?? [];
-    const times = dayTimes(blocks);
+    const clock = timeLocale(this.hass);
+    const times = dayTimes(blocks, clock);
     return html`<rs-day-timeline
       slot="secondary"
       .blocks=${blocks}
+      .timeLocale=${clock}
       .nowMinute=${this._now.minute}
       .color=${this.climateMode === "cool_only" ? "var(--rs-cool)" : "var(--rs-heat)"}
       .label=${
@@ -596,7 +599,7 @@ export class RsScheduleSettings extends RsScheduleBase {
   /** "110 (Mon 00:00)" — weekday localised via Intl, so no extra locale keys. */
   private _formatWarning(w: ScheduleTempWarning): string {
     const index = WEEKDAYS.indexOf(w.day);
-    let when = w.from.slice(0, 5);
+    let when = formatMinuteOfDay(parseTime(w.from), timeLocale(this.hass));
     if (index >= 0) {
       // 2024-01-01 was a Monday, so +index lands on the right weekday.
       const date = new Date(Date.UTC(2024, 0, 1 + index));

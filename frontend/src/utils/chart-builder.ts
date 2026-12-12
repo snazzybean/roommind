@@ -6,6 +6,7 @@ import { localize, type TranslationKey } from "./localize";
 import { tempUnit, toDisplay, toDisplayDelta } from "./temperature";
 import { formatNumber, formatPercent } from "./format";
 import { formatClock, formatDayTime, haTimeZone, sameDayInZone } from "./analytics-time";
+import { timeLocale } from "./time-format";
 import type { HomeAssistant } from "../types";
 import { HUMIDITY_LEVELS, humidityAxis, humidityLevel } from "./humidity";
 import { REASON_LABELS, TARGET_REASON_GROUPS, targetReasons } from "./target-reason";
@@ -813,7 +814,7 @@ export function buildChartOptions(
         // Over more than one day the time alone is ambiguous
         const time = (sameDayInZone(rangeStart, rangeEnd, zone) ? formatClock : formatDayTime)(
           params[0].value[0],
-          l,
+          timeLocale(hass, l),
           zone,
         );
         const hidden = ctx.hidden ?? new Set<string>();

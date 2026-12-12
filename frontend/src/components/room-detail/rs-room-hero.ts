@@ -627,6 +627,7 @@ export class RsRoomHero extends LitElement {
       climateControlActive: this.climateControlActive,
       controlMode: this.controlMode,
       language: l,
+      timeFormat: this.hass.locale?.time_format,
       displayDelta: (d) => toDisplayDelta(d, this.hass),
       formatTemp: (c) => formatTempLocale(c, this.hass, 0, 1),
       unit: tempUnit(this.hass),
@@ -745,6 +746,7 @@ export class RsRoomHero extends LitElement {
         }
       : targetReason(this.config!, ov, {
           language: l,
+          timeFormat: this.hass.locale?.time_format,
           states: this.hass.states,
           vacationActive: this.vacationActive,
           vacationUntil: this.vacationUntil,

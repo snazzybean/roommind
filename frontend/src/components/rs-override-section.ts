@@ -18,6 +18,7 @@ import {
   type EffectiveOverride,
 } from "../utils/override";
 import { formatClock, scheduleNextChange } from "../utils/room-state";
+import { timeLocale } from "../utils/time-format";
 import { formatHours } from "../utils/format";
 import { serverNow } from "../utils/server-clock";
 import type { RsSegmentOption } from "./shared/rs-segmented";
@@ -174,7 +175,9 @@ export class RsOverrideSection extends LitElement {
     if (next != null) {
       options.push({
         value: UNTIL_CHANGE,
-        label: localize("detail.override.until_change", l, { time: formatClock(next, l) }),
+        label: localize("detail.override.until_change", l, {
+          time: formatClock(next, timeLocale(this.hass, l)),
+        }),
       });
     }
     options.push({ value: PERMANENT, label: localize("hero.permanent", l) });

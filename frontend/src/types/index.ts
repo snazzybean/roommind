@@ -367,6 +367,8 @@ export interface HomeAssistant {
   entities: Record<string, HassEntityRegistryEntry>;
   devices: Record<string, HassDeviceRegistryEntry>;
   language: string;
+  /** Profile settings; `time_format` is "language", "system", "12" or "24". */
+  locale?: { language: string; time_format?: string };
   config: { unit_system: { temperature: string }; time_zone?: string };
   user?: { is_admin: boolean; name?: string };
   connection?: HassConnection;

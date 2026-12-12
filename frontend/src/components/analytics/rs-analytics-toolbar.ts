@@ -18,6 +18,7 @@ import {
   sameDayInZone,
   startOfDayInZone,
 } from "../../utils/analytics-time";
+import { timeLocale } from "../../utils/time-format";
 import { buildCsvString, downloadString, buildExportFilename } from "../../utils/analytics-export";
 import { copyToClipboard } from "../../utils/clipboard";
 import { tokens } from "../../styles/tokens";
@@ -81,16 +82,17 @@ export class RsAnalyticsToolbar extends LitElement {
     const zone = haTimeZone(this.hass);
     // Within one day the end needs its time only ("11. Nov., 00:00 – 14:20")
     const sameDay = sameDayInZone(this.rangeStart, this.rangeEnd, zone);
+    const clock = timeLocale(this.hass, l);
     const end = sameDay
-      ? formatClock(this.rangeEnd, l, zone)
-      : formatDayTime(this.rangeEnd, l, zone);
+      ? formatClock(this.rangeEnd, clock, zone)
+      : formatDayTime(this.rangeEnd, clock, zone);
     // A start at midnight (every quick range) reads as the date alone, keeps the line short
     const midnight =
       startOfDayInZone(isoDateInZone(this.rangeStart, zone), zone) === this.rangeStart;
     const start =
       !sameDay && midnight
         ? formatDay(this.rangeStart, l, zone)
-        : formatDayTime(this.rangeStart, l, zone);
+        : formatDayTime(this.rangeStart, clock, zone);
     const quick: RsSegmentOption[] = QUICK_RANGES.map((r) => ({
       value: r.key,
       label: localize(r.labelKey, l),
