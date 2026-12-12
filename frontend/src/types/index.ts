@@ -357,6 +357,11 @@ export interface GlobalSettings {
 export interface HassConnection {
   addEventListener(event: string, callback: () => void): void;
   removeEventListener(event: string, callback: () => void): void;
+  /** Resolves with the function that ends the subscription. */
+  subscribeMessage?<T>(
+    callback: (message: T) => void,
+    subscribeMessage: Record<string, unknown>,
+  ): Promise<() => void>;
 }
 
 export interface HomeAssistant {

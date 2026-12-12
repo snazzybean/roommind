@@ -131,6 +131,35 @@ export function dayIsValid(day: ScheduleBlock[]): boolean {
   return true;
 }
 
+function dayKey(day: ScheduleBlock[]): string {
+  return JSON.stringify(
+    sortDay(day).map((b) => [
+      b.start,
+      b.end,
+      Object.entries(b.data ?? {}).sort(([a], [c]) => (a < c ? -1 : 1)),
+    ]),
+  );
+}
+
+/**
+ * Takes a week changed elsewhere (`remote`) over a week edited here (`local`) that grew from
+ * `base`, day by day: a day only one side changed keeps that change; a day both sides changed
+ * shows the remote version (`lost`: the local change to it is dropped).
+ */
+export function mergeWeeks(base: Week, local: Week, remote: Week): { week: Week; lost: boolean } {
+  let lost = false;
+  const week = WEEKDAYS.map((_, d) => {
+    const l = dayKey(local[d] ?? []);
+    const b = dayKey(base[d] ?? []);
+    const r = dayKey(remote[d] ?? []);
+    if (l === b || l === r) return remote[d] ?? [];
+    if (r === b) return local[d] ?? [];
+    lost = true;
+    return remote[d] ?? [];
+  });
+  return { week, lost };
+}
+
 export function weekIsValid(week: Week): boolean {
   return week.length === 7 && week.every(dayIsValid);
 }
