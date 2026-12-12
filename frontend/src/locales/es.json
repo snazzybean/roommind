@@ -525,6 +525,10 @@
   "compressor.start_delay_hint": "Cuánto tiempo deben pedir calefacción (o refrigeración) suficientes habitaciones antes de que se encienda el dispositivo principal. Si la demanda desaparece antes, no se enciende nada.",
   "compressor.run_on_hint": "Cuánto tiempo sigue en marcha el dispositivo principal después de que muy pocas habitaciones lo necesiten. Si la demanda vuelve antes, sigue en marcha.",
   "compressor.on_temperature": "Temperatura de encendido",
+  "compressor.on_temperature_mode": "Consigna de calefacción",
+  "compressor.on_temperature_mode_hint": "Fija usa el valor inferior. Dinámica suma la mayor diferencia de calefacción de una habitación activa a la temperatura actual del termostato principal.",
+  "compressor.on_temperature_mode_fixed": "Fija",
+  "compressor.on_temperature_mode_dynamic": "Dinámica",
   "compressor.off_temperature": "Temperatura de apagado",
   "compressor.on_temperature_hint": "Consigna al calentar.",
   "compressor.off_temperature_hint": "Consigna al apagarse.",
@@ -1220,6 +1224,6 @@
   "compressor.section_protection": "Protección contra ciclos cortos",
   "compressor.section_more": "Más",
   "compressor.setpoints": "Fijar consignas",
-  "compressor.setpoints_hint": "El termostato recibe una consigna fija al calentar y al apagarse, p. ej. la temperatura de impulsión de una caldera. Desactivado: solo se cambia el modo.",
+  "compressor.setpoints_hint": "El termostato recibe una consigna fija o dinámica al calentar y otra al apagarse, p. ej. la temperatura de impulsión de una caldera. Desactivado: solo se cambia el modo.",
   "vacation.section_during": "Durante las vacaciones"
 }

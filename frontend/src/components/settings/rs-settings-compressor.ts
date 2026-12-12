@@ -8,6 +8,7 @@ import type {
   CompressorGroup,
   ConflictResolution,
   MasterOffMode,
+  MasterOnTemperatureMode,
 } from "../../types";
 import { localize, type TranslationKey } from "../../utils/localize";
 import { getSelectValue } from "../../utils/events";
@@ -332,7 +333,7 @@ export class RsSettingsCompressor extends RsSettingsBase {
   private _renderMasterOptions(group: CompressorGroup, idx: number) {
     const l = this.hass.language;
     const thermostat = group.master_entity.startsWith("climate.");
-    const setpoints = group.on_temperature != null;
+    const setpoints = group.on_temperature != null || group.on_temperature_mode === "dynamic";
     return html`
       <div>
         ${numberRow({
@@ -384,16 +385,50 @@ export class RsSettingsCompressor extends RsSettingsBase {
                 ${
                   setpoints
                     ? html`
-                        ${numberRow({
-                          hass: this.hass,
-                          kind: "temperature",
-                          label: localize("compressor.on_temperature", l),
-                          info: localize("compressor.on_temperature_hint", l),
-                          min: 5,
-                          max: 90,
-                          value: group.on_temperature ?? 60,
-                          onChange: (v) => this._updateGroup(idx, "on_temperature", v),
-                        })}
+                        <rs-field
+                          .label=${localize("compressor.on_temperature_mode", l)}
+                          .info=${localize("compressor.on_temperature_mode_hint", l)}
+                        >
+                          <ha-select
+                            .label=${localize("compressor.on_temperature_mode", l)}
+                            .value=${group.on_temperature_mode ?? "fixed"}
+                            .options=${[
+                              {
+                                value: "fixed",
+                                label: localize("compressor.on_temperature_mode_fixed", l),
+                              },
+                              {
+                                value: "dynamic",
+                                label: localize("compressor.on_temperature_mode_dynamic", l),
+                              },
+                            ]}
+                            @selected=${(e: Event) => {
+                              const value = getSelectValue(e);
+                              if (value)
+                                this._updateGroup(
+                                  idx,
+                                  "on_temperature_mode",
+                                  value as MasterOnTemperatureMode,
+                                );
+                            }}
+                            @closed=${(e: Event) => e.stopPropagation()}
+                            fixedMenuPosition
+                          ></ha-select>
+                        </rs-field>
+                        ${
+                          group.on_temperature_mode !== "dynamic"
+                            ? numberRow({
+                                hass: this.hass,
+                                kind: "temperature",
+                                label: localize("compressor.on_temperature", l),
+                                info: localize("compressor.on_temperature_hint", l),
+                                min: 5,
+                                max: 90,
+                                value: group.on_temperature ?? 60,
+                                onChange: (v) => this._updateGroup(idx, "on_temperature", v),
+                              })
+                            : nothing
+                        }
                         ${numberRow({
                           hass: this.hass,
                           kind: "temperature",
@@ -440,7 +475,13 @@ export class RsSettingsCompressor extends RsSettingsBase {
   private _setSetpoints(group: CompressorGroup, idx: number, on: boolean) {
     const updated = [...this.compressorGroups];
     if (!on) {
-      updated[idx] = { ...group, on_temperature: null, off_temperature: null, off_mode: "off" };
+      updated[idx] = {
+        ...group,
+        on_temperature: null,
+        on_temperature_mode: "fixed",
+        off_temperature: null,
+        off_mode: "off",
+      };
     } else {
       const attrs = this.hass.states[group.master_entity]?.attributes ?? {};
       const inRange = (v: unknown, fallback: number) => {
@@ -449,6 +490,7 @@ export class RsSettingsCompressor extends RsSettingsBase {
       };
       updated[idx] = {
         ...group,
+        on_temperature_mode: group.on_temperature_mode ?? "fixed",
         on_temperature: inRange(attrs.temperature, 60),
         off_temperature: inRange(attrs.min_temp, 5),
       };
@@ -547,6 +589,7 @@ export class RsSettingsCompressor extends RsSettingsBase {
         start_delay_seconds: 0,
         run_on_seconds: 0,
         on_temperature: null,
+        on_temperature_mode: "fixed",
         off_temperature: null,
         off_mode: "off",
       },

@@ -466,6 +466,10 @@ MASTER_ENTITY_DOMAINS = ("climate", "switch", "input_boolean")
 MASTER_OFF_MODE_OFF = "off"
 MASTER_OFF_MODE_TEMPERATURE = "temperature"
 MASTER_OFF_MODES = [MASTER_OFF_MODE_OFF, MASTER_OFF_MODE_TEMPERATURE]
+# Climate master heating setpoint mode
+MASTER_ON_TEMPERATURE_MODE_FIXED = "fixed"
+MASTER_ON_TEMPERATURE_MODE_DYNAMIC = "dynamic"
+MASTER_ON_TEMPERATURE_MODES = [MASTER_ON_TEMPERATURE_MODE_FIXED, MASTER_ON_TEMPERATURE_MODE_DYNAMIC]
 # Start delay and run-on of a master device, in seconds
 MAX_MASTER_DELAY_S = 3600
 # Setpoints sent to a climate master (its own unit, e.g. a boiler's flow temperature)
@@ -479,6 +483,7 @@ MASTER_OPTION_DEFAULTS: dict[str, object] = {
     "start_delay_seconds": 0,
     "run_on_seconds": 0,
     "on_temperature": None,
+    "on_temperature_mode": MASTER_ON_TEMPERATURE_MODE_FIXED,
     "off_temperature": None,
     "off_mode": MASTER_OFF_MODE_OFF,
 }

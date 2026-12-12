@@ -525,6 +525,10 @@
   "compressor.start_delay_hint": "How long enough rooms must want heat (or cooling) before the main device switches on. Demand that drops again within it switches nothing.",
   "compressor.run_on_hint": "How long the main device keeps running after too few rooms need it. Demand that returns within it keeps it running.",
   "compressor.on_temperature": "On temperature",
+  "compressor.on_temperature_mode": "Heating setpoint",
+  "compressor.on_temperature_mode_hint": "Fixed uses the value below. Dynamic adds the largest active room's heating gap to the master climate's current temperature.",
+  "compressor.on_temperature_mode_fixed": "Fixed",
+  "compressor.on_temperature_mode_dynamic": "Dynamic",
   "compressor.off_temperature": "Off temperature",
   "compressor.on_temperature_hint": "Setpoint when heating.",
   "compressor.off_temperature_hint": "Setpoint when switched off.",
@@ -1220,6 +1224,6 @@
   "compressor.section_protection": "Short-cycle protection",
   "compressor.section_more": "More",
   "compressor.setpoints": "Set setpoints",
-  "compressor.setpoints_hint": "The thermostat gets a fixed setpoint when heating and when switched off, e.g. a boiler's flow temperature. Off: only the mode is switched.",
+  "compressor.setpoints_hint": "The thermostat gets a fixed or dynamic setpoint when heating and a setpoint when switched off, e.g. a boiler's flow temperature. Off: only the mode is switched.",
   "vacation.section_during": "While you are away"
 }

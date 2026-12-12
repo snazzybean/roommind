@@ -2928,6 +2928,7 @@ async def test_save_settings_compressor_master_switch_and_setpoints(ws_hass, sto
         "start_delay_seconds": 120,
         "run_on_seconds": 600,
         "on_temperature": 60,
+        "on_temperature_mode": "dynamic",
         "off_temperature": 10,
         "off_mode": "temperature",
     }
@@ -2940,7 +2941,8 @@ async def test_save_settings_compressor_master_switch_and_setpoints(ws_hass, sto
     saved = connection.send_result.call_args[0][1]["settings"]["compressor_groups"][0]
     assert saved["master_entity"] == master
     assert (saved["min_rooms"], saved["start_delay_seconds"], saved["run_on_seconds"]) == (2, 120, 600)
-    assert (saved["on_temperature"], saved["off_temperature"], saved["off_mode"]) == (60.0, 10.0, "temperature")
+    assert (saved["on_temperature"], saved["on_temperature_mode"]) == (60.0, "dynamic")
+    assert (saved["off_temperature"], saved["off_mode"]) == (10.0, "temperature")
 
 
 @pytest.mark.parametrize(
@@ -2950,6 +2952,7 @@ async def test_save_settings_compressor_master_switch_and_setpoints(ws_hass, sto
         {"start_delay_seconds": 3601},
         {"run_on_seconds": -1},
         {"on_temperature": 95},
+        {"on_temperature_mode": "adaptive"},
         {"off_temperature": 2},
         {"off_mode": "pause"},
     ],
@@ -2970,6 +2973,7 @@ def test_save_settings_compressor_master_option_defaults():
     assert validated["min_rooms"] == 1
     assert (validated["start_delay_seconds"], validated["run_on_seconds"]) == (0, 0)
     assert (validated["on_temperature"], validated["off_temperature"], validated["off_mode"]) == (None, None, "off")
+    assert validated["on_temperature_mode"] == "fixed"
 
 
 @pytest.mark.asyncio

@@ -40,6 +40,7 @@ from .const import (
     HUMIDITY_DEVICE_MIN_OFF_MINUTES,
     HUMIDITY_DEVICE_MIN_RUN_MINUTES,
     MASTER_OFF_MODE_TEMPERATURE,
+    MASTER_ON_TEMPERATURE_MODE_DYNAMIC,
     MASTER_TEMPERATURE_TOLERANCE,
     MAX_PREDICTION_DELTA,
     MAX_SENSOR_STALENESS,
@@ -4237,7 +4238,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     if not self._compressor_manager.check_master_can_switch(gid, new_action):
                         continue
 
-                    target = self._master_target(group, new_action)
+                    target = self._master_target(
+                        group,
+                        new_action,
+                        room_states=room_states,
+                        rooms_config=rooms_config,
+                    )
                     if target is None:
                         if new_action != "idle":
                             _LOGGER.warning(
@@ -4298,7 +4304,13 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     exc_info=True,
                 )
 
-    def _master_target(self, group: CompressorGroupConfig, action: str) -> tuple[str, float | None] | None:
+    def _master_target(
+        self,
+        group: CompressorGroupConfig,
+        action: str,
+        room_states: dict[str, dict] | None = None,
+        rooms_config: dict[str, dict] | None = None,
+    ) -> tuple[str, float | None] | None:
         """State the master entity should be in for *action*: (mode or on/off, setpoint or None).
 
         A switch or input_boolean is on for heat and cool. A climate master gets the
@@ -4311,6 +4323,13 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return ("off" if action == "idle" else "on", None)
         if action == "heat":
             mode = self._resolve_master_hvac_mode(group.master_entity, "heat")
+            if not mode:
+                return None
+            if group.on_temperature_mode == MASTER_ON_TEMPERATURE_MODE_DYNAMIC:
+                return (
+                    mode,
+                    self._dynamic_master_temperature(group, room_states or {}, rooms_config or {}),
+                )
             return (mode, group.on_temperature) if mode else None
         if action == "idle":
             # Without an on temperature the off one would stay on the thermostat when heating starts
@@ -4351,6 +4370,75 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if group_state is not None and group_state.master_last_active == "cool":
             return True
         return _uniform_mode(self.hass.states.get(group.master_entity)) in _MASTER_COOLING_MODES
+
+    def _dynamic_master_temperature(
+        self,
+        group: CompressorGroupConfig,
+        room_states: dict[str, dict],
+        rooms_config: dict[str, dict],
+    ) -> float | None:
+        """Return the master current temperature plus the largest active room heating gap."""
+        master = self.hass.states.get(group.master_entity)
+        if master is None:
+            return None
+        try:
+            master_current = ha_temp_to_celsius(self.hass, float(master.attributes["current_temperature"]))
+        except (KeyError, TypeError, ValueError):
+            return None
+
+        member_set = set(group.members)
+        largest_gap = 0.0
+        for area_id, room in rooms_config.items():
+            if not room.get("climate_control_enabled", True) or room.get("is_outdoor", False):
+                continue
+            device_eids = {d.get("entity_id", "") for d in room.get("devices", [])}
+            if not (device_eids & member_set):
+                continue
+            room_state = room_states.get(area_id)
+            if not room_state:
+                continue
+            commanded = room_state.get("group_wanted_mode") or room_state.get(
+                "commanded_mode", room_state.get("mode", MODE_IDLE)
+            )
+            if room_state.get("managed_follows_group"):
+                actions = {
+                    self._managed_vote(
+                        self.hass.states.get(entity_id),
+                        room_state.get("heat_target"),
+                        room_state.get("cool_target"),
+                    )
+                    for entity_id in device_eids & member_set
+                }
+                commanded = (
+                    MODE_HEATING if MODE_HEATING in actions else MODE_COOLING if MODE_COOLING in actions else MODE_IDLE
+                )
+            if commanded != MODE_HEATING:
+                continue
+            if not room_contributes_to_group(
+                room.get("devices", []),
+                member_set,
+                self._heating_sources(room, room_state),
+            ):
+                continue
+            try:
+                target = float(room_state["heat_target"])
+                current = float(room_state["current_temp"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            room_gap = max(0.0, target - current)
+            largest_gap = max(largest_gap, room_gap)
+
+        desired = master_current + largest_gap
+        desired_ha = self._master_setpoint(master, desired)
+        try:
+            step = float(master.attributes.get("target_temp_step"))
+            if step > 0:
+                desired_ha = round(desired_ha / step) * step
+        except (TypeError, ValueError):
+            pass
+        # Clamp again after step rounding so the sent value stays in the entity's range.
+        desired_ha = self._master_setpoint(master, ha_temp_to_celsius(self.hass, desired_ha))
+        return ha_temp_to_celsius(self.hass, desired_ha)
 
     def _master_setpoint(self, state: Any, temperature: float) -> float:
         """*temperature* (stored in °C) in HA's unit, within the master thermostat's min_temp/max_temp."""

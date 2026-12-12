@@ -185,8 +185,10 @@ export interface CompressorGroup {
   /** Seconds a wanted switch must hold before the main device follows: on, off. */
   start_delay_seconds?: number;
   run_on_seconds?: number;
-  /** Climate main device: setpoint when heating and when off (its own unit), null = mode only. */
+  /** Climate main device: fixed setpoint when heating and setpoint when off (its own unit). */
   on_temperature?: number | null;
+  /** Dynamic heating derives the main-device setpoint from the largest active room heating gap. */
+  on_temperature_mode?: MasterOnTemperatureMode;
   off_temperature?: number | null;
   /** "off": switch the thermostat off, "temperature": keep its heat mode at the off temperature. */
   off_mode?: MasterOffMode;
@@ -198,6 +200,7 @@ export type RoomFanMode = "heat" | "cool" | "both";
 export type PresenceAwayAction = "eco" | "off" | "away";
 
 export type MasterOffMode = "off" | "temperature";
+export type MasterOnTemperatureMode = "fixed" | "dynamic";
 
 export interface RoomConfig {
   area_id: string;

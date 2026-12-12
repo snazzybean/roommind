@@ -525,6 +525,10 @@
   "compressor.start_delay_hint": "Per quanto tempo abbastanza stanze devono chiedere riscaldamento (o raffrescamento) prima che il dispositivo principale si accenda. Una richiesta che sparisce prima non accende nulla.",
   "compressor.run_on_hint": "Per quanto tempo il dispositivo principale continua dopo che troppo poche stanze ne hanno bisogno. Una richiesta che torna prima lo tiene acceso.",
   "compressor.on_temperature": "Temperatura di accensione",
+  "compressor.on_temperature_mode": "Setpoint di riscaldamento",
+  "compressor.on_temperature_mode_hint": "Fisso usa il valore sottostante. Dinamico aggiunge il maggiore divario di riscaldamento di una stanza attiva alla temperatura attuale del termostato principale.",
+  "compressor.on_temperature_mode_fixed": "Fisso",
+  "compressor.on_temperature_mode_dynamic": "Dinamico",
   "compressor.off_temperature": "Temperatura di spegnimento",
   "compressor.on_temperature_hint": "Setpoint in riscaldamento.",
   "compressor.off_temperature_hint": "Setpoint allo spegnimento.",
@@ -1220,6 +1224,6 @@
   "compressor.section_protection": "Protezione dai cicli brevi",
   "compressor.section_more": "Altro",
   "compressor.setpoints": "Imporre i setpoint",
-  "compressor.setpoints_hint": "Il termostato riceve un setpoint fisso in riscaldamento e allo spegnimento, ad es. la temperatura di mandata di una caldaia. Disattivato: viene cambiata solo la modalità.",
+  "compressor.setpoints_hint": "Il termostato riceve un setpoint fisso o dinamico in riscaldamento e un setpoint allo spegnimento, ad es. la temperatura di mandata di una caldaia. Disattivato: viene cambiata solo la modalità.",
   "vacation.section_during": "Durante le vacanze"
 }

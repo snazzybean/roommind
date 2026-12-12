@@ -525,6 +525,10 @@
   "compressor.start_delay_hint": "Jak długo dostatecznie wiele pomieszczeń musi potrzebować ogrzewania lub chłodzenia przed włączeniem urządzenia głównego. Jeśli zapotrzebowanie wcześniej zniknie, nic się nie włącza.",
   "compressor.run_on_hint": "Jak długo urządzenie główne pracuje, gdy potrzebuje go zbyt mało pomieszczeń. Jeśli zapotrzebowanie wróci w tym czasie, urządzenie pozostanie włączone.",
   "compressor.on_temperature": "Temperatura podczas pracy",
+  "compressor.on_temperature_mode": "Temperatura zadana ogrzewania",
+  "compressor.on_temperature_mode_hint": "Stała używa wartości poniżej. Dynamiczna dodaje największą różnicę ogrzewania aktywnego pomieszczenia do bieżącej temperatury termostatu głównego.",
+  "compressor.on_temperature_mode_fixed": "Stała",
+  "compressor.on_temperature_mode_dynamic": "Dynamiczna",
   "compressor.off_temperature": "Temperatura po wyłączeniu",
   "compressor.on_temperature_hint": "Temperatura zadana podczas ogrzewania.",
   "compressor.off_temperature_hint": "Temperatura zadana po wyłączeniu.",
@@ -1220,6 +1224,6 @@
   "compressor.section_protection": "Ochrona przed krótkimi cyklami",
   "compressor.section_more": "Więcej",
   "compressor.setpoints": "Ustaw temperatury zadane",
-  "compressor.setpoints_hint": "Termostat otrzymuje stałą temperaturę zadaną podczas ogrzewania i po wyłączeniu, np. temperaturę zasilania kotła. Wyłączone: przełączany jest tylko tryb.",
+  "compressor.setpoints_hint": "Termostat otrzymuje stałą lub dynamiczną temperaturę zadaną podczas ogrzewania i wartość po wyłączeniu, np. temperaturę zasilania kotła. Wyłączone: przełączany jest tylko tryb.",
   "vacation.section_during": "Podczas nieobecności"
 }
