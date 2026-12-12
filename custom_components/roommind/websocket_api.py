@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 
 from .const import (
     CLIMATE_MODES,
@@ -1007,6 +1008,14 @@ async def websocket_get_settings(
 # ---------------------------------------------------------------------------
 
 
+def _is_roommind_entity(hass: HomeAssistant, entity_id: str) -> bool:
+    """Whether RoomMind registered the entity; by name prefix only when the registry does not know it."""
+    entry = er.async_get(hass).async_get(entity_id)
+    if entry is not None:
+        return bool(entry.platform == DOMAIN)
+    return entity_id.partition(".")[2].startswith("roommind_")
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
@@ -1151,9 +1160,9 @@ async def websocket_save_settings(
         for g in groups:
             master = g.get("master_entity", "")
             if master:
-                domain, _, object_id = master.partition(".")
+                domain = master.partition(".")[0]
                 # RoomMind's own entities (e.g. its climate control switch) would switch RoomMind itself
-                if domain not in MASTER_ENTITY_DOMAINS or object_id.startswith("roommind_"):
+                if domain not in MASTER_ENTITY_DOMAINS or _is_roommind_entity(hass, master):
                     connection.send_error(
                         msg["id"],
                         "invalid_master_entity",

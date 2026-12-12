@@ -54,6 +54,15 @@ def connection():
     return conn
 
 
+@pytest.fixture(autouse=True)
+def _empty_entity_registry():
+    """The mocked hass has no registry: no entity is registered."""
+    registry = MagicMock()
+    registry.async_get.return_value = None
+    with patch("custom_components.roommind.websocket_api.er.async_get", return_value=registry):
+        yield
+
+
 @pytest.fixture
 def ws_hass(hass, store):
     """Return a hass instance with the store wired into hass.data."""
@@ -4453,6 +4462,30 @@ async def test_save_settings_compressor_master_not_roommind_itself(ws_hass, stor
     )
     await _save_settings(ws_hass, connection, validated)
     assert connection.send_error.call_args[0][1] == "invalid_master_entity"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("platform", "master", "error"),
+    [
+        ("roommind", "switch.climate_control_own", True),
+        ("template", "switch.roommind_boiler", False),
+        (None, "switch.roommind_climate_control", True),
+        (None, "switch.boiler", False),
+    ],
+)
+async def test_save_settings_master_blocked_by_registry_platform(ws_hass, store, connection, platform, master, error):
+    """The registry decides which entities are RoomMind's own; the name prefix only without an entry."""
+    await store.async_load()
+    registry = MagicMock()
+    registry.async_get.return_value = MagicMock(platform=platform) if platform else None
+    group = {"id": "g1", "name": "G", "members": ["climate.trv1"], "master_entity": master}
+    validated = websocket_save_settings._ws_schema(
+        {"id": 34, "type": "roommind/settings/save", "compressor_groups": [group]}
+    )
+    with patch("custom_components.roommind.websocket_api.er.async_get", return_value=registry):
+        await _save_settings(ws_hass, connection, validated)
+    assert connection.send_error.called is error
 
 
 @pytest.mark.asyncio
