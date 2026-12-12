@@ -219,6 +219,9 @@ VALVE_DEADBAND_PCT = 5  # Smaller position changes are not sent
 # A TRV with a single valve position entity takes the valve back some time after a write (Bosch
 # BTH-RA: 15 min), so a held position is sent again before that (#537)
 VALVE_SINGLE_RESEND_SECONDS = 600
+# A held position the entities do not show goes out again after the dwell, then ever more rarely
+# up to this: Zigbee2MQTT reports a write as done when it is published, not when it reached the TRV (#640)
+VALVE_RESEND_MAX_SECONDS = 1800
 VALVE_OVERSHOOT_STOP_K = 0.5  # A modulating valve closes this far above the target whatever the model says
 VALVE_PROPORTIONAL_BAND_K = 1.0  # A modulating valve opens 100 % further per this many K below the target
 # AC sensor offset (device reading - room sensor while the compressor runs), see HeadOffsetTracker

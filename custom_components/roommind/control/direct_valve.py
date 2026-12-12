@@ -26,7 +26,13 @@ from typing import NamedTuple
 
 from homeassistant.core import HomeAssistant
 
-from ..const import VALVE_DEADBAND_PCT, VALVE_DWELL_SECONDS, VALVE_SINGLE_RESEND_SECONDS, async_device_call
+from ..const import (
+    VALVE_DEADBAND_PCT,
+    VALVE_DWELL_SECONDS,
+    VALVE_RESEND_MAX_SECONDS,
+    VALVE_SINGLE_RESEND_SECONDS,
+    async_device_call,
+)
 from ..utils.device_utils import ValveEntities
 from ..utils.temp_utils import celsius_to_ha_temp
 
@@ -41,6 +47,7 @@ class _Held(NamedTuple):
     closing_eid: str
     idle_opening: bool = False
     thermostat_off: bool = False  # the TRV stays off while its valve is held (#537)
+    resends: int = 0  # sends in a row of a position the degree entities did not show (#640)
 
     @property
     def valve(self) -> ValveEntities:
@@ -116,10 +123,22 @@ def _current(hass: HomeAssistant, entity_id: str) -> float | None:
 
 
 def _shows(hass: HomeAssistant, entity_id: str, pct: int) -> bool:
-    """Whether the entity shows ``pct`` % of its range, or has no state to tell."""
+    """Whether the entity shows ``pct`` % of its range, or has no state to tell.
+
+    Less than a percent of the range off counts as shown: a TRV may report whole degrees
+    back for a value written on a finer step.
+    """
     limits = _number_range(hass, entity_id)
     current = _current(hass, entity_id)
-    return limits is None or current is None or abs(current - _scaled(pct, *limits)) < limits[2] / 2
+    if limits is None or current is None:
+        return True
+    lo, hi, step = limits
+    return abs(current - _scaled(pct, lo, hi, step)) < max(step / 2, (hi - lo) / 100)
+
+
+def _resend_due(held: _Held) -> float:
+    """Seconds after a send its position goes out again when the degree entities do not show it."""
+    return float(min(VALVE_DWELL_SECONDS * 2 ** min(held.resends, 8), VALVE_RESEND_MAX_SECONDS))
 
 
 async def _async_set_number(
@@ -176,6 +195,10 @@ async def async_set_valve(
     controller takes the valve back some time after a write, so a held position goes out
     again after ``VALVE_SINGLE_RESEND_SECONDS``, also unchanged.
 
+    With two entities, a held position the entities do not show after the dwell goes out
+    again: Zigbee2MQTT takes a write it then fails to deliver without an error (#640). The
+    wait doubles with every send that did not arrive, up to ``VALVE_RESEND_MAX_SECONDS``.
+
     ``thermostat_off``: the caller keeps the TRV switched off while the valve is held
     (#537); a hand-back then switches it on again.
     """
@@ -185,10 +208,11 @@ async def async_set_valve(
     pct = int(round(min(100.0, max(0.0, opening_pct))))
     held = _valve_sent.get(climate_eid)
     resend = False
+    resends = 0
     if held is not None and held.valve == (opening_eid, closing_eid, idle_opening):
         target_moved = target is not None and (held.target is None or abs(target - held.target) > 0.05)
         resend = single and _now() - held.at >= VALVE_SINGLE_RESEND_SECONDS
-        if not single and _now() - held.at >= VALVE_DWELL_SECONDS:
+        if not single and _now() - held.at >= _resend_due(held):
             # A write the device never got still reads as sent: send again what the entities do not show
             closing_pct = held.pct if idle_opening else 100 - held.pct
             resend = not (_shows(hass, opening_eid, held.pct) and _shows(hass, closing_eid, closing_pct))
@@ -202,6 +226,11 @@ async def async_set_valve(
                 return
             # Below the deadband the valve keeps its position: the resend must not move the motor
             pct = held.pct
+            if not single:
+                resends = held.resends + 1
+                _LOGGER.debug(
+                    "Area '%s': valve of '%s' does not show %s %% yet, sending it again", area_id, climate_eid, pct
+                )
         elif not urgent and not target_moved and _now() - held.at < VALVE_DWELL_SECONDS:
             return
     # Whatever reaches the device from here on has to be released again
@@ -220,7 +249,9 @@ async def async_set_valve(
         # Try again next cycle; a half-applied position is not remembered as held
         _valve_sent.pop(climate_eid, None)
         return
-    _valve_sent[climate_eid] = _Held(_now(), pct, target, opening_eid, closing_eid, idle_opening, thermostat_off)
+    _valve_sent[climate_eid] = _Held(
+        _now(), pct, target, opening_eid, closing_eid, idle_opening, thermostat_off, resends
+    )
 
 
 async def async_release_valve(
