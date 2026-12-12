@@ -4414,8 +4414,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         """Off mode "temperature": idle keeps the heat mode at the off temperature.
 
         Only for a thermostat that takes a setpoint, and only after it last heated, or, before
-        RoomMind sent it heat or cool (startup), when it cannot cool at all: a heat pump that
-        cooled is switched off.
+        RoomMind sent it heat or cool (startup), when it sits in heat or cannot cool at all: a
+        heat pump that cooled is switched off.
         """
         if group.off_mode != MASTER_OFF_MODE_TEMPERATURE or off_temperature is None:
             return False
@@ -4429,6 +4429,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         last = group_state.master_last_active if group_state is not None else None
         if last is not None:
             return last == "heat"
+        if state.state == "heat":
+            return True
         return not any(m in modes for m in ("cool", "heat_cool", "auto"))
 
     def _master_cooled(self, group: CompressorGroupConfig) -> bool:

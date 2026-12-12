@@ -3826,7 +3826,8 @@ class TestMasterOptionsFollowUp:
         ("modes", "state", "last", "target"),
         [
             (["off", "heat_cool"], "heat_cool", None, "off"),
-            (["off", "heat", "auto"], "heat", None, "off"),
+            (["off", "heat", "auto"], "heat", None, "heat"),
+            (["off", "heat", "auto"], "off", None, "off"),
             (["off", "heat"], "heat", None, "heat"),
             (["off", "heat", "cool"], "cool", "heat", "off"),
         ],
