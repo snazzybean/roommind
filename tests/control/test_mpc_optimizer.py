@@ -936,6 +936,42 @@ def test_pre_cooling_below_target_runs_at_min_power():
     assert plan.get_current_power_fraction() == MIN_POWER_FRACTION
 
 
+def _near_target_heating_plan(
+    *, ac_heats_alone: bool, heat_series: list[float] | None = None, q_heat: float = 3.0
+) -> MPCPlan:
+    """Plan for a room 0.1 K below a 21 °C heat target, -5 °C outside, efficiency weights."""
+    model = RCModel(C=1.0, U=0.05, Q_heat=q_heat, Q_cool=3.0)
+    opt = MPCOptimizer(model, can_heat=True, can_cool=False, w_comfort=2.0, w_energy=8.0, ac_heats_alone=ac_heats_alone)
+    return opt.optimize(
+        T_room=20.9,
+        T_outdoor_series=[-5.0] * 12,
+        heat_target_series=heat_series or [21.0] * 12,
+        cool_target_series=[24.0] * 12,
+        dt_minutes=5,
+    )
+
+
+def test_ac_heating_without_demand_runs_at_min_power():
+    """#601: the energy bias swallowed the small gap and the AC got its maximum setpoint."""
+    plan = _near_target_heating_plan(ac_heats_alone=True)
+    assert plan.get_current_action() == MODE_HEATING
+    assert plan.get_current_power_fraction() == MIN_POWER_FRACTION
+
+
+def test_trv_heating_without_demand_keeps_full_power():
+    """Radiators keep the full-power fallback (rejected for TRVs 2026-11-14)."""
+    plan = _near_target_heating_plan(ac_heats_alone=False)
+    assert plan.get_current_action() == MODE_HEATING
+    assert plan.get_current_power_fraction() == 1.0
+
+
+def test_ac_heating_aims_at_the_stricter_target_ahead():
+    """A higher heat target within the lookahead gives the AC the power that reaches it."""
+    plan = _near_target_heating_plan(ac_heats_alone=True, heat_series=[21.0] * 3 + [22.0] * 9, q_heat=20.0)
+    assert plan.get_current_action() == MODE_HEATING
+    assert MIN_POWER_FRACTION < plan.get_current_power_fraction() < 1.0
+
+
 def test_heating_block_does_not_use_a_cooling_fraction():
     """Pre-heating ahead of a higher heat target plans the same power whether or not the room can also cool."""
 

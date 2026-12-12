@@ -88,6 +88,13 @@ class Trv(SimDevice):
         self.valve_opening_deg = 100
         self.valve_closing_deg = self._default_closing_deg()
         self._next_report = 0.0
+        self.valve_written: int | None = None
+        self.valve_written_at = 0.0
+        self._now = 0.0
+
+    def _single_position(self) -> bool:
+        """One valve position entity and no second one (Bosch BTH-RA, Shelly TRV BLE, #566)."""
+        return bool(self.spec.capabilities.get("valve_single_position"))
 
     def _idle_position(self) -> bool:
         """TRV-ZBT: the second number is the opening while idle, not a closing degree."""
@@ -96,6 +103,10 @@ class Trv(SimDevice):
     def _default_closing_deg(self) -> int:
         """Untouched TRV: closed while idle (TRVZB closing degree 100, TRV-ZBT idle position 0)."""
         return 0 if self._idle_position() else 100
+
+    def call(self, service: str, data: dict[str, Any], now: float) -> CommandResult:
+        self._now = now
+        return super().call(service, data, now)
 
     def _apply(self, service: str, data: dict[str, Any]) -> CommandResult:
         kind = _VALVE_SERVICES.get(service)
@@ -106,6 +117,12 @@ class Trv(SimDevice):
         value = round(float(data["value"]))
         if not 0 <= value <= 100:
             return CommandResult(False, "out_of_range")
+        if self._single_position():
+            if self.spec.capabilities.get("valve_write_only_off") and self.hvac_mode != "off":
+                return CommandResult(False, "valve_position_refused_while_on")
+            changed = self.valve_written != value
+            self.valve_written, self.valve_written_at, self.valve_opening_deg = value, self._now, value
+            return CommandResult(True, changed=changed)
         attr = f"valve_{kind}_deg"
         changed = getattr(self, attr) != value
         setattr(self, attr, value)
@@ -116,11 +133,27 @@ class Trv(SimDevice):
         degree; the P controller's demand moves the valve between both. TRV-ZBT: closed
         position = idle position. Crossed degrees (open position below closed position)
         clamp the demand into their range instead of inverting it."""
+        if self._single_position():
+            return self._single_valve_position(demand)
         lo = self.valve_closing_deg / 100.0 if self._idle_position() else 1.0 - self.valve_closing_deg / 100.0
         hi = self.valve_opening_deg / 100.0
         if hi >= lo:
             return lo + demand * (hi - lo)
         return clamp(demand, hi, lo)
+
+    def _single_valve_position(self, demand: float) -> float:
+        """A written position holds ``valve_hold_s`` after the last write (0: until changed), also
+        while the TRV is off; then the TRV's own controller has the valve again and the entity
+        shows its demand. ``valve_write_only_off`` (Shelly TRV BLE): switched on, the TRV drops
+        the written position at once."""
+        hold = float(self.spec.params.get("valve_hold_s", 900))
+        if self.spec.capabilities.get("valve_write_only_off") and self.hvac_mode != "off":
+            self.valve_written = None
+        if self.valve_written is not None and (hold <= 0 or self._now - self.valve_written_at < hold):
+            return self.valve_written / 100.0
+        self.valve_written = None
+        self.valve_opening_deg = round(demand * 100)
+        return demand
 
     def flow_share(self) -> float:
         """Share of full water flow at the current valve position (dead zone, then position ** exponent)."""
@@ -149,6 +182,7 @@ class Trv(SimDevice):
     def _physics(self, dt: float, env: DeviceEnv) -> dict[str, Gains]:
         p = self.spec.params
         z = env.zone
+        self._now = env.now
         h_rad = self._size(env)
         if self.t_rad is None:
             self.t_rad = z.t_air
@@ -187,6 +221,11 @@ class Trv(SimDevice):
             "valve": self.valve,
             "valve_opening_deg": self.valve_opening_deg,
             "valve_closing_deg": self.valve_closing_deg,
+            **(
+                {"valve_written": self.valve_written, "valve_written_at": self.valve_written_at}
+                if self._single_position()
+                else {}
+            ),
         }
 
     def _restore_model_state(self, data: dict[str, Any]) -> None:
@@ -194,6 +233,8 @@ class Trv(SimDevice):
         self.valve = data.get("valve", 0.0)
         self.valve_opening_deg = data.get("valve_opening_deg", 100)
         self.valve_closing_deg = data.get("valve_closing_deg", self._default_closing_deg())
+        self.valve_written = data.get("valve_written")
+        self.valve_written_at = data.get("valve_written_at", 0.0)
 
 
 @dataclass
@@ -451,7 +492,12 @@ class SplitAc(SimDevice):
 
 @dataclass
 class HeatPump(SimDevice):
-    """Central ducted heat pump behind a thermostat (Ecobee-like), range setpoint."""
+    """Central ducted heat pump behind a thermostat (Ecobee-like), range setpoint.
+
+    ``heat_output_tau_s`` lags the delivered heat behind the burner or compressor: a furnace's
+    heat exchanger and ducts warm up after the start, and blower run-on plus duct heat keep
+    warming the room for minutes after the stop (#610). 0 (default) delivers at once.
+    """
 
     model = "heat_pump"
 
@@ -461,6 +507,7 @@ class HeatPump(SimDevice):
         self.on_since = 0.0
         self.frost = 0.0
         self.defrost_until = -1e12
+        self.lagged_heat_w = 0.0
 
     def _physics(self, dt: float, env: DeviceEnv) -> dict[str, Gains]:
         p = self.spec.params
@@ -504,7 +551,13 @@ class HeatPump(SimDevice):
                 if defrosting
                 else heat_w / max(1.5, a + b * env.outdoor.temp_c)
             )
-        elif self.running_mode == "cool":
+        tau = float(p.get("heat_output_tau_s", 0.0))
+        if tau > 0 and self.running_mode != "cool":
+            self.lagged_heat_w += (heat_w - self.lagged_heat_w) * (1 - math.exp(-dt / tau))
+            heat_w = self.lagged_heat_w
+        else:
+            self.lagged_heat_w = heat_w if self.running_mode == "heat" else 0.0
+        if self.running_mode == "cool":
             q = float(p.get("cool_capacity_w", 7000))
             electric = q / float(p.get("eer", 3.2))
             shr = float(p.get("shr", 0.7))
@@ -525,6 +578,7 @@ class HeatPump(SimDevice):
             "on_since": self.on_since,
             "frost": self.frost,
             "defrost_until": self.defrost_until,
+            "lagged_heat_w": self.lagged_heat_w,
         }
 
     def _restore_model_state(self, data: dict[str, Any]) -> None:
@@ -532,6 +586,7 @@ class HeatPump(SimDevice):
         self.on_since = data.get("on_since", 0.0)
         self.frost = data.get("frost", 0.0)
         self.defrost_until = data.get("defrost_until", -1e12)
+        self.lagged_heat_w = data.get("lagged_heat_w", 0.0)
 
 
 @dataclass
@@ -593,6 +648,7 @@ class Boiler(SimDevice):
         super().__post_init__()
         self.t_water: float | None = None
         self.load_w = 0.0  # last tick's draw from served devices (set by the world)
+        self.demand = 0.0  # last tick's largest valve share of the served devices (set by the world)
 
     def serves(self, entity_id: str) -> bool:
         serves = self.spec.params.get("serves", "all")
@@ -606,7 +662,7 @@ class Boiler(SimDevice):
         if self.t_water is None:
             self.t_water = env.zone.t_air
         on = self.hvac_mode == "heat" and self.available
-        target = curve_supply_c(p, env.outdoor.temp_c, 60.0) if on else env.zone.t_air
+        target = self._supply_target(p, env.outdoor.temp_c) if on else env.zone.t_air
         warmup = float(p.get("warmup_s", 120))
         self.t_water += (target - self.t_water) * min(1.0, dt / max(warmup, dt))
         self.sensor_c = round(self.t_water, 1)
@@ -614,6 +670,15 @@ class Boiler(SimDevice):
         self.hvac_action = "heating" if self.active else ("off" if not on else "idle")
         self._account(dt, 0.0, self.load_w / float(p.get("efficiency", 0.92)) if self.active else 0.0)
         return {}
+
+    def _supply_target(self, p: dict[str, Any], t_out: float) -> float:
+        """Heating curve, or with ``supply_control: demand`` (modulating, e.g. OpenTherm) a
+        supply between ``supply_min_c`` and the curve by the most open served valve."""
+        curve = curve_supply_c(p, t_out, 60.0)
+        if p.get("supply_control", "curve") != "demand":
+            return curve
+        low = min(float(p.get("supply_min_c", 30.0)), curve)
+        return low + (curve - low) * clamp(self.demand, 0.0, 1.0)
 
     def _model_state(self) -> dict[str, Any]:
         return {"t_water": self.t_water}

@@ -27,6 +27,28 @@ def test_sonoff_rejects_zero_162():
     assert d.counters.rejected == 1
 
 
+def test_a_silent_refusal_keeps_the_setpoint_without_error_619():
+    w, d = _one("generic_split_ac", quirks=[{"type": "reject_values", "values": [16], "silent": True}])
+    d.call("set_temperature", {"temperature": 29, "hvac_mode": "heat"}, w.now)
+    res = d.call("set_temperature", {"temperature": 16}, w.now + 1)
+    assert res.ok and not res.changed
+    assert d.target == 29 and d.counters.rejected == 0
+
+
+def test_a_floor_per_mode_below_the_reported_min_temp_624():
+    w, d = _one(
+        "generic_split_ac",
+        capabilities={"min_temp": 8},
+        quirks=[{"type": "reject_values", "mode_min": {"cool": 16}, "silent": True}],
+    )
+    assert d.limits()[0] == 8
+    d.call("set_temperature", {"temperature": 24, "hvac_mode": "cool"}, w.now)
+    assert d.call("set_temperature", {"temperature": 8}, w.now + 1).ok
+    assert d.target == 24
+    d.call("set_temperature", {"temperature": 10, "hvac_mode": "heat"}, w.now + 2)
+    assert d.target == 10 and d.hvac_mode == "heat"
+
+
 def test_midea_set_temperature_right_after_mode_turns_off_337():
     w, d = _one("midea_ac_lan")
     d.call("set_hvac_mode", {"hvac_mode": "cool"}, w.now)
@@ -120,6 +142,19 @@ def test_ecobee_fahrenheit_range_and_whole_degrees():
     assert attrs["current_temperature"] == round(attrs["current_temperature"])
     run(w, 60)
     assert d.running_mode == "heat"  # 18 °C = 64.4 °F < 70 °F
+
+
+def test_furnace_heat_output_lags_the_burner_610():
+    w, d = _one("ecobee_homekit", temp=18.0, heat_output_tau_s=90, defrost_interval_s=0)
+    d.call("set_temperature", {"temperature": 30, "hvac_mode": "heat"}, w.now)
+    run(w, 30)
+    assert d.running_mode == "heat"
+    assert 0 < d.lagged_heat_w < 0.5 * d.spec.params["heat_capacity_w"]  # exchanger still warming up
+    run(w, 600)
+    d.call("set_hvac_mode", {"hvac_mode": "off"}, w.now)
+    run(w, 60)
+    assert d.running_mode is None
+    assert d.lagged_heat_w > 0.3 * d.spec.params["heat_capacity_w"]  # blower run-on and duct heat
 
 
 def test_split_ac_holds_internal_min_run_and_reads_warm_while_heating():
@@ -334,3 +369,98 @@ def test_tado_x_falls_back_to_its_setpoint_after_switching_on():
     d.call("set_temperature", {"temperature": 29}, w.now)
     run(w, 10)
     assert d.target == 29
+
+
+def test_zha_trvzb_shows_the_written_setpoint_then_its_own_589():
+    w, d = _one("sonoff_trvzb_zha")
+    assert d.step_size is None and d.attributes(w.now)["target_temp_step"] is None
+    d.call("set_temperature", {"temperature": 23.9, "hvac_mode": "heat"}, w.now)
+    assert d.target == 23.5 and d.attributes(w.now)["temperature"] == 23.9
+    run(w, 70)
+    assert d.attributes(w.now)["temperature"] == 23.5
+    d.call("set_temperature", {"temperature": 21.0}, w.now)
+    w.apply_action("device.manual", {"entity_id": "climate.d", "temperature": 22.5}, w.now)
+    assert d.attributes(w.now)["temperature"] == 22.5
+
+
+def test_daikin_reads_back_the_setpoint_it_holds_620():
+    w, d = _one(
+        "generic_split_ac", capabilities={"min_temp": 7, "max_temp": 35}, quirks=[{"type": "setpoint_limit", "max": 31}]
+    )
+    d.call("set_temperature", {"temperature": 34, "hvac_mode": "heat"}, w.now)
+    assert d.target == 31 and d.attributes(w.now)["temperature"] == 31
+    d.call("set_temperature", {"temperature": 24}, w.now)
+    assert d.target == 24
+
+
+def test_gree_shows_the_sent_setpoint_then_the_one_it_keeps_617():
+    w, d = _one(
+        "generic_split_ac",
+        capabilities={"min_temp": 8},
+        quirks=[{"type": "setpoint_limit", "min": 16, "report_after_s": 60}],
+    )
+    d.call("set_temperature", {"temperature": 8}, w.now)
+    d.call("set_hvac_mode", {"hvac_mode": "off"}, w.now)
+    assert d.target == 16 and d.attributes(w.now)["temperature"] == 8
+    run(w, 70)
+    assert d.attributes(w.now)["temperature"] == 16
+
+
+def test_device_hang_lasts_its_duration_and_survives_a_restart_567():
+    w, _ = _one("generic_trv")
+    w.apply_action("device.hang", {"entity_id": "climate.d", "for": 600}, w.now)
+    assert w.hang_remaining("climate.d", w.now) == 600
+    assert w.hang_remaining("climate.d", w.now + 599) == 1
+    assert w.hang_remaining("climate.d", w.now + 600) == 0
+    w2, _ = _one("generic_trv")
+    w2.restore(w.snapshot())
+    assert w2.hang_remaining("climate.d", w.now) == 600
+
+
+def test_device_hang_needs_a_duration_and_a_device_567():
+    from roommind_sim.world import WorldError
+
+    w, _ = _one("generic_trv")
+    with pytest.raises(WorldError):
+        w.apply_action("device.hang", {"entity_id": "climate.d"}, w.now)
+    with pytest.raises(WorldError):
+        w.apply_action("device.hang", {"entity_id": "climate.none", "for": 60}, w.now)
+
+
+def _boiler_house(**boiler):  # noqa: ANN003
+    return world(
+        {
+            "r": {
+                "initial": {"temperature": 18.0},
+                "devices": [
+                    {"entity_id": "climate.trv", "profile": "generic_trv"},
+                    {"entity_id": "climate.boiler", "profile": "generic_boiler", "initial_mode": "heat", **boiler},
+                ],
+                "sensors": {"supply": {"entity_id": "sensor.flow", "device": "climate.boiler"}},
+            }
+        }
+    )
+
+
+def test_supply_sensor_reports_the_boiler_water_251():
+    w = _boiler_house()
+    trv, boiler = w.devices["climate.trv"], w.devices["climate.boiler"]
+    trv.call("set_temperature", {"temperature": 22, "hvac_mode": "heat"}, w.now)
+    run(w, 900)
+    assert w.sensors["sensor.flow"].value == pytest.approx(boiler.t_water, abs=0.6)
+    assert boiler.t_water > 40
+
+
+def test_demand_controlled_supply_follows_the_most_open_valve_251():
+    w = _boiler_house(supply_control="demand", supply_min_c=30)
+    trv, boiler = w.devices["climate.trv"], w.devices["climate.boiler"]
+    run(w, 900)
+    assert boiler.t_water == pytest.approx(30, abs=1)  # no valve open: minimum
+    trv.call("set_temperature", {"temperature": 25, "hvac_mode": "heat"}, w.now)
+    run(w, 900)
+    assert boiler.t_water > 40  # wide open: towards the curve
+
+
+def test_supply_sensor_needs_a_boiler_251():
+    with pytest.raises(ValueError, match="boiler"):
+        world({"r": {"devices": [], "sensors": {"supply": {"entity_id": "sensor.flow", "device": "climate.none"}}}})

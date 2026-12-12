@@ -24,6 +24,7 @@ export class RsSettingsNotifications extends RsSettingsBase {
   @property({ type: Boolean }) public moldDetectionEnabled = false;
   @property({ type: Boolean }) public moldPreventionEnabled = false;
   @property({ type: Boolean }) public moldPreventionNotify = false;
+  @property({ type: Boolean }) public batteryNotify = false;
 
   render() {
     const l = this.hass.language;
@@ -43,7 +44,11 @@ export class RsSettingsNotifications extends RsSettingsBase {
             .text=${localize("notifications.enabled_hint", l)}
           ></rs-info-icon>
         </rs-list-row>
-        ${this.notificationsEnabled && !this.moldDetectionEnabled ? this._renderMoldOff() : nothing}
+        ${
+          this.notificationsEnabled && !this.moldDetectionEnabled && !this.batteryNotify
+            ? this._renderMoldOff()
+            : nothing
+        }
       </div>
 
       ${
@@ -117,6 +122,19 @@ export class RsSettingsNotifications extends RsSettingsBase {
                       `
                     : nothing
                 }
+                <rs-list-row
+                  class="prevention-row"
+                  switch
+                  wrap
+                  .heading=${localize("notifications.battery", l)}
+                  .checked=${this.batteryNotify}
+                  @toggle-changed=${(e: CustomEvent<boolean>) => this._fire("batteryNotify", e.detail)}
+                >
+                  <rs-info-icon
+                    slot="end"
+                    .text=${localize("notifications.battery_hint", l)}
+                  ></rs-info-icon>
+                </rs-list-row>
               </div>
             `
           : nothing
@@ -195,7 +213,7 @@ export class RsSettingsNotifications extends RsSettingsBase {
     </div>`;
   }
 
-  /** Only mold detection and the prevention notice send anything from this page. */
+  /** Mold detection, the prevention notice and battery warnings send from this page; shown without the first and last. */
   private _renderMoldOff() {
     const l = this.hass.language;
     return html`<div class="mold-off">

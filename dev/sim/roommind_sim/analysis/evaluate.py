@@ -126,7 +126,7 @@ def _metric_scope(metrics: dict[str, Any], group: str, exp: dict[str, Any], room
         return metrics["devices"].get(exp.get("entity_id", ""), {}), f"[{exp.get('entity_id')}]"
     if group == "cover":
         return metrics.get("covers", {}).get(exp.get("entity_id", ""), {}), f"[{exp.get('entity_id')}]"
-    if group in ("appliance", "sensor"):
+    if group in ("appliance", "sensor", "notification"):
         return metrics.get(f"{group}s", {}).get(exp.get("entity_id", ""), {}), f"[{exp.get('entity_id')}]"
     return None
 
@@ -190,6 +190,12 @@ def _check(run: RunData, exp: dict[str, Any]) -> dict[str, Any]:
     sample = run.sample_at(t) or {"rooms": {}, "devices": {}, "outdoor": {}}
     env = {
         "room": _ns(obs["rooms"]),
+        # the rooms' live state at another time, e.g. at('+1d06h').bad.n_observations
+        "at": lambda when: _ns(
+            (run.observer_at(run.start + parse_at(when, run.start, run.scenario.location.time_zone)) or {}).get(
+                "rooms", {}
+            )
+        ),
         "world": _ns(sample),
         "dev": lambda eid: _ns(sample["devices"].get(eid) or {}),
         "cover": lambda eid: _ns(sample.get("covers", {}).get(eid) or {}),

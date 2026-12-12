@@ -1,0 +1,8 @@
+description: Shelly TRV BLE via ZHA, takes a valve position only while its climate entity is off (#566).
+extends: generic_trv
+# valve_numbers: number.<object_id>_valve_position (0-100 %). A write while the climate entity is
+# in heat is refused; while off, a written position stays until it is changed (PR #566, tested
+# by a user on ZHA). Switched to heat, the TRV's own controller takes the valve at once.
+capabilities: {min_temp: 4, max_temp: 30, valve_numbers: true, valve_single_position: valve_position, valve_write_only_off: true}
+params:
+  valve_hold_s: 0

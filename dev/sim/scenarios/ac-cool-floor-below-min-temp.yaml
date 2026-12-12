@@ -1,0 +1,33 @@
+name: ac-cool-floor-below-min-temp
+extends: ekf-summer-ac
+description: >
+  A heat pump that reports min_temp 8 (its heating range) but takes nothing below 16 in
+  cool mode and keeps its last setpoint without an error. A cool target of 17 makes the
+  proportional boost send values below 16: v2.1.0 sent 8 every few minutes for 3 days,
+  the unit stayed on its earlier setpoint and the room never got below 19.5 (#624).
+  RoomMind now sends the target once the unit still shows its old setpoint 10 min after
+  a send (cloud units report late) and tries the full boost again after 1, 2, 4 ... 24 h:
+  the room runs at least as well as the same unit reporting min_temp 16 (seeds 1/2: in
+  band 69.9/74.4 % vs 68 %).
+refs: [624]
+tags: [ac, setpoint]
+duration: 3d
+house:
+  rooms:
+    wohnzimmer:
+      devices:
+        - entity_id: climate.wz_ac
+          profile: generic_split_ac
+          cool_capacity_w: 3500
+          capabilities: {min_temp: 8}
+          quirks+: [{type: reject_values, mode_min: {cool: 16}, silent: true}]
+roommind:
+  rooms:
+    wohnzimmer:
+      comfort_cool: 17.0
+      eco_cool: 17.0
+expect:
+  # v2.1.0 0 %; after 69.9/74.4 % (seeds 1/2), the unit with an honest min_temp 16 68 %
+  - {metric: comfort.in_band_pct, room: wohnzimmer, min: 65, label: the room is cooled towards 17}
+  # v2.1.0 865 ignored setpoints in 3 days; after 30/26 (seeds 1/2): the first refusal and the retries of the full boost
+  - {metric: device.redundant_commands, entity_id: climate.wz_ac, max: 50, label: an ignored setpoint is retried rarely}

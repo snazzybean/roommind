@@ -67,6 +67,10 @@ from .utils.device_utils import (
     DEFAULT_COIL_DRY_FAN_MODE,
     DEFAULT_COIL_DRY_MIN_COOLING_MINUTES,
     DEFAULT_COIL_DRY_MINUTES,
+    MAX_BOOST_MAX,
+    MAX_BOOST_MIN,
+    SETBACK_OFFSET_MAX,
+    SETBACK_OFFSET_MIN,
     SETPOINT_OFFSET_MAX,
     SETPOINT_OFFSET_MIN,
     VALVE_CLOSING_MODES,
@@ -111,7 +115,11 @@ def _number_entity_or_empty(value: object) -> str:
 
 
 def _validate_device_valve(device: dict) -> dict:
-    """Direct valve control (#413) is for TRVs; it takes effect once both degree entities are set."""
+    """Direct valve control (#413) is for TRVs.
+
+    It takes effect once both degree entities are set, or the opening entity alone with
+    ``valve_closing_mode`` ``single`` (#537).
+    """
     opening, closing = device.get("valve_opening_entity"), device.get("valve_closing_entity")
     if (opening or closing) and device.get("type") != "trv":
         raise vol.Invalid("direct valve control is only supported for TRVs (type='trv')")
@@ -226,6 +234,7 @@ _USER_ROOM_FIELDS = frozenset(
 
 _SETTINGS_SAVE_FIELDS = (
     "outdoor_temp_sensor",
+    "flow_temp_sensor",
     "price_entity",
     "outdoor_humidity_sensor",
     "outdoor_cooling_min",
@@ -260,6 +269,7 @@ _SETTINGS_SAVE_FIELDS = (
     "mold_sustained_minutes",
     "mold_notification_cooldown",
     "mold_notifications_enabled",
+    "battery_notify_enabled",
     "mold_notification_targets",
     "mold_prevention_enabled",
     "mold_prevention_intensity",
@@ -431,6 +441,8 @@ async def websocket_list_rooms(
             "air_quality_reason": live.get("air_quality_reason"),
             "ventilation_active": live.get("ventilation_active", False),
             "room_fan_active": live.get("room_fan_active", False),
+            # Devices with a low or empty battery (#229), worst first
+            "battery": live.get("battery", []),
             "humidity_high": live.get("humidity_high", False),
             "humidity_low": live.get("humidity_low", False),
             "humidity_ventilate": live.get("humidity_ventilate", False),
@@ -468,6 +480,7 @@ async def websocket_list_rooms(
             "price_level": live.get("price_level"),
             "preheat": live.get("preheat"),
             "setback": live.get("setback"),
+            "outdoor_pause": live.get("outdoor_pause"),
             "price_shift_heat": live.get("price_shift_heat", 0.0),
             "price_shift_cool": live.get("price_shift_cool", 0.0),
             "recent_temps": coordinator.recent_temps.get(area_id) if coordinator else [],
@@ -548,9 +561,17 @@ async def websocket_list_rooms(
                     vol.Optional("idle_fan_mode", default="low"): str,
                     # No default: devices without it keep their stored form (#255)
                     vol.Optional("setback_auto_off"): bool,
+                    # No default: missing or None = 2 K, 0 K for a direct TRV with room sensor
+                    vol.Optional("setback_offset"): vol.Any(
+                        None, vol.All(vol.Coerce(float), vol.Range(min=SETBACK_OFFSET_MIN, max=SETBACK_OFFSET_MAX))
+                    ),
                     vol.Optional("setpoint_mode", default="proportional"): vol.In(["proportional", "direct"]),
                     vol.Optional("setpoint_offset", default=0.0): vol.All(
                         vol.Coerce(float), vol.Range(min=SETPOINT_OFFSET_MIN, max=SETPOINT_OFFSET_MAX)
+                    ),
+                    # No default: missing or None = no own limit (#601)
+                    vol.Optional("max_boost"): vol.Any(
+                        None, vol.All(vol.Coerce(float), vol.Range(min=MAX_BOOST_MIN, max=MAX_BOOST_MAX))
                     ),
                     vol.Optional("coil_dry", default=COIL_DRY_INHERIT): vol.In(COIL_DRY_OVERRIDES),
                     vol.Optional("coil_dry_minutes", default=0): vol.All(vol.Coerce(int), vol.Range(min=0, max=60)),
@@ -560,6 +581,8 @@ async def websocket_list_rooms(
                     vol.Optional("valve_closing_entity"): _number_entity_or_empty,
                     # No default: devices without it keep their stored form (#482)
                     vol.Optional("valve_closing_mode"): vol.In(VALVE_CLOSING_MODES),
+                    # The TRV stays off while its valve is held (#537); no default, as above
+                    vol.Optional("valve_thermostat_off"): bool,
                 },
                 _validate_device_idle_action,
                 _validate_device_coil_dry,
@@ -622,7 +645,7 @@ async def websocket_list_rooms(
         vol.Optional("heat_source_orchestration"): bool,
         vol.Optional("heat_source_primary_delta"): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=5.0)),
         vol.Optional("heat_source_outdoor_threshold"): vol.All(vol.Coerce(float), vol.Range(min=-20, max=25)),
-        vol.Optional("heat_source_ac_min_outdoor"): vol.All(vol.Coerce(float), vol.Range(min=-30, max=5)),
+        vol.Optional("heat_source_ac_min_outdoor"): vol.All(vol.Coerce(float), vol.Range(min=-30, max=40)),
         vol.Optional("heat_source_price_aware"): bool,
         vol.Optional("climate_control_enabled"): bool,
         vol.Optional("co2_sensor"): str,
@@ -988,6 +1011,7 @@ async def websocket_get_settings(
     {
         vol.Required("type"): "roommind/settings/save",
         vol.Optional("outdoor_temp_sensor"): str,
+        vol.Optional("flow_temp_sensor"): str,
         vol.Optional("price_entity"): str,
         vol.Optional("outdoor_humidity_sensor"): str,
         vol.Optional("outdoor_cooling_min"): vol.Coerce(float),
@@ -1022,6 +1046,7 @@ async def websocket_get_settings(
         vol.Optional("mold_sustained_minutes"): vol.All(vol.Coerce(int), vol.Range(min=5, max=120)),
         vol.Optional("mold_notification_cooldown"): vol.All(vol.Coerce(int), vol.Range(min=10, max=1440)),
         vol.Optional("mold_notifications_enabled"): bool,
+        vol.Optional("battery_notify_enabled"): bool,
         vol.Optional("mold_notification_targets"): [
             {
                 vol.Required("entity_id"): str,

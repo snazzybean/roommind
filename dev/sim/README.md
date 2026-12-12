@@ -48,7 +48,7 @@ never in the repository.
 | `sim do <name> <action> k=v ...` | Run a timeline action now (open a window, person leaves, ...) |
 | `sim ws <name> <type> [json]` | Any WebSocket command, e.g. `roommind/rooms/list` |
 | `sim status`, `sim world`, `sim logs [-f]`, `sim ps`, `sim down [--rm]` | Inspect and manage |
-| `sim shot <name> [--path] [--viewport desktop\|mobile\|tablet] [--dark] [--lang de] [--do click:Text]` | Screenshot with Playwright; prints browser console and HA errors |
+| `sim shot <name> [--path] [--viewport desktop\|mobile\|tablet] [--dark] [--lang de] [--do click:Text]` | Screenshot with Playwright; prints browser console and HA errors. `--do` (repeatable): `click:`, `css:`, `hover:`, `type:` (into the focused field), `wait:`, `scroll:` |
 | `sim import <diagnostics.json> [--history roommind_room_*.csv] [--mode closed\|replay]` | Turn a reporter's export into a scenario (see below) |
 | `sim venv add\|list\|prune <ha-version>` | Additional HA versions, e.g. betas: `sim up --ha 2026.11.0b0`. HA before 2026.10 reads the port only from YAML, so the sim writes `http:` into `configuration.yaml` for those (from 2026.10 the port lives in `.storage/http`, YAML `http:` would trigger HA's migration restart); such releases also build their event loop through the asyncio policy, so the virtual clock hooks the policy's loop factory there (`clock.install(policy_loops=True)`) |
 | `sim prune [--keep 20]` | Delete old runs and screenshots (never running or < 6 h old ones) |
@@ -91,7 +91,8 @@ known_failure: "candidate: ..."    # failing expectations count as XFAIL
 inherited list, `key-: ~` removes an inherited key.
 
 Actions: `window.open/close`, `person.leave/arrive`, `occupancy.set`, `power.set` (W of a metered device in a room: `load` names it, default `devices`; `heat` is the share that ends up as room heat, default 1, e.g. 0.1 for a dishwasher; `heat_tau` minutes of lag of that heat, e.g. an oven; a room sensor `power` reports all loads of the room, `power_<load>` one load), `cover.manual`,
-`device.manual`, `entity.unavailable/available/remove`, `weather.set`,
+`device.manual`, `device.hang` (a climate device takes calls but answers none until `for:`
+ends, then fails them), `entity.unavailable/available/remove`, `weather.set`,
 `weather.forecast_unavailable`, `humidity.event`, `roommind.ws`, `ha.service`,
 `ha.restart`, `roommind.reload`, `sim.param`, `clock.speed/pause`, `mark`.
 
@@ -99,10 +100,12 @@ Invariants: `min_run_respected` (physical compressor), `min_run_commanded`,
 `min_run_hold_keeps_setpoint` (#436: no setpoint cut while the min run holds a unit),
 `min_off_respected`, `target_never_empty`, `no_cooling_below_outdoor_min`,
 `setpoints_within_device_range`, `no_full_cooling_at_target` (#450: no lowest AC
-setpoint once the room is at its cool target), `no_rejected_commands`, `window_open_pauses`,
+setpoint once the room is at its cool target), `no_full_ac_heating_at_target` (#601: no
+highest AC heating setpoint within 0.3 K of the heat target), `no_rejected_commands`, `window_open_pauses`,
 `no_heat_and_cool_same_group`, `uniform_group_one_mode` (#533: no unit or master in heat while
 another is in cool, dry or fan in a group with "All in the same mode"), `no_commands_when_climate_off`, `max_commands_per_hour`.
-Check expressions see `room.<area>.<live field>`, `dev('<entity_id>')`,
+Check expressions see `room.<area>.<live field>`, `at('<offset>').<area>.<live field>` (the same
+at another time, e.g. to show a counter did not move), `dev('<entity_id>')`,
 `cover('<entity_id>')`, `appliance('<entity_id>')` (ground truth: `on`, `running`, `pct`,
 `target_rh`, `electric_w`, `heat_w`, `moisture_g_h`), `sensor('<entity_id>')` (reported value
 of a solar sensor), `state('<entity_id>')` (HA state of helpers, fans and the sim appliances),
@@ -192,7 +195,9 @@ clean signal (with a comment why).
 | Zigbee sensor reporting in 0.2 K steps | profile `sonoff_snzb02d` (opt-in) | |
 | TRV valve flow linear in the valve position | `generic_trv` | `valve_flow_exponent` (< 1 = concave, low valve authority), `valve_dead_zone` (no flow below it) |
 | Direct valve control: `number.<trv object_id>_valve_opening_degree` / `_valve_closing_degree` (0-100 %, default 100 = the TRV's own control; open position = opening, closed position = 100 - closing, also in `off`) | capability `valve_numbers` (`sonoff_trvzb`) | metrics `device.valve_travel_per_day` (full strokes), `device.valve_commands_per_hour` |
+| Battery: `battery_pct` on a climate device adds `sensor.<object_id>_battery` (device class battery, %, on the device like Zigbee2MQTT, unavailable with the device); lower it with `sim.param` (`device.<entity_id>.battery_pct`), a dead device with `entity.unavailable` (#229) | any climate device | default none |
 | Thermostat that falls back to its previous setpoint `delay_s` after being switched on from off (tado X over Matter) | quirk `mode_switch_restores_setpoint`, profile `tado_x_matter` | metric `device.setpoint_lost_h` (heating, RoomMind's setpoint above the room, the device's not) |
+| Integration that shows a written setpoint as sent while the TRV keeps it on its own grid and reports that `report_after_s` later; no `target_temp_step` (`target_temp_step: null`) | quirk `write_cache`, profile `sonoff_trvzb_zha` | |
 
 The heating curve was checked against a real radiator room in October (rate 20-30 min into a
 run 0.75-0.8 K/h, real 0.78-0.92; before: 1.8-2.0). Forecast error sizes, defrost timing and

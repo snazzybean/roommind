@@ -289,6 +289,55 @@ class TestMoldRiskDetection:
         assert len(mold_calls) >= 1
 
     @pytest.mark.asyncio
+    async def test_notification_state_is_saved_and_survives_a_restart(self, hass, mock_config_entry):
+        """The sent message is stored; after a restart the same risk sends no second one (#592)."""
+        settings = {
+            "mold_detection_enabled": True,
+            "mold_notifications_enabled": True,
+            "mold_sustained_minutes": 0,
+            "outdoor_temp_sensor": "sensor.outdoor_temp",
+        }
+        store = _make_store_mock({"living_room_abc12345": SAMPLE_ROOM})
+        store.get_settings.return_value = settings
+        hass.data = {"roommind": {"store": store}}
+        hass.states.get = MagicMock(side_effect=make_mock_states_get(humidity="75.0", outdoor_temp="0.0"))
+        hass.services.async_call = AsyncMock()
+
+        with patch("custom_components.roommind.managers.mold_manager.async_send_mold_notification") as send:
+            coordinator = _create_coordinator(hass, mock_config_entry)
+            await coordinator._async_update_data()
+            await coordinator._async_update_data()
+            assert send.call_count == 1
+            saved = [
+                c.args[0]["mold_notify_state"]
+                for c in store.async_save_settings.await_args_list
+                if "mold_notify_state" in c.args[0]
+            ]
+            assert len(saved) == 1
+            assert saved[0]["detect_living_room_abc12345"]["open"] is True
+
+            store.get_settings.return_value = {**settings, "mold_notify_state": saved[0]}
+            restarted = _create_coordinator(hass, mock_config_entry)
+            with patch("custom_components.roommind.managers.mold_manager.time.time", return_value=time.time() + 7200):
+                await restarted._async_update_data()
+            assert send.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_notification_state_of_a_room_deleted_while_ha_was_down_is_dropped(self, hass, mock_config_entry):
+        gone = {"detect_bath_gone": {"sent": time.time() - 60, "open": True, "severity": 1}}
+        store = _make_store_mock({"living_room_abc12345": SAMPLE_ROOM})
+        store.get_settings.return_value = {"mold_notify_state": gone}
+        hass.data = {"roommind": {"store": store}}
+        hass.states.get = MagicMock(side_effect=make_mock_states_get())
+        hass.services.async_call = AsyncMock()
+
+        coordinator = _create_coordinator(hass, mock_config_entry)
+        await coordinator._async_update_data()
+
+        assert coordinator._mold_manager.get_state() == {}
+        store.async_save_settings.assert_any_await({"mold_notify_state": {}})
+
+    @pytest.mark.asyncio
     async def test_mold_hysteresis_clearing(
         self,
         hass,

@@ -1,0 +1,59 @@
+name: mold-notification-spam
+description: >
+  Cool bathroom (18 °C) in an uninsulated old building, daily showers, mold detection with a
+  phone as the notification target, prevention off. The coldest wall spot stays above 70 %
+  for days. Before, a lasting risk sent a message every cooldown (60 min) and each one stacked
+  on the phone (the reporter's 48 h history replayed through the mold manager: 22 messages).
+  Now one message per risk, again only when it turns critical or once a day; a restart or an
+  integration reload in the middle of it must not send again.
+tags: [mold, humidity, notifications]
+refs: [592]
+start: 2026-01-12T00:00
+duration: 3d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: winter-cold}
+house:
+  building: altbau_unsaniert
+  notify: [notify.handy]
+  outdoor:
+    sensors: {temperature: sensor.aussen_temp, humidity: sensor.aussen_feuchte}
+  rooms:
+    bad:
+      name: Bad
+      floor_area_m2: 6
+      exterior_wall_m2: 7
+      initial: {temperature: 18.0, humidity: 62}
+      thermal: {base_moisture_g_h_per_m2: 8}  # damp room, laundry drying
+      devices: [{entity_id: climate.bad_trv, profile: generic_trv}]
+      sensors:
+        temperature: {entity_id: sensor.bad_temp}
+        humidity: {entity_id: sensor.bad_feuchte}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+    outdoor_humidity_sensor: sensor.aussen_feuchte
+    mold_detection_enabled: true
+    mold_prevention_enabled: false
+    mold_f_rsi: 0.65
+    mold_sustained_minutes: 120
+    mold_notification_cooldown: 60
+    mold_notification_targets: [{entity_id: notify.handy, person_entity: "", notify_when: always}]
+  rooms:
+    bad:
+      devices: [{entity_id: climate.bad_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.bad_temp
+      humidity_sensor: sensor.bad_feuchte
+      climate_mode: heat_only
+      comfort_temp: 18.0
+      eco_temp: 17.0
+timeline:
+  - {at: "+0d07h", do: humidity.event, room: bad, grams: 450, for: 15m}
+  - {at: "+1d07h", do: humidity.event, room: bad, grams: 450, for: 15m}
+  - {at: "+1d12h", do: ha.restart}
+  - {at: "+2d06h", do: roommind.reload}
+  - {at: "+2d07h", do: humidity.event, room: bad, grams: 450, for: 15m}
+expect:
+  - {check: "room.bad.mold_risk_level != 'ok'", at: "+1d18h", label: the wall is still at risk after the restart}
+  # 2026-11-29: v2.0.1 66 messages (22 a day); after: +2h, then one reminder a day (+26h, +50h)
+  - {metric: notification.max_messages_per_day, entity_id: notify.handy, max: 1, label: at most one message a day}
+  - {metric: notification.messages, entity_id: notify.handy, min: 1, max: 3, label: one message per risk and a daily reminder (#592)}

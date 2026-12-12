@@ -717,3 +717,93 @@ async def test_call_deadband_converts_to_fahrenheit_units():
     )
     sent = [c for c in hass.services.async_call.call_args_list if c[0][1] == "set_temperature"]
     assert len(sent) == 1
+
+
+def _ac_ctrl(hass, device_extra: dict, settings: dict | None = None, *, outdoor: float = 5.0) -> MPCController:
+    room = make_room(thermostats=[], acs=["climate.ac"])
+    room["devices"][0].update(device_extra)
+    return MPCController(
+        hass,
+        room,
+        model_manager=RoomModelManager(),
+        outdoor_temp=outdoor,
+        settings=settings or {},
+        has_external_sensor=True,
+    )
+
+
+def _ac_hass(mode: str, temperature: float) -> MagicMock:
+    hass = build_hass()
+    st = MagicMock()
+    st.state = mode
+    st.attributes = {"hvac_modes": [mode, "off"], "temperature": temperature, "min_temp": 16.0, "max_temp": 30.0}
+    hass.states.get = MagicMock(return_value=st)
+    return hass
+
+
+def _last_setpoint(hass) -> float:
+    calls = [c for c in hass.services.async_call.call_args_list if c[0][1] == "set_temperature"]
+    return calls[-1][0][2]["temperature"]
+
+
+@pytest.mark.asyncio
+async def test_max_boost_caps_ac_heating_at_default_priority():
+    """#601: the AC's own limit applies although the slider at default does not cap."""
+    hass = _ac_hass("heat", 21.0)
+    await _ac_ctrl(hass, {"max_boost": 3.0}).async_apply("heating", 21.0, power_fraction=1.0, current_temp=20.4)
+    assert _last_setpoint(hass) == 24.0
+
+
+@pytest.mark.asyncio
+async def test_max_boost_keeps_a_smaller_proportional_setpoint():
+    """A clamp after the interpolation: a setpoint below the limit is sent as before."""
+    hass = _ac_hass("heat", 21.0)
+    await _ac_ctrl(hass, {"max_boost": 5.0}).async_apply("heating", 21.0, power_fraction=0.15, current_temp=20.4)
+    assert _last_setpoint(hass) == 21.8
+
+
+@pytest.mark.asyncio
+async def test_max_boost_and_slider_take_the_tighter_limit():
+    hass = _ac_hass("heat", 21.0)
+    await _ac_ctrl(hass, {"max_boost": 8.0}, {"comfort_weight": 0}).async_apply(
+        "heating", 21.0, power_fraction=1.0, current_temp=18.0
+    )
+    assert _last_setpoint(hass) == 24.0
+
+
+@pytest.mark.asyncio
+async def test_max_boost_floors_ac_cooling():
+    hass = _ac_hass("cool", 24.0)
+    await _ac_ctrl(hass, {"max_boost": 2.0}, outdoor=30.0).async_apply(
+        "cooling", 24.0, power_fraction=1.0, current_temp=26.0
+    )
+    assert _last_setpoint(hass) == 22.0
+
+
+@pytest.mark.asyncio
+async def test_max_boost_is_applied_before_the_learned_sensor_offset():
+    """The limit is meant in the room's frame; the unit's own sensor offset comes on top."""
+    hass = _ac_hass("heat", 21.0)
+    ctrl = _ac_ctrl(hass, {"max_boost": 3.0})
+    ctrl._head_offset = lambda eid, intent: 1.5 if intent == "heat" else 0.0
+    await ctrl.async_apply("heating", 21.0, power_fraction=1.0, current_temp=20.4)
+    assert _last_setpoint(hass) == 25.5
+
+
+def test_max_boost_is_ignored_for_direct_acs():
+    ctrl = _ac_ctrl(build_hass(), {"max_boost": 3.0, "setpoint_mode": "direct"})
+    assert ctrl._ac_boost_for("climate.ac") == 50.0
+
+
+@pytest.mark.asyncio
+async def test_max_boost_caps_an_orchestrated_ac_run():
+    from custom_components.roommind.managers.heat_source_orchestrator import DeviceCommand, HeatSourcePlan
+
+    hass = _ac_hass("heat", 21.0)
+    ctrl = _ac_ctrl(hass, {"max_boost": 3.0})
+    cmd = DeviceCommand(
+        entity_id="climate.ac", role="primary", device_type="ac", active=True, power_fraction=1.0, reason="t"
+    )
+    plan = HeatSourcePlan(commands=[cmd], active_sources="primary", reason="test")
+    await ctrl.async_apply("heating", 21.0, power_fraction=1.0, current_temp=20.0, heat_source_plan=plan)
+    assert _last_setpoint(hass) == 24.0

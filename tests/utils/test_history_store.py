@@ -650,6 +650,19 @@ def test_co2_column_is_recorded_and_downsampled(history_dir):
     assert store.read_detail("room_b")[0]["co2"] == ""
 
 
+def test_flow_temp_column_is_recorded_and_downsampled(history_dir):
+    """Boiler flow temperature for the analytics panel (#251), last column; empty without sensor."""
+    assert DETAIL_FIELDS[-1] == "flow_temp"
+    store = HistoryStore(history_dir)
+    store.record("room_a", {"mode": "heating", "flow_temp": 45.0}, 1000)
+    store.record("room_a", {"mode": "heating", "flow_temp": 55.0}, 1060)
+    store.record("room_b", {"mode": "idle", "flow_temp": None}, 1000)
+    assert store.read_detail("room_a")[0]["flow_temp"] == "45.0"
+    assert store._downsample(store.read_detail("room_a"), bucket_seconds=300)[0]["flow_temp"] == 50.0
+    assert store.read_detail("room_b")[0]["flow_temp"] == ""
+    assert store._downsample(store.read_detail("room_b"), bucket_seconds=300)[0]["flow_temp"] == ""
+
+
 def test_record_marks_the_rows_where_a_run_starts(history_dir):
     store = HistoryStore(history_dir)
     for i, mode in enumerate(["heating", "heating", "idle", "heating", "cooling", "cooling"]):

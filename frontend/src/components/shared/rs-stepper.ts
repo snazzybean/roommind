@@ -2,6 +2,7 @@ import { LitElement, html, css } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { tokens, srOnly } from "../../styles/tokens";
 import { localize, uiLanguage } from "../../utils/localize";
+import { acceptEntry, formatEntry, stepOnGrid } from "../../utils/number-entry";
 
 /**
  * Number stepper: minus, value, plus. Native buttons with 44 px targets, the value is announced
@@ -165,10 +166,7 @@ export class RsStepper extends LitElement {
   }
 
   private _formattedValue(): string {
-    return new Intl.NumberFormat(this.language || uiLanguage(), {
-      useGrouping: false,
-      maximumFractionDigits: 2,
-    }).format(this.value);
+    return formatEntry(this.value, this.language || uiLanguage());
   }
 
   private _selectAll(e: FocusEvent) {
@@ -179,17 +177,11 @@ export class RsStepper extends LitElement {
 
   private _commit(e: Event) {
     const input = e.target as HTMLInputElement;
-    const text = input.value.trim().replace(",", ".");
-    const value = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text) ? Number(text) : NaN;
     // Reject rather than clamp mistyped targets; restore the saved value without emitting.
-    if (
-      !this.disabled &&
-      Number.isFinite(value) &&
-      value >= this.min &&
-      value <= this.max &&
-      input.value !== this._formattedValue() &&
-      value !== this.value
-    ) {
+    const value = this.disabled
+      ? null
+      : acceptEntry(input.value, this.value, this.min, this.max, this.language || uiLanguage());
+    if (value !== null) {
       this.dispatchEvent(new CustomEvent("value-changed", { detail: { value }, bubbles: true }));
     }
     input.value = this._formattedValue();
@@ -213,14 +205,11 @@ export class RsStepper extends LitElement {
 
   private _step(direction: 1 | -1) {
     if (this.disabled || (direction < 0 ? this._atMin : this._atMax)) return;
-    const raw = this.value + direction * this.step;
+    const raw = Math.round((this.value + direction * this.step) / this.step) * this.step;
     // An exact value off the grid moves to the next grid point, as on the dashboard card.
-    const grid = this.value / this.step;
-    const index = direction > 0 ? Math.floor(grid + 1e-6) + 1 : Math.ceil(grid - 1e-6) - 1;
-    const rounded = this.editable
-      ? Number((index * this.step).toFixed(10))
-      : Number((Math.round(raw / this.step) * this.step).toFixed(2));
-    const value = Math.min(this.max, Math.max(this.min, rounded));
+    const value = this.editable
+      ? stepOnGrid(this.value, this.step, direction, this.min, this.max)
+      : Math.min(this.max, Math.max(this.min, Number(raw.toFixed(2))));
     if (value === this.value) return;
     this.dispatchEvent(new CustomEvent("value-changed", { detail: { value }, bubbles: true }));
   }

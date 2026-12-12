@@ -1,0 +1,102 @@
+name: trv-single-valve-entity
+description: >
+  Direct valve control through one valve position entity (#566). Living room with a Bosch
+  BTH-RA (pi_heating_demand): a written position holds 15 min, then the TRV's own controller
+  moves the valve again, with RoomMind's boosted setpoint fully open. RoomMind sends a held
+  position again every 10 min and closes the valve on release. Bedroom with a Shelly TRV BLE
+  that refuses a valve position while in heat (valve_thermostat_off): RoomMind switches it
+  off first and heats through the valve alone. An HA restart while the living room heats
+  leaves the written position on the TRV; the first release after it closes the valve.
+  Radiators get 55 °C water all day, as from a central boiler that does not know RoomMind.
+refs: [566, 537]
+tags: [trv, mpc, direct-valve]
+start: 2026-01-12T00:00
+duration: 3d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: temperate}
+house:
+  building: bestand_teilsaniert
+  outdoor:
+    sensors:
+      temperature: sensor.aussen_temp
+      humidity: sensor.aussen_feuchte
+  rooms:
+    wohnzimmer:
+      name: Wohnzimmer
+      floor_area_m2: 28
+      exterior_wall_m2: 16
+      initial: {temperature: 20.0}
+      windows: [{orientation: S, area_m2: 3.5}]
+      devices:
+        - {entity_id: climate.wz_trv, profile: bosch_bth_ra, valve_flow_exponent: 0.6, heating_curve: false}
+      sensors:
+        temperature: {entity_id: sensor.wohnzimmer_temp, profile: sonoff_snzb02d}
+    schlafzimmer:
+      name: Schlafzimmer
+      floor_area_m2: 16
+      exterior_wall_m2: 10
+      initial: {temperature: 18.5}
+      windows: [{orientation: N, area_m2: 1.8}]
+      devices:
+        - {entity_id: climate.sz_trv, profile: shelly_trv_ble, valve_flow_exponent: 0.6, heating_curve: false, initial_mode: heat}
+      sensors:
+        temperature: {entity_id: sensor.schlafzimmer_temp, profile: sonoff_snzb02d}
+helpers:
+  schedule:
+    plan_wohnen: {weekdays: ["06:00-08:00", "16:30-22:30"], weekend: ["07:30-23:00"]}
+    plan_schlafen: {weekdays: ["05:30-07:00", "20:30-23:00"], weekend: ["07:00-09:00", "21:00-23:30"]}
+timeline:
+  - {at: "+1d07h59m", do: ha.restart}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+    outdoor_humidity_sensor: sensor.aussen_feuchte
+    weather_entity: weather.simhome
+    control_mode: mpc
+  rooms:
+    wohnzimmer:
+      devices:
+        - entity_id: climate.wz_trv
+          type: trv
+          heating_system_type: radiator
+          valve_opening_entity: number.wz_trv_pi_heating_demand
+          valve_closing_mode: single
+      temperature_sensor: sensor.wohnzimmer_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_wohnen}]
+      comfort_temp: 21.0
+      eco_temp: 18.0
+    schlafzimmer:
+      devices:
+        - entity_id: climate.sz_trv
+          type: trv
+          heating_system_type: radiator
+          valve_opening_entity: number.sz_trv_valve_position
+          valve_closing_mode: single
+          valve_thermostat_off: true
+      temperature_sensor: sensor.schlafzimmer_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_schlafen}]
+      comfort_temp: 19.0
+      eco_temp: 17.0
+expect:
+  # The Shelly takes the position only while off: a write in heat would be rejected
+  - {invariant: no_rejected_commands}
+  - {metric: comfort.in_band_pct, room: wohnzimmer, min: 90}
+  - {metric: comfort.in_band_pct, room: schlafzimmer, min: 90}
+  - {metric: room.temp_max, room: wohnzimmer, max: 23}
+  - {metric: room.temp_max, room: schlafzimmer, max: 21}
+  # BTH-RA: one write per move plus one every 10 min while a position is held
+  - {metric: device.valve_commands_per_hour, entity_id: climate.wz_trv, max: 7}
+  - {metric: device.valve_commands_per_hour, entity_id: climate.sz_trv, max: 3}
+  # 2026-11-29: 8.0 strokes/day; with the TRV taking the valve back before the resend
+  # (valve_hold_s 300) 35.2, the TRV and RoomMind fight over the valve
+  - {metric: device.valve_travel_per_day, entity_id: climate.wz_trv, max: 12}
+  # Eco at night, both rooms above eco: valves closed, the Shelly still off
+  - {check: "dev('climate.wz_trv').valve < 0.05", at: "+1d01h", label: BTH-RA valve closed while the room idles}
+  - {check: "dev('climate.sz_trv').valve < 0.05", at: "+1d01h", label: Shelly valve closed while the room idles}
+  - {check: "dev('climate.sz_trv').mode == 'off'", at: "+1d01h", label: Shelly stays off while idle}
+  # Restart at 07:59 while heating, comfort ends at 08:00: the position written before the
+  # restart must not stay open (the last write before it was at most 10 min earlier, so the
+  # BTH-RA alone would hold it until at least 08:04)
+  - {check: "dev('climate.wz_trv').valve < 0.05", at: "+1d08h04m", label: valve closed after the restart}

@@ -48,6 +48,8 @@ DETAIL_FIELDS = [
     # (+ heating, - cooling), sun behind the covers, residual heat share, occupancy
     *MODEL_INPUT_FIELDS,
     "device_heat",
+    # Boiler flow temperature (global sensor), display only (#251)
+    "flow_temp",
 ]
 START_FIELDS = {MODE_HEATING: "heat_starts", MODE_COOLING: "cool_starts"}
 DETAIL_MAX_AGE = 48 * 3600  # 48 hours
@@ -141,6 +143,7 @@ class HistoryStore:
                     "price_shift": data.get("price_shift", ""),
                     "co2": data.get("co2", ""),
                     **{field: data.get(field, "") for field in MODEL_INPUT_FIELDS},
+                    "flow_temp": data.get("flow_temp", ""),
                     **{key: int(mode == run and previous != run) for run, key in START_FIELDS.items()},
                     "device_heat": data.get("device_heat", ""),
                 }
@@ -287,6 +290,7 @@ class HistoryStore:
                 "co2",
                 "device_heat",
                 *MODEL_INPUT_FIELDS,
+                "flow_temp",
             ):
                 vals = [v for r in bucket if (v := self._float(r.get(field, ""))) is not None]
                 avg_row[field] = round(sum(vals) / len(vals), 2) if vals else ""

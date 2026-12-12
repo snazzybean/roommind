@@ -231,3 +231,68 @@ def test_trv_zbt_both_positions_at_x_pin_the_valve():
         _heat(d, w, target)
         run(w, 600)
         assert d.valve == pytest.approx(0.3)
+
+
+PI = "number.d_pi_heating_demand"
+VP = "number.d_valve_position"
+
+
+def test_bth_ra_has_one_valve_position_entity():
+    w, d = _one("bosch_bth_ra")
+    assert d.spec.valve_numbers() == {"opening": PI}
+    assert w.valve_numbers == {PI: ("climate.d", "opening")}
+    assert not d.call("set_valve_closing_degree", {"value": 30}, w.now).ok
+
+
+def test_bth_ra_written_position_holds_15_min_then_its_controller_takes_over():
+    """#566: the boost setpoint opens the valve fully once the write has timed out."""
+    w, d = _one("bosch_bth_ra")
+    _heat(d, w, 30.0)
+    assert w.valve_call(PI, 30, w.now).ok
+    run(w, 840)
+    assert d.valve == pytest.approx(0.3)
+    run(w, 300)
+    assert d.valve > 0.9
+    assert d.valve_opening_deg == 100
+
+
+def test_bth_ra_a_write_again_restarts_the_hold():
+    w, d = _one("bosch_bth_ra")
+    _heat(d, w, 30.0)
+    for _ in range(3):
+        assert w.valve_call(PI, 30, w.now).ok
+        run(w, 600)
+    assert d.valve == pytest.approx(0.3)
+
+
+def test_bth_ra_written_position_survives_the_trv_being_off():
+    w, d = _one("bosch_bth_ra")
+    assert w.valve_call(PI, 30, w.now).ok
+    assert d.call("set_hvac_mode", {"hvac_mode": "off"}, w.now).ok
+    run(w, 600)
+    assert d.valve == pytest.approx(0.3)
+    run(w, 600)
+    assert d.valve == pytest.approx(0.0)
+
+
+def test_shelly_ble_refuses_a_position_while_on_and_keeps_it_while_off():
+    w, d = _one("shelly_trv_ble")
+    assert d.spec.valve_numbers() == {"opening": VP}
+    _heat(d, w, 30.0)
+    assert not w.valve_call(VP, 30, w.now).ok
+    assert d.call("set_hvac_mode", {"hvac_mode": "off"}, w.now).ok
+    assert w.valve_call(VP, 30, w.now).ok
+    run(w, 3 * 3600)
+    assert d.valve == pytest.approx(0.3)
+    _heat(d, w, 30.0)
+    run(w, 600)
+    assert d.valve > 0.9
+
+
+def test_single_position_persists():
+    w, d = _one("bosch_bth_ra")
+    w.valve_call(PI, 35, w.now)
+    state = d._model_state()
+    d.valve_written = None
+    d._restore_model_state(state)
+    assert (d.valve_written, d.valve_opening_deg) == (35, 35)

@@ -375,3 +375,27 @@ def test_metric_vs_room_compares_two_rooms():
     assert not none["passed"] and "no value" in none["detail"]
     unknown = _metric(None, metrics, {"metric": "x.mae", "room": "a"})  # type: ignore[arg-type]
     assert not unknown["passed"]
+
+
+def test_notify_metrics_count_messages_per_local_day():
+    """Messages a recording phone got (#592); other commands and entities do not count."""
+    from roommind_sim.analysis.metrics import _notify_metrics
+
+    scn = load_scenario_dict(
+        scenario({"r": {}}, house={"building": "bestand_teilsaniert", "rooms": {"r": {}}, "notify": ["notify.a"]})
+    )
+    t0 = scn.start
+    events = [
+        {"type": "command", "t": t0 + h * 3600, "entity_id": eid, "service": svc, "data": {}, "result": "accepted"}
+        for h, eid, svc in [
+            (1, "notify.a", "send_message"),
+            (2, "notify.a", "send_message"),
+            (24.5, "notify.a", "send_message"),
+            (30, "notify.a", "send_message"),
+            (3, "notify.b", "send_message"),
+            (4, "climate.x", "set_temperature"),
+        ]
+    ]
+    run = RunData(None, scn, [], [], events, t0 + 48 * 3600, {})  # type: ignore[arg-type]
+    m = _notify_metrics(run, "notify.a")
+    assert m == {"messages": 4, "max_messages_per_day": 2}

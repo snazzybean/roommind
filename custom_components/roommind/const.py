@@ -1,13 +1,14 @@
 """Constants for the RoomMind integration."""
 
+import asyncio
 import time
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from homeassistant.const import Platform
-from homeassistant.core import Context
+from homeassistant.core import Context, HomeAssistant
 
 DOMAIN = "roommind"
-VERSION = "2.0.1"
+VERSION = "2.1.0"
 
 # Platforms
 PLATFORMS = [Platform.SENSOR, Platform.SWITCH, Platform.BINARY_SENSOR, Platform.CLIMATE]
@@ -152,6 +153,23 @@ def make_roommind_context() -> Context:
     return Context(parent_id=ROOMMIND_CONTEXT_ID)
 
 
+# A device that never answers (a Shelly BLU TRV while its gateway reconnects, #567) must not
+# hold up the cycle of every room, nor Home Assistant's startup on the first refresh
+DEVICE_CALL_TIMEOUT_S = 30
+
+
+async def async_device_call(hass: HomeAssistant, domain: str, service: str, data: dict[str, Any]) -> None:
+    """Call a device service as RoomMind and wait for it, at most ``DEVICE_CALL_TIMEOUT_S``."""
+    timeout = asyncio.timeout(DEVICE_CALL_TIMEOUT_S)
+    try:
+        async with timeout:
+            await hass.services.async_call(domain, service, data, blocking=True, context=make_roommind_context())
+    except TimeoutError:
+        if not timeout.expired():
+            raise
+        raise TimeoutError(f"no answer from the device within {DEVICE_CALL_TIMEOUT_S} s") from None
+
+
 class TargetTemps(NamedTuple):
     """Dual-target temperatures for heating and cooling."""
 
@@ -198,6 +216,9 @@ BOOST_CAP_FALLBACK_STEP = 0.5  # Distance kept below a device's max_temp for pro
 # Direct valve control (#413): TRVs whose valve opening RoomMind sets through number entities
 VALVE_DWELL_SECONDS = 600  # Minimum time a valve position stays before a small correction moves the motor again
 VALVE_DEADBAND_PCT = 5  # Smaller position changes are not sent
+# A TRV with a single valve position entity takes the valve back some time after a write (Bosch
+# BTH-RA: 15 min), so a held position is sent again before that (#537)
+VALVE_SINGLE_RESEND_SECONDS = 600
 VALVE_OVERSHOOT_STOP_K = 0.5  # A modulating valve closes this far above the target whatever the model says
 VALVE_PROPORTIONAL_BAND_K = 1.0  # A modulating valve opens 100 % further per this many K below the target
 # AC sensor offset (device reading - room sensor while the compressor runs), see HeadOffsetTracker
@@ -248,12 +269,24 @@ MOLD_SURFACE_RH_WARNING = 70.0  # estimated surface RH % — warning threshold
 MOLD_SURFACE_RH_CRITICAL = 80.0  # estimated surface RH % — critical threshold
 DEFAULT_MOLD_HUMIDITY_THRESHOLD = 70.0  # room air RH % — notification trigger
 DEFAULT_MOLD_SUSTAINED_MINUTES = 30  # minutes risk must persist before notification
-DEFAULT_MOLD_COOLDOWN_MINUTES = 60  # minutes between repeated notifications per room
+DEFAULT_MOLD_COOLDOWN_MINUTES = 60  # minimum minutes between two notifications per room
+MOLD_NOTIFY_REMIND_HOURS = 24  # a lasting risk is reported again after this (or the cooldown if longer)
 MOLD_PREVENTION_DELTAS = {"light": 1.0, "medium": 2.0, "strong": 3.0}
 MOLD_HYSTERESIS = 5.0  # surface RH must drop this much below warning to clear
 # ...and stay there this long: the estimate follows the air, which a heater warms in minutes
 MOLD_PREVENTION_RELEASE_MINUTES = 30
 DEFAULT_MOLD_F_RSI = 0.80  # DIN 4108-2 temperature factor; realistic for standard existing buildings
+
+# Device batteries (#229): read from the device's battery entities, no options
+BATTERY_LOW_PCT = 15  # low at or below
+BATTERY_EMPTY_PCT = 5  # empty at or below
+BATTERY_RECOVERED_PCT = 25  # a low battery counts as fine again from here (readings jitter around 15)
+# Unavailable this long counts as empty for a device with a battery: Z2M/ZHA mark a quiet battery
+# device unavailable only after hours anyway, shorter gaps are reconnects and restarts
+BATTERY_UNAVAILABLE_MINUTES = 60
+BATTERY_NOTIFY_COOLDOWN_MINUTES = 60  # between two messages for one device (low, then empty)
+BATTERY_NOTIFY_REMIND_LOW_HOURS = 168  # a low battery lasts weeks, a daily push would only annoy
+BATTERY_NOTIFY_REMIND_EMPTY_HOURS = 24  # an empty one no longer takes commands
 
 # Heating system profiles — residual heat modeling per system type
 # tau_minutes: exponential decay time constant of residual heat after heating stops
@@ -399,8 +432,16 @@ DEVICE_SETPOINT_SETTLE_SECONDS = 300
 DEVICE_SETPOINT_MODE_REPORT_SECONDS = 60
 # A setpoint RoomMind sent this recently is its own echo when the device reports it late (sleepy TRVs).
 DEVICE_SETPOINT_ECHO_SECONDS = 900
+# A value between the device's last one and a setpoint RoomMind sent this recently is the device holding the
+# send short of its own limit (#620, #617), not a turn: integrations read back at once or with their next poll.
+DEVICE_SETPOINT_CLAMP_SECONDS = 180
 # A device reading older than this (room resting, processing skipped) says nothing about a change since.
 DEVICE_SETPOINT_GAP_SECONDS = 300
+# A setback the device reports this long after the send was taken or refused; integrations that clamp
+# show the sent value first, cloud integrations report late (#619; same window as #620).
+SETBACK_CONFIRM_SECONDS = 180
+# A setback send without any device report since is sent again after this long.
+SETBACK_PROBE_RESEND_SECONDS = 600
 # A resolved target that moved by more than this since the last active command is a deliberate change (°C)
 COMPRESSOR_HOLD_RETARGET_TOLERANCE = 0.05
 # Compressor hold: a heating unit keeps its boost until the room is this far above the heating target

@@ -2,7 +2,7 @@ name: preheat-room-switch-off
 description: >
   Bedroom with a radiator sized just to its heat load, eco 16 °C at night and comfort 22 °C
   from 08:00, pre-heating switched off for the room. With pre-heating on, this room heats
-  through the eco night from 22:00; switched off it must stay idle until shortly before the
+  through the eco night from 22:00; switched off it must stay idle until the
   block (#478).
 refs: [478]
 tags: [trv, mpc, preheat]

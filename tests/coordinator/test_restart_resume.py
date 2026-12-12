@@ -56,7 +56,7 @@ def test_infer_running_mode(states, expected):
     hass = MagicMock()
     hass.states.get = MagicMock(side_effect=states.get)
     room = _room(*((eid, "trv" if eid == TRV else "ac") for eid in states))
-    assert infer_running_mode(hass, room) == expected
+    assert infer_running_mode(hass, room, outdoor_heating_max=22.0) == expected
 
 
 def test_a_sitting_out_ac_does_not_seed_a_heating_run():
@@ -66,8 +66,27 @@ def test_a_sitting_out_ac_does_not_seed_a_heating_run():
     hass.states.get = MagicMock(side_effect=states.get)
     room = {**_room((TRV, "trv"), ("climate.ac", "ac")), "climate_mode": "heat_only"}
 
-    assert infer_running_mode(hass, room) == MODE_IDLE
-    assert infer_running_mode(hass, {**room, "climate_mode": "auto"}) == MODE_HEATING
+    assert infer_running_mode(hass, room, outdoor_heating_max=22.0) == MODE_IDLE
+    assert infer_running_mode(hass, {**room, "climate_mode": "auto"}, outdoor_heating_max=22.0) == MODE_HEATING
+
+
+def test_an_ac_barred_from_heating_still_seeds_its_cooling_run():
+    """Orchestrated auto room whose AC may only cool: its cooling counts, its heating does not."""
+    hass = MagicMock()
+    room = {
+        **_room((TRV, "trv"), ("climate.ac", "ac")),
+        "climate_mode": "auto",
+        "temperature_sensor": "sensor.room",
+        "heat_source_orchestration": True,
+        "heat_source_ac_min_outdoor": 25.0,
+    }
+    states = {TRV: _state("heat", "idle"), "climate.ac": _state("cool", "cooling")}
+    hass.states.get = MagicMock(side_effect=states.get)
+    assert infer_running_mode(hass, room, outdoor_heating_max=22.0) == MODE_COOLING
+
+    states["climate.ac"] = _state("heat", "heating")
+    assert infer_running_mode(hass, room, outdoor_heating_max=22.0) == MODE_IDLE
+    assert infer_running_mode(hass, room, outdoor_heating_max=28.0) == MODE_HEATING
 
 
 def test_a_device_roommind_switched_off_is_a_manual_run():
@@ -75,7 +94,7 @@ def test_a_device_roommind_switched_off_is_a_manual_run():
     hass = MagicMock()
     hass.states.get = MagicMock(return_value=_state("heat", "heating"))
     mpc_controller._last_commands[TRV] = {"service": "set_hvac_mode", "hvac_mode": "off"}
-    assert infer_running_mode(hass, _room((TRV, "trv"))) == MODE_IDLE
+    assert infer_running_mode(hass, _room((TRV, "trv")), outdoor_heating_max=22.0) == MODE_IDLE
 
 
 async def _first_cycle(hass, mock_config_entry, trv_state):

@@ -114,6 +114,16 @@ def test_external_entities_allow_missing_references():
     load_scenario_dict(data)
 
 
+def test_notify_entities_are_defined_and_checked():
+    data = base()
+    data["house"]["notify"] = ["notify.handy"]
+    data["roommind"]["rooms"]["wohnzimmer"]["humidity_sensor"] = "notify.handy"
+    assert load_scenario_dict(data).notify == ["notify.handy"]
+    data["house"]["notify"] = ["sensor.handy"]
+    with pytest.raises(ScenarioError, match="no notify entity"):
+        load_scenario_dict(data)
+
+
 def test_duplicate_entity_ids_rejected():
     data = base()
     data["house"]["rooms"]["wohnzimmer"]["sensors"]["humidity"] = {"entity_id": "sensor.wz_temp"}

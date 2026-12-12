@@ -42,8 +42,10 @@ from .mpc_optimizer import (
     preheat_lead_blocks,
     preheat_max_blocks,
     slow_start_penalty,
+    visible_heat_cool,
 )
 from .residual_heat import (
+    ac_heat_min_run_blocks,
     advance_rebound,
     build_residual_series,
     compute_residual_heat,
@@ -250,6 +252,18 @@ def simulate_prediction(
         run_system=rules,
         u_device=u_device,
         capped=is_mpc_enabled(settings) and not is_slow_heat(get_min_run_blocks(rules, PLAN_DT_MINUTES)),
+        compressor_groups=settings.get("compressor_groups", []),
+    )
+
+
+def _group_heat_min_run(room_config: dict, groups: list[dict], rules: str, heating_system_type: str) -> int | None:
+    """Heating min run the room's compressor groups set (None: the usual rule), as the controller's."""
+    return ac_heat_min_run_blocks(
+        room_config.get("devices", []),
+        groups,
+        run_system=rules,
+        room_system=heating_system_type,
+        dt_minutes=PLAN_DT_MINUTES,
     )
 
 
@@ -392,18 +406,24 @@ def _simulate_mpc(
     )
 
     rules = heating_system_type if run_system is None else run_system
-    min_run = heat_min_run_blocks(
-        rules,
-        PLAN_DT_MINUTES,
-        q_heat=model.Q_heat,
-        scale=residual_scale,
-        tau_minutes=residual_tau,
-        fast_heater=acs_can_heat,
+    heat_group_run = _group_heat_min_run(room_config, settings.get("compressor_groups", []), rules, heating_system_type)
+    min_run = (
+        heat_min_run_blocks(
+            rules,
+            PLAN_DT_MINUTES,
+            q_heat=model.Q_heat,
+            scale=residual_scale,
+            tau_minutes=residual_tau,
+            fast_heater=acs_can_heat,
+        )
+        if heat_group_run is None
+        else heat_group_run
     )
     cool_min_run = get_min_run_blocks("", PLAN_DT_MINUTES)
     slow_heat = is_slow_heat(min_run)
     start_penalty = slow_start_penalty(min_run, PLAN_DT_MINUTES)
-    heat_hysteresis = heat_start_hysteresis(acs_can_heat, bool(get_trv_eids(room_config.get("devices", []))))
+    has_trvs = bool(get_trv_eids(room_config.get("devices", [])))
+    heat_hysteresis = heat_start_hysteresis(acs_can_heat, has_trvs)
     block_seconds = PLAN_DT_MINUTES * 60
 
     T = current_temp
@@ -456,11 +476,13 @@ def _simulate_mpc(
             cool_series = [c for _, c in filled]
             schedule_series = _schedule_series(window, T)
             # Schedule blocks with their own ``preheat`` (see make_preheat_lead_resolver)
-            lead_blocks = (
-                [preheat_lead_blocks(tf.get("preheat_lead"), PLAN_DT_MINUTES) for tf in window]
-                if window and "preheat_lead" in window[0]
-                else None
-            )
+            block_leads = window and "preheat_lead" in window[0]
+            room_preheat = room_config.get("preheat_enabled", True)
+            lead_blocks: list[int | None] | None = None
+            if block_leads:
+                lead_blocks = [preheat_lead_blocks(tf.get("preheat_lead"), PLAN_DT_MINUTES) for tf in window]
+            elif not room_preheat:
+                lead_blocks = [0] * len(window)
             remaining_outdoor = outdoor_series[i : i + len(window)]
             remaining_solar = solar_series[i : i + len(window)] if solar_series else None
             # Build residual series for remaining blocks
@@ -491,9 +513,8 @@ def _simulate_mpc(
                 approach_rate=approach_rate,
                 start_penalty=start_penalty,
                 fast_heater_shares_model=acs_can_heat,
-                preheat_max_blocks=preheat_max_blocks(
-                    cw, PLAN_DT_MINUTES, enabled=lead_blocks is not None or room_config.get("preheat_enabled", True)
-                ),
+                ac_heats_alone=acs_can_heat and not has_trvs,
+                preheat_max_blocks=preheat_max_blocks(cw, PLAN_DT_MINUTES, enabled=bool(block_leads) or room_preheat),
                 residual_scale=residual_scale,
                 residual_tau=residual_tau,
                 preheat_lead_blocks=lead_blocks,
@@ -519,12 +540,13 @@ def _simulate_mpc(
                 schedule_cool_series=schedule_series[1] if schedule_series else None,
             )
             in_run = run_seconds is not None
+            near_heat, near_cool = visible_heat_cool(heat_series, cool_series, lead_blocks, slow_heat=slow_heat)
             action, pf = decide_mpc_action(
                 plan.get_current_action(),
                 plan.get_current_power_fraction(),
                 T,
-                heat_series,
-                cool_series,
+                near_heat,
+                near_cool,
                 guard_blocks=max(SAFETY_GUARD_MIN_BLOCKS, min_run, plan.lookahead_blocks, plan.preheat_blocks + 1),
                 slow_heat=slow_heat,
                 previous_mode=prev_action,
@@ -630,6 +652,7 @@ def _simulate_bangbang(
     run_system: str | None = None,
     u_device: float = 0.0,
     capped: bool = True,
+    compressor_groups: list[dict] | None = None,
 ) -> list[float]:
     """Bang-bang fallback simulation with mode stickiness + idle rate cap.
 
@@ -641,7 +664,8 @@ def _simulate_bangbang(
     has_cool = bool(get_ac_eids(room_config.get("devices", [])))
 
     rules = heating_system_type if run_system is None else run_system
-    min_run = get_min_run_blocks(rules, PLAN_DT_MINUTES)
+    heat_group_run = _group_heat_min_run(room_config, compressor_groups or [], rules, heating_system_type)
+    min_run = get_min_run_blocks(rules, PLAN_DT_MINUTES) if heat_group_run is None else heat_group_run
     # Cooling always runs on an AC, also in a UFH room
     cool_min_run = get_min_run_blocks("", PLAN_DT_MINUTES)
 

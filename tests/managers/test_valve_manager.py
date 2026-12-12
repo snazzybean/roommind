@@ -166,8 +166,9 @@ async def test_cycle_dual_setpoint_trv(vm):
     assert "target_temp_low" in data
     assert "target_temp_high" in data
     assert "temperature" not in data
-    assert data["target_temp_low"] == 30.0
-    assert data["target_temp_high"] == 30.0
+    # One step below max_temp, which itself can be rejected (#544)
+    assert data["target_temp_low"] == 29.0
+    assert data["target_temp_high"] == 29.0
 
 
 @pytest.mark.asyncio

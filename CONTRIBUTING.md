@@ -6,16 +6,16 @@ Thanks for your interest in contributing! Here's how to get started.
 
 ### Prerequisites
 
-- Python 3.12+
+- Python 3.14.2+ (what Home Assistant requires)
 - Node.js 20+
 - A Home Assistant instance for testing
 
 ### Backend
 
 ```bash
-python -m venv .venv
+python3.14 -m venv .venv
 source .venv/bin/activate
-pip install pytest pytest-asyncio homeassistant voluptuous
+pip install -r requirements-dev.txt
 ```
 
 ### Frontend

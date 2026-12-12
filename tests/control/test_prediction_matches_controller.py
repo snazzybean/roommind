@@ -40,8 +40,14 @@ def _closed_loop(
     elapsed_minutes: float | None = None,
     ac_modes: list[str] | None = None,
     outdoor_known: bool = True,
+    later: TargetTemps | None = None,
+    later_at: int = 0,
+    settings: dict | None = None,
 ) -> list[float]:
-    """Run the controller every 5 min like the coordinator does and return the temperatures."""
+    """Run the controller every 5 min like the coordinator does and return the temperatures.
+
+    ``later``: the targets from step ``later_at`` on (a schedule block), seen through the resolver.
+    """
     clock = {"now": START}
     monkeypatch.setattr(mc, "time", types.SimpleNamespace(time=lambda: clock["now"]))
     hass = build_hass()
@@ -64,13 +70,18 @@ def _closed_loop(
     was_heating = heating_system_type == "radiator" and previous_mode == MODE_HEATING and on_since is not None
     heating_blocks = round(elapsed_minutes / 5.0) if was_heating and elapsed_minutes is not None else 0
     since_stop = 0.0
+    change = START + later_at * 300
+
+    def resolver(ts: float) -> TargetTemps:
+        return later if later is not None and ts >= change else targets
+
     for _ in range(STEPS):
         ctrl = MPCController(
             hass,
             room,
             model_manager=manager,
             outdoor_temp=outdoor if outdoor_known else None,
-            settings={},
+            settings=settings or {},
             previous_mode=prev,
             mode_on_since=on_since,
             has_external_sensor=True,
@@ -78,9 +89,10 @@ def _closed_loop(
             q_residual=q_residual,
             # The run in progress, as the coordinator's ResidualHeatTracker reports it
             heat_run=((clock["now"] - on_since) / 60.0, 1.0) if prev == MODE_HEATING and on_since is not None else None,
+            target_resolver=resolver if later is not None else None,
         )
         monkeypatch.setattr(ctrl, "_build_solar_series", lambda n: [0.0] * n)
-        mode, pf = ctrl._evaluate_mpc(T, targets)
+        mode, pf = ctrl._evaluate_mpc(T, resolver(clock["now"]))
         Q = pf * model.Q_heat if mode == MODE_HEATING else -(pf * model.Q_cool) if mode == MODE_COOLING else 0.0
         T = max(5.0, min(40.0, model.predict(T, outdoor, Q, 5.0, q_residual=q_residual if Q == 0.0 else 0.0)))
         temps.append(round(T, 2))
@@ -114,17 +126,24 @@ def _prediction(
     elapsed_minutes: float | None = None,
     acs_can_heat: bool = False,
     outdoor_known: bool = True,
+    later: TargetTemps | None = None,
+    later_at: int = 0,
+    settings: dict | None = None,
 ) -> list[float]:
     # Long enough that the controller's horizon never runs past the forecast
     n = STEPS + 400
-    forecast = [{"target_temp": targets.heat, "heat_target": targets.heat, "cool_target": targets.cool}] * n
+
+    def point(t: TargetTemps) -> dict:
+        return {"target_temp": t.heat, "heat_target": t.heat, "cool_target": t.cool}
+
+    forecast = [point(targets)] * n if later is None else [point(targets)] * later_at + [point(later)] * (n - later_at)
     return _simulate_mpc(
         model,
         forecast,
         [outdoor] * n,
         T0,
         room,
-        {},
+        settings or {},
         acs_can_heat=acs_can_heat,
         heating_system_type=heating_system_type,
         previous_mode=previous_mode,
@@ -137,6 +156,8 @@ TRV = RCModel(C=1.0, U=0.3, Q_heat=10.0, Q_cool=0.0)
 AC = RCModel(C=1.0, U=0.3, Q_heat=20.0, Q_cool=20.0)
 UFH = RCModel(C=1.0, U=0.2, Q_heat=6.0, Q_cool=0.0)
 SLOW_UFH = RCModel(C=1.0, U=0.02, Q_heat=2.0, Q_cool=0.0)
+# Radiator with reserve in mild weather: the greedy lookahead alone starts it ahead of a block
+RADIATOR = RCModel(C=1.0, U=0.05, Q_heat=3.0, Q_cool=0.0)
 # Tight room: the drift towards the 10 °C placeholder alone does not bring it to the target
 TIGHT_AC = RCModel(C=1.0, U=0.02, Q_heat=20.0, Q_cool=20.0)
 
@@ -255,6 +276,39 @@ def test_prediction_follows_the_controller(monkeypatch, label, model, room, kwar
         assert real[0] < common["T0"] - 0.5, "the controller must actually cool"
 
 
+FURNACE_GROUP = {
+    "compressor_groups": [{"id": "furnace", "name": "Furnace", "members": ["climate.ac"], "min_run_minutes": 5}]
+}
+
+
+@pytest.mark.parametrize(
+    ("label", "room", "kwargs"),
+    [
+        (
+            "heating",
+            {"climate_mode": "heat_only", "thermostats": [], "acs": ["climate.ac"]},
+            {"T0": 21.1, "previous_mode": MODE_HEATING},
+        ),
+    ],
+)
+def test_prediction_follows_a_short_compressor_group_run_610(monkeypatch, label, room, kwargs):
+    """A run past the group's 5 min but inside RoomMind's own 10 min ends in both."""
+    common = {
+        "targets": TargetTemps(heat=21.0, cool=24.0),
+        "outdoor": 5.0,
+        "elapsed_minutes": 5.0,
+        **kwargs,
+    }
+    room_config = make_room(**room)
+    real = _closed_loop(
+        monkeypatch, AC, room_config, ac_modes=["off", "heat", "cool"], settings=FURNACE_GROUP, **common
+    )
+    predicted = _prediction(AC, room_config, acs_can_heat=True, settings=FURNACE_GROUP, **common)
+    assert predicted == real, label
+    default = _closed_loop(monkeypatch, AC, room_config, ac_modes=["off", "heat", "cool"], **common)
+    assert real != default, f"{label}: the group's min run must end the run earlier"
+
+
 def test_prediction_without_the_controller_rules_would_differ(monkeypatch):
     """Guards the comparison itself: inside the hysteresis band the controller idles,
     where a bare optimizer heats (the old prediction)."""
@@ -284,3 +338,25 @@ def test_valve_room_holds_where_a_setpoint_room_switches():
     setpoint = _prediction(TRV, setpoint_room, **common)
     valve = _prediction(TRV, valve_room, **common)
     assert max(valve) - min(valve) < max(setpoint) - min(setpoint)
+
+
+@pytest.mark.parametrize("preheat", [False, True])
+@pytest.mark.parametrize("later_at", [2, 4])
+def test_prediction_follows_the_controller_before_a_block(monkeypatch, preheat, later_at):
+    """Pre-heating off (#565): neither the controller nor the prediction heats for the block early."""
+    room = make_room(climate_mode="heat_only", heating_system_type="radiator", preheat_enabled=preheat)
+    common = {
+        "T0": 17.4,
+        "targets": TargetTemps(heat=17.5, cool=27.0),
+        "later": TargetTemps(heat=20.0, cool=27.0),
+        "later_at": later_at,
+        "outdoor": 15.0,
+        "heating_system_type": "radiator",
+        "previous_mode": MODE_HEATING,
+        "elapsed_minutes": 20.0,
+    }
+    real = _closed_loop(monkeypatch, RADIATOR, room, **common)
+    predicted = _prediction(RADIATOR, room, **common)
+    assert predicted == pytest.approx(real, abs=0.02)
+    if not preheat:
+        assert max(real[: later_at - 1]) <= 17.5  # v2.1.0: 17.72 three steps before the block

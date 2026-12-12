@@ -71,6 +71,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 def _platforms(rt: SimRuntime) -> list[str]:
     domains = {a.domain for a in rt.world.appliances.values()}
+    if rt.scn.notify:
+        domains.add("notify")
     return PLATFORMS + [p for p in APPLIANCE_PLATFORMS if p in domains]
 
 

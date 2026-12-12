@@ -143,6 +143,8 @@ class SimRuntime:
                 rooms_by_entity[d.entity_id] = room.area_id
                 for number in d.valve_numbers().values():
                     rooms_by_entity[number] = room.area_id
+                if battery := d.battery_entity():
+                    rooms_by_entity[battery] = room.area_id
             for s in room.sensors:
                 rooms_by_entity[s.entity_id] = room.area_id
             for w in room.windows:
@@ -359,8 +361,9 @@ class SimRuntime:
             return
         assert self.bridge is not None
         if not self.hass.config_entries.async_entries("roommind"):
+            # The flow already awaits the entry setup. No async_block_till_done: from HA 2026.11 it also
+            # waits for the marketplace catalog fetch, which hangs without internet (~180 s sim time).
             await self.hass.config_entries.flow.async_init("roommind", context={"source": "user"}, data={})
-            await self.hass.async_block_till_done()
         rm = self.scn.roommind
         settings = rm.get("settings") or {}
         if settings:
