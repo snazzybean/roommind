@@ -54,8 +54,8 @@
             </div>
         </aside>
         <h2>
-            <span class="text">215 statements &nbsp;</span>
-            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">215<span class="text"> run</span></button>
+            <span class="text">212 statements &nbsp;</span>
+            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">212<span class="text"> run</span></button>
             <button type="button" class="mis show_mis button_toggle_mis" value="mis" data-shortcut="m" title="Toggle lines missing">0<span class="text"> missing</span></button>
             <button type="button" class="exc show_exc button_toggle_exc" value="exc" data-shortcut="x" title="Toggle lines excluded">0<span class="text"> excluded</span></button>
         </h2>
@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_260372de4d6d50b3_air_quality_manager_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.17.5">coverage.py v7.17.5</a>,
-            created at 2026-12-12 20:52 +0000
+            created at 2026-12-12 20:59 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -526,14 +526,12 @@
     <p class="run"><span class="n"><a id="t444" href="#t444">444</a></span><span class="t">                <span class="key">await</span> <span class="nam">async_turn_off_climate</span><span class="op">(</span><span class="nam">self</span><span class="op">.</span><span class="nam">hass</span><span class="op">,</span> <span class="nam">eid</span><span class="op">,</span> <span class="nam">area_id</span><span class="op">=</span><span class="nam">st</span><span class="op">.</span><span class="nam">area_id</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t445" href="#t445">445</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t446" href="#t446">446</a></span><span class="t">    <span class="key">def</span> <span class="nam">remove_room</span><span class="op">(</span><span class="nam">self</span><span class="op">,</span> <span class="nam">area_id</span><span class="op">:</span> <span class="nam">str</span><span class="op">)</span> <span class="op">-&gt;</span> <span class="key">None</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t447" href="#t447">447</a></span><span class="t">        <span class="key">for</span> <span class="nam">eid</span> <span class="key">in</span> <span class="op">[</span><span class="nam">e</span> <span class="key">for</span> <span class="nam">e</span><span class="op">,</span> <span class="nam">st</span> <span class="key">in</span> <span class="nam">self</span><span class="op">.</span><span class="nam">_running</span><span class="op">.</span><span class="nam">items</span><span class="op">(</span><span class="op">)</span> <span class="key">if</span> <span class="nam">st</span><span class="op">.</span><span class="nam">area_id</span> <span class="op">==</span> <span class="nam">area_id</span><span class="op">]</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t448" href="#t448">448</a></span><span class="t">            <span class="key">del</span> <span class="nam">self</span><span class="op">.</span><span class="nam">_running</span><span class="op">[</span><span class="nam">eid</span><span class="op">]</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t449" href="#t449">449</a></span><span class="t">            <span class="nam">self</span><span class="op">.</span><span class="nam">_dirty</span> <span class="op">=</span> <span class="key">True</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t450" href="#t450">450</a></span><span class="t">        <span class="nam">self</span><span class="op">.</span><span class="nam">_heated_at</span><span class="op">.</span><span class="nam">pop</span><span class="op">(</span><span class="nam">area_id</span><span class="op">,</span> <span class="key">None</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t451" href="#t451">451</a></span><span class="t">        <span class="nam">self</span><span class="op">.</span><span class="nam">_rest_until</span><span class="op">.</span><span class="nam">pop</span><span class="op">(</span><span class="nam">area_id</span><span class="op">,</span> <span class="key">None</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t452" href="#t452">452</a></span><span class="t">        <span class="nam">self</span><span class="op">.</span><span class="nam">_dried_at</span><span class="op">.</span><span class="nam">pop</span><span class="op">(</span><span class="nam">area_id</span><span class="op">,</span> <span class="key">None</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t453" href="#t453">453</a></span><span class="t">        <span class="nam">self</span><span class="op">.</span><span class="nam">_declined</span><span class="op">.</span><span class="nam">pop</span><span class="op">(</span><span class="nam">area_id</span><span class="op">,</span> <span class="key">None</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t454" href="#t454">454</a></span><span class="t">        <span class="nam">self</span><span class="op">.</span><span class="nam">_dehumidifier_gone_since</span><span class="op">.</span><span class="nam">pop</span><span class="op">(</span><span class="nam">area_id</span><span class="op">,</span> <span class="key">None</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t447" href="#t447">447</a></span><span class="t">        <span class="str">&quot;&quot;&quot;Forget the room&#x27;s timers; its running units stay, so async_release_unconfigured hands back the ones no room has.&quot;&quot;&quot;</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t448" href="#t448">448</a></span><span class="t">        <span class="nam">self</span><span class="op">.</span><span class="nam">_heated_at</span><span class="op">.</span><span class="nam">pop</span><span class="op">(</span><span class="nam">area_id</span><span class="op">,</span> <span class="key">None</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t449" href="#t449">449</a></span><span class="t">        <span class="nam">self</span><span class="op">.</span><span class="nam">_rest_until</span><span class="op">.</span><span class="nam">pop</span><span class="op">(</span><span class="nam">area_id</span><span class="op">,</span> <span class="key">None</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t450" href="#t450">450</a></span><span class="t">        <span class="nam">self</span><span class="op">.</span><span class="nam">_dried_at</span><span class="op">.</span><span class="nam">pop</span><span class="op">(</span><span class="nam">area_id</span><span class="op">,</span> <span class="key">None</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t451" href="#t451">451</a></span><span class="t">        <span class="nam">self</span><span class="op">.</span><span class="nam">_declined</span><span class="op">.</span><span class="nam">pop</span><span class="op">(</span><span class="nam">area_id</span><span class="op">,</span> <span class="key">None</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t452" href="#t452">452</a></span><span class="t">        <span class="nam">self</span><span class="op">.</span><span class="nam">_dehumidifier_gone_since</span><span class="op">.</span><span class="nam">pop</span><span class="op">(</span><span class="nam">area_id</span><span class="op">,</span> <span class="key">None</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
 </main>
 <footer>
     <div class="content">
@@ -543,7 +541,7 @@
             <a class="nav" href="z_260372de4d6d50b3_air_quality_manager_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.17.5">coverage.py v7.17.5</a>,
-            created at 2026-12-12 20:52 +0000
+            created at 2026-12-12 20:59 +0000
         </p>
     </div>
 </footer>
