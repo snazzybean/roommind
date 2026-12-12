@@ -1,0 +1,16 @@
+name: master-call-failing
+extends: shared-boiler-rooms-needed
+description: >
+  The boiler of shared-boiler-rooms-needed takes calls but does not answer them for six hours
+  across the morning heat (a gateway that reconnects). RoomMind called it and warned every
+  30 s cycle; since the fix a failed call goes out again after 1, 2, 4 ... min, and the boiler
+  gets its switch-on once it answers.
+refs: [626, 519]
+tags: [trv, compressor-group, master, commands]
+timeline:
+  - {at: "+5h", do: device.hang, entity_id: climate.kessel, for: 6h}
+expect:
+  - {check: "dev('climate.kessel').mode == 'off'", at: "+8h", label: the boiler is still off while it hangs}
+  - {check: "dev('climate.kessel').mode == 'heat'", at: "+11h30m", label: it is switched on once it answers again}
+  # v2.2.0 6.58/h (474 in 3 d), after 2.69/h (194)
+  - {metric: device.commands_per_hour, entity_id: climate.kessel, max: 4.5, label: a failing master is not called every cycle}
