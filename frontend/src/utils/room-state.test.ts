@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { RoomConfig, RoomLiveData } from "../types";
-import { formatClock, hintText, roomHints, type RoomHintContext } from "./room-state";
+import { formatClock, hintText, roomHints, targetReason, type RoomHintContext } from "./room-state";
 
 const ctx: RoomHintContext = {
   climateControlActive: true,
@@ -383,5 +383,31 @@ describe("formatClock zone", () => {
   test("same day is judged in the shown zone", () => {
     expect(formatClock(at, { ...base, time_zone: "UTC" }, now)).toBe("23:30");
     expect(formatClock(at, { ...base, time_zone: "Asia/Tokyo" }, now)).toBe("Fri 08:30");
+  });
+});
+
+describe("targetReason away", () => {
+  const away = (cfg: Partial<RoomConfig>) =>
+    targetReason(
+      { ...room({ presence_away: true, heat_target: 17 }), ...cfg } as RoomConfig,
+      { active: false } as never,
+      {
+        language: "en",
+        timeFormat: "24",
+        states: undefined,
+        vacationActive: false,
+        vacationUntil: null,
+        presenceAwayAction: "away",
+      },
+    ).detail;
+
+  test("an away temperature is named", () => {
+    expect(away({ away_heat: 17 })).toBe("Nobody home, away temperature");
+    expect(away({ away_cool: 28 })).toBe("Nobody home, away temperature");
+  });
+
+  test("without one the room is at eco and says so", () => {
+    expect(away({})).toBe("Nobody home, eco");
+    expect(away({ away_heat: null, away_cool: null })).toBe("Nobody home, eco");
   });
 });

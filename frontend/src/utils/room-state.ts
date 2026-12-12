@@ -617,6 +617,11 @@ export interface TargetReasonContext {
   now?: number;
 }
 
+/** An away temperature is set on either side; without one "away" holds the room at eco. */
+function hasAwayTemp(config: RoomConfig): boolean {
+  return config.away_heat != null || config.away_cool != null;
+}
+
 /**
  * Where the current target comes from, in the backend's order: override > vacation >
  * presence away > schedule (an empty room caps it at eco). The live data carries no reason,
@@ -680,7 +685,7 @@ export function targetReason(
         : localize(
             devicesOff
               ? "detail.reason.nobody_home_off"
-              : ctx.presenceAwayAction === "away"
+              : ctx.presenceAwayAction === "away" && hasAwayTemp(config)
                 ? "detail.reason.nobody_home_away"
                 : "detail.reason.nobody_home",
             l,
