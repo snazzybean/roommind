@@ -17,8 +17,10 @@ position survives a restart of Home Assistant and the TRV being switched off, so
 found open after a start is closed once.
 
 Zigbee2MQTT takes a write as done once it is published, also when the delivery to the TRV
-fails (#640). Degrees that do not show the held position, or still show it after a release,
-go out again after the dwell, then ever more rarely up to ``VALVE_RESEND_MAX_SECONDS``.
+fails (#640). Degrees that do not show the held position go out again after the dwell, then
+ever more rarely up to ``VALVE_RESEND_MAX_SECONDS``; so does a release while the room keeps
+releasing the valve every cycle (idle, climate control off), not a release sent only once
+(room deleted or resting, entities removed, unload).
 """
 
 from __future__ import annotations
@@ -293,7 +295,8 @@ async def async_release_valve(
 
     A valve RoomMind holds is always sent (its state may still show the old degrees or
     lag behind the last send) and stays on record until the entities answered. Degrees
-    that still show the released position after the dwell go out again (#640). One it
+    that still show the released position after the dwell go out again with the next call
+    (#640). One it
     does not hold is checked once after the start (a restart forgets what was held), so
     degrees set by hand while RoomMind does not control the TRV stay. ``hand_back``
     (RoomMind lets go for good: climate control off, room removed, unload) also sets the
@@ -371,9 +374,10 @@ async def _async_release_again(
     if _now() - held.at < _resend_due(held):
         return
     _log_resend(held, area_id, climate_eid, "release")
-    results = [await _async_set_number(hass, eid, pct, area_id) for eid, pct in lost]
-    if True in results:
-        _releasing[climate_eid] = (held._replace(at=_now(), resends=held.resends + 1), idle_opening)
+    for eid, pct in lost:
+        await _async_set_number(hass, eid, pct, area_id)
+    # Also after a failed call: the wait grows like after a write that got lost
+    _releasing[climate_eid] = (held._replace(at=_now(), resends=held.resends + 1), idle_opening)
 
 
 async def async_release_orphaned_valves(hass: HomeAssistant, configured: dict[str, ValveEntities]) -> None:
