@@ -15,6 +15,10 @@ sends a held position again every ``VALVE_SINGLE_RESEND_SECONDS``. There is no d
 default to hand back: a release closes the valve and the TRV takes over by itself. A written
 position survives a restart of Home Assistant and the TRV being switched off, so a valve
 found open after a start is closed once.
+
+Zigbee2MQTT takes a write as done once it is published, also when the delivery to the TRV
+fails (#640). Degrees that do not show the held position, or still show it after a release,
+go out again after the dwell, then ever more rarely up to ``VALVE_RESEND_MAX_SECONDS``.
 """
 
 from __future__ import annotations
@@ -54,8 +58,10 @@ class _Held(NamedTuple):
         return ValveEntities(self.opening_eid, self.closing_eid, self.idle_opening)
 
 
-# climate entity -> last position that reached the device
+# climate entity -> last position sent to the device (a write may still get lost on the way, #640)
 _valve_sent: dict[str, _Held] = {}
+# climate entity -> (position, closing mode) of a release sent whose degrees may not have arrived yet (#640)
+_releasing: dict[str, tuple[_Held, bool]] = {}
 # climate entity -> closing mode its degrees were checked in since the start without RoomMind holding them
 _checked: dict[str, bool] = {}
 # climate entities with a single valve position entity (#537) that got a write no release has
@@ -86,6 +92,7 @@ def clear_valve_cache() -> None:
     global _stopped  # noqa: PLW0603
     _valve_sent.clear()
     _checked.clear()
+    _releasing.clear()
     _single_written.clear()
     _stopped = False
 
@@ -122,8 +129,8 @@ def _current(hass: HomeAssistant, entity_id: str) -> float | None:
         return None
 
 
-def _shows(hass: HomeAssistant, entity_id: str, pct: int) -> bool:
-    """Whether the entity shows ``pct`` % of its range, or has no state to tell.
+def _shows(hass: HomeAssistant, entity_id: str, pct: int) -> bool | None:
+    """Whether the entity shows ``pct`` % of its range, None while it has no usable state.
 
     Less than a percent of the range off counts as shown: a TRV may report whole degrees
     back for a value written on a finer step.
@@ -131,9 +138,20 @@ def _shows(hass: HomeAssistant, entity_id: str, pct: int) -> bool:
     limits = _number_range(hass, entity_id)
     current = _current(hass, entity_id)
     if limits is None or current is None:
-        return True
+        return None
     lo, hi, step = limits
     return abs(current - _scaled(pct, lo, hi, step)) < max(step / 2, (hi - lo) / 100)
+
+
+def _degrees_shown(hass: HomeAssistant, held: _Held) -> tuple[bool | None, bool | None]:
+    """Whether the opening and closing entity show the position ``held``."""
+    closing_pct = held.pct if held.idle_opening else 100 - held.pct
+    return _shows(hass, held.opening_eid, held.pct), _shows(hass, held.closing_eid, closing_pct)
+
+
+def _log_resend(held: _Held, area_id: str, climate_eid: str, what: str) -> None:
+    log = _LOGGER.warning if held.resends == 0 else _LOGGER.debug
+    log("Area '%s': the valve of '%s' does not show the %s sent, sending it again", area_id, climate_eid, what)
 
 
 def _resend_due(held: _Held) -> float:
@@ -213,9 +231,10 @@ async def async_set_valve(
         target_moved = target is not None and (held.target is None or abs(target - held.target) > 0.05)
         resend = single and _now() - held.at >= VALVE_SINGLE_RESEND_SECONDS
         if not single and _now() - held.at >= _resend_due(held):
-            # A write the device never got still reads as sent: send again what the entities do not show
-            closing_pct = held.pct if idle_opening else 100 - held.pct
-            resend = not (_shows(hass, opening_eid, held.pct) and _shows(hass, closing_eid, closing_pct))
+            # A write the device never got still reads as sent: send again what the entities do not show.
+            # Not while one has no state: half a resend would drop the held position.
+            shown = _degrees_shown(hass, held)
+            resend = None not in shown and not all(shown)
         if abs(pct - held.pct) < VALVE_DEADBAND_PCT:
             if not resend:
                 if target_moved or held.thermostat_off != thermostat_off:
@@ -228,13 +247,12 @@ async def async_set_valve(
             pct = held.pct
             if not single:
                 resends = held.resends + 1
-                _LOGGER.debug(
-                    "Area '%s': valve of '%s' does not show %s %% yet, sending it again", area_id, climate_eid, pct
-                )
+                _log_resend(held, area_id, climate_eid, f"opening of {pct} %")
         elif not urgent and not target_moved and _now() - held.at < VALVE_DWELL_SECONDS:
             return
     # Whatever reaches the device from here on has to be released again
     _checked.pop(climate_eid, None)
+    _releasing.pop(climate_eid, None)
     if single:
         # Always sent, also when the state already shows the value: only a write keeps the TRV's
         # own controller off the valve, and the state may be the TRV's own position (restart)
@@ -272,7 +290,8 @@ async def async_release_valve(
     check once after the start closes a position left from before a restart.
 
     A valve RoomMind holds is always sent (its state may still show the old degrees or
-    lag behind the last send) and stays on record until the entities answered. One it
+    lag behind the last send) and stays on record until the entities answered. Degrees
+    that still show the released position after the dwell go out again (#640). One it
     does not hold is checked once after the start (a restart forgets what was held), so
     degrees set by hand while RoomMind does not control the TRV stay. ``hand_back``
     (RoomMind lets go for good: climate control off, room removed, unload) also sets the
@@ -283,6 +302,7 @@ async def async_release_valve(
     held = _valve_sent.get(climate_eid)
     # Checked in the other closing mode does not count: its hand-back would open a TRV-ZBT while idle
     if held is None and _checked.get(climate_eid) == idle_opening:
+        await _async_release_again(hass, climate_eid, opening_eid, closing_eid, area_id, idle_opening)
         return
     force = held is not None
     if not closing_eid:
@@ -301,6 +321,8 @@ async def async_release_valve(
     _valve_sent.pop(climate_eid, None)
     _single_written.discard(climate_eid)
     _checked[climate_eid] = idle_opening
+    if held is not None and closing_eid:
+        _releasing[climate_eid] = (held._replace(at=_now(), resends=0), idle_opening)
     if hand_back and held is not None and held.target is not None:
         try:
             await async_device_call(
@@ -315,6 +337,33 @@ async def async_release_valve(
             )
         except Exception:  # noqa: BLE001
             _LOGGER.warning("Area '%s': handing the setpoint back to '%s' failed", area_id, climate_eid, exc_info=True)
+
+
+async def _async_release_again(
+    hass: HomeAssistant, climate_eid: str, opening_eid: str, closing_eid: str, area_id: str, idle_opening: bool
+) -> None:
+    """Send a release again while the degrees still show the position it released (#640).
+
+    Same timing as a lost position in ``async_set_valve``. Degrees that show anything else
+    were set by hand after the release, or the release arrived: nothing goes out then.
+    """
+    record = _releasing.get(climate_eid)
+    if record is None:
+        return
+    held, released_in = record
+    if held.valve[:2] != (opening_eid, closing_eid) or released_in != idle_opening:
+        _releasing.pop(climate_eid)
+        return
+    shown = _degrees_shown(hass, held)
+    if _now() - held.at < _resend_due(held) or None in shown:
+        return
+    if not all(shown):
+        _releasing.pop(climate_eid)
+        return
+    _log_resend(held, area_id, climate_eid, "release")
+    await _async_set_number(hass, opening_eid, 100, area_id)
+    await _async_set_number(hass, closing_eid, 0 if idle_opening else 100, area_id)
+    _releasing[climate_eid] = (held._replace(at=_now(), resends=held.resends + 1), idle_opening)
 
 
 async def async_release_orphaned_valves(hass: HomeAssistant, configured: dict[str, ValveEntities]) -> None:
