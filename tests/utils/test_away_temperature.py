@@ -151,3 +151,15 @@ def test_away_is_capped_by_the_price_shifted_home_target():
     # an empty room stays at eco and never takes the shift
     vacant = make_target_resolver(None, room, settings, presence_away=True, room_vacant=True, price_signal=signal)(now)
     assert vacant.heat == 17.0
+
+
+def test_a_cheap_hour_does_not_lift_the_away_level():
+    """An empty house is not charged: a cheap hour leaves away at its schedule-capped level."""
+    from custom_components.roommind.utils.price_utils import LEVEL_CHEAP, PriceSignal
+
+    room = {"comfort_heat": 18.0, "eco_heat": 17.0, "away_heat": 21.0, "price_shift": 2.0, "climate_mode": "heat_only"}
+    settings = {"presence_away_action": "away"}
+    now = time.time()
+    signal = PriceSignal(current_level=LEVEL_CHEAP, now=now)
+    away = make_target_resolver(None, room, settings, presence_away=True, price_signal=signal)(now)
+    assert away.heat == 18.0

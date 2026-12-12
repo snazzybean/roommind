@@ -699,12 +699,15 @@ def at_home_price_shift(
     """Moves at-home schedule targets with the price at ``ts``, the bound for the away level.
 
     Unlike ``price_shifted`` it ignores an override that absence suspends: at home the
-    schedule target would be moving with the price.
+    schedule target would be moving with the price. Only an expensive hour moves the bound:
+    an empty house is not charged in a cheap one.
     """
     shift = float(room.get("price_shift") or 0.0)
     if price_signal is None or shift <= 0 or room.get("is_outdoor"):
         return lambda targets: targets
     direction = price_signal.direction_at(ts)
+    if direction >= 0:
+        return lambda targets: targets
     return lambda targets: apply_price_shift(targets, direction, shift)
 
 

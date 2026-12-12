@@ -377,7 +377,7 @@ class RoomMindOverrideClimate(_RoomPerWrite, CoordinatorEntity, ClimateEntity):
                     "override_type": None,
                 },
             )
-        elif not self._is_override_active():
+        elif not self._is_override_active() or is_override_off(self._room() or {}):
             heat, cool = mask_override_band(*self._current_band(), self._climate_mode())
             # Marked before the write so a coordinator tick can never see the seed unflagged.
             self.coordinator.note_override_seed(self._area_id)
