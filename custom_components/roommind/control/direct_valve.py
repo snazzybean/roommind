@@ -67,11 +67,12 @@ class _Release(NamedTuple):
     closing_eid: str
     idle_opening: bool
     before: tuple[float | None, float | None]  # what the degrees showed when the release went out
+    held: tuple[int, int]  # opening and closing % RoomMind held them at before
 
 
 # climate entity -> last position sent to the device (a write may still get lost on the way, #640)
 _valve_sent: dict[str, _Held] = {}
-# climate entity -> (position, closing mode) of a release sent whose degrees may not have arrived yet (#640)
+# climate entity -> release sent whose degrees may not have arrived yet (#640)
 _releasing: dict[str, _Release] = {}
 # climate entity -> closing mode its degrees were checked in since the start without RoomMind holding them
 _checked: dict[str, bool] = {}
@@ -317,8 +318,8 @@ async def async_release_valve(
 
     A valve RoomMind holds is always sent (its state may still show the old degrees or
     lag behind the last send) and stays on record until the entities answered. Degrees
-    that still show the released position after the dwell go out again with the next call
-    (#640). One it does not hold is checked once after the start (a restart forgets what
+    that after the dwell still show the held position, or what they showed when the release
+    went out, get it again with the next call (#640). One it does not hold is checked once after the start (a restart forgets what
     was held), so degrees set by hand while RoomMind does not control the TRV stay. ``hand_back``
     (RoomMind lets go for good: climate control off, room removed, unload) also sets the
     TRV to the room target it was pinned for; its proportional setpoint would otherwise
@@ -349,7 +350,10 @@ async def async_release_valve(
     _single_written.discard(climate_eid)
     _checked[climate_eid] = idle_opening
     if held is not None and closing_eid:
-        _releasing[climate_eid] = _Release(_now(), 0, opening_eid, closing_eid, idle_opening, before)
+        held_closing = held.pct if held.idle_opening else 100 - held.pct
+        _releasing[climate_eid] = _Release(
+            _now(), 0, opening_eid, closing_eid, idle_opening, before, (held.pct, held_closing)
+        )
     if hand_back and held is not None and held.target is not None:
         try:
             await async_device_call(
@@ -369,11 +373,13 @@ async def async_release_valve(
 async def _async_release_again(
     hass: HomeAssistant, climate_eid: str, opening_eid: str, closing_eid: str, area_id: str, idle_opening: bool
 ) -> None:
-    """Send a release again to the degrees that still show what they showed when it went out (#640).
+    """Send a release again to the degrees it did not reach (#640).
 
-    Same timing as a lost position in ``async_set_valve``. A degree that shows anything else
-    got the release or was set by hand after it and stays (one set by hand back to its value
-    before the release looks like a lost release); the record ends with the last one.
+    Same timing as a lost position in ``async_set_valve``. After that a degree still showing
+    the held position or what it showed when the release went out (its state may have lagged
+    behind the last position) gets the release again; one that shows anything else got it or
+    was set by hand after it and stays. Set by hand to one of those two values, it looks like
+    a lost release. The record ends once no degree is left to send.
     """
     record = _releasing.get(climate_eid)
     if record is None:
@@ -381,16 +387,19 @@ async def _async_release_again(
     if (record.opening_eid, record.closing_eid, record.idle_opening) != (opening_eid, closing_eid, idle_opening):
         _releasing.pop(climate_eid)
         return
-    release = ((opening_eid, 100), (closing_eid, 0 if idle_opening else 100))
-    still = [_still_reads(hass, eid, value) for (eid, _), value in zip(release, record.before, strict=True)]
-    if None in still:
+    if _now() - record.at < _resend_due(record.resends):
         return
-    # A degree whose old value reads as its release value gives no sign either way
-    lost = [(eid, pct) for (eid, pct), old in zip(release, still, strict=True) if old and not _shows(hass, eid, pct)]
+    release = ((opening_eid, 100), (closing_eid, 0 if idle_opening else 100))
+    lost: list[tuple[str, int]] = []
+    for (eid, pct), before, held in zip(release, record.before, record.held, strict=True):
+        old = _still_reads(hass, eid, before)
+        if old is None:
+            return
+        # A degree whose old value reads as its release value gives no sign either way
+        if (old or _shows(hass, eid, held)) and not _shows(hass, eid, pct):
+            lost.append((eid, pct))
     if not lost:
         _releasing.pop(climate_eid)
-        return
-    if _now() - record.at < _resend_due(record.resends):
         return
     _log_resend(record.resends, area_id, climate_eid, "release")
     for eid, pct in lost:
