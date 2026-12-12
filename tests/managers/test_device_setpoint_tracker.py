@@ -8,6 +8,7 @@ import pytest
 from homeassistant.core import Context, Event
 
 from custom_components.roommind.const import (
+    COMMAND_BACKOFF_MAX_SECONDS,
     DEVICE_SETPOINT_CLAMP_SECONDS,
     DEVICE_SETPOINT_ECHO_SECONDS,
     DEVICE_SETPOINT_GAP_SECONDS,
@@ -587,6 +588,60 @@ def test_own_switch_on_rolled_back_at_the_next_cloud_poll_is_no_switch():
     assert _mode(tracker, "off", changed_age=10) is None
 
 
+def test_switch_on_that_failed_before_and_falls_back_later_is_no_switch():
+    """Failed sends of a switch-on (#626 backoff) do not shorten the wait after the one that went through."""
+    tracker, clock = _tracker()
+    _mode(tracker, "off")
+    start = clock.t
+    for at in (0, 60, 180, 420):
+        clock.t = start + at
+        _switch(tracker, "set_hvac_mode", {"hvac_mode": "heat"}, "off")
+        _mode(tracker, "off", changed_age=at + 100)
+    clock.t = start + 450
+    assert _mode(tracker, "heat", changed_age=20) is None
+    clock.t = start + 480
+    assert _mode(tracker, "heat", changed_age=50) is None
+    clock.t = start + 510
+    assert _mode(tracker, "heat", changed_age=80) is None
+    clock.t = start + 540
+    assert _mode(tracker, "off", changed_age=10) is None
+
+
+def test_own_off_failing_for_half_an_hour_and_shown_late_is_no_switch():
+    """RoomMind's off fails with growing backoff gaps; the device shows it more than 15 min after the last try."""
+    tracker, clock = _tracker()
+    _mode(tracker, "heat")
+    start = clock.t
+    sends = [0, 60, 180, 420, 900, 1860]
+    for at in sends:
+        clock.t = start + at
+        _switch(tracker, "turn_off", {}, "heat")
+    while clock.t < start + 1860 + 1000:
+        clock.t += 30
+        _mode(tracker, "heat", changed_age=clock.t - start)
+    clock.t += 30
+    assert _mode(tracker, "off", changed_age=10) is None
+
+
+def test_switch_on_by_hand_after_a_failing_own_switch_on_counts():
+    """A RoomMind switch-on that kept failing does not hide a later switch-on by hand (ends an off override)."""
+    tracker, clock = _tracker()
+    _mode(tracker, "fan_only")
+    start = clock.t
+    for at in (0, 60, 180):
+        clock.t = start + at
+        _switch(tracker, "set_hvac_mode", {"hvac_mode": "heat"}, "fan_only")
+    while clock.t < start + 630:
+        clock.t += 30
+        _mode(tracker, "fan_only", changed_age=clock.t - start)
+    assert _mode(tracker, "off", changed_age=10) == "off"
+    while clock.t < start + 180 + DEVICE_SETPOINT_ECHO_SECONDS:
+        clock.t += 30
+        _mode(tracker, "off", changed_age=100)
+    clock.t += 30
+    assert _mode(tracker, "heat", changed_age=10) == "on"
+
+
 def test_off_soon_after_an_own_switch_on_is_missed():
     """Within the settle time of a RoomMind start an off cannot be told from a refused start: rather miss it."""
     tracker, clock = _tracker()
@@ -636,11 +691,11 @@ def test_mode_change_before_the_device_shows_the_switch_is_no_switch():
 
 
 def test_stale_own_off_no_longer_sent_hides_no_later_off():
-    """An off RoomMind sent long ago that never showed (refused) explains no later off."""
+    """An off RoomMind sent long ago, beyond its retry gap, that never showed explains no later off."""
     tracker, clock = _tracker()
     _mode(tracker, "heat")
     _switch(tracker, "turn_off", {}, "heat")
-    for _ in range(DEVICE_SETPOINT_ECHO_SECONDS // 30):
+    for _ in range((COMMAND_BACKOFF_MAX_SECONDS + DEVICE_SETPOINT_ECHO_SECONDS) // 30):
         clock.t += 30
         _mode(tracker, "heat", changed_age=1000)
     clock.t += 30

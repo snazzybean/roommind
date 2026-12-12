@@ -42,6 +42,7 @@ from homeassistant.const import ATTR_DOMAIN, ATTR_SERVICE, EVENT_CALL_SERVICE, E
 from homeassistant.core import Event, HomeAssistant, callback
 
 from ..const import (
+    COMMAND_BACKOFF_MAX_SECONDS,
     DEVICE_SETPOINT_CLAMP_SECONDS,
     DEVICE_SETPOINT_ECHO_SECONDS,
     DEVICE_SETPOINT_GAP_SECONDS,
@@ -102,11 +103,23 @@ def _shows(mode: str, hvac_state: str) -> bool:
     return hvac_state != "off" if mode == _ANY_ON else hvac_state == mode
 
 
+def _own_switch_window(mode: str) -> float:
+    """How long after its last send an unshown RoomMind switch explains the device showing it.
+
+    Longer for off, rather miss a real off than set a false one; a switch-on held that long
+    would hide a switch-on by hand that ends an off override.
+    """
+    if mode == "off":
+        return COMMAND_BACKOFF_MAX_SECONDS + DEVICE_SETPOINT_ECHO_SECONDS
+    return DEVICE_SETPOINT_ECHO_SECONDS
+
+
 class _ModeSwitch:
     """A mode switch RoomMind sent, until the device shows it."""
 
     def __init__(self, at: float, mode: str) -> None:
         self.at = at
+        self.last = at
         self.mode = mode
         self.shown = False
 
@@ -186,9 +199,12 @@ class DeviceSetpointTracker:
         commands = [t for t in self._commands.get(entity_id, []) if now - t < DEVICE_SETPOINT_ECHO_SECONDS]
         self._commands[entity_id] = [*commands, now]
         pending = self._switch.get(entity_id)
-        # Resent every cycle while the device does not show it yet; the first send starts the wait
+        # Resent every cycle while the device does not show it yet; the first send starts the setpoint
+        # settling, the last one the own-switch windows
         if switch_to is not None and not (pending is not None and pending.mode == switch_to and not pending.shown):
             self._switch[entity_id] = _ModeSwitch(now, switch_to)
+        elif switch_to is not None and pending is not None:
+            pending.last = now
         if service != "set_temperature":
             return
         for attr in SETPOINT_ATTRS:
@@ -237,13 +253,15 @@ class DeviceSetpointTracker:
             switch is not None
             and not switch.shown
             and _shows(switch.mode, hvac_state)
-            and any(now - t < DEVICE_SETPOINT_ECHO_SECONDS for t in commands)
+            and now - switch.last < _own_switch_window(switch.mode)
         ):
-            # Its own switch, shown for the first time (late, while still being sent)
+            # Its own switch, shown for the first time: late, while still being sent, or a failing
+            # off that got through after all (#626 retries it up to 30 min apart)
             return True
-        if switch is not None and now - switch.at < DEVICE_SETPOINT_SETTLE_SECONDS:
+        if switch is not None and now - switch.last < DEVICE_SETPOINT_SETTLE_SECONDS:
             # A mode change passing through off, or a refused switch the device falls back from
-            # after showing it (#626; a cloud poll may take minutes)
+            # after showing it (#626; a cloud poll may take minutes). From the last send: the ones
+            # before it may have failed
             return True
         if changed_age is None:
             # Unknown when it switched: any command since shortly before the last reading may have caused it
