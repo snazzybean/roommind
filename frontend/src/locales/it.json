@@ -745,7 +745,7 @@
   "card.hint.setback_until": "Riduzione, spento tra {time} senza richiesta",
   "hero.setback_info": "La stanza al momento non ha bisogno né di riscaldamento né di raffrescamento. I dispositivi con l'azione a riposo «Riduzione» restano accesi nella loro modalità con un setpoint ridotto, così possono riprendere in fretta. Con «Spegni dopo un'ora senza richiesta» si spengono passata l'ora, se RoomMind non ne ha bisogno nemmeno nell'ora successiva.",
   "hero.battery_info": "Sostituisci presto le batterie. Un termostato con la batteria esaurita non accetta più comandi e la sua valvola resta dov'era. Finché nessun dispositivo della stanza risponde, RoomMind non impara dalla stanza.",
-  "hero.overheat_hold_info": "La stanza non ha più bisogno di calore, ma era tra le ultime stanze per cui la caldaia riscaldava. La caldaia è spenta; le valvole restano aperte ancora un po' perché possa cedere il calore residuo e non vada in blocco per surriscaldamento. Per RoomMind la stanza è già spenta.",
+  "hero.overheat_hold_info": "La stanza non ha più bisogno di calore, ma era tra le ultime stanze per cui la caldaia riscaldava. La caldaia si spegne non appena il tempo minimo di funzionamento lo consente; le valvole restano aperte ancora un po' perché possa cedere il calore residuo e non vada in blocco per surriscaldamento. Per RoomMind la stanza è già spenta.",
   "card.control_off_global": "Controllo clima spento per tutte le stanze",
   "card.control_off_room": "Controllo clima spento per questa stanza",
   "card.measure_only": "Solo misura, nessuna regolazione",

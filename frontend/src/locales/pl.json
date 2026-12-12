@@ -745,7 +745,7 @@
   "card.hint.setback_until": "Obniżenie temperatury, wyłączenie za {time} bez zapotrzebowania",
   "hero.setback_info": "Pomieszczenie nie potrzebuje teraz ogrzewania ani chłodzenia. Urządzenia z akcją czuwania „Obniżenie temperatury” pozostają w swoim trybie z obniżoną temperaturą zadaną, aby szybko wznowić pracę. Z opcją „Wyłącz po godzinie bez zapotrzebowania” wyłączają się po godzinie, jeśli RoomMind nie potrzebuje ich także w kolejnej godzinie.",
   "hero.battery_info": "Wymień wkrótce baterie. Termostat z wyczerpaną baterią nie przyjmuje już poleceń, a jego zawór zostaje tam, gdzie był. Dopóki żadne urządzenie w pomieszczeniu nie odpowiada, RoomMind nie uczy się z tego pomieszczenia.",
-  "hero.overheat_hold_info": "Pomieszczenie nie potrzebuje już ciepła, ale było wśród ostatnich pomieszczeń, dla których grzał kocioł. Kocioł jest wyłączony; zawory pozostają otwarte jeszcze chwilę, aby mógł oddać resztę ciepła i nie wyłączył się z powodu przegrzania. Dla RoomMind pomieszczenie jest już wyłączone.",
+  "hero.overheat_hold_info": "Pomieszczenie nie potrzebuje już ciepła, ale było wśród ostatnich pomieszczeń, dla których grzał kocioł. Kocioł wyłącza się, gdy tylko pozwala na to jego minimalny czas pracy; zawory pozostają otwarte jeszcze chwilę, aby mógł oddać resztę ciepła i nie wyłączył się z powodu przegrzania. Dla RoomMind pomieszczenie jest już wyłączone.",
   "card.control_off_global": "Sterowanie ogrzewaniem i chłodzeniem wyłączone dla wszystkich pomieszczeń",
   "card.control_off_room": "Sterowanie ogrzewaniem i chłodzeniem wyłączone dla tego pomieszczenia",
   "card.measure_only": "Tylko pomiary, bez sterowania",

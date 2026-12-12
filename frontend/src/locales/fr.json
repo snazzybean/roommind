@@ -745,7 +745,7 @@
   "card.hint.setback_until": "Décalage, arrêt dans {time} sans besoin",
   "hero.setback_info": "La pièce n'a besoin ni de chauffage ni de refroidissement pour l'instant. Les appareils avec l'action au repos « Décalage » restent allumés dans leur mode avec une consigne décalée, pour reprendre vite. Avec « Éteindre après une heure sans besoin », ils s'éteignent une fois l'heure passée si RoomMind n'en a pas besoin dans l'heure suivante non plus.",
   "hero.battery_info": "Remplacez les piles bientôt. Un thermostat dont la pile est vide n'accepte plus de commandes et sa vanne reste où elle était. Tant qu'aucun appareil de la pièce ne répond, RoomMind n'apprend pas de la pièce.",
-  "hero.overheat_hold_info": "La pièce n'a plus besoin de chaleur, mais elle faisait partie des dernières pièces pour lesquelles la chaudière chauffait. La chaudière est éteinte ; les vannes restent ouvertes encore un peu pour qu'elle cède sa chaleur restante et ne se mette pas en sécurité surchauffe. Pour RoomMind la pièce est déjà arrêtée.",
+  "hero.overheat_hold_info": "La pièce n'a plus besoin de chaleur, mais elle faisait partie des dernières pièces pour lesquelles la chaudière chauffait. La chaudière s'éteint dès que sa durée minimale de fonctionnement le permet ; les vannes restent ouvertes encore un peu pour qu'elle cède sa chaleur restante et ne se mette pas en sécurité surchauffe. Pour RoomMind la pièce est déjà arrêtée.",
   "card.control_off_global": "Régulation désactivée pour toutes les pièces",
   "card.control_off_room": "Régulation désactivée pour cette pièce",
   "card.measure_only": "Mesure seule, sans régulation",

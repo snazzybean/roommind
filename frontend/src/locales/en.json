@@ -745,7 +745,7 @@
   "card.hint.setback_until": "Setback, off in {time} without demand",
   "hero.setback_info": "The room needs no heating or cooling right now. Devices with the idle action \"Setback\" stay on in their mode with a lowered setpoint, so they can pick up again quickly. With \"Turn off after an hour without demand\" they switch off once the hour is over and RoomMind does not need them in the next hour either.",
   "hero.battery_info": "Replace the batteries soon. A thermostat with an empty battery no longer takes commands and its valve stays where it was. While no device of the room responds, RoomMind does not learn from the room.",
-  "hero.overheat_hold_info": "The room no longer needs heat, but it was among the last rooms the boiler heated for. The boiler has been switched off; the valves stay open a little longer so it can hand on its remaining heat and does not shut down on overheating. For RoomMind the room is off already.",
+  "hero.overheat_hold_info": "The room no longer needs heat, but it was among the last rooms the boiler heated for. The boiler is switched off as soon as its minimum run time allows; the valves stay open a little longer so it can hand on its remaining heat and does not shut down on overheating. For RoomMind the room is off already.",
   "card.control_off_global": "Climate control is off for all rooms",
   "card.control_off_room": "Climate control is off for this room",
   "card.measure_only": "Measuring only, no control",

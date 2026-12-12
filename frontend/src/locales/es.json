@@ -745,7 +745,7 @@
   "card.hint.setback_until": "Temperatura reducida, se apaga en {time} si no hay demanda",
   "hero.setback_info": "Ahora mismo la habitación no necesita calefacción ni refrigeración. Los dispositivos con la acción en reposo \"Reducida\" siguen encendidos en su modo con una consigna reducida, para poder retomar rápidamente. Con \"Apagar tras una hora sin demanda\" se apagan cuando pasa la hora si RoomMind tampoco los necesita en la hora siguiente.",
   "hero.battery_info": "Cambia pronto las pilas. Un termostato con la batería agotada ya no acepta órdenes y su válvula se queda donde estaba. Mientras ningún dispositivo de la habitación responda, RoomMind no aprende de la habitación.",
-  "hero.overheat_hold_info": "La habitación ya no necesita calor, pero estaba entre las últimas habitaciones para las que calentaba la caldera. La caldera está apagada; las válvulas siguen abiertas un poco más para que ceda su calor residual y no se bloquee por sobrecalentamiento. Para RoomMind la habitación ya está apagada.",
+  "hero.overheat_hold_info": "La habitación ya no necesita calor, pero estaba entre las últimas habitaciones para las que calentaba la caldera. La caldera se apaga en cuanto su tiempo mínimo de funcionamiento lo permite; las válvulas siguen abiertas un poco más para que ceda su calor residual y no se bloquee por sobrecalentamiento. Para RoomMind la habitación ya está apagada.",
   "card.control_off_global": "El control de climatización está desactivado en todas las habitaciones",
   "card.control_off_room": "El control de climatización está desactivado en esta habitación",
   "card.measure_only": "Solo medición, sin control",
