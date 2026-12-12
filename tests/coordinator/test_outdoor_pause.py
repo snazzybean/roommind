@@ -70,7 +70,7 @@ async def test_no_pause_while_the_room_is_not_controlled(hass, mock_config_entry
 
 @pytest.mark.asyncio
 async def test_the_hint_does_not_flicker_at_the_edge(hass, mock_config_entry):
-    """Room 0.2 K below its target: no hint on its own, but it stays once shown, and the state is forgotten when it goes."""
+    """Room 0.05 K below its target: no hint on its own, but it stays once shown, and the state is forgotten when it goes."""
     store = _make_store_mock({AREA: SAMPLE_ROOM})
     hass.data = {"roommind": {"store": store}}
     hass.services.async_call = AsyncMock()
@@ -80,8 +80,8 @@ async def test_the_hint_does_not_flicker_at_the_edge(hass, mock_config_entry):
         hass.states.get = make_mock_states_get(temp=temp, outdoor_temp="24.0")
         return (await coordinator._async_update_data())["rooms"][AREA]["outdoor_pause"]
 
-    assert await cycle("20.8") is None
-    assert await cycle("20.5") is not None
-    assert await cycle("20.8") is not None
     assert await cycle("20.95") is None
-    assert await cycle("20.8") is None
+    assert await cycle("20.5") is not None
+    assert await cycle("20.95") is not None
+    assert await cycle("21.0") is None
+    assert await cycle("20.95") is None

@@ -37,8 +37,6 @@ def test_cooling_held_back_by_a_cold_day():
     [
         (20.0, 22.0),  # at the limit heating is still allowed
         (20.95, 23.0),  # inside the start hysteresis: nothing would start anyway
-        (20.8, 23.0),  # not far enough off yet for the hint to appear
-        (24.2, 15.0),
         (21.5, 23.0),  # warm enough
         (24.05, 15.0),  # inside the cooling start hysteresis
     ],
@@ -77,15 +75,15 @@ def test_a_missing_target_side_is_no_pause():
     assert _pause(_room(), 26.0, outdoor=12.0, targets=TargetTemps(heat=21.0, cool=None)) is None
 
 
-def test_the_hint_appears_at_a_larger_gap_than_it_goes_at():
-    """No flicker at the edge: more than 0.3 K off shows it, it stays until the room is within 0.1 K."""
-    assert _pause(_room(), 20.6, outdoor=23.0) is not None
-    assert _pause(_room(), 20.8, outdoor=23.0) is None
-    assert _pause(_room(), 20.8, outdoor=23.0, shown=MODE_HEATING) is not None
-    assert _pause(_room(), 20.95, outdoor=23.0, shown=MODE_HEATING) is None
-    assert _pause(_room(), 24.4, outdoor=12.0) is not None
-    assert _pause(_room(), 24.2, outdoor=12.0) is None
-    assert _pause(_room(), 24.2, outdoor=12.0, shown=MODE_COOLING) is not None
-    assert _pause(_room(), 24.05, outdoor=12.0, shown=MODE_COOLING) is None
+def test_once_shown_the_hint_stays_until_the_target():
+    """No flicker at the edge: it appears past the start hysteresis and stays until the room is at its target."""
+    assert _pause(_room(), 20.85, outdoor=23.0) is not None
+    assert _pause(_room(), 20.95, outdoor=23.0) is None
+    assert _pause(_room(), 20.95, outdoor=23.0, shown=MODE_HEATING) is not None
+    assert _pause(_room(), 21.0, outdoor=23.0, shown=MODE_HEATING) is None
+    assert _pause(_room(), 24.15, outdoor=12.0) is not None
+    assert _pause(_room(), 24.05, outdoor=12.0) is None
+    assert _pause(_room(), 24.05, outdoor=12.0, shown=MODE_COOLING) is not None
+    assert _pause(_room(), 24.0, outdoor=12.0, shown=MODE_COOLING) is None
     # the other side's earlier hint does not widen this one
-    assert _pause(_room(), 20.8, outdoor=23.0, shown=MODE_COOLING) is None
+    assert _pause(_room(), 20.95, outdoor=23.0, shown=MODE_COOLING) is None
