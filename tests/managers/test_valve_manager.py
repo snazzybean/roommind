@@ -477,3 +477,47 @@ class TestPublicAPI:
         assert vm.is_entity_cycling("climate.test") is False
         vm._cycling["climate.test"] = 123.0
         assert vm.is_entity_cycling("climate.test") is True
+
+
+_STALE_ROOMS = {
+    "living": {
+        "thermostats": ["climate.trv1"],
+        "devices": [{"entity_id": "climate.trv1", "type": "trv", "role": "auto", "heating_system_type": ""}],
+    }
+}
+_STALE_SETTINGS = {"valve_protection_enabled": True, "valve_protection_interval_days": 0}
+
+
+@pytest.mark.asyncio
+async def test_cycle_start_waits_for_an_earlier_failure(vm):
+    """A TRV whose commands fail is not started at the hourly check while the backoff waits (#626)."""
+    from custom_components.roommind.control import mpc_controller
+
+    data = {"entity_id": "climate.trv1", "hvac_mode": "heat"}
+    mpc_controller.command_backoff.failed("climate.trv1", "set_hvac_mode", data, mpc_controller._now())
+    state = MagicMock()
+    state.attributes = {"hvac_modes": ["heat", "off"]}
+    vm.hass.states.get = MagicMock(return_value=state)
+    vm.hass.services.async_call = AsyncMock()
+
+    await vm.async_check_and_cycle(_STALE_ROOMS, _STALE_SETTINGS)
+
+    vm.hass.services.async_call.assert_not_called()
+    assert "climate.trv1" not in vm._cycling
+
+
+@pytest.mark.asyncio
+async def test_failed_cycle_start_holds_back_the_next_command(vm):
+    """A start that fails counts for the backoff like a failed command of the room."""
+    from custom_components.roommind.control import mpc_controller
+
+    state = MagicMock()
+    state.attributes = {"hvac_modes": ["heat", "off"]}
+    vm.hass.states.get = MagicMock(return_value=state)
+    vm.hass.services.async_call = AsyncMock(side_effect=Exception("call failed"))
+
+    await vm.async_check_and_cycle(_STALE_ROOMS, _STALE_SETTINGS)
+
+    assert "climate.trv1" not in vm._cycling
+    data = {"entity_id": "climate.trv1", "hvac_mode": "heat"}
+    assert mpc_controller.command_backoff.waiting("climate.trv1", "set_hvac_mode", data, mpc_controller._now())
