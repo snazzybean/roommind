@@ -784,7 +784,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if self._coil_dry_manager.state_dirty:
             await store.async_save_settings({"coil_dry_state": self._coil_dry_manager.get_state()})
             self._coil_dry_manager.state_dirty = False
-        self._ac_dry.prune(set(build_rooms_devices_map(stored_rooms)))
+        await self._ac_dry.async_release_unconfigured(
+            set(build_rooms_devices_map(stored_rooms)), send=settings.get("climate_control_active", True)
+        )
         if self._ac_dry.state_dirty:
             await store.async_save_settings({"ac_dry_state": self._ac_dry.get_state()})
             self._ac_dry.state_dirty = False

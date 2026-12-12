@@ -341,3 +341,18 @@ async def test_room_switch_off_ends_a_running_dry_and_gives_the_setback_back(has
     assert room["ac_dry_active"] is False
     assert _ac_calls(calls) == [("set_temperature", {"hvac_mode": "cool", "temperature": 27.0})]
     assert devices[AC].state == "cool"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("control_active", "sent"), [(True, True), (False, False)])
+async def test_unit_removed_from_the_config_is_given_back_once(hass, mock_config_entry, control_active, sent):
+    ghost = "climate.removed_ac"
+    settings = {
+        "ac_dry_state": {ghost: {"area_id": AREA, "since": 1.0}},
+        "climate_control_active": control_active,
+    }
+    coordinator, store, _, _, calls = _setup(hass, mock_config_entry, AC_ROOM, settings=settings, **{ghost: _ac("dry")})
+    await _cycle(coordinator)
+    assert any(eid == ghost for _, eid, _ in calls) is sent
+    assert not coordinator._ac_dry.is_running(ghost)
+    assert _saved(store, "ac_dry_state")[-1].get(ghost) is None
