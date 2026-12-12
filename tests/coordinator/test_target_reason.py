@@ -9,6 +9,7 @@ import pytest
 
 from custom_components.roommind.const import (
     TARGET_REASON_AWAY,
+    TARGET_REASON_AWAY_SCHEDULE,
     TARGET_REASON_OVERRIDE,
     TARGET_REASON_VACANT,
     TARGET_REASON_VACATION,
@@ -136,6 +137,20 @@ def test_presence_away_level_is_capped_by_the_schedule(hass, mock_config_entry):
     coordinator._resolve_schedule_targets = lambda *a: _targets(21.0, 24.0)
     targets, _ = coordinator._resolve_target_temps_and_reason(room, settings, room_vacant=True)
     assert targets.heat == 17.0
+
+
+def test_presence_away_held_back_by_the_schedule_is_named(hass, mock_config_entry):
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    coordinator._is_presence_away = lambda room, settings: True
+    settings = {"presence_away_action": "away"}
+    room = {**SAMPLE_ROOM, "eco_heat": 17.0, "eco_cool": 27.0, "away_heat": 19.0}
+    for sched, reason in (
+        (_targets(18.0, 27.0), TARGET_REASON_AWAY_SCHEDULE),
+        (_targets(None, None), TARGET_REASON_AWAY_SCHEDULE),
+        (_targets(21.0, 27.0), TARGET_REASON_AWAY),
+    ):
+        coordinator._resolve_schedule_targets = lambda *a, sched=sched: sched
+        assert coordinator._resolve_target_temps_and_reason(room, settings)[1] == reason
 
 
 def test_presence_away_level_follows_the_price_shift_at_home(hass, mock_config_entry):

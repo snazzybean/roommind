@@ -377,6 +377,19 @@ def away_target_temps(
     return TargetTemps(heat=heat, cool=cool)
 
 
+def away_capped(
+    targets: TargetTemps,
+    away_heat: float | None,
+    away_cool: float | None,
+    eco_heat: float,
+    eco_cool: float,
+) -> bool:
+    """True when the schedule held the away level back (``targets`` is not the plain away levels)."""
+    heat = eco_heat if away_heat is None else float(away_heat)
+    cool = eco_cool if away_cool is None else float(away_cool)
+    return targets.heat != heat or targets.cool != cool
+
+
 def cap_to_eco(targets: TargetTemps, eco_heat: float, eco_cool: float) -> TargetTemps:
     """Lower the demand of *targets* to at most eco; never raise it, "off" sides stay off."""
     return TargetTemps(

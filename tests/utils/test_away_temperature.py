@@ -8,6 +8,7 @@ import pytest
 
 from custom_components.roommind.utils.schedule_utils import (
     TargetTemps,
+    away_capped,
     away_target_temps,
     make_target_resolver,
     resolve_targets_at_time,
@@ -163,3 +164,11 @@ def test_a_cheap_hour_does_not_lift_the_away_level():
     signal = PriceSignal(current_level=LEVEL_CHEAP, now=now)
     away = make_target_resolver(None, room, settings, presence_away=True, price_signal=signal)(now)
     assert away.heat == 18.0
+
+
+def test_away_capped_only_when_the_schedule_lowers_a_set_side():
+    assert not away_capped(TargetTemps(heat=16.0, cool=27.0), 16.0, None, 18.0, 27.0)
+    assert not away_capped(TargetTemps(heat=18.0, cool=27.0), None, None, 18.0, 27.0)
+    assert away_capped(TargetTemps(heat=18.0, cool=27.0), 19.0, None, 17.0, 27.0)
+    assert away_capped(TargetTemps(heat=None, cool=None), 19.0, None, 17.0, 27.0)
+    assert away_capped(TargetTemps(heat=16.0, cool=26.0), None, 28.0, 16.0, 27.0)

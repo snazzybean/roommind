@@ -685,9 +685,11 @@ export function targetReason(
         : localize(
             devicesOff
               ? "detail.reason.nobody_home_off"
-              : ctx.presenceAwayAction === "away" && hasAwayTemp(config)
-                ? "detail.reason.nobody_home_away"
-                : "detail.reason.nobody_home",
+              : live.target_reason === "away_schedule"
+                ? "detail.reason.nobody_home_schedule"
+                : ctx.presenceAwayAction === "away" && hasAwayTemp(config)
+                  ? "detail.reason.nobody_home_away"
+                  : "detail.reason.nobody_home",
             l,
           ),
     };

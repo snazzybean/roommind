@@ -63,6 +63,8 @@ export interface RoomLiveData {
   mpc_active: boolean;
   presence_away: boolean;
   occupancy_vacant?: boolean;
+  /** What set the target besides the schedule (backend TARGET_REASON_*), empty for the schedule. */
+  target_reason?: string;
   /** Air quality readings (#267), null without sensor or reading. */
   co2?: number | null;
   voc?: number | null;

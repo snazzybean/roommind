@@ -406,6 +406,15 @@ describe("targetReason away", () => {
     expect(away({ away_cool: 28 })).toBe("Nobody home, away temperature");
   });
 
+  test("an away level held back by the schedule says the schedule applies", () => {
+    expect(
+      away({
+        away_heat: 19,
+        live: { presence_away: true, target_reason: "away_schedule" } as never,
+      }),
+    ).toBe("Nobody home, schedule");
+  });
+
   test("without one the room is at eco and says so", () => {
     expect(away({})).toBe("Nobody home, eco");
     expect(away({ away_heat: null, away_cool: null })).toBe("Nobody home, eco");

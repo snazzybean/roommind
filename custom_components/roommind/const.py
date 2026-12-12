@@ -71,6 +71,7 @@ DEFAULT_ECO_HEAT = 17.0
 TARGET_REASON_OVERRIDE = "override"
 TARGET_REASON_VACATION = "vacation"
 TARGET_REASON_AWAY = "away"
+TARGET_REASON_AWAY_SCHEDULE = "away_schedule"
 TARGET_REASON_VACANT = "vacant"
 
 # Per room: how far the schedule target may move with the electricity price (0 = off)

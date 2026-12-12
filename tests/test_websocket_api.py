@@ -3639,6 +3639,7 @@ async def test_list_rooms_forwards_occupancy_vacant(ws_hass, store, connection):
 
     rooms = connection.send_result.call_args[0][1]["rooms"]
     assert rooms["office"]["live"]["occupancy_vacant"] is True
+    assert rooms["office"]["live"]["target_reason"] == ""
 
 
 @pytest.mark.asyncio

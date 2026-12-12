@@ -61,6 +61,7 @@ from .const import (
     ROOM_FAN_MIN_RUN_MINUTES,
     SCHEDULE_STATE_ON,
     TARGET_REASON_AWAY,
+    TARGET_REASON_AWAY_SCHEDULE,
     TARGET_REASON_OVERRIDE,
     TARGET_REASON_VACANT,
     TARGET_REASON_VACATION,
@@ -160,6 +161,7 @@ from .utils.history_store import HistoryStore
 from .utils.presence_utils import PRESENCE_AWAY, PRESENCE_HOME, is_room_vacant, presence_state
 from .utils.price_utils import PriceSignal
 from .utils.schedule_utils import (
+    away_capped,
     away_target_temps,
     band_in_force,
     cap_to_eco,
@@ -3068,16 +3070,19 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             eco_heat = room.get("eco_heat", room.get("eco_temp", DEFAULT_ECO_HEAT))
             eco_cool = room.get("eco_cool", DEFAULT_ECO_COOL)
             if away_action == "away":
+                away_heat = room.get("away_heat")
+                away_cool = room.get("away_cool")
                 targets = away_target_temps(
-                    room.get("away_heat"),
-                    room.get("away_cool"),
+                    away_heat,
+                    away_cool,
                     eco_heat,
                     eco_cool,
                     lambda: self._schedule_targets_at_home(
                         room, settings, schedule_blocks, schedule_entity_id, room_vacant
                     ),
                 )
-                return targets, TARGET_REASON_AWAY
+                held_back = away_capped(targets, away_heat, away_cool, eco_heat, eco_cool)
+                return targets, TARGET_REASON_AWAY_SCHEDULE if held_back else TARGET_REASON_AWAY
             return TargetTemps(heat=eco_heat, cool=eco_cool), TARGET_REASON_AWAY
 
         # 3. Schedule / comfort / eco
