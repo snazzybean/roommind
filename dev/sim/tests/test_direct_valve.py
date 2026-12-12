@@ -144,6 +144,19 @@ def test_set_is_rejected_while_the_trv_is_unavailable():
     assert w.valve_call(OPEN, 30, w.now).status == "accepted:no_change"
 
 
+def test_lost_valve_writes_are_taken_but_never_reach_the_trv():
+    """Zigbee2MQTT publishes the write and the delivery fails silently (#640)."""
+    w, d = _one(quirks=[{"type": "lost_valve_writes", "after_s": 7200, "for_s": 1800}])
+    assert w.valve_call(OPEN, 9, w.now).status == "accepted"
+    run(w, 3600)
+    assert w.valve_call(OPEN, 100, w.now).status == "accepted:no_change"
+    assert w.valve_call(CLOSE, 0, w.now).ok
+    assert (d.valve_opening_deg, d.valve_closing_deg) == (9, 100)
+    run(w, 1800)
+    assert w.valve_call(OPEN, 100, w.now).status == "accepted"
+    assert d.valve_opening_deg == 100
+
+
 def test_numbers_change_with_the_device_state():
     w, d = _one()
     assert {OPEN, CLOSE} <= w.step(10, w.now + 10)

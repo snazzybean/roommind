@@ -1,0 +1,33 @@
+name: trv-direct-valve-lost-write
+extends: trv-direct-valve
+description: >
+  The TRVZB with direct valve control sits behind a Zigbee router that goes down while
+  RoomMind holds the valve at 28 % for a slightly raised target. Then the target goes up to
+  24 °C and RoomMind opens the valve to 100 %; Zigbee2MQTT takes both writes without error, but
+  they never reach the TRV and the number entities keep the old degrees. Once the path is
+  back, the held position has to go out again. Before, the deadband compared against what
+  RoomMind thought it had sent, and the valve stayed at its old opening until the next big
+  change (#640).
+refs: [640]
+duration: 1d
+house:
+  rooms:
+    wohnzimmer:
+      devices:
+        - entity_id: climate.wz_trv
+          profile: sonoff_trvzb
+          valve_flow_exponent: 0.6
+          # 09:42-11:22: every valve write is lost
+          quirks: [{type: lost_valve_writes, after_s: 34920, for_s: 6000}]
+        - {entity_id: climate.heizung_kessel, profile: generic_boiler}
+timeline:
+  # The room heats towards 18.5 °C, at 09:41 at 28 % (v2.1.0 and main alike), then 24 °C needs the full opening
+  - {at: "+8h05m", do: roommind.ws, type: roommind/override/set, area_id: wohnzimmer, override_type: custom, heat: 18.5, duration: 3}
+  - {at: "+9h43m", do: roommind.ws, type: roommind/override/set, area_id: wohnzimmer, override_type: custom, heat: 24.0, duration: 4}
+expect:
+  - {invariant: no_rejected_commands}
+  - {check: "not (dev('climate.wz_trv').valve_open_deg == 100 and dev('climate.wz_trv').valve_close_deg == 0)", at: "+11h15m", label: the full opening never reached the TRV}
+  - {check: "dev('climate.wz_trv').valve_open_deg == 100 and dev('climate.wz_trv').valve_close_deg == 0", at: "+12h00m", label: the held opening goes out again once the path is back}
+  - {check: "dev('climate.wz_trv').valve_open_deg == 100 and dev('climate.wz_trv').valve_close_deg == 0", at: "+13h30m", label: and stays while the room heats up}
+  # A broken path gets a resend per dwell at first, then every 30 min: no command burst
+  - {metric: device.valve_commands_per_hour, entity_id: climate.wz_trv, max: 3}

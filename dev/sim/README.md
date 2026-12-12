@@ -198,6 +198,7 @@ clean signal (with a comment why).
 | Battery: `battery_pct` on a climate device adds `sensor.<object_id>_battery` (device class battery, %, on the device like Zigbee2MQTT, unavailable with the device); lower it with `sim.param` (`device.<entity_id>.battery_pct`), a dead device with `entity.unavailable` (#229) | any climate device | default none |
 | Thermostat that falls back to its previous setpoint `delay_s` after being switched on from off (tado X over Matter) | quirk `mode_switch_restores_setpoint`, profile `tado_x_matter` | metric `device.setpoint_lost_h` (heating, RoomMind's setpoint above the room, the device's not) |
 | Integration that shows a written setpoint as sent while the TRV keeps it on its own grid and reports that `report_after_s` later; no `target_temp_step` (`target_temp_step: null`) | quirk `write_cache`, profile `sonoff_trvzb_zha` | |
+| Valve degree writes that never reach the TRV between `after_s` and `after_s + for_s` after HA start, while the call succeeds and the number entities keep the old degrees (Zigbee2MQTT behind a dead router, #640) | quirk `lost_valve_writes` | |
 
 The heating curve was checked against a real radiator room in October (rate 20-30 min into a
 run 0.75-0.8 K/h, real 0.78-0.92; before: 1.8-2.0). Forecast error sizes, defrost timing and
