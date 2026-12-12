@@ -1013,6 +1013,49 @@ async def test_a_lost_idle_opening_release_goes_out_in_its_mode():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("idle_opening", "held", "half_released", "resent"),
+    [(False, (30, 70), (100, 70), [(CLOSE, 100.0)]), (True, (30, 30), (100, 30), [(CLOSE, 0.0)])],
+)
+async def test_only_the_degree_that_missed_the_release_gets_it_again(idle_opening, held, half_released, resent):
+    states = {OPEN: _number(held[0]), CLOSE: _number(held[1])}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE, idle_opening)
+    await _release_at(hass, 1000.0, idle_opening=idle_opening)
+    states[OPEN], states[CLOSE] = _number(half_released[0]), _number(half_released[1])
+
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS, idle_opening=idle_opening) == resent
+
+    states[CLOSE] = _number(resent[0][1])
+    assert await _release_at(hass, 1000.0 + 10 * VALVE_DWELL_SECONDS, idle_opening=idle_opening) == []
+    assert TRV not in direct_valve._releasing
+
+
+@pytest.mark.asyncio
+async def test_a_degree_held_at_its_release_value_does_not_keep_the_release_going():
+    """Held fully open: the opening degree is 100 before and after the release."""
+    states = {OPEN: _number(100), CLOSE: _number(0)}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 100, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 1000.0)
+
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == [(CLOSE, 100.0)]
+    states[CLOSE] = _number(100)
+    assert await _release_at(hass, 1000.0 + 10 * VALVE_DWELL_SECONDS) == []
+    assert TRV not in direct_valve._releasing
+
+
+@pytest.mark.asyncio
+async def test_a_resend_leaves_a_degree_alone_that_shows_the_position_rounded():
+    states = {OPEN: _number(100, hi=99, step=0.01), CLOSE: _number(100, hi=99, step=0.01)}
+    hass = _hass(states)
+    await _set_at(hass, 1000.0, pct=9)
+    states[OPEN] = _number(9, hi=99, step=0.01)
+
+    assert await _set_at(hass, 1000.0 + VALVE_DWELL_SECONDS, pct=9) == [(CLOSE, 90.09)]
+
+
+@pytest.mark.asyncio
 async def test_degrees_set_by_hand_after_a_release_stay():
     states = {OPEN: _number(30), CLOSE: _number(70)}
     hass = _hass(states)
