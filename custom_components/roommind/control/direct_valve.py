@@ -18,9 +18,10 @@ found open after a start is closed once.
 
 Zigbee2MQTT takes a write as done once it is published, also when the delivery to the TRV
 fails (#640). Degrees that do not show the held position go out again after the dwell, then
-ever more rarely up to ``VALVE_RESEND_MAX_SECONDS``; so does a release while the room keeps
-releasing the valve every cycle (e.g. idle, climate control off), not a release sent only once
-(room deleted or resting, entities removed, unload).
+ever more rarely up to ``VALVE_RESEND_MAX_SECONDS``; so does a release, also one sent only
+once (room deleted or resting, entities removed): every cycle checks the releases still on
+record. For a valve no room configures any more that ends after
+``VALVE_RELEASE_UNCONFIGURED_RESENDS`` sends. Not after unload: no cycle runs then.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from homeassistant.core import HomeAssistant
 from ..const import (
     VALVE_DEADBAND_PCT,
     VALVE_DWELL_SECONDS,
+    VALVE_RELEASE_UNCONFIGURED_RESENDS,
     VALVE_RESEND_MAX_SECONDS,
     VALVE_SINGLE_RESEND_SECONDS,
     async_device_call,
@@ -69,6 +71,7 @@ class _Release(NamedTuple):
     idle_opening: bool
     before: tuple[float | None, float | None]  # what the degrees showed when the release went out
     held: tuple[int, int]  # opening and closing % RoomMind held them at before
+    area_id: str
 
 
 # climate entity -> last position sent to the device (a write may still get lost on the way, #640)
@@ -368,7 +371,7 @@ async def async_release_valve(
     if held is not None and closing_eid:
         held_closing = held.pct if held.idle_opening else 100 - held.pct
         _releasing[climate_eid] = _Release(
-            _now(), 0, opening_eid, closing_eid, idle_opening, before, (held.pct, held_closing)
+            _now(), 0, opening_eid, closing_eid, idle_opening, before, (held.pct, held_closing), area_id
         )
     if hand_back and held is not None and held.target is not None:
         try:
@@ -425,7 +428,7 @@ async def _async_release_again(
 
 
 async def async_release_orphaned_valves(hass: HomeAssistant, configured: dict[str, ValveEntities]) -> None:
-    """Release valves RoomMind still holds but no longer has in its config.
+    """Release valves RoomMind still holds but no longer has in its config, then check pending releases.
 
     A cycle that started before a save or delete can pin a valve again after the save
     released it; from then on no config names its number entities. A changed closing
@@ -443,6 +446,24 @@ async def async_release_orphaned_valves(hass: HomeAssistant, configured: dict[st
                 hand_back=True,
                 idle_opening=held.idle_opening,
             )
+
+    await _async_release_pending(hass, configured)
+
+
+async def _async_release_pending(hass: HomeAssistant, configured: dict[str, ValveEntities]) -> None:
+    """Send releases that did not arrive again, also those no room sends every cycle (#640)."""
+    for climate_eid, record in list(_releasing.items()):
+        if _stopped:
+            return
+        valve = configured.get(climate_eid)
+        if (valve is None or valve[:2] != (record.opening_eid, record.closing_eid)) and (
+            record.resends >= VALVE_RELEASE_UNCONFIGURED_RESENDS
+        ):
+            _releasing.pop(climate_eid)
+            continue
+        await _async_release_again(
+            hass, climate_eid, record.opening_eid, record.closing_eid, record.area_id, record.idle_opening
+        )
 
 
 async def async_release_all_valves(hass: HomeAssistant, configured: dict[str, ValveEntities]) -> None:

@@ -232,6 +232,9 @@ VALVE_SINGLE_RESEND_SECONDS = 600
 # A held position the entities do not show goes out again after the dwell, then ever more rarely
 # up to this: Zigbee2MQTT reports a write as done when it is published, not when it reached the TRV (#640)
 VALVE_RESEND_MAX_SECONDS = 1800
+# A release of a valve RoomMind no longer controls (room deleted, entities removed) goes out again at most this
+# often: a degree that never shows written values would otherwise get it every 30 min for good
+VALVE_RELEASE_UNCONFIGURED_RESENDS = 3
 VALVE_OVERSHOOT_STOP_K = 0.5  # A modulating valve closes this far above the target whatever the model says
 VALVE_PROPORTIONAL_BAND_K = 1.0  # A modulating valve opens 100 % further per this many K below the target
 # AC sensor offset (device reading - room sensor while the compressor runs), see HeadOffsetTracker

@@ -9,12 +9,17 @@ import pytest
 from custom_components.roommind.const import (
     COMMAND_BACKOFF_MAX_SECONDS,
     VALVE_DWELL_SECONDS,
+    VALVE_RELEASE_UNCONFIGURED_RESENDS,
     VALVE_RESEND_MAX_SECONDS,
     VALVE_SINGLE_RESEND_SECONDS,
     TargetTemps,
 )
 from custom_components.roommind.control import direct_valve
-from custom_components.roommind.control.direct_valve import async_release_valve, async_set_valve
+from custom_components.roommind.control.direct_valve import (
+    async_release_orphaned_valves,
+    async_release_valve,
+    async_set_valve,
+)
 from custom_components.roommind.control.mpc_controller import MODE_COOLING, MODE_HEATING, MODE_IDLE, MPCController
 from custom_components.roommind.control.thermal_model import RoomModelManager
 from custom_components.roommind.managers.heat_source_orchestrator import DeviceCommand, HeatSourcePlan
@@ -1624,3 +1629,62 @@ async def test_switching_the_option_on_while_held_reaches_the_hand_back():
     assert _number_calls(hass) == []
     assert direct_valve._valve_sent[TRV].thermostat_off
     assert direct_valve._valve_sent[TRV].target == 21.0
+
+
+async def _sweep_at(hass, t, configured=None):
+    with patch.object(direct_valve, "_now", return_value=t):
+        await async_release_orphaned_valves(hass, configured or {})
+    calls = _number_calls(hass)
+    hass.services.async_call.reset_mock()
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_a_release_sent_once_is_sent_again_by_the_next_cycles():
+    """Room deleted while the valve was held: nobody releases it every cycle, the cycle check does (#640)."""
+    states = {OPEN: _number(30), CLOSE: _number(70)}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    assert await _release_at(hass, 1000.0, once=True) == [(OPEN, 100.0), (CLOSE, 100.0)]
+
+    assert await _sweep_at(hass, 1000.0 + VALVE_DWELL_SECONDS - 1) == []
+    assert await _sweep_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == [(OPEN, 100.0), (CLOSE, 100.0)]
+    states[OPEN], states[CLOSE] = _number(100), _number(100)
+    assert await _sweep_at(hass, 1000.0 + 10 * VALVE_DWELL_SECONDS) == []
+    assert TRV not in direct_valve._releasing
+
+
+@pytest.mark.asyncio
+async def test_a_release_of_an_unconfigured_valve_ends_after_a_few_sends():
+    """Degrees that never show a written value get no release every 30 min for good once no room has them."""
+    hass = _hass({OPEN: _number(30), CLOSE: _number(70)})
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 0.0, once=True)
+
+    sent = [t for t in range(0, 12 * 3600, 30) if await _sweep_at(hass, float(t))]
+
+    assert len(sent) == VALVE_RELEASE_UNCONFIGURED_RESENDS
+    assert TRV not in direct_valve._releasing
+
+
+@pytest.mark.asyncio
+async def test_a_configured_valve_keeps_getting_its_lost_release():
+    """A resting room still has the valve: its release goes out again like one the room sends every cycle."""
+    hass = _hass({OPEN: _number(30), CLOSE: _number(70)})
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 0.0, once=True)
+    configured = {TRV: ValveEntities(OPEN, CLOSE, False)}
+
+    sent = [t for t in range(0, 12 * 3600, 30) if await _sweep_at(hass, float(t), configured)]
+
+    assert len(sent) > VALVE_RELEASE_UNCONFIGURED_RESENDS
+
+
+@pytest.mark.asyncio
+async def test_no_release_resend_after_unload():
+    hass = _hass({OPEN: _number(30), CLOSE: _number(70)})
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 0.0, once=True)
+    direct_valve._stopped = True
+
+    assert await _sweep_at(hass, float(VALVE_RESEND_MAX_SECONDS)) == []
