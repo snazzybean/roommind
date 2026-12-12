@@ -1046,6 +1046,23 @@ async def test_a_degree_held_at_its_release_value_does_not_keep_the_release_goin
 
 
 @pytest.mark.asyncio
+async def test_a_failing_release_resend_waits_like_a_lost_one():
+    states = {OPEN: _number(30), CLOSE: _number(70)}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 1000.0)
+    hass.services.async_call.side_effect = RuntimeError("delivery failed")
+
+    with patch.object(direct_valve, "_now", return_value=1000.0 + VALVE_DWELL_SECONDS):
+        await async_release_valve(hass, TRV, OPEN, CLOSE, area_id="a")
+    hass.services.async_call.reset_mock()
+    hass.services.async_call.side_effect = None
+
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS + 30) == []
+    assert await _release_at(hass, 1000.0 + 3 * VALVE_DWELL_SECONDS) == [(OPEN, 100.0), (CLOSE, 100.0)]
+
+
+@pytest.mark.asyncio
 async def test_a_release_that_reads_like_the_held_position_ends():
     """On a 0-10 scale 97 % and 100 % both show as 10: nothing tells them apart, nothing goes out."""
     states = {OPEN: _number(10, hi=10), CLOSE: _number(0, hi=10)}
