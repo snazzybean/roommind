@@ -209,6 +209,7 @@ const OVERRIDE_TYPE_KEYS: Record<OverrideType, TranslationKey> = {
   boost: "override.comfort",
   eco: "override.eco",
   custom: "override.custom",
+  off: "override.off",
 };
 
 /** "18:00", or "Fr 18:00" when the time is not today. */
@@ -268,12 +269,7 @@ export function roomHints(
   }
   if (live.override_active && live.override_type) {
     const type = localize(OVERRIDE_TYPE_KEYS[live.override_type], ctx.language);
-    const icon =
-      live.override_type === "eco"
-        ? "mdi:leaf"
-        : live.override_type === "boost"
-          ? "mdi:sofa"
-          : "mdi:thermometer";
+    const icon = OVERRIDE_ICONS[live.override_type];
     if (live.override_suppressed) {
       hints.push({
         id: "override",
@@ -714,6 +710,7 @@ const OVERRIDE_ICONS: Record<OverrideType, string> = {
   boost: "mdi:sofa",
   eco: "mdi:leaf",
   custom: "mdi:thermometer",
+  off: "mdi:power",
 };
 
 /** Hint for a room its "All in the same mode" group holds back: by the way the group runs (#533). */

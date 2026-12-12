@@ -2567,7 +2567,15 @@ def _wake_coordinator(hass, mock_config_entry, rooms, states):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("unruled", [{"climate_control_enabled": False}, {"is_outdoor": True}])
+@pytest.mark.parametrize(
+    "unruled",
+    [
+        {"climate_control_enabled": False},
+        {"is_outdoor": True},
+        # held off since its AC was switched off by hand (#637)
+        {"override_type": "off", "override_heat": None, "override_cool": None, "override_until": None},
+    ],
+)
 async def test_wake_fallback_leaves_a_room_alone_that_receives_no_commands(hass, mock_config_entry, unruled):
     """No cycle would switch a zone of a room without control off again (#36), so it is never woken."""
     demanding = _room_with_device("room_a", "climate.zone_a")

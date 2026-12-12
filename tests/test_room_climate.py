@@ -943,3 +943,60 @@ def test_a_failed_state_write_drops_the_room_copy(setup):
 
     store.get_room.return_value = _room(climate_mode="heat_only")
     assert entity.hvac_mode == HVACMode.HEAT
+
+
+# --- Off held since a device was switched off (#637) ---
+
+
+def test_off_override_is_a_manual_hold_without_targets(setup):
+    make, *_ = setup
+    entity = make(
+        _room(override_heat=None, override_cool=None, override_type="off", override_until=NEXT_EVENT.timestamp()),
+        live=_live(heat_target=None, cool_target=None, force_off=True),
+    )
+    assert entity.preset_mode == "manual"
+    assert entity.hvac_action == "off"
+    assert entity.target_temperature_low is None
+    assert entity.extra_state_attributes["override_until"] == NEXT_EVENT.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_set_override_with_only_an_end_keeps_the_off(setup):
+    make, _, store, _ = setup
+    room = _room(override_heat=None, override_cool=None, override_type="off", override_until=None)
+    before = time.time()
+    await make(room).async_set_override_with_end({"duration": timedelta(minutes=30)})
+    written = _written(store)
+    assert written["override_type"] == "off"
+    assert written["override_heat"] is None and written["override_cool"] is None
+    assert before + 1800 <= written["override_until"] <= time.time() + 1800
+
+
+@pytest.mark.asyncio
+async def test_set_temperature_replaces_the_off(setup):
+    make, _, store, _ = setup
+    room = _room(override_heat=None, override_cool=None, override_type="off", override_until=None)
+    await make(room, live=_live(heat_target=None, cool_target=None, force_off=True)).async_set_temperature(
+        target_temp_low=22.0, target_temp_high=25.0
+    )
+    written = _written(store)
+    assert (written["override_heat"], written["override_cool"], written["override_type"]) == (22.0, 25.0, "custom")
+
+
+@pytest.mark.asyncio
+async def test_turn_on_ends_the_off(setup):
+    make, _, store, _ = setup
+    room = _room(override_heat=None, override_cool=None, override_type="off", override_until=None)
+    await make(room, live=_live(heat_target=None, cool_target=None, force_off=True)).async_turn_on()
+    written = _written(store)
+    assert written["climate_control_enabled"] is True
+    assert (written["override_heat"], written["override_cool"], written["override_type"]) == (None, None, None)
+    assert written["override_until"] is None
+
+
+@pytest.mark.asyncio
+async def test_turn_on_keeps_another_override(setup):
+    make, _, store, _ = setup
+    room = _room(override_heat=23.0, override_cool=26.0, override_type="custom", override_until=None)
+    await make(room).async_turn_on()
+    assert "override_type" not in _written(store)

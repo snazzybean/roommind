@@ -33,7 +33,9 @@ from ..const import (
     PRESENCE_OVERRIDE_PAUSE,
     SCHEDULE_UNREADABLE_HOLD_HOURS,
     TargetTemps,
+    has_override,
     is_override_active,
+    is_override_off,
     presence_override_mode,
 )
 from .price_utils import PriceSignal, apply_price_shift
@@ -165,7 +167,7 @@ def band_in_force(room: dict, live: dict) -> tuple[float | None, float | None]:
     Mold prevention is taken off again (not part of the user's band). Falls back to
     the comfort band when no live targets exist yet or the room is forced off.
     """
-    if is_override_active(room):
+    if is_override_active(room) and not is_override_off(room):
         return room.get("override_heat"), room.get("override_cool")
     heat = live.get("heat_target")
     cool = live.get("cool_target")
@@ -294,15 +296,18 @@ def resolve_targets_at_time(
     room_vacant: bool = False,
     away_heat: float | None = None,
     away_cool: float | None = None,
+    override_off: bool = False,
 ) -> TargetTemps:
     """Resolve dual heat/cool target temps at a specific timestamp.
 
     Returns TargetTemps(heat, cool). None values mean "force off".
     ``room_vacant`` caps the schedule result at eco (occupancy eco, #180).
     With presence_away_action "away", nobody home uses away_heat/away_cool (see away_target_temps).
+    ``override_off``: the override holds the room off (#637).
     """
     # 1. Override — split heat/cool dead-band (skipped when presence-away suppresses it)
-    if (override_heat is not None or override_cool is not None) and (override_until is None or ts < override_until):
+    held = override_off or override_heat is not None or override_cool is not None
+    if held and (override_until is None or ts < override_until):
         if not (presence_away and presence_clears_override):
             return TargetTemps(heat=override_heat, cool=override_cool)
     # 2. Vacation — heat setback, cooling stays at eco_cool
@@ -651,7 +656,7 @@ def schedule_sets_target(ts: float, room: dict, settings: dict, *, presence_away
     vacation_until = settings.get("vacation_until")
     if vacation_until is not None and settings.get("vacation_temp") is not None and ts < vacation_until:
         return False
-    if room.get("override_heat") is None and room.get("override_cool") is None:
+    if not has_override(room):
         return True
     override_until = room.get("override_until")
     return override_until is not None and ts >= override_until
@@ -738,6 +743,7 @@ def make_target_resolver(
             room_vacant=room_vacant,
             away_heat=room.get("away_heat"),
             away_cool=room.get("away_cool"),
+            override_off=is_override_off(room),
         )
         if targets.heat is None and targets.cool is None:
             return targets

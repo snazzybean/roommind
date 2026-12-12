@@ -248,9 +248,10 @@ def test_track_records_roommind_climate_calls_only():
     hass = MagicMock()
     hass.states.get.return_value = MagicMock(state="heat")
     unsub = tracker.async_track(hass)
-    assert unsub is hass.bus.async_listen.return_value
-    _, record = hass.bus.async_listen.call_args.args
-    event_filter = hass.bus.async_listen.call_args.kwargs["event_filter"]
+    _, record = hass.bus.async_listen.call_args_list[0].args
+    event_filter = hass.bus.async_listen.call_args_list[0].kwargs["event_filter"]
+    unsub()
+    assert hass.bus.async_listen.return_value.call_count == 2
     assert event_filter({"domain": "climate"}) is True
     assert event_filter({"domain": "light"}) is False
 
@@ -492,3 +493,258 @@ def test_a_thermostat_turned_right_after_a_boost_or_idle_send_counts():
     assert tracker.observe(EID, "heat", {"temperature": 5.0, **limits}, TOL, TOL) == {}
     clock.t += 60
     assert tracker.observe(EID, "heat", {"temperature": 22.0, **limits}, TOL, TOL) == {"temperature": (5.0, 22.0)}
+
+
+# --- Switched off or on on the device (#637) ---
+
+AC = "climate.ac"
+
+
+def _mode(tracker, state, changed_age=None):
+    return tracker.observe_mode(AC, state, changed_age)
+
+
+def _switch(tracker, service, data, current):
+    tracker.note_command(AC, service, {"entity_id": AC, **data}, switch_to=_mode_switched_to(service, data, current))
+
+
+def test_off_on_the_device_is_reported():
+    tracker, clock = _tracker()
+    assert _mode(tracker, "heat") is None
+    clock.t += 30
+    assert _mode(tracker, "off") == "off"
+    clock.t += 30
+    assert _mode(tracker, "off") is None
+    clock.t += 30
+    assert _mode(tracker, "cool") == "on"
+
+
+def test_mode_change_between_on_modes_is_no_switch():
+    tracker, clock = _tracker()
+    _mode(tracker, "heat")
+    clock.t += 30
+    assert _mode(tracker, "fan_only") is None
+
+
+def test_first_mode_reading_and_a_stale_one_are_only_the_baseline():
+    tracker, clock = _tracker()
+    assert _mode(tracker, "off") is None
+    _mode(tracker, "heat")
+    clock.t += DEVICE_SETPOINT_GAP_SECONDS
+    assert _mode(tracker, "off") is None
+
+
+def test_back_from_unavailable_in_off_is_no_switch():
+    tracker, clock = _tracker()
+    _mode(tracker, "heat")
+    tracker.forget_readings(AC)
+    clock.t += 30
+    assert _mode(tracker, "off") is None
+
+
+def test_own_off_is_no_switch():
+    tracker, clock = _tracker()
+    _mode(tracker, "heat")
+    _switch(tracker, "set_hvac_mode", {"hvac_mode": "off"}, "heat")
+    clock.t += 30
+    assert _mode(tracker, "off") is None
+
+
+def test_own_turn_off_shown_late_is_no_switch():
+    """A cloud integration reports the off RoomMind keeps sending ten minutes later."""
+    tracker, clock = _tracker()
+    _mode(tracker, "cool")
+    _switch(tracker, "turn_off", {}, "cool")
+    for _ in range(20):
+        clock.t += 30
+        assert _mode(tracker, "cool") is None
+        _switch(tracker, "turn_off", {}, "cool")
+    clock.t += 30
+    assert _mode(tracker, "off") is None
+
+
+def test_own_switch_on_rolled_back_to_off_is_no_switch():
+    """The integration shows RoomMind's heat, the call fails and the device falls back to off (#626)."""
+    tracker, clock = _tracker()
+    _mode(tracker, "off")
+    _switch(tracker, "set_hvac_mode", {"hvac_mode": "heat"}, "off")
+    clock.t += 30
+    assert _mode(tracker, "heat", changed_age=25) is None
+    clock.t += 30
+    assert _mode(tracker, "off", changed_age=10) is None
+
+
+def test_own_switch_on_rolled_back_at_the_next_cloud_poll_is_no_switch():
+    """A cloud integration shows RoomMind's heat at once and falls back to off at its next poll (#626)."""
+    tracker, clock = _tracker()
+    _mode(tracker, "off")
+    _switch(tracker, "set_hvac_mode", {"hvac_mode": "heat"}, "off")
+    clock.t += 30
+    _mode(tracker, "heat", changed_age=25)
+    clock.t += 30
+    _mode(tracker, "heat", changed_age=55)
+    clock.t += 30
+    assert _mode(tracker, "off", changed_age=10) is None
+
+
+def test_off_soon_after_an_own_switch_on_is_missed():
+    """Within the settle time of a RoomMind start an off cannot be told from a refused start: rather miss it."""
+    tracker, clock = _tracker()
+    _mode(tracker, "off")
+    _switch(tracker, "set_hvac_mode", {"hvac_mode": "heat"}, "off")
+    clock.t += 30
+    _mode(tracker, "heat", changed_age=25)
+    for _ in range(3):
+        clock.t += 30
+        _mode(tracker, "heat", changed_age=100)
+    clock.t += 30
+    assert _mode(tracker, "off", changed_age=10) is None
+
+
+def test_off_after_the_settle_time_of_an_own_switch_on_counts():
+    tracker, clock = _tracker()
+    _mode(tracker, "off")
+    _switch(tracker, "set_hvac_mode", {"hvac_mode": "heat"}, "off")
+    sent = clock.t
+    clock.t += 30
+    _mode(tracker, "heat", changed_age=25)
+    while clock.t - sent < DEVICE_SETPOINT_SETTLE_SECONDS:
+        clock.t += 30
+        _mode(tracker, "heat", changed_age=100)
+    clock.t += 30
+    assert _mode(tracker, "off", changed_age=10) == "off"
+
+
+def test_setpoint_reported_right_after_an_off_is_no_turn():
+    """An integration reporting mode and setpoint separately: the setpoint belongs to the switch."""
+    tracker, clock = _tracker()
+    tracker.observe(AC, "heat", {"temperature": 22.0}, TOL, TOL)
+    clock.t += 30
+    assert tracker.observe(AC, "off", {"temperature": 22.0}, TOL, TOL) == {}
+    clock.t += 30
+    assert tracker.observe(AC, "off", {"temperature": 18.0}, TOL, TOL) == {}
+    clock.t += 60
+    assert tracker.observe(AC, "off", {"temperature": 20.0}, TOL, TOL) == {"temperature": (18.0, 20.0)}
+
+
+def test_mode_change_before_the_device_shows_the_switch_is_no_switch():
+    tracker, clock = _tracker()
+    _mode(tracker, "heat")
+    _switch(tracker, "set_hvac_mode", {"hvac_mode": "cool"}, "heat")
+    clock.t += 30
+    assert _mode(tracker, "off", changed_age=20) is None
+
+
+def test_stale_own_off_no_longer_sent_hides_no_later_off():
+    """An off RoomMind sent long ago that never showed (refused) explains no later off."""
+    tracker, clock = _tracker()
+    _mode(tracker, "heat")
+    _switch(tracker, "turn_off", {}, "heat")
+    for _ in range(DEVICE_SETPOINT_ECHO_SECONDS // 30):
+        clock.t += 30
+        _mode(tracker, "heat", changed_age=1000)
+    clock.t += 30
+    assert _mode(tracker, "off", changed_age=10) == "off"
+
+
+def test_back_from_unavailable_between_two_readings_is_no_switch():
+    """A unit restarting after a power cut comes back in off before the next reading."""
+    tracker, clock = _tracker()
+    hass = MagicMock()
+    tracker.async_track(hass)
+    _, back = hass.bus.async_listen.call_args_list[1].args
+    event_filter = hass.bus.async_listen.call_args_list[1].kwargs["event_filter"]
+    _mode(tracker, "heat")
+    gone = {"entity_id": AC, "old_state": MagicMock(state="unavailable")}
+    assert event_filter(gone) is True
+    assert event_filter({"entity_id": AC, "old_state": MagicMock(state="heat")}) is False
+    assert event_filter({"entity_id": "sensor.x", "old_state": MagicMock(state="unknown")}) is False
+    assert event_filter({"entity_id": AC, "old_state": None}) is False
+    back(Event("state_changed", gone))
+    clock.t += 30
+    assert _mode(tracker, "off", changed_age=5) is None
+
+
+def test_off_right_after_a_command_is_the_devices_own():
+    """A Midea turns itself off on a command shortly after another (#337)."""
+    tracker, clock = _tracker()
+    _mode(tracker, "heat")
+    clock.t += DEVICE_SETPOINT_SETTLE_SECONDS
+    tracker.note_command(AC, "set_temperature", {"entity_id": AC, "temperature": 22})
+    clock.t += 30
+    assert _mode(tracker, "off", changed_age=25) is None
+
+
+def test_off_long_after_a_command_counts():
+    tracker, clock = _tracker()
+    _mode(tracker, "heat")
+    clock.t += DEVICE_SETPOINT_SETTLE_SECONDS
+    tracker.note_command(AC, "set_temperature", {"entity_id": AC, "temperature": 22})
+    clock.t += DEVICE_SETPOINT_MODE_REPORT_SECONDS + 30
+    _mode(tracker, "heat")
+    clock.t += 30
+    assert _mode(tracker, "off", changed_age=10) == "off"
+
+
+def test_off_with_unknown_change_time_after_a_command_is_not_judged():
+    tracker, clock = _tracker()
+    _mode(tracker, "heat")
+    clock.t += DEVICE_SETPOINT_SETTLE_SECONDS
+    tracker.note_command(AC, "set_temperature", {"entity_id": AC, "temperature": 22})
+    clock.t += 30
+    assert _mode(tracker, "off") is None
+
+
+def test_off_after_an_own_off_was_shown_and_someone_switched_on_counts():
+    tracker, clock = _tracker()
+    _mode(tracker, "heat")
+    _switch(tracker, "set_hvac_mode", {"hvac_mode": "off"}, "heat")
+    for _ in range(DEVICE_SETPOINT_SETTLE_SECONDS // 30):
+        clock.t += 30
+        _mode(tracker, "off")
+    clock.t += 30
+    assert _mode(tracker, "heat", changed_age=10) == "on"
+    clock.t += 30
+    assert _mode(tracker, "off", changed_age=10) == "off"
+
+
+def test_own_switch_on_is_no_switch():
+    tracker, clock = _tracker()
+    _mode(tracker, "off")
+    _switch(tracker, "turn_on", {}, "off")
+    for _ in range(DEVICE_SETPOINT_SETTLE_SECONDS // 30):
+        clock.t += 30
+        _mode(tracker, "off")
+    clock.t += 30
+    assert _mode(tracker, "heat", changed_age=10) is None
+
+
+def test_on_in_another_mode_than_sent_counts_after_the_settle_window():
+    tracker, clock = _tracker()
+    _mode(tracker, "off")
+    _switch(tracker, "set_hvac_mode", {"hvac_mode": "heat"}, "off")
+    for _ in range(DEVICE_SETPOINT_SETTLE_SECONDS // 30):
+        clock.t += 30
+        _mode(tracker, "off")
+    clock.t += 30
+    assert _mode(tracker, "cool", changed_age=10) == "on"
+
+
+def test_a_shown_own_off_still_settles_setpoint_reports():
+    """observe_mode marks the switch shown; observe keeps treating the minute after it as a restore."""
+    tracker, clock = _tracker()
+    tracker.observe(AC, "heat", {"temperature": 21.0}, TOL, TOL)
+    _mode(tracker, "heat")
+    _switch(tracker, "set_hvac_mode", {"hvac_mode": "off"}, "heat")
+    clock.t += 20
+    _mode(tracker, "off")
+    assert tracker.observe(AC, "off", {"temperature": 16.0}, TOL, TOL) == {}
+
+
+def test_prune_forgets_mode_readings():
+    tracker, clock = _tracker()
+    _mode(tracker, "heat")
+    tracker.note_command(AC, "set_temperature", {"entity_id": AC, "temperature": 22})
+    tracker.prune(set())
+    clock.t += 30
+    assert _mode(tracker, "off") is None

@@ -1,0 +1,177 @@
+name: device-off-override
+description: >
+  An AC switched off on the device (remote, app, HA) in a room that takes changes made on the
+  device over (#637). The off holds as an override for the room's override duration: by default
+  until the next schedule change, with "minutes" for that long. Switched on again on the device,
+  the override ends. Without the option RoomMind switches the unit back on as before. Counter
+  checks: RoomMind's own offs (idle action off, open window, the room switched off, a radiator
+  and an AC idling in off), a unit that turns itself off after a command (Midea, #337) and a unit
+  back from unavailable in off never become an off override. A room whose radiator still heats
+  when its AC goes off stays on (unit tests: the sim heats such a room with the radiator only).
+refs: [637, 259, 337]
+tags: [override, ac]
+start: 2026-01-12T00:00
+duration: 3d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: temperate}
+house:
+  building: bestand_teilsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    buero:
+      floor_area_m2: 12
+      initial: {temperature: 19.0}
+      devices: [{entity_id: climate.buero_ac, profile: generic_split_ac}]
+      sensors: {temperature: {entity_id: sensor.buero_temp}}
+    atelier:
+      floor_area_m2: 12
+      initial: {temperature: 19.0}
+      devices: [{entity_id: climate.atelier_ac, profile: generic_split_ac}]
+      sensors: {temperature: {entity_id: sensor.atelier_temp}}
+    gast:
+      floor_area_m2: 12
+      initial: {temperature: 19.0}
+      devices: [{entity_id: climate.gast_ac, profile: generic_split_ac}]
+      sensors: {temperature: {entity_id: sensor.gast_temp}}
+    kinder:
+      floor_area_m2: 12
+      initial: {temperature: 19.0}
+      devices: [{entity_id: climate.kinder_ac, profile: generic_split_ac}]
+      sensors: {temperature: {entity_id: sensor.kinder_temp}}
+    kueche:
+      floor_area_m2: 12
+      initial: {temperature: 19.0}
+      devices: [{entity_id: climate.kueche_ac, profile: midea_ac_lan}]
+      sensors: {temperature: {entity_id: sensor.kueche_temp}}
+    schlafzimmer:
+      floor_area_m2: 14
+      initial: {temperature: 18.0}
+      windows: [{orientation: N, area_m2: 1.8, sensor: binary_sensor.sz_fenster}]
+      devices: [{entity_id: climate.sz_ac, profile: generic_split_ac}]
+      sensors: {temperature: {entity_id: sensor.sz_temp}}
+    wohnzimmer:
+      floor_area_m2: 22
+      initial: {temperature: 18.0}
+      devices:
+        - {entity_id: climate.wz_trv, profile: generic_trv}
+        - {entity_id: climate.wz_ac, profile: generic_split_ac}
+      sensors: {temperature: {entity_id: sensor.wz_temp}}
+    flur:
+      floor_area_m2: 10
+      initial: {temperature: 19.0}
+      devices: [{entity_id: climate.flur_ac, profile: generic_split_ac}]
+      sensors: {temperature: {entity_id: sensor.flur_temp}}
+helpers:
+  schedule:
+    plan: {weekdays: ["08:00-17:30"]}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+  rooms:
+    buero:
+      devices: [{entity_id: climate.buero_ac, type: ac, idle_action: setback}]
+      temperature_sensor: sensor.buero_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan}]
+      comfort_temp: 21.0
+      eco_temp: 17.0
+      follow_device_setpoint: true
+    atelier:
+      devices: [{entity_id: climate.atelier_ac, type: ac, idle_action: setback}]
+      temperature_sensor: sensor.atelier_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan}]
+      comfort_temp: 21.0
+      eco_temp: 17.0
+      follow_device_setpoint: true
+    # without the option: RoomMind switches the unit back on, as before
+    gast:
+      devices: [{entity_id: climate.gast_ac, type: ac, idle_action: setback}]
+      temperature_sensor: sensor.gast_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan}]
+      comfort_temp: 21.0
+      eco_temp: 17.0
+    kinder:
+      devices: [{entity_id: climate.kinder_ac, type: ac, idle_action: setback}]
+      temperature_sensor: sensor.kinder_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan}]
+      comfort_temp: 21.0
+      eco_temp: 17.0
+      follow_device_setpoint: true
+      override_duration_mode: minutes
+      override_duration_minutes: 60
+    kueche:
+      devices: [{entity_id: climate.kueche_ac, type: ac, idle_action: "off"}]
+      temperature_sensor: sensor.kueche_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan}]
+      comfort_temp: 21.0
+      eco_temp: 17.0
+      follow_device_setpoint: true
+    schlafzimmer:
+      devices: [{entity_id: climate.sz_ac, type: ac, idle_action: "off"}]
+      temperature_sensor: sensor.sz_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan}]
+      comfort_temp: 21.0
+      eco_temp: 17.0
+      window_sensors: [binary_sensor.sz_fenster]
+      follow_device_setpoint: true
+    wohnzimmer:
+      devices:
+        - {entity_id: climate.wz_trv, type: trv, heating_system_type: radiator}
+        - {entity_id: climate.wz_ac, type: ac}
+      temperature_sensor: sensor.wz_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan}]
+      comfort_temp: 21.0
+      eco_temp: 17.0
+      follow_device_setpoint: true
+    flur:
+      devices: [{entity_id: climate.flur_ac, type: ac, idle_action: setback}]
+      temperature_sensor: sensor.flur_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan}]
+      comfort_temp: 21.0
+      eco_temp: 17.0
+      follow_device_setpoint: true
+# Idle in setback, the unit stays on between runs: an off on a unit RoomMind keeps off is no change
+timeline:
+  - {at: "+0d10h", do: mark, label: remote off}
+  - {at: "+0d10h", do: device.manual, entity_id: climate.buero_ac, hvac_mode: "off"}
+  - {at: "+0d10h", do: device.manual, entity_id: climate.atelier_ac, hvac_mode: "off"}
+  - {at: "+0d10h", do: device.manual, entity_id: climate.gast_ac, hvac_mode: "off"}
+  - {at: "+0d10h", do: device.manual, entity_id: climate.kinder_ac, hvac_mode: "off"}
+  - {at: "+0d12h", do: mark, label: remote on}
+  - {at: "+0d12h", do: device.manual, entity_id: climate.atelier_ac, hvac_mode: heat}
+  - {at: "+1d09h", do: window.open, entity_id: binary_sensor.sz_fenster, for: 20m}
+  # back from unavailable in off: only the baseline, not a switch-off
+  - {at: "+1d10h", do: entity.unavailable, entity_id: climate.kinder_ac, for: 10m}
+  - {at: "+1d10h02m", do: device.manual, entity_id: climate.kinder_ac, hvac_mode: "off"}
+  - {at: "+2d10h", do: ha.service, service: climate.turn_off, data: {entity_id: climate.roommind_flur}}
+  - {at: "+2d11h", do: ha.service, service: climate.turn_on, data: {entity_id: climate.roommind_flur}}
+expect:
+  - {invariant: no_rejected_commands}
+  - {check: "room.buero.override_active == false and room.atelier.override_active == false and room.kinder.override_active == false and dev('climate.buero_ac').mode == 'heat'", at: "+0d09h55m", label: no override before anyone touches a unit}
+  - {check: "room.buero.override_active == true and room.buero.override_type == 'off' and dev('climate.buero_ac').mode == 'off'", at: "+0d10h05m", label: the remote's off becomes an off override}
+  - {check: "room.buero.override_active == true and dev('climate.buero_ac').mode == 'off'", at: "+0d17h25m", label: the unit stays off until the next schedule change}
+  - {check: "room.buero.override_active == false", at: "+0d17h35m", label: the off ends with the next schedule change}
+  - {check: "room.atelier.override_type == 'off' and dev('climate.atelier_ac').mode == 'off'", at: "+0d11h55m", label: off on the device holds}
+  - {check: "room.atelier.override_active == false", at: "+0d12h05m", label: switched on again on the device the override ends}
+  - {check: "room.gast.override_active == false and dev('climate.gast_ac').mode == 'heat'", at: "+0d10h05m", label: without the option RoomMind switches the unit back on}
+  - {check: "room.kinder.override_type == 'off' and dev('climate.kinder_ac').mode == 'off'", at: "+0d10h55m", label: override duration in minutes applies}
+  - {check: "room.kinder.override_active == false", at: "+0d11h05m", label: the override ends after the minutes}
+  - {check: "room.schlafzimmer.override_active == false", at: "+1d09h25m", label: RoomMind's off for the open window is no override}
+  - {check: "room.kinder.override_active == false", at: "+1d10h15m", label: back from unavailable in off is no override}
+  - {check: "room.flur.override_active == false", at: "+2d11h05m", label: the room switched off and on again is no override}
+  # an override holds until the next schedule change, so a check just before every change
+  # (08:00, 17:30) sees any override nobody asked for
+  - {check: "room.kueche.override_active == false and room.schlafzimmer.override_active == false and room.wohnzimmer.override_active == false and room.flur.override_active == false and room.kinder.override_active == false", at: "+0d07h55m", label: no override from normal operation}
+  - {check: "room.kueche.override_active == false and room.schlafzimmer.override_active == false and room.wohnzimmer.override_active == false and room.flur.override_active == false and room.kinder.override_active == false and room.atelier.override_active == false", at: "+0d17h25m", label: no override from normal operation}
+  - {check: "room.kueche.override_active == false and room.schlafzimmer.override_active == false and room.wohnzimmer.override_active == false and room.flur.override_active == false and room.kinder.override_active == false and room.atelier.override_active == false and room.buero.override_active == false", at: "+1d07h55m", label: no override from normal operation}
+  - {check: "room.kueche.override_active == false and room.schlafzimmer.override_active == false and room.wohnzimmer.override_active == false and room.flur.override_active == false and room.kinder.override_active == false and room.atelier.override_active == false and room.buero.override_active == false", at: "+1d17h25m", label: no override from normal operation}
+  - {check: "room.kueche.override_active == false and room.schlafzimmer.override_active == false and room.wohnzimmer.override_active == false and room.flur.override_active == false and room.kinder.override_active == false and room.atelier.override_active == false and room.buero.override_active == false", at: "+2d07h55m", label: no override from normal operation}
+  - {check: "room.kueche.override_active == false and room.schlafzimmer.override_active == false and room.wohnzimmer.override_active == false and room.flur.override_active == false and room.kinder.override_active == false and room.atelier.override_active == false and room.buero.override_active == false", at: "+2d17h25m", label: no override from normal operation}
+  - {check: "room.kueche.override_active == false and room.schlafzimmer.override_active == false and room.wohnzimmer.override_active == false and room.flur.override_active == false and room.kinder.override_active == false and room.atelier.override_active == false and room.buero.override_active == false", at: "+2d23h55m", label: no override from normal operation}

@@ -171,6 +171,22 @@ async def test_coil_dry_runs_during_window_pause(hass, mock_config_entry, frozen
 
 
 @pytest.mark.asyncio
+async def test_no_coil_dry_after_the_unit_was_switched_off_by_hand(hass, mock_config_entry, frozen_time):
+    """A room held off since its AC was switched off on the device does not blow the unit dry (#637)."""
+    store = _setup(hass, {"living_room": dict(AC_ROOM)}, dict(COIL_DRY_SETTINGS))
+    coordinator = _create_coordinator(hass, mock_config_entry)
+
+    await _run_cycle(coordinator, COOLING_TEMP)
+    frozen_time[0] += COOLING_RUN_SECONDS
+    held_off = {**AC_ROOM, "override_type": "off", "override_heat": None, "override_cool": None}
+    store.get_rooms.return_value = {"living_room": held_off}
+    rs = await _run_cycle(coordinator, COOLING_TEMP, state="off")
+
+    assert rs["override_type"] == "off"
+    assert rs["coil_dry_active"] is False
+
+
+@pytest.mark.asyncio
 async def test_no_coil_dry_when_climate_control_disabled(hass, mock_config_entry, frozen_time):
     """Contract from #36: no commands at all."""
     settings = {**COIL_DRY_SETTINGS, "climate_control_active": False}

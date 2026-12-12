@@ -354,3 +354,23 @@ describe("roomHints battery (#229)", () => {
     expect(battery(room({}))).toBeUndefined();
   });
 });
+
+describe("roomHints off held after a device was switched off (#637)", () => {
+  test("shows the off as an override with its end", () => {
+    const hints = roomHints(
+      room({
+        override_active: true,
+        override_type: "off",
+        override_heat: null,
+        override_cool: null,
+        override_until: new Date(2026, 10, 12, 17, 30).getTime() / 1000,
+      }),
+      "controlled",
+      ctx,
+    );
+    const hint = hints.find((h) => h.id === "override")!;
+    expect(hint.icon).toBe("mdi:power");
+    expect(hintText(hint, "de")).toContain("Aus");
+    expect(hintText(hint, "de")).toContain("17:30");
+  });
+});

@@ -60,13 +60,15 @@ const OVERRIDE_KEYS: Record<OverrideType, TranslationKey> = {
   boost: "override.comfort",
   eco: "override.eco",
   custom: "override.custom",
+  off: "override.off",
 };
 
-/** Quick choice value of an override type; custom is the card's extra option. */
-const QUICK_OF: Record<OverrideType, QuickValue | "custom"> = {
+/** Quick choice value of an override type; custom is the card's extra option, off has none. */
+const QUICK_OF: Record<OverrideType, QuickValue | "custom" | null> = {
   boost: "comfort",
   eco: "eco",
   custom: "custom",
+  off: null,
 };
 
 const CLIMATE_MODES: { value: ClimateMode; icon: string; key: TranslationKey }[] = [
@@ -1108,6 +1110,11 @@ export class RoomMindRoomCard extends LitElement {
       .override-status.custom {
         color: var(--rs-cool-text);
         background: color-mix(in srgb, var(--rs-cool) 12%, transparent);
+      }
+
+      .override-status.off {
+        color: var(--primary-text-color);
+        background: rgba(var(--rgb-primary-text-color, 0, 0, 0), 0.06);
       }
 
       .hint {

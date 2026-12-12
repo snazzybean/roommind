@@ -406,7 +406,7 @@ class BusTrv:
         self.state = state
         self.temperature = temperature
         coordinator.device_setpoints.async_track(hass)
-        self.record = hass.bus.async_listen.call_args.args[1]
+        self.record = hass.bus.async_listen.call_args_list[0].args[1]
 
     async def call(self, domain, service, data, blocking=False, context=None, **_):
         from homeassistant.core import Context, Event
@@ -474,3 +474,183 @@ async def test_an_ac_holding_a_send_short_of_its_limit_is_not_adopted(hass, mock
     _devices(hass, **{AC: ("heat", {"temperature": 31.0, **limits})})
     await _cycle(coordinator, clock)
     store.async_update_room.assert_not_awaited()
+
+
+# --- Switched off or on on the device (#637) ---
+
+AC_ROOM = {
+    **FOLLOW_ROOM,
+    "thermostats": [],
+    "acs": [AC],
+    "devices": [{"entity_id": AC, "type": "ac", "role": "auto", "heating_system_type": ""}],
+}
+_HOLD_UNTIL = 1_900_000_000.0
+
+
+async def _ac_switched_off(hass, mock_config_entry, room_cfg=AC_ROOM, settings=None):
+    coordinator, store, clock = _setup(hass, mock_config_entry, room_cfg, settings)
+    _devices(hass, **{AC: ("heat", {"temperature": 22.0, "target_temp_step": 1})})
+    await _cycle(coordinator, clock)
+    _devices(hass, **{AC: ("off", {"temperature": 22.0, "target_temp_step": 1})})
+    with patch("custom_components.roommind.coordinator.override_until_for_room", return_value=_HOLD_UNTIL):
+        room = await _cycle(coordinator, clock)
+    return coordinator, store, clock, room
+
+
+@pytest.mark.asyncio
+async def test_ac_switched_off_on_the_device_holds_the_room_off(hass, mock_config_entry):
+    coordinator, store, clock, room = await _ac_switched_off(hass, mock_config_entry)
+    store.async_update_room.assert_awaited_once()
+    area, override = store.async_update_room.await_args.args
+    assert area == AREA
+    assert override == {
+        "override_heat": None,
+        "override_cool": None,
+        "override_until": _HOLD_UNTIL,
+        "override_type": "off",
+    }
+    assert room["override_active"] is True
+    assert room["override_type"] == "off"
+    assert room["heat_target"] is None and room["cool_target"] is None
+    assert room["mode"] == "idle"
+
+
+@pytest.mark.asyncio
+async def test_ac_switched_off_without_the_option_changes_nothing(hass, mock_config_entry):
+    room_cfg = {**AC_ROOM, "follow_device_setpoint": False}
+    _, store, _, room = await _ac_switched_off(hass, mock_config_entry, room_cfg)
+    store.async_update_room.assert_not_awaited()
+    assert room["override_active"] is False
+
+
+@pytest.mark.asyncio
+async def test_ac_switched_off_while_climate_control_is_off_changes_nothing(hass, mock_config_entry):
+    _, store, _, _ = await _ac_switched_off(hass, mock_config_entry, settings={"climate_control_active": False})
+    store.async_update_room.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_own_off_is_no_override(hass, mock_config_entry):
+    coordinator, store, clock = _setup(hass, mock_config_entry, AC_ROOM)
+    _devices(hass, **{AC: ("heat", {"temperature": 22.0})})
+    await _cycle(coordinator, clock)
+    coordinator.device_setpoints.note_command(AC, "turn_off", {"entity_id": AC}, switch_to="off")
+    _devices(hass, **{AC: ("off", {"temperature": 22.0})})
+    await _cycle(coordinator, clock)
+    store.async_update_room.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_trv_switched_off_is_no_override(hass, mock_config_entry):
+    coordinator, store, clock = _setup(hass, mock_config_entry, FOLLOW_ROOM)
+    _devices(hass, **{TRV: ("heat", {"temperature": 21.0})})
+    await _cycle(coordinator, clock)
+    _devices(hass, **{TRV: ("off", {"temperature": 21.0})})
+    await _cycle(coordinator, clock)
+    store.async_update_room.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_ac_switched_off_while_the_radiator_still_heats_keeps_the_room_on(hass, mock_config_entry):
+    room_cfg = {**FOLLOW_ROOM, "acs": [AC], "devices": [*FOLLOW_ROOM["devices"], {"entity_id": AC, "type": "ac"}]}
+    coordinator, store, clock = _setup(hass, mock_config_entry, room_cfg)
+    _devices(hass, **{AC: ("heat", {"temperature": 22.0}), TRV: ("heat", {"temperature": 21.0})})
+    await _cycle(coordinator, clock)
+    _devices(hass, **{AC: ("off", {"temperature": 22.0}), TRV: ("heat", {"temperature": 21.0})})
+    await _cycle(coordinator, clock)
+    store.async_update_room.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_ac_switched_off_next_to_a_radiator_in_off_holds_the_room_off(hass, mock_config_entry):
+    room_cfg = {**FOLLOW_ROOM, "acs": [AC], "devices": [*FOLLOW_ROOM["devices"], {"entity_id": AC, "type": "ac"}]}
+    coordinator, store, clock = _setup(hass, mock_config_entry, room_cfg)
+    _devices(hass, **{AC: ("cool", {"temperature": 22.0}), TRV: ("off", {"temperature": 5.0})})
+    await _cycle(coordinator, clock)
+    _devices(hass, **{AC: ("off", {"temperature": 22.0}), TRV: ("off", {"temperature": 5.0})})
+    await _cycle(coordinator, clock)
+    _, override = store.async_update_room.await_args.args
+    assert override["override_type"] == "off"
+
+
+@pytest.mark.asyncio
+async def test_off_wins_over_a_setpoint_reported_with_it(hass, mock_config_entry):
+    coordinator, store, clock = _setup(hass, mock_config_entry, AC_ROOM)
+    _devices(hass, **{AC: ("heat", {"temperature": 22.0, "target_temp_step": 1})})
+    await _cycle(coordinator, clock)
+    _devices(hass, **{AC: ("off", {"temperature": 18.0, "target_temp_step": 1})})
+    await _cycle(coordinator, clock)
+    store.async_update_room.assert_awaited_once()
+    assert store.async_update_room.await_args.args[1]["override_type"] == "off"
+
+
+def _held_off(room_cfg=AC_ROOM, until=None):
+    return {
+        **room_cfg,
+        "override_heat": None,
+        "override_cool": None,
+        "override_until": until,
+        "override_type": "off",
+    }
+
+
+@pytest.mark.asyncio
+async def test_switched_on_again_on_the_device_ends_the_off(hass, mock_config_entry):
+    coordinator, store, clock = _setup(hass, mock_config_entry, _held_off())
+    _devices(hass, **{AC: ("off", {"temperature": 22.0})})
+    first = await _cycle(coordinator, clock)
+    assert first["override_type"] == "off"
+    _devices(hass, **{AC: ("heat", {"temperature": 22.0})})
+    room = await _cycle(coordinator, clock)
+    store.async_update_room.assert_awaited_once_with(
+        AREA, {"override_heat": None, "override_cool": None, "override_until": None, "override_type": None}
+    )
+    assert room["override_active"] is False
+    assert room["heat_target"] == 21.0
+
+
+@pytest.mark.asyncio
+async def test_switched_on_without_an_off_override_changes_nothing(hass, mock_config_entry):
+    coordinator, store, clock = _setup(hass, mock_config_entry, AC_ROOM)
+    _devices(hass, **{AC: ("off", {"temperature": 22.0})})
+    await _cycle(coordinator, clock)
+    _devices(hass, **{AC: ("heat", {"temperature": 22.0})})
+    await _cycle(coordinator, clock)
+    store.async_update_room.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_setpoint_turned_during_the_off_becomes_the_target(hass, mock_config_entry):
+    """The band comes from the schedule, not from the off override's empty sides."""
+    coordinator, store, clock = _setup(hass, mock_config_entry, _held_off())
+    _devices(hass, **{AC: ("heat", {"temperature": 22.0, "target_temp_step": 1})})
+    await _cycle(coordinator, clock)
+    _devices(hass, **{AC: ("heat", {"temperature": 23.0, "target_temp_step": 1})})
+    await _cycle(coordinator, clock)
+    _, override = store.async_update_room.await_args.args
+    assert override["override_type"] == "custom"
+    assert (override["override_heat"], override["override_cool"]) == (23.0, 24.0)
+
+
+@pytest.mark.asyncio
+async def test_expired_off_override_is_cleared(hass, mock_config_entry):
+    coordinator, store, clock = _setup(hass, mock_config_entry, _held_off(until=time.time() - 60))
+    _devices(hass, **{AC: ("off", {"temperature": 22.0})})
+    room = await _cycle(coordinator, clock)
+    assert room["override_active"] is False
+    # Cleared in a background task
+    store.async_update_room.assert_called_once_with(
+        AREA, {"override_heat": None, "override_cool": None, "override_until": None, "override_type": None}
+    )
+
+
+def test_changed_age():
+    from datetime import UTC, datetime
+
+    from custom_components.roommind.coordinator import _changed_age
+
+    state = MagicMock()
+    state.last_changed = datetime.fromtimestamp(time.time() - 42, UTC)
+    assert _changed_age(state) == pytest.approx(42, abs=2)
+    state.last_changed = None
+    assert _changed_age(state) is None

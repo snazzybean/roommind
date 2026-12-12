@@ -24,6 +24,9 @@ OVERRIDE_BOOST = "boost"
 OVERRIDE_ECO = "eco"
 OVERRIDE_CUSTOM = "custom"
 OVERRIDE_TYPES = [OVERRIDE_BOOST, OVERRIDE_ECO, OVERRIDE_CUSTOM]
+# Devices switched off on the device itself (#637): no targets, the room is off. Only RoomMind sets it,
+# so it is not one of OVERRIDE_TYPES (roommind/override/set)
+OVERRIDE_OFF = "off"
 # How long a target set on the room climate entity or a thermostat holds (per room)
 OVERRIDE_DURATION_SCHEDULE = "schedule"
 OVERRIDE_DURATION_MINUTES = "minutes"
@@ -491,9 +494,23 @@ MASTER_OPTION_DEFAULTS: dict[str, object] = {
 VACATION_SENTINEL_UNTIL = 32503680000.0
 
 
+def has_override(room: dict) -> bool:
+    """Return True when the room holds an override, running or expired."""
+    return (
+        room.get("override_heat") is not None
+        or room.get("override_cool") is not None
+        or room.get("override_type") == OVERRIDE_OFF
+    )
+
+
+def is_override_off(room: dict) -> bool:
+    """Return True for an override that holds the room off (switched off on a device, #637)."""
+    return room.get("override_type") == OVERRIDE_OFF
+
+
 def is_override_active(room: dict) -> bool:
     """Return True when a manual override is currently active."""
-    if room.get("override_heat") is None and room.get("override_cool") is None:
+    if not has_override(room):
         return False
     override_until = room.get("override_until")
     return override_until is None or time.time() < override_until

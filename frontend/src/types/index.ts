@@ -7,7 +7,8 @@ export type OverrideDurationMode = "schedule" | "minutes" | "permanent";
 
 export type RoomMode = "idle" | "heating" | "cooling";
 
-export type OverrideType = "boost" | "eco" | "custom";
+/** "off": a device was switched off on the device itself (#637); only the backend sets it. */
+export type OverrideType = "boost" | "eco" | "custom" | "off";
 
 export interface NotificationTarget {
   entity_id: string;

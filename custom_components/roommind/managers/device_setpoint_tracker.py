@@ -24,6 +24,13 @@ the one before and such a send, reported soon after, is its answer. One that
 jumps to its own minimum or maximum (#605) shows a value nobody would want as a
 room target. Neither counts; a real turn of that kind is lost, which is the
 lesser harm than an override that holds for hours.
+
+A device switched off or on by someone else (#637) is told apart from RoomMind's
+own switches the same way: an off RoomMind sent and the device shows for the first
+time, a switch-on it sent that the device falls back from (a refused call), a mode
+change it sent passing through off and an off right after one of its commands
+(a Midea switching itself off, #337) are RoomMind's. A real switch in those
+moments is lost.
 """
 
 from __future__ import annotations
@@ -31,7 +38,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from homeassistant.const import ATTR_DOMAIN, ATTR_SERVICE, EVENT_CALL_SERVICE
+from homeassistant.const import ATTR_DOMAIN, ATTR_SERVICE, EVENT_CALL_SERVICE, EVENT_STATE_CHANGED
 from homeassistant.core import Event, HomeAssistant, callback
 
 from ..const import (
@@ -122,6 +129,10 @@ class DeviceSetpointTracker:
         self._seen: dict[tuple[str, str], tuple[float, float]] = {}
         # {entity_id: (hvac state at the last observation, when it was first seen)}
         self._state: dict[str, tuple[str, float]] = {}
+        # {entity_id: (on at the last observation, its time)} for switches made on the device
+        self._power: dict[str, tuple[bool, float]] = {}
+        # {entity_id: times of RoomMind's recent commands of any kind}
+        self._commands: dict[str, list[float]] = {}
 
     def async_track(self, hass: HomeAssistant) -> Callable[[], None]:
         """Record every climate command RoomMind sends from now on; returns the unsubscribe."""
@@ -142,14 +153,38 @@ class DeviceSetpointTracker:
                 state = hass.states.get(eid)
                 self.note_command(eid, service, data, switch_to=_mode_switched_to(service, data, state and state.state))
 
-        unsub: Callable[[], None] = hass.bus.async_listen(EVENT_CALL_SERVICE, _record, event_filter=_is_climate_call)
-        return unsub
+        @callback
+        def _is_climate_back(event_data: Mapping[str, Any]) -> bool:
+            old = event_data.get("old_state")
+            return bool(
+                str(event_data.get("entity_id", "")).startswith("climate.")
+                and old is not None
+                and old.state in ("unavailable", "unknown")
+            )
+
+        @callback
+        def _back(event: Event) -> None:
+            # Back between two readings (a unit restarting after a power cut): its next state is no switch
+            self.forget_readings(event.data["entity_id"])
+
+        unsubs: list[Callable[[], None]] = [
+            hass.bus.async_listen(EVENT_CALL_SERVICE, _record, event_filter=_is_climate_call),
+            hass.bus.async_listen(EVENT_STATE_CHANGED, _back, event_filter=_is_climate_back),
+        ]
+
+        def _unsub() -> None:
+            for unsub in unsubs:
+                unsub()
+
+        return _unsub
 
     def note_command(
         self, entity_id: str, service: str, data: Mapping[str, Any], *, switch_to: str | None = None
     ) -> None:
         """Remember a command RoomMind sent to *entity_id*; *switch_to* is the mode it switches to."""
         now = self._now()
+        commands = [t for t in self._commands.get(entity_id, []) if now - t < DEVICE_SETPOINT_ECHO_SECONDS]
+        self._commands[entity_id] = [*commands, now]
         pending = self._switch.get(entity_id)
         # Resent every cycle while the device does not show it yet; the first send starts the wait
         if switch_to is not None and not (pending is not None and pending.mode == switch_to and not pending.shown):
@@ -163,6 +198,58 @@ class DeviceSetpointTracker:
                 recent = [s for s in self._sent.get(key, []) if now - s[0] < DEVICE_SETPOINT_ECHO_SECONDS]
                 seen = self._seen.get(key)
                 self._sent[key] = [*recent, (now, value, seen[0] if seen is not None else None)]
+
+    def observe_mode(self, entity_id: str, hvac_state: str, changed_age: float | None = None) -> str | None:
+        """Fold in the device's hvac mode; "off" or "on" when someone else switched it since the last reading.
+
+        *changed_age*: seconds since the device's state last changed, None if unknown.
+        A first reading, one after a gap and the first after unavailable only set the baseline.
+        """
+        now = self._now()
+        on = hvac_state != "off"
+        last = self._power.get(entity_id)
+        self._power[entity_id] = (on, now)
+        switch = self._switch.get(entity_id)
+        switched = (
+            last is not None
+            and now - last[1] < DEVICE_SETPOINT_GAP_SECONDS
+            and last[0] != on
+            and not self._own_switch(entity_id, hvac_state, switch, now, last[1], changed_age)
+        )
+        if switch is not None and _shows(switch.mode, hvac_state) and not switch.shown:
+            switch.shown = True
+        if not switched:
+            return None
+        return "on" if on else "off"
+
+    def _own_switch(
+        self,
+        entity_id: str,
+        hvac_state: str,
+        switch: _ModeSwitch | None,
+        now: float,
+        last_seen: float,
+        changed_age: float | None,
+    ) -> bool:
+        """True when RoomMind may have caused the switch to *hvac_state* the device shows now."""
+        commands = self._commands.get(entity_id, [])
+        if (
+            switch is not None
+            and not switch.shown
+            and _shows(switch.mode, hvac_state)
+            and any(now - t < DEVICE_SETPOINT_ECHO_SECONDS for t in commands)
+        ):
+            # Its own switch, shown for the first time (late, while still being sent)
+            return True
+        if switch is not None and now - switch.at < DEVICE_SETPOINT_SETTLE_SECONDS:
+            # A mode change passing through off, or a refused switch the device falls back from
+            # after showing it (#626; a cloud poll may take minutes)
+            return True
+        if changed_age is None:
+            # Unknown when it switched: any command since shortly before the last reading may have caused it
+            return any(t > last_seen - DEVICE_SETPOINT_MODE_REPORT_SECONDS for t in commands)
+        changed_at = now - changed_age
+        return any(0 <= changed_at - t < DEVICE_SETPOINT_MODE_REPORT_SECONDS for t in commands)
 
     def _settling(self, entity_id: str, hvac_state: str, now: float) -> bool:
         """True while a setpoint report may still be the device's answer to a mode switch RoomMind sent.
@@ -201,6 +288,9 @@ class DeviceSetpointTracker:
         """
         now = self._now()
         settling = self._settling(entity_id, hvac_state, now)
+        if hvac_state == "off" and now - self._state[entity_id][1] < DEVICE_SETPOINT_MODE_REPORT_SECONDS:
+            # Just switched off: a setpoint the integration reports separately belongs to the switch
+            settling = True
         changes: dict[str, tuple[float, float]] = {}
         for attr in SETPOINT_ATTRS:
             value = _as_float(attributes.get(attr))
@@ -271,11 +361,14 @@ class DeviceSetpointTracker:
         for attr in SETPOINT_ATTRS:
             for readings in (self._seen, self._shown, self._rounded):
                 readings.pop((entity_id, attr), None)
+        self._power.pop(entity_id, None)
 
     def prune(self, keep: set[str]) -> None:
         """Forget devices no room uses any more."""
         self._switch = {eid: s for eid, s in self._switch.items() if eid in keep}
         self._state = {eid: s for eid, s in self._state.items() if eid in keep}
+        self._power = {eid: p for eid, p in self._power.items() if eid in keep}
+        self._commands = {eid: c for eid, c in self._commands.items() if eid in keep}
         self._sent = {key: s for key, s in self._sent.items() if key[0] in keep}
         self._seen = {key: v for key, v in self._seen.items() if key[0] in keep}
         self._shown = {key: v for key, v in self._shown.items() if key[0] in keep}

@@ -23,6 +23,7 @@ from ..const import (
     MODE_IDLE,
     PRESENCE_OVERRIDE_PAUSE,
     is_override_active,
+    is_override_off,
     presence_override_mode,
 )
 from ..control.mpc_controller import (
@@ -235,6 +236,7 @@ async def _compute_target_forecast(
             room_vacant=room_vacant,
             away_heat=room.get("away_heat"),
             away_cool=room.get("away_cool"),
+            override_off=is_override_off(room),
         )
         targets, (shift_heat, shift_cool) = price_shifted(
             targets, ts, room, settings, price_signal, presence_away=presence_away, room_vacant=room_vacant
