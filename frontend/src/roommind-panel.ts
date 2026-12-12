@@ -89,6 +89,7 @@ export class RoomMindPanel extends LitElement {
   @state() private _hiddenRooms: string[] = [];
   @state() private _outdoorTemp: number | null = null;
   @state() private _controlMode: "mpc" | "bangbang" = "mpc";
+  @state() private _comfortWeight = 70;
   @state() private _climateControlActive = true;
   @state() private _presenceEnabled = false;
   @state() private _priceEntity = "";
@@ -549,6 +550,7 @@ export class RoomMindPanel extends LitElement {
         .scheduleOffAction=${this._scheduleOffAction}
         .controlMode=${this._controlMode}
         .outdoorHeatingMax=${this._outdoorHeatingMax}
+        .comfortWeight=${this._comfortWeight}
         @schedule-closed=${this._onScheduleClosed}
       ></rs-schedule-editor>`;
     }
@@ -612,6 +614,7 @@ export class RoomMindPanel extends LitElement {
             .controlMode=${this._controlMode}
             .outdoorHeatingMax=${this._outdoorHeatingMax}
             .coilDry=${this._coilDry}
+            .comfortWeight=${this._comfortWeight}
             .outdoorTemp=${this._outdoorTemp}
             .vacationActive=${this._vacationActive}
             .vacationUntil=${this._vacationUntil}
@@ -763,6 +766,7 @@ export class RoomMindPanel extends LitElement {
         floor_order?: string[];
         ha_floor_order?: string[];
         control_mode: "mpc" | "bangbang";
+        comfort_weight?: number;
         climate_control_active: boolean;
         presence_enabled: boolean;
         price_entity?: string;
@@ -807,6 +811,7 @@ export class RoomMindPanel extends LitElement {
       this._haFloorOrder = result.ha_floor_order ?? [];
       this._outdoorTemp = result.outdoor_temp ?? null;
       this._controlMode = result.control_mode ?? "mpc";
+      this._comfortWeight = result.comfort_weight ?? 70;
       this._climateControlActive = result.climate_control_active ?? true;
       this._presenceEnabled = result.presence_enabled ?? false;
       this._priceEntity = result.price_entity ?? "";
