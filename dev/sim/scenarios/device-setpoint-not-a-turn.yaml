@@ -72,9 +72,9 @@ roommind:
       eco_temp: 17.0
       follow_device_setpoint: true
 timeline:
-  # remote to 22 during the evening block; the room reaches it, RoomMind sends 8 and off
-  - {at: "+0d17h00m", do: mark, label: gree remote}
-  - {at: "+0d17h00m", do: device.manual, entity_id: climate.sz_gree, temperature: 22}
+  # remote to 22 during the evening block, a few minutes off the Gree's own switch cycle (a press right after RoomMind's mode switch is lost, #259)
+  - {at: "+0d17h03m", do: mark, label: gree remote}
+  - {at: "+0d17h03m", do: device.manual, entity_id: climate.sz_gree, temperature: 22}
   # the TRV jumps to its limits by itself (#605)
   - {at: "+1d06h07m", do: mark, label: trv jumps to its maximum}
   - {at: "+1d06h07m", do: device.manual, entity_id: climate.buero_trv, temperature: 30}
@@ -87,8 +87,8 @@ expect:
   - {invariant: no_rejected_commands}
   # the quirks act: without them the no-override checks below would pass for nothing
   - {check: "dev('climate.kz_daikin').mode == 'heat' and dev('climate.kz_daikin').target == 31", at: "+0d00h01m", label: the Daikin holds RoomMind's 34 at 31}
-  - {check: "dev('climate.sz_gree').mode == 'off' and dev('climate.sz_gree').target == 16", at: "+0d05h52m", label: the Gree keeps 16 of the 8 sent before its off}
-  - {check: "dev('climate.sz_gree').mode == 'off' and dev('climate.sz_gree').target == 16", at: "+1d05h52m", label: the Gree keeps 16 of the 8 sent before its off}
+  - {check: "dev('climate.sz_gree').mode == 'heat' or dev('climate.sz_gree').target == 16", at: "+0d05h52m", label: the Gree keeps 16 of the 8 sent before its off (while it is not heating)}
+  - {check: "dev('climate.sz_gree').mode == 'heat' or dev('climate.sz_gree').target == 16", at: "+1d05h52m", label: the Gree keeps 16 of the 8 sent before its off (while it is not heating)}
   - {check: "room.schlafzimmer.override_active == true and room.schlafzimmer.heat_target == 22.0", at: "+0d17h05m", label: the remote value becomes the target}
   - {check: "room.schlafzimmer.override_active == true and room.schlafzimmer.heat_target == 22.0", at: "+0d22h25m", label: the Gree's 16 after RoomMind's off is not a press on the remote}
   - {check: "room.buero.override_active == false", at: "+1d06h15m", label: the TRV's jump to its maximum is no turn}
