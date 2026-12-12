@@ -1081,8 +1081,9 @@ async def async_idle_device(
         was_boost = (
             current_temp_attr is not None and (shown is None or abs(float(current_temp_attr) - shown) > 1e-6)
         ) and (
-            active_t is None
-            or (
+            # No active target known (after a restart): not a boost, a slow head is not switched off for it
+            active_t is not None
+            and (
                 float(current_temp_attr)
                 > celsius_to_ha_temp(hass, active_t + sensor_offset + head_offset) + probe_step / 2
                 if side == "heat"
