@@ -231,6 +231,8 @@ export interface RoomConfig {
   /** An AC with `dry` may dry the room past humidity_max (#440); missing = on. */
   ac_dry_enabled?: boolean;
   preheat_enabled?: boolean;
+  /** Longest pre-heat lead while preheat_enabled is on (minutes); null = no limit of its own. */
+  preheat_max_minutes?: number | null;
   /** K the schedule target may move with the electricity price, 0 = off. */
   price_shift?: number;
   follow_device_setpoint?: boolean;

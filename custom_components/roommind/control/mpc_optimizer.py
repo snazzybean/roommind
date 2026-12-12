@@ -197,7 +197,7 @@ class MPCOptimizer:
     # Learned decay time of that afterglow in minutes (radiators); None uses the profile's
     residual_tau: float | None = None
     # Per plan block: the longest lead (blocks) the heat target there may be pre-heated
-    # for, from the schedule block's ``preheat`` or the room's switch; None = no limit.
+    # for, from the schedule block's ``preheat`` or the room's own lead; None = no limit.
     # Applies on top of preheat_max_blocks, which then only carries the slider.
     preheat_lead_blocks: list[int | None] | None = None
 

@@ -415,7 +415,7 @@ def _schedule_targets_at_time(
 
 
 # Block data key that sets pre-heating for a block: true/false, or the longest lead in
-# minutes. Absent: the room's switch (preheat_enabled).
+# minutes. Absent: the room's own lead (preheat_enabled, preheat_max_minutes).
 PREHEAT_BLOCK_KEY = "preheat"
 _UNSET: Any = object()
 _TRUE_WORDS = ("true", "on", "yes")
@@ -453,20 +453,37 @@ def _schedule_sets_preheat(schedule_blocks: dict) -> bool:
     return False
 
 
+def room_preheat_lead(room: dict) -> float | None:
+    """The room's own pre-heat lead in seconds: None unlimited, 0 switched off.
+
+    ``preheat_max_minutes`` limits the lead while ``preheat_enabled`` is on; unset or
+    unusable values leave it unlimited, as before the field existed.
+    """
+    if not room.get("preheat_enabled", True):
+        return 0.0
+    try:
+        minutes = float(room.get("preheat_max_minutes") or 0)
+    except (TypeError, ValueError):
+        return None
+    return minutes * 60.0 if math.isfinite(minutes) and minutes > 0 else None
+
+
 def make_preheat_lead_resolver(schedule_blocks: dict | None, room: dict) -> Callable[[float], float | None] | None:
     """How far ahead (seconds) the heat target in force at a time may be pre-heated for.
 
     None from the resolver: as far as the planner looks; 0: no pre-heat, not even
     within the planner's short lookahead (like the room's switch turned off). A schedule
-    block's ``preheat`` overrides the room's ``preheat_enabled`` for that block.
-    Returns None when no block sets ``preheat``: the room's switch alone applies.
+    block's ``preheat`` overrides the room's lead (``room_preheat_lead``) for that block.
+    Returns None when no block sets ``preheat`` and the room has no lead limit of its
+    own: the room's switch alone applies.
     """
-    if not schedule_blocks or not _schedule_sets_preheat(schedule_blocks):
+    room_lead = room_preheat_lead(room)
+    blocks_set = bool(schedule_blocks) and _schedule_sets_preheat(cast(dict, schedule_blocks))
+    if not blocks_set and (room_lead is None or room_lead == 0.0):
         return None
-    room_lead: float | None = None if room.get("preheat_enabled", True) else 0.0
 
     def lead(ts: float) -> float | None:
-        data = find_active_block(schedule_blocks, ts)
+        data = find_active_block(cast(dict, schedule_blocks), ts) if blocks_set else None
         parsed = parse_block_preheat(data.get(PREHEAT_BLOCK_KEY)) if data is not None else _UNSET
         return room_lead if parsed is _UNSET else cast(float | None, parsed)
 
