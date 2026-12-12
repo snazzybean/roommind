@@ -29,7 +29,6 @@ import {
 } from "../../utils/schedule-week";
 import {
   blockSliderPreheatLimit,
-  priorityLeadCap,
   sliderPreheatText,
   type PreheatSides,
   type RoomPreheat,
@@ -37,7 +36,6 @@ import {
 import "../shared/rs-segmented";
 import "../shared/rs-stepper";
 import "../shared/rs-number-field";
-import "../shared/rs-lead-slider";
 
 export interface BlockTempChange {
   heat?: number;
@@ -304,22 +302,20 @@ export class RsBlockForm extends LitElement {
       ></rs-segmented>
       ${
         kind === "limit"
-          ? html`<rs-lead-slider
+          ? html`<rs-number-field
               style="margin-top: var(--rs-space-3)"
               .label=${localize("schedule_editor.preheat_minutes", l)}
-              .language=${l}
+              suffix="min"
+              .min=${MIN_PREHEAT_MINUTES}
+              .max=${MAX_PREHEAT_MINUTES}
+              .step=${5}
               .value=${this._preheatMinutes}
-              .cap=${priorityLeadCap(this.comfortWeight)}
               @value-changed=${this._onPreheatMinutes}
-            ></rs-lead-slider>`
+            ></rs-number-field>`
           : nothing
       }
       <p class="hint">${localize(`schedule_editor.preheat_hint_${kind}`, l)}</p>
-      ${
-        slider !== null && kind !== "limit"
-          ? html`<p class="hint">${sliderPreheatText(slider, l)}</p>`
-          : nothing
-      }
+      ${slider !== null ? html`<p class="hint">${sliderPreheatText(slider, l)}</p>` : nothing}
     </div>`;
   }
 

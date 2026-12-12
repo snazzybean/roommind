@@ -98,11 +98,10 @@ describe("sliderPreheatLimit", () => {
     expect(sliderPreheatLimit("on", 0)).toBe(0);
   });
 
-  test("a limit: only where the slider is tighter", () => {
+  test("minutes set on the room apply as set, the slider does not cap them", () => {
     expect(sliderPreheatLimit(45, 35)).toBeNull();
-    expect(sliderPreheatLimit(360, 35)).toBeNull();
-    expect(sliderPreheatLimit(480, 35)).toBe(360);
-    expect(sliderPreheatLimit(120, 5)).toBe(50);
+    expect(sliderPreheatLimit(480, 35)).toBeNull();
+    expect(sliderPreheatLimit(120, 0)).toBeNull();
   });
 
   test("off: nothing to limit", () => {
@@ -114,6 +113,7 @@ describe("blockSliderPreheatLimit", () => {
   test("a block's own choice as for a room", () => {
     expect(blockSliderPreheatLimit("on", ["off"], 35)).toBe(360);
     expect(blockSliderPreheatLimit(45, ["on"], 35)).toBeNull();
+    expect(blockSliderPreheatLimit(480, ["on"], 35)).toBeNull();
     expect(blockSliderPreheatLimit("off", ["on"], 35)).toBeNull();
   });
 
@@ -121,8 +121,8 @@ describe("blockSliderPreheatLimit", () => {
     expect(blockSliderPreheatLimit("room", [45], 35)).toBeNull(); // the room's 45 min hold
     expect(blockSliderPreheatLimit("room", ["off"], 35)).toBeNull();
     expect(blockSliderPreheatLimit("room", ["on"], 35)).toBe(360);
-    expect(blockSliderPreheatLimit("room", [480], 35)).toBe(360);
-    expect(blockSliderPreheatLimit("room", ["off", 45, "on"], 35)).toBe(360); // cuts one of them
+    expect(blockSliderPreheatLimit("room", [480], 35)).toBeNull(); // minutes win over the slider
+    expect(blockSliderPreheatLimit("room", ["off", 45, "on"], 35)).toBe(360); // caps one of them
     expect(blockSliderPreheatLimit("room", [], 35)).toBeNull();
   });
 });

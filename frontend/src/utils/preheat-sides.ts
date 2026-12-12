@@ -63,13 +63,12 @@ export function roomPreheat(enabled: boolean, maxMinutes: number | null | undefi
 }
 
 /**
- * Lead the Priority slider allows (minutes, 0 = none) where it is tighter than the chosen one,
- * else null. The slider limits every lead below its default weight (`preheat_max_blocks`).
+ * Lead the Priority slider allows (minutes, 0 = none) where it caps the chosen one, else null.
+ * It caps only a lead without minutes of its own ("No limit"): minutes set on the room or the
+ * block apply as set (`_lead_allows` in the backend's optimizer).
  */
 export function sliderPreheatLimit(choice: RoomPreheat, comfortWeight: number): number | null {
-  const slider = priorityLeadCap(comfortWeight);
-  if (choice === "off" || slider === null) return null;
-  return typeof choice === "number" && choice <= slider ? null : slider;
+  return choice === "on" ? priorityLeadCap(comfortWeight) : null;
 }
 
 /** Lead the Priority slider allows (minutes, 0 = none); null from its default weight up. */
@@ -80,7 +79,7 @@ export function priorityLeadCap(comfortWeight: number): number | null {
 
 /**
  * The same for a schedule block. "Like the room" takes the choices of the rooms using the
- * schedule: the slider's lead where it is tighter than at least one of them, none without rooms.
+ * schedule: the slider's lead if at least one of them has no limit, none without rooms.
  */
 export function blockSliderPreheatLimit(
   choice: BlockPreheat,
@@ -95,7 +94,7 @@ export function blockSliderPreheatLimit(
   return null;
 }
 
-/** Note under a pre-heat choice the slider cuts: "Limited by the Priority slider to 50 min". */
+/** Note under "No limit" while the slider caps it: "The Priority slider … caps the lead at 50 min". */
 export function sliderPreheatText(minutes: number, l: string): string {
   return minutes > 0
     ? localize("schedule_editor.preheat_slider", l, { time: formatMinutes(minutes, l) })

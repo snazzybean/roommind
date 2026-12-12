@@ -22,7 +22,6 @@ import { inputStyles } from "../styles/input-styles";
 import { priceShiftLabel } from "./room-detail/rs-price-shift";
 import { isAdmin, isEditableSchedule, readWeek } from "../utils/schedule-api";
 import { dayTimes, nowInZone, type Week } from "../utils/schedule-week";
-import type { RoomPreheat } from "../utils/preheat-sides";
 import "./shared/rs-list-row";
 import "./shared/rs-info-icon";
 import "./schedule/rs-schedule-create";
@@ -31,25 +30,22 @@ import "./schedule/rs-day-timeline";
 /** Mirrors _WEEKDAYS in the backend's schedule_utils.py. */
 const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
-/** Texts of the pre-heat setting by the lead it controls. */
-export const PREHEAT_KEYS = {
+/** Texts of the pre-heat switch by the lead it controls. */
+const PREHEAT_KEYS = {
   heat: {
-    label: "schedule_editor.preheat",
+    label: "schedule.preheat_label",
     sub: "detail.schedule.preheat_sub",
     hint: "schedule.preheat_hint",
-    off: "schedule.preheat_off_hint",
   },
   cool: {
-    label: "schedule_editor.precool",
+    label: "schedule.precool_label",
     sub: "detail.schedule.precool_sub",
     hint: "schedule.precool_hint",
-    off: "schedule.precool_off_hint",
   },
   both: {
-    label: "schedule_editor.preheat_precool",
+    label: "schedule.preheat_precool_label",
     sub: "detail.schedule.preheat_precool_sub",
     hint: "schedule.preheat_precool_hint",
-    off: "schedule.preheat_precool_off_hint",
   },
 } as const;
 
@@ -85,8 +81,9 @@ export class RsScheduleSettings extends RsScheduleBase {
   @property({ type: Number }) public ecoCool = 27.0;
   @property({ type: String }) public climateMode: ClimateMode = "auto";
   @property({ attribute: false }) public scheduleTempWarnings: ScheduleTempWarning[] = [];
-  /** The room's pre-heat choice (on, off or a lead limit in minutes). */
-  @property({ attribute: false }) public preheat: RoomPreheat = "on";
+  @property({ type: Boolean }) public preheatEnabled = true;
+  /** The room's lead limit while pre-heating is on (minutes); null = no limit of its own. */
+  @property({ attribute: false }) public preheatMaxMinutes: number | null = null;
   /** Which lead the pre-heat switch controls here ("" hides it). */
   @property({ type: String }) public preheatSides: "" | "heat" | "cool" | "both" = "";
   @property({ type: Boolean }) public followDeviceSetpoint = false;
@@ -306,13 +303,35 @@ export class RsScheduleSettings extends RsScheduleBase {
       ${
         this.preheatSides
           ? html`<rs-list-row
-              clickable
-              chevron
+              switch
               wrap
               icon="mdi:clock-fast"
               .heading=${localize(PREHEAT_KEYS[this.preheatSides].label, l)}
               .secondary=${localize(PREHEAT_KEYS[this.preheatSides].sub, l)}
-              .value=${this._preheatValue(l)}
+              .checked=${this.preheatEnabled}
+              @toggle-changed=${(e: CustomEvent<boolean>) =>
+                this._fireValue("preheat-changed", e.detail)}
+            >
+              <rs-info-icon
+                slot="end"
+                .text=${localize(PREHEAT_KEYS[this.preheatSides].hint, l)}
+              ></rs-info-icon>
+            </rs-list-row>`
+          : nothing
+      }
+      ${
+        this.preheatSides && this.preheatEnabled
+          ? html`<rs-list-row
+              clickable
+              chevron
+              wrap
+              icon="mdi:timer-sand"
+              .heading=${localize("schedule.preheat_limit_label", l)}
+              .value=${
+                this.preheatMaxMinutes != null
+                  ? formatMinutes(this.preheatMaxMinutes, l)
+                  : localize("schedule_editor.preheat_on", l)
+              }
               @row-click=${open("preheat")}
             ></rs-list-row>`
           : nothing
@@ -407,11 +426,6 @@ export class RsScheduleSettings extends RsScheduleBase {
     if (!when.length) return localize("detail.schedule.eco_sub_manual", l);
     const list = new Intl.ListFormat(l, { type: "disjunction" }).format(when);
     return localize("detail.schedule.eco_sub", l, { when: list });
-  }
-
-  private _preheatValue(l: string): string {
-    if (typeof this.preheat === "number") return formatMinutes(this.preheat, l);
-    return localize(`schedule_editor.preheat_${this.preheat}`, l);
   }
 
   private _followSubText(l: string): string {

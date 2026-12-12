@@ -16,7 +16,7 @@ import type {
 } from "../types";
 import "./room-detail/rs-room-hero";
 import "./rs-schedule-settings";
-import { PREHEAT_KEYS, type ScheduleCardPart } from "./rs-schedule-settings";
+import type { ScheduleCardPart } from "./rs-schedule-settings";
 import "./room-detail/rs-target-temps";
 import "./room-detail/rs-price-shift";
 import "./room-detail/rs-room-preheat";
@@ -49,12 +49,7 @@ import { errorText } from "../utils/errors";
 import { showToast } from "../utils/toast";
 import { fireSaveStatus } from "../utils/events";
 import { deviceAbilities, modeFits, resolveHeatingSystemType } from "../utils/device-utils";
-import {
-  preheatSides,
-  roomPreheat,
-  type PreheatSides,
-  type RoomPreheat,
-} from "../utils/preheat-sides";
+import { preheatSides, type PreheatSides } from "../utils/preheat-sides";
 import { DEFAULT_CO2_THRESHOLD, DEFAULT_OCCUPANCY_ECO_DELAY } from "../utils/constants";
 import { NO_OVERRIDE, type EffectiveOverride } from "../utils/override";
 import { tokens } from "../styles/tokens";
@@ -724,7 +719,8 @@ export class RsRoomDetail extends LitElement {
           .awayCool=${this._awayCool}
           .climateMode=${this._climateMode}
           .scheduleTempWarnings=${live?.schedule_temp_warnings ?? []}
-          .preheat=${roomPreheat(this._preheatEnabled, this._preheatMaxMinutes)}
+          .preheatEnabled=${this._preheatEnabled}
+          .preheatMaxMinutes=${this._preheatMaxMinutes}
           .followDeviceSetpoint=${this._followDeviceSetpoint}
           .overrideDurationMode=${this._overrideDurationMode}
           .overrideDurationMinutes=${this._overrideDurationMinutes}
@@ -736,6 +732,7 @@ export class RsRoomDetail extends LitElement {
           .presenceActive=${this._presenceActive()}
           .occupancyEco=${this._occupancyEcoEnabled && this._selectedOccupancySensors.size > 0}
           .editing=${false}
+          @preheat-changed=${this._onPreheatChanged}
           @follow-device-setpoint-changed=${this._onFollowDeviceSetpointChanged}
         ></rs-schedule-settings>
       </rs-list-card>
@@ -1018,25 +1015,22 @@ export class RsRoomDetail extends LitElement {
             @price-shift-changed=${this._onPriceShiftChanged}
           ></rs-price-shift>
         </rs-edit-dialog>`;
-      case "preheat": {
-        const keys = PREHEAT_KEYS[this._preheatSides() || "heat"];
+      case "preheat":
         return html`<rs-edit-dialog
           open
-          icon="mdi:clock-fast"
-          .heading=${localize(keys.label, lang)}
+          icon="mdi:timer-sand"
+          .heading=${localize("schedule.preheat_limit_label", lang)}
           .error=${this._error}
           @rs-dialog-closed=${this._closeEdit}
         >
           <rs-room-preheat
             .hass=${this.hass}
-            .preheat=${roomPreheat(this._preheatEnabled, this._preheatMaxMinutes)}
-            .intro=${localize(keys.hint, lang)}
-            .offText=${localize(keys.off, lang)}
+            .minutes=${this._preheatMaxMinutes}
+            .intro=${localize("schedule.preheat_limit_intro", lang)}
             .comfortWeight=${this.comfortWeight}
-            @preheat-changed=${this._onPreheatChanged}
+            @preheat-limit-changed=${this._onPreheatLimitChanged}
           ></rs-room-preheat>
         </rs-edit-dialog>`;
-      }
       case "manual":
         return html`<rs-edit-dialog
           open
@@ -1378,10 +1372,14 @@ export class RsRoomDetail extends LitElement {
     });
   }
 
-  private _onPreheatChanged(e: CustomEvent<{ value: RoomPreheat }>) {
-    const value = e.detail.value;
-    this._preheatEnabled = value !== "off";
-    this._preheatMaxMinutes = typeof value === "number" ? value : null;
+  /** The switch keeps the minutes: turned on again, the room's limit comes back. */
+  private _onPreheatChanged(e: CustomEvent<{ value: boolean }>) {
+    this._preheatEnabled = e.detail.value;
+    this._autoSave();
+  }
+
+  private _onPreheatLimitChanged(e: CustomEvent<{ value: number | null }>) {
+    this._preheatMaxMinutes = e.detail.value;
     this._autoSave();
   }
 

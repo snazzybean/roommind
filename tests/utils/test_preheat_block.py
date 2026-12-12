@@ -135,8 +135,10 @@ def test_block_lead_shorter_than_the_rise_waits():
     assert plan.preheat_blocks == 36
 
 
-def test_slider_limit_still_applies_on_top():
+def test_slider_caps_a_lead_without_minutes():
+    """A block (or room) with no limit of its own stays capped by the slider."""
     assert _plan(18.0, rise_at=36, lead_at_rise=None, preheat_max_blocks=12).actions[0] == MODE_IDLE
+    assert _plan(18.0, rise_at=36, lead_at_rise=None, preheat_max_blocks=48).actions[0] == MODE_HEATING
 
 
 # ---------------------------------------------------------------------------
@@ -228,13 +230,14 @@ async def test_forecast_carries_the_block_lead():
 SMALL_AC = RCModel(C=1.0, U=0.05, Q_heat=3.0, Q_cool=2.0)
 
 
-def _precool(lead_at_fall, *, n=72, fall_at=18):
+def _precool(lead_at_fall, *, n=72, fall_at=18, preheat_max_blocks=None):
     cool = [27.0] * fall_at + [24.0] * (n - fall_at)
     opt = MPCOptimizer(
         SMALL_AC,
         can_heat=False,
         can_cool=True,
         cool_min_run_blocks=2,
+        preheat_max_blocks=preheat_max_blocks,
         preheat_lead_blocks=[None] * fall_at + [lead_at_fall] * (n - fall_at),
     )
     return opt.optimize(
@@ -251,6 +254,12 @@ def test_block_lead_limits_the_precool():
     assert _precool(0).actions[0] == MODE_IDLE  # preheat: false
     assert _precool(12).actions[0] == MODE_IDLE  # 1 h lead, block 1.5 h away
     assert _precool(18).actions[0] == MODE_COOLING
+
+
+def test_lead_minutes_win_over_the_slider_for_pre_cooling():
+    # Block 1.5 h away, 1 h slider: no limit of its own waits, 2 h set on the block cools now
+    assert _precool(None, preheat_max_blocks=12).actions[0] == MODE_IDLE
+    assert _precool(24, preheat_max_blocks=12).actions[0] == MODE_COOLING
 
 
 def test_controller_passes_the_block_leads_to_the_optimizer(monkeypatch):
@@ -349,7 +358,7 @@ def test_block_like_the_room_inherits_the_minutes():
 
 
 def test_room_limit_and_slider_both_reach_the_optimizer(monkeypatch):
-    """The slider keeps its own cap; the room's limit comes as the lead, the tighter one wins."""
+    """The slider keeps its own cap for leads without minutes; the room's limit comes as the lead."""
     seen: dict = {}
 
     def fake_optimize(self, **kwargs):
@@ -378,11 +387,17 @@ def test_room_limit_and_slider_both_reach_the_optimizer(monkeypatch):
     assert set(seen["leads"]) == {9}
 
 
-def test_tighter_of_room_limit_and_slider_holds():
-    # Block 3 h away. 1 h slider with 2 h or 3 h room lead: the slider waits; 4 h slider: the 3 h lead runs
+def test_lead_minutes_win_over_the_slider():
+    """Minutes set on the room or the block apply as set, above or below the slider's cap."""
+    # Block 3 h away, 1 h slider: a 3 h lead runs, a 2 h lead waits for its own limit
+    plan = _plan(18.0, rise_at=36, lead_at_rise=36, preheat_max_blocks=12)
+    assert plan.actions[0] == MODE_HEATING
+    assert plan.preheat_blocks == 36
     assert _plan(18.0, rise_at=36, lead_at_rise=24, preheat_max_blocks=12).actions[0] == MODE_IDLE
-    assert _plan(18.0, rise_at=36, lead_at_rise=36, preheat_max_blocks=12).actions[0] == MODE_IDLE
-    assert _plan(18.0, rise_at=36, lead_at_rise=36, preheat_max_blocks=48).actions[0] == MODE_HEATING
+    # 4 h slider: a 2 h lead still waits
+    assert _plan(18.0, rise_at=36, lead_at_rise=24, preheat_max_blocks=48).actions[0] == MODE_IDLE
+    # A slider at full Efficiency (no lead) does not stop minutes set by hand
+    assert _plan(18.0, rise_at=36, lead_at_rise=36, preheat_max_blocks=0).actions[0] == MODE_HEATING
 
 
 @pytest.mark.asyncio

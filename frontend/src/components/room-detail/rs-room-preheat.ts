@@ -8,31 +8,26 @@ import {
   MAX_PREHEAT_MINUTES,
   MIN_PREHEAT_MINUTES,
 } from "../../utils/schedule-week";
-import {
-  priorityLeadCap,
-  sliderPreheatLimit,
-  sliderPreheatText,
-  type RoomPreheat,
-} from "../../utils/preheat-sides";
+import { priorityLeadCap, sliderPreheatText } from "../../utils/preheat-sides";
 import "../shared/rs-segmented";
-import "../shared/rs-lead-slider";
+import "../shared/rs-number-field";
 
 /**
- * Content of the room's pre-heat dialog: on, limited to a number of minutes, or off, like a
- * schedule block's choice. Fires `preheat-changed` with `{ value }` (a `RoomPreheat`).
+ * Content of the room's pre-heat lead dialog, while pre-heating is on: no limit, or limited to a
+ * number of minutes like a schedule block. Fires `preheat-limit-changed` with `{ value }`
+ * (minutes, null = no limit).
  */
 @customElement("rs-room-preheat")
 export class RsRoomPreheat extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
-  @property({ attribute: false }) public preheat: RoomPreheat = "on";
+  /** The room's lead limit in minutes; null = no limit of its own. */
+  @property({ attribute: false }) public minutes: number | null = null;
   /** Intro text for the lead this controls (heating, cooling or both). */
   @property({ type: String }) public intro = "";
-  /** What "Off" does for the lead this controls. */
-  @property({ type: String }) public offText = "";
-  /** Priority slider (settings), which limits the lead on top. */
+  /** Priority slider (settings), which caps the lead without a limit. */
   @property({ type: Number }) public comfortWeight = 70;
 
-  /** Lead limit shown for "limit", kept while switching between the choices. */
+  /** Minutes shown for "Limited", kept while switching between the choices. */
   @state() private _minutes = DEFAULT_PREHEAT_MINUTES;
 
   static styles = [
@@ -58,51 +53,47 @@ export class RsRoomPreheat extends LitElement {
   ];
 
   protected willUpdate(changed: PropertyValues<this>): void {
-    if (changed.has("preheat") && typeof this.preheat === "number") this._minutes = this.preheat;
+    if (changed.has("minutes") && this.minutes != null) this._minutes = this.minutes;
   }
 
   render() {
     const l = this.hass.language;
-    const kind = typeof this.preheat === "number" ? "limit" : this.preheat;
-    const slider = sliderPreheatLimit(this.preheat, this.comfortWeight);
+    const kind = this.minutes != null ? "limit" : "on";
+    const cap = kind === "on" ? priorityLeadCap(this.comfortWeight) : null;
     return html`
       <p class="intro">${this.intro}</p>
       <rs-segmented
         wrap
-        .label=${localize("schedule_editor.preheat", l)}
+        .label=${localize("schedule.preheat_limit_label", l)}
         .options=${[
           { value: "on", label: localize("schedule_editor.preheat_on", l) },
           { value: "limit", label: localize("schedule_editor.preheat_limit", l) },
-          { value: "off", label: localize("schedule_editor.preheat_off", l) },
         ]}
         .value=${kind}
         @value-changed=${this._onKind}
       ></rs-segmented>
       ${
         kind === "limit"
-          ? html`<rs-lead-slider
+          ? html`<rs-number-field
               style="margin-top: var(--rs-space-3)"
               .label=${localize("schedule_editor.preheat_minutes", l)}
-              .language=${l}
+              suffix="min"
+              .min=${MIN_PREHEAT_MINUTES}
+              .max=${MAX_PREHEAT_MINUTES}
+              .step=${5}
               .value=${this._minutes}
-              .cap=${priorityLeadCap(this.comfortWeight)}
               @value-changed=${this._onMinutes}
-            ></rs-lead-slider>`
+            ></rs-number-field>`
           : nothing
       }
-      ${kind === "off" && this.offText ? html`<p class="hint">${this.offText}</p>` : nothing}
-      ${
-        slider !== null && kind !== "limit"
-          ? html`<p class="hint">${sliderPreheatText(slider, l)}</p>`
-          : nothing
-      }
+      <p class="hint">${localize(`schedule.preheat_limit_hint_${kind}`, l)}</p>
+      ${cap !== null ? html`<p class="hint">${sliderPreheatText(cap, l)}</p>` : nothing}
     `;
   }
 
   private _onKind(e: CustomEvent<{ value: string }>) {
     e.stopPropagation();
-    const kind = e.detail.value;
-    this._fire(kind === "limit" ? this._minutes : (kind as RoomPreheat));
+    this._fire(e.detail.value === "limit" ? this._minutes : null);
   }
 
   private _onMinutes(e: CustomEvent<{ value: number | null }>) {
@@ -115,9 +106,13 @@ export class RsRoomPreheat extends LitElement {
     this._fire(this._minutes);
   }
 
-  private _fire(value: RoomPreheat) {
+  private _fire(value: number | null) {
     this.dispatchEvent(
-      new CustomEvent("preheat-changed", { detail: { value }, bubbles: true, composed: true }),
+      new CustomEvent("preheat-limit-changed", {
+        detail: { value },
+        bubbles: true,
+        composed: true,
+      }),
     );
   }
 }

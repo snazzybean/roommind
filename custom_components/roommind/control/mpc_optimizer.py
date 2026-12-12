@@ -197,8 +197,9 @@ class MPCOptimizer:
     # Learned decay time of that afterglow in minutes (radiators); None uses the profile's
     residual_tau: float | None = None
     # Per plan block: the longest lead (blocks) the heat target there may be pre-heated
-    # for, from the schedule block's ``preheat`` or the room's own lead; None = no limit.
-    # Applies on top of preheat_max_blocks, which then only carries the slider.
+    # for, from the schedule block's ``preheat`` or the room's own lead. A number applies
+    # as set, also beyond preheat_max_blocks; None (no limit of its own) is capped by
+    # preheat_max_blocks, which then only carries the slider.
     preheat_lead_blocks: list[int | None] | None = None
 
     def __post_init__(self) -> None:
@@ -624,7 +625,7 @@ class MPCOptimizer:
         """
         n = len(heat_target_series)
         now = heat_target_series[i]
-        if self.preheat_max_blocks is not None:
+        if self.preheat_max_blocks is not None and self.preheat_lead_blocks is None:
             n = min(n, i + self.preheat_max_blocks + 1)
         schedule = schedule_heat_series if schedule_heat_series is not None else heat_target_series
         if goal is None:
@@ -757,7 +758,7 @@ class MPCOptimizer:
         """
         n = len(cool_target_series)
         now = cool_target_series[i]
-        if self.preheat_max_blocks is not None:
+        if self.preheat_max_blocks is not None and self.preheat_lead_blocks is None:
             n = min(n, i + self.preheat_max_blocks + 1)
         schedule = schedule_cool_series if schedule_cool_series is not None else cool_target_series
         if goal is None:
@@ -869,11 +870,18 @@ class MPCOptimizer:
         return True
 
     def _lead_allows(self, i: int, j: int) -> bool:
-        """Whether block *i* may already pre-heat (pre-cool) for the target at block *j*."""
+        """Whether block *i* may already pre-heat (pre-cool) for the target at block *j*.
+
+        A lead of its own (room or schedule block minutes) applies as set; without one
+        (None) the slider's ``preheat_max_blocks`` caps it. Without per-block leads the
+        slider is applied by the callers cutting their scan instead.
+        """
         leads = self.preheat_lead_blocks
-        if leads is None or j >= len(leads):
+        if leads is None:
             return True
-        lead = leads[j]
+        lead = leads[j] if j < len(leads) else None
+        if lead is None:
+            lead = self.preheat_max_blocks
         return lead is None or j - i <= lead
 
     def simulate_plan(

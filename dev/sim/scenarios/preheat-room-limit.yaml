@@ -4,9 +4,12 @@ description: >
   evening block (comfort 21 from 16:30, eco 18 before), both rooms limited to 45 minutes:
   Buero's block has no preheat, so the room's limit applies; Kueche's block says
   preheat: true and pre-heats as far as it needs. Radiators get reserve (design_factor 2.5),
-  as in preheat-schedule-block.
+  as in preheat-schedule-block. From the evening of day 4 the Priority slider caps the lead
+  at 100 minutes (comfort_weight 10) and Buero's limit goes to 4 hours, above that cap: the
+  minutes apply as set, so Buero starts well before 14:30, while Kueche's block without
+  minutes is capped by the slider and starts only about 100 minutes ahead (#615).
 tags: [mpc, schedule, preheat]
-refs: [478, 521]
+refs: [478, 521, 615]
 start: 2026-01-12T00:00
 duration: 5d
 location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
@@ -51,6 +54,9 @@ roommind:
       comfort_temp: 21.0
       eco_temp: 18.0
       preheat_max_minutes: 45
+timeline:
+  - {at: "+3d18h", do: roommind.ws, type: roommind/settings/save, comfort_weight: 10}
+  - {at: "+3d18h", do: roommind.ws, type: roommind/rooms/save, area_id: buero, preheat_max_minutes: 240}
 expect:
   - {check: "room.kueche.mode == 'heating'", at: "+1d15h30m", label: the block pre-heats earlier than the room's limit (day 2)}
   - {check: "room.buero.mode == 'idle'", at: "+1d15h30m", label: room lead of 45 minutes not started yet (day 2)}
@@ -58,4 +64,6 @@ expect:
   - {check: "room.kueche.mode == 'heating'", at: "+3d15h30m", label: the block pre-heats earlier than the room's limit (day 4)}
   - {check: "room.buero.mode == 'idle'", at: "+3d15h30m", label: room lead of 45 minutes not started yet (day 4)}
   - {check: "room.buero.mode == 'heating'", at: "+3d16h00m", label: room lead of 45 minutes running (day 4)}
+  - {check: "room.buero.preheat is not None", at: "+4d14h20m", label: "room lead of 4 h above the slider's cap of 100 min running (day 5)"}
+  - {check: "room.kueche.preheat is None", at: "+4d14h20m", label: "block without minutes capped by the slider, not started yet (day 5)"}
   - {invariant: target_never_empty}
