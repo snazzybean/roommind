@@ -60,10 +60,19 @@ class _Held(NamedTuple):
         return ValveEntities(self.opening_eid, self.closing_eid, self.idle_opening)
 
 
+class _Release(NamedTuple):
+    at: float  # monotonic
+    resends: int
+    opening_eid: str
+    closing_eid: str
+    idle_opening: bool
+    before: tuple[float | None, float | None]  # what the degrees showed when the release went out
+
+
 # climate entity -> last position sent to the device (a write may still get lost on the way, #640)
 _valve_sent: dict[str, _Held] = {}
 # climate entity -> (position, closing mode) of a release sent whose degrees may not have arrived yet (#640)
-_releasing: dict[str, tuple[_Held, bool]] = {}
+_releasing: dict[str, _Release] = {}
 # climate entity -> closing mode its degrees were checked in since the start without RoomMind holding them
 _checked: dict[str, bool] = {}
 # climate entities with a single valve position entity (#537) that got a write no release has
@@ -142,7 +151,20 @@ def _shows(hass: HomeAssistant, entity_id: str, pct: int) -> bool | None:
     if limits is None or current is None:
         return None
     lo, hi, step = limits
-    return abs(current - _scaled(pct, lo, hi, step)) < max(step / 2, (hi - lo) / 100)
+    return abs(current - _scaled(pct, lo, hi, step)) < _tolerance(lo, hi, step)
+
+
+def _still_reads(hass: HomeAssistant, entity_id: str, value: float | None) -> bool | None:
+    """Whether the entity still shows ``value``, None while it has no usable state."""
+    limits = _number_range(hass, entity_id)
+    current = _current(hass, entity_id)
+    if limits is None or current is None:
+        return None
+    return value is not None and abs(current - value) < _tolerance(*limits)
+
+
+def _tolerance(lo: float, hi: float, step: float) -> float:
+    return max(step / 2, (hi - lo) / 100)
 
 
 def _degrees_shown(hass: HomeAssistant, held: _Held) -> tuple[bool | None, bool | None]:
@@ -151,14 +173,14 @@ def _degrees_shown(hass: HomeAssistant, held: _Held) -> tuple[bool | None, bool 
     return _shows(hass, held.opening_eid, held.pct), _shows(hass, held.closing_eid, closing_pct)
 
 
-def _log_resend(held: _Held, area_id: str, climate_eid: str, what: str) -> None:
-    log = _LOGGER.warning if held.resends == 0 else _LOGGER.debug
+def _log_resend(resends: int, area_id: str, climate_eid: str, what: str) -> None:
+    log = _LOGGER.warning if resends == 0 else _LOGGER.debug
     log("Area '%s': the valve of '%s' does not show the %s sent, sending it again", area_id, climate_eid, what)
 
 
-def _resend_due(held: _Held) -> float:
-    """Seconds after a send its position goes out again when the degree entities do not show it."""
-    return float(min(VALVE_DWELL_SECONDS * 2 ** min(held.resends, 8), VALVE_RESEND_MAX_SECONDS))
+def _resend_due(resends: int) -> float:
+    """Seconds after a send it goes out again when the degree entities do not show it."""
+    return float(min(VALVE_DWELL_SECONDS * 2 ** min(resends, 8), VALVE_RESEND_MAX_SECONDS))
 
 
 async def _async_set_number(
@@ -233,7 +255,7 @@ async def async_set_valve(
     if held is not None and held.valve == (opening_eid, closing_eid, idle_opening):
         target_moved = target is not None and (held.target is None or abs(target - held.target) > 0.05)
         resend = single and _now() - held.at >= VALVE_SINGLE_RESEND_SECONDS
-        if not single and _now() - held.at >= _resend_due(held):
+        if not single and _now() - held.at >= _resend_due(held.resends):
             # A write the device never got still reads as sent: send again what the entities do not show.
             # Not while one has no state: half a resend would drop the held position.
             shown = _degrees_shown(hass, held)
@@ -251,7 +273,7 @@ async def async_set_valve(
             if not single:
                 resends = held.resends + 1
                 arrived = (shown[0] is True, shown[1] is True)
-                _log_resend(held, area_id, climate_eid, f"opening of {pct} %")
+                _log_resend(held.resends, area_id, climate_eid, f"opening of {pct} %")
         elif not urgent and not target_moved and _now() - held.at < VALVE_DWELL_SECONDS:
             return
     # Whatever reaches the device from here on has to be released again
@@ -316,6 +338,7 @@ async def async_release_valve(
         written = held is not None or climate_eid in _single_written
         results = [await _async_set_number(hass, opening_eid, 0, area_id, force=written)]
     else:
+        before = (_current(hass, opening_eid), _current(hass, closing_eid))
         results = [
             await _async_set_number(hass, opening_eid, 100, area_id, force=force),
             await _async_set_number(hass, closing_eid, 0 if idle_opening else 100, area_id, force=force),
@@ -326,7 +349,7 @@ async def async_release_valve(
     _single_written.discard(climate_eid)
     _checked[climate_eid] = idle_opening
     if held is not None and closing_eid:
-        _releasing[climate_eid] = (held._replace(at=_now(), resends=0), idle_opening)
+        _releasing[climate_eid] = _Release(_now(), 0, opening_eid, closing_eid, idle_opening, before)
     if hand_back and held is not None and held.target is not None:
         try:
             await async_device_call(
@@ -346,37 +369,34 @@ async def async_release_valve(
 async def _async_release_again(
     hass: HomeAssistant, climate_eid: str, opening_eid: str, closing_eid: str, area_id: str, idle_opening: bool
 ) -> None:
-    """Send a release again to the degrees that still show the position it released (#640).
+    """Send a release again to the degrees that still show what they showed when it went out (#640).
 
     Same timing as a lost position in ``async_set_valve``. A degree that shows anything else
-    got the release or was set by hand after it and stays (one set by hand to the position
-    held before the release looks like a lost release); the record ends with the last one.
+    got the release or was set by hand after it and stays (one set by hand back to its value
+    before the release looks like a lost release); the record ends with the last one.
     """
     record = _releasing.get(climate_eid)
     if record is None:
         return
-    held, released_in = record
-    if held.valve[:2] != (opening_eid, closing_eid) or released_in != idle_opening:
+    if (record.opening_eid, record.closing_eid, record.idle_opening) != (opening_eid, closing_eid, idle_opening):
         _releasing.pop(climate_eid)
         return
-    shown = _degrees_shown(hass, held)
-    if None in shown:
-        return
     release = ((opening_eid, 100), (closing_eid, 0 if idle_opening else 100))
-    # A degree whose held value reads as its release value gives no sign either way
-    lost = [
-        (eid, pct) for (eid, pct), still in zip(release, shown, strict=True) if still and not _shows(hass, eid, pct)
-    ]
+    still = [_still_reads(hass, eid, value) for (eid, _), value in zip(release, record.before, strict=True)]
+    if None in still:
+        return
+    # A degree whose old value reads as its release value gives no sign either way
+    lost = [(eid, pct) for (eid, pct), old in zip(release, still, strict=True) if old and not _shows(hass, eid, pct)]
     if not lost:
         _releasing.pop(climate_eid)
         return
-    if _now() - held.at < _resend_due(held):
+    if _now() - record.at < _resend_due(record.resends):
         return
-    _log_resend(held, area_id, climate_eid, "release")
+    _log_resend(record.resends, area_id, climate_eid, "release")
     for eid, pct in lost:
         await _async_set_number(hass, eid, pct, area_id)
     # Also after a failed call: the wait grows like after a write that got lost
-    _releasing[climate_eid] = (held._replace(at=_now(), resends=held.resends + 1), idle_opening)
+    _releasing[climate_eid] = record._replace(at=_now(), resends=record.resends + 1)
 
 
 async def async_release_orphaned_valves(hass: HomeAssistant, configured: dict[str, ValveEntities]) -> None:
