@@ -1004,6 +1004,17 @@ async def test_a_release_the_trv_never_got_is_sent_again():
 
 
 @pytest.mark.asyncio
+async def test_a_lost_release_after_a_lost_position_is_sent_again():
+    """The degrees still show the position before the lost one: the release has to go out again too."""
+    states = {OPEN: _number(19), CLOSE: _number(81)}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 9, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 1000.0)
+
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == [(OPEN, 100.0), (CLOSE, 100.0)]
+
+
+@pytest.mark.asyncio
 async def test_a_lost_idle_opening_release_goes_out_in_its_mode():
     hass = _hass({OPEN: _number(30), CLOSE: _number(30)})
     direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, None, OPEN, CLOSE, True)
