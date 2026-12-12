@@ -227,6 +227,7 @@ async def async_set_valve(
     held = _valve_sent.get(climate_eid)
     resend = False
     resends = 0
+    arrived = (False, False)  # degrees a resend leaves alone: they show the held position
     if held is not None and held.valve == (opening_eid, closing_eid, idle_opening):
         target_moved = target is not None and (held.target is None or abs(target - held.target) > 0.05)
         resend = single and _now() - held.at >= VALVE_SINGLE_RESEND_SECONDS
@@ -247,6 +248,7 @@ async def async_set_valve(
             pct = held.pct
             if not single:
                 resends = held.resends + 1
+                arrived = (shown[0] is True, shown[1] is True)
                 _log_resend(held, area_id, climate_eid, f"opening of {pct} %")
         elif not urgent and not target_moved and _now() - held.at < VALVE_DWELL_SECONDS:
             return
@@ -260,8 +262,8 @@ async def async_set_valve(
         results = [await _async_set_number(hass, opening_eid, pct, area_id, force=True)]
     else:
         results = [
-            await _async_set_number(hass, opening_eid, pct, area_id),
-            await _async_set_number(hass, closing_eid, pct if idle_opening else 100 - pct, area_id),
+            arrived[0] or await _async_set_number(hass, opening_eid, pct, area_id),
+            arrived[1] or await _async_set_number(hass, closing_eid, pct if idle_opening else 100 - pct, area_id),
         ]
     if None in results:
         # Try again next cycle; a half-applied position is not remembered as held
@@ -342,10 +344,10 @@ async def async_release_valve(
 async def _async_release_again(
     hass: HomeAssistant, climate_eid: str, opening_eid: str, closing_eid: str, area_id: str, idle_opening: bool
 ) -> None:
-    """Send a release again while the degrees still show the position it released (#640).
+    """Send a release again to the degrees that still show the position it released (#640).
 
-    Same timing as a lost position in ``async_set_valve``. Degrees that show anything else
-    were set by hand after the release, or the release arrived: nothing goes out then.
+    Same timing as a lost position in ``async_set_valve``. A degree that shows anything else
+    got the release or was set by hand after it and stays; the record ends with the last one.
     """
     record = _releasing.get(climate_eid)
     if record is None:
@@ -355,14 +357,20 @@ async def _async_release_again(
         _releasing.pop(climate_eid)
         return
     shown = _degrees_shown(hass, held)
-    if _now() - held.at < _resend_due(held) or None in shown:
+    if None in shown:
         return
-    if not all(shown):
+    held_closing = held.pct if held.idle_opening else 100 - held.pct
+    release = ((opening_eid, 100, held.pct), (closing_eid, 0 if idle_opening else 100, held_closing))
+    # A degree whose held value is its release value gives no sign either way
+    lost = [(eid, pct) for (eid, pct, was), still in zip(release, shown, strict=True) if still and pct != was]
+    if not lost:
         _releasing.pop(climate_eid)
         return
+    if _now() - held.at < _resend_due(held):
+        return
     _log_resend(held, area_id, climate_eid, "release")
-    await _async_set_number(hass, opening_eid, 100, area_id)
-    await _async_set_number(hass, closing_eid, 0 if idle_opening else 100, area_id)
+    for eid, pct in lost:
+        await _async_set_number(hass, eid, pct, area_id)
     _releasing[climate_eid] = (held._replace(at=_now(), resends=held.resends + 1), idle_opening)
 
 
