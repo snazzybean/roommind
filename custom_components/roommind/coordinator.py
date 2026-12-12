@@ -444,6 +444,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._last_run_pf: dict[str, float] = {}
         # Rooms whose previous mode no longer needs seeding from the devices (see infer_running_mode)
         self._mode_seeded: set[str] = set()
+        self._outdoor_pause_shown: dict[str, str] = {}
         # Sensor dropout fallback: last valid temperature per room
         self._last_valid_temps: dict[str, tuple[float, float]] = {}  # {area_id: (celsius, monotonic_ts)}
         self.recent_temps = RecentTemps()
@@ -2035,7 +2036,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             compressor_protection_until=compressor_protection_until,
             coil_dry=coil_dry,
         )
-        room_state["outdoor_pause"] = (
+        pause = (
             outdoor_pause(
                 room,
                 current_temp,
@@ -2045,10 +2046,16 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 settings.get("outdoor_cooling_min", DEFAULT_OUTDOOR_COOLING_MIN),
                 _heating_max(settings),
                 check_acs_can_heat(self.hass, room, outdoor_heating_max=_heating_max(settings)),
+                self._outdoor_pause_shown.get(area_id),
             )
             if climate_active and not window_open and not waiting_for_data
             else None
         )
+        room_state["outdoor_pause"] = pause
+        if pause is None:
+            self._outdoor_pause_shown.pop(area_id, None)
+        else:
+            self._outdoor_pause_shown[area_id] = pause["mode"]
         # Sun sensor (#303), only in rooms with one: what the room gets behind its covers, and the status
         solar_status = self._solar_sensors.status(area_id)
         if solar_status is not None:
@@ -3070,7 +3077,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         targets = self._resolve_schedule_targets(room, settings, schedule_blocks, schedule_entity_id)
         if room_vacant:
             return self._cap_vacant(room, targets)
-        return at_home_price_shift(time.time(), room, settings, self._price_manager.signal)(targets)
+        now = time.time()
+        return at_home_price_shift(now, room, settings, self._price_manager.signal)(targets)
 
     def _resolve_schedule_targets(
         self,
@@ -3732,6 +3740,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._idle_since.pop(area_id, None)
         self._last_run_pf.pop(area_id, None)
         self._mode_seeded.discard(area_id)
+        self._outdoor_pause_shown.pop(area_id, None)
         self._switch_entity_areas.discard(area_id)
         self._climate_control_switch_areas.discard(area_id)
         self._binary_sensor_entity_areas.discard(area_id)

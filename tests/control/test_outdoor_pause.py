@@ -20,8 +20,8 @@ def _room(mode="auto", devices=(TRV, AC), **extra):
     return {"climate_mode": mode, "devices": list(devices), **extra}
 
 
-def _pause(room, temp, *, outdoor, targets=BAND, mode=MODE_IDLE, acs_heat=False):
-    return outdoor_pause(room, temp, targets, mode, outdoor, 16.0, 22.0, acs_heat)
+def _pause(room, temp, *, outdoor, targets=BAND, mode=MODE_IDLE, acs_heat=False, shown=None):
+    return outdoor_pause(room, temp, targets, mode, outdoor, 16.0, 22.0, acs_heat, shown)
 
 
 def test_heating_held_back_by_a_warm_day():
@@ -37,6 +37,8 @@ def test_cooling_held_back_by_a_cold_day():
     [
         (20.0, 22.0),  # at the limit heating is still allowed
         (20.95, 23.0),  # inside the start hysteresis: nothing would start anyway
+        (20.8, 23.0),  # not far enough off yet for the hint to appear
+        (24.2, 15.0),
         (21.5, 23.0),  # warm enough
         (24.05, 15.0),  # inside the cooling start hysteresis
     ],
@@ -73,3 +75,17 @@ def test_a_side_without_devices_is_no_pause():
 def test_a_missing_target_side_is_no_pause():
     assert _pause(_room(), 18.0, outdoor=23.0, targets=TargetTemps(heat=None, cool=24.0)) is None
     assert _pause(_room(), 26.0, outdoor=12.0, targets=TargetTemps(heat=21.0, cool=None)) is None
+
+
+def test_the_hint_appears_at_a_larger_gap_than_it_goes_at():
+    """No flicker at the edge: more than 0.3 K off shows it, it stays until the room is within 0.1 K."""
+    assert _pause(_room(), 20.6, outdoor=23.0) is not None
+    assert _pause(_room(), 20.8, outdoor=23.0) is None
+    assert _pause(_room(), 20.8, outdoor=23.0, shown=MODE_HEATING) is not None
+    assert _pause(_room(), 20.95, outdoor=23.0, shown=MODE_HEATING) is None
+    assert _pause(_room(), 24.4, outdoor=12.0) is not None
+    assert _pause(_room(), 24.2, outdoor=12.0) is None
+    assert _pause(_room(), 24.2, outdoor=12.0, shown=MODE_COOLING) is not None
+    assert _pause(_room(), 24.05, outdoor=12.0, shown=MODE_COOLING) is None
+    # the other side's earlier hint does not widen this one
+    assert _pause(_room(), 20.8, outdoor=23.0, shown=MODE_COOLING) is None

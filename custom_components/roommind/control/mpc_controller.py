@@ -1371,6 +1371,7 @@ HARD_OVERSHOOT_CEILING = 1.0  # °C — model-independent max overshoot before f
 MPC_START_HYSTERESIS = 0.1
 # A direct AC's own run continues at most this far past the target (a typical unit deadband)
 DIRECT_RUN_STOP_K = 0.5
+OUTDOOR_PAUSE_SHOW_K = 0.3  # the outdoor-limit hint appears this far off the target, goes at MPC_START_HYSTERESIS
 _TEMP_EPSILON = 1e-6  # sensor floats like 20.899999999999 still read 20.9
 
 # Minimum sample counts before MPC is allowed.
@@ -1459,29 +1460,34 @@ def outdoor_pause(
     outdoor_cooling_min: float,
     outdoor_heating_max: float,
     acs_can_heat: bool,
+    shown: str | None = None,
 ) -> dict[str, Any] | None:
     """The side an outdoor limit holds back while the room would run it now (#269).
 
     ``{"mode", "outdoor", "limit"}`` for an idle room below its heat target (above its
-    cool target) by the start hysteresis whose devices could heat (cool) but the outdoor
-    temperature is past the limit. None under override, which lifts the limits (#198),
+    cool target) by OUTDOOR_PAUSE_SHOW_K whose devices could heat (cool) but the outdoor
+    temperature is past the limit. ``shown`` is the side the hint named last cycle: it stays
+    until the room is back within the start hysteresis, so a room hovering at the edge does
+    not flicker. None under override, which lifts the limits (#198),
     and for a side the room does not have (a cool only room below its target is wanted).
     """
     if current_temp is None or outdoor_temp is None or mode != MODE_IDLE or is_override_active(room_config):
         return None
     can_heat, can_cool = get_can_heat_cool(room_config, acs_can_heat=acs_can_heat)
+    heat_margin = MPC_START_HYSTERESIS if shown == MODE_HEATING else OUTDOOR_PAUSE_SHOW_K
+    cool_margin = MPC_START_HYSTERESIS if shown == MODE_COOLING else OUTDOOR_PAUSE_SHOW_K
     if (
         can_heat
         and outdoor_temp > outdoor_heating_max
         and targets.heat is not None
-        and current_temp < targets.heat - MPC_START_HYSTERESIS - _TEMP_EPSILON
+        and current_temp < targets.heat - heat_margin - _TEMP_EPSILON
     ):
         return {"mode": MODE_HEATING, "outdoor": round(outdoor_temp, 1), "limit": outdoor_heating_max}
     if (
         can_cool
         and outdoor_temp < outdoor_cooling_min
         and targets.cool is not None
-        and current_temp > targets.cool + MPC_START_HYSTERESIS + _TEMP_EPSILON
+        and current_temp > targets.cool + cool_margin + _TEMP_EPSILON
     ):
         return {"mode": MODE_COOLING, "outdoor": round(outdoor_temp, 1), "limit": outdoor_cooling_min}
     return None

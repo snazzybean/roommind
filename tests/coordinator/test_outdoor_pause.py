@@ -66,3 +66,22 @@ async def test_no_pause_with_the_window_open(hass, mock_config_entry):
 async def test_no_pause_while_the_room_is_not_controlled(hass, mock_config_entry):
     live = await _live(hass, mock_config_entry, room={**SAMPLE_ROOM, "climate_control_enabled": False})
     assert live["outdoor_pause"] is None
+
+
+@pytest.mark.asyncio
+async def test_the_hint_does_not_flicker_at_the_edge(hass, mock_config_entry):
+    """Room 0.2 K below its target: no hint on its own, but it stays once shown, and the state is forgotten when it goes."""
+    store = _make_store_mock({AREA: SAMPLE_ROOM})
+    hass.data = {"roommind": {"store": store}}
+    hass.services.async_call = AsyncMock()
+    coordinator = _create_coordinator(hass, mock_config_entry)
+
+    async def cycle(temp):
+        hass.states.get = make_mock_states_get(temp=temp, outdoor_temp="24.0")
+        return (await coordinator._async_update_data())["rooms"][AREA]["outdoor_pause"]
+
+    assert await cycle("20.8") is None
+    assert await cycle("20.5") is not None
+    assert await cycle("20.8") is not None
+    assert await cycle("20.95") is None
+    assert await cycle("20.8") is None
