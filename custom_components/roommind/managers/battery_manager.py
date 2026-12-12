@@ -280,6 +280,25 @@ class BatteryManager:
         )
         self._throttler.record_sent(eid, now, severity)
 
+    def describe(self, entity_ids: list[str]) -> list[dict]:
+        """What the judgement rests on per device with a battery, for the diagnostics (no names)."""
+        result = []
+        for eid in entity_ids:
+            reading = self._read(eid)
+            if not reading.has_battery:
+                continue
+            result.append(
+                {
+                    "entity_id": eid,
+                    "level": reading.level,
+                    "low_flag": reading.low_flag,
+                    "judged_low": eid in self._low,
+                    "last_problem": self._last.get(eid),
+                    "episode_open": self._throttler.is_open(eid),
+                }
+            )
+        return result
+
     def prune(self, entity_ids: set[str]) -> None:
         """Drop the state of devices no stored room has any more."""
         for key in self._throttler.keys():

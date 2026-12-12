@@ -89,6 +89,24 @@ async def test_a_device_without_battery_has_no_problem():
         assert (await mgr.async_update(ROOMS, NAMES, {}, NOW)) == {"bad": []}
 
 
+def test_describe_lists_only_devices_with_a_battery_and_what_the_judgement_rests_on():
+    with _pct_env(20) as env:
+        mgr = BatteryManager(env.hass)
+        mgr._low.add(TRV)
+        assert mgr.describe([TRV, "climate.none"]) == [
+            {
+                "entity_id": TRV,
+                "level": 20.0,
+                "low_flag": None,
+                "judged_low": True,
+                "last_problem": None,
+                "episode_open": False,
+            }
+        ]
+    with _Env({TRV: _state("heat")}) as env:
+        assert BatteryManager(env.hass).describe([TRV]) == []
+
+
 @pytest.mark.asyncio
 async def test_low_percent_sensor_gives_a_low_issue_with_name_and_level():
     with _pct_env(12) as env:

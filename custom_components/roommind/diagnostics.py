@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from .const import DEFAULT_CONTROL_MODE, DOMAIN, HEATING_SYSTEM_RADIATOR, VERSION
 from .control.mpc_controller import _active_targets, _last_commands, _now, _sent_at, boost_limits, setback_limits
 from .control.residual_heat import residual_tau
+from .utils.device_utils import get_all_entity_ids
 from .utils.history_store import DETAIL_FIELDS
 
 # v2 adds what a simulation needs to rebuild a setup (device capabilities, referenced
@@ -373,6 +374,11 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
             cover = _build_cover_state(coordinator, area_id)
             if cover:
                 room_diag["cover"] = cover
+
+        if coordinator:
+            battery = coordinator._batteries.describe(get_all_entity_ids(devices))
+            if battery:
+                room_diag["battery"] = battery
 
         # Heat source orchestration state
         if coordinator and area_id in coordinator._heat_source_states:
