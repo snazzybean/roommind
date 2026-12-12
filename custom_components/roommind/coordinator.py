@@ -3627,6 +3627,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
     async def async_room_removed(self, area_id: str) -> None:
         """Remove a deleted room's entities, run state, model and history, then refresh."""
+        await self._mold_manager.async_dismiss_room(area_id)
         self._forget_room(area_id)
         self._model_manager.remove_room(area_id)
         if self._history_store:

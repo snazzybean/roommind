@@ -20,6 +20,13 @@ def mm(hass):
     return MoldManager(hass)
 
 
+@pytest.fixture(autouse=True)
+def _no_push_clear():
+    """Clearing a push needs the entity registry; the tests that look at it patch it themselves."""
+    with patch("custom_components.roommind.managers.mold_manager.async_clear_mold_notification", new=AsyncMock()):
+        yield
+
+
 @pytest.fixture
 def clock(monkeypatch):
     """The mold manager's clock, moved by the test."""
@@ -37,7 +44,7 @@ def _settings_prevention_notify(**overrides):
         "mold_prevention_notify_enabled": True,
         "mold_notifications_enabled": True,
         "mold_prevention_intensity": "medium",
-        "mold_prevention_notify_targets": ["notify.mobile"],
+        "mold_prevention_notify_targets": [{"entity_id": "notify.mobile"}],
         "mold_humidity_threshold": 70.0,
         "mold_sustained_minutes": 0,
     }
@@ -927,3 +934,51 @@ async def test_removing_a_room_forgets_its_push_and_cooldown(mm, clock):
     mm.remove_room("bath")
     assert mm.get_state() == {} and not mm._pushed
     assert await _sent(mm, "warning", 72.0, settings) == ["risk"]
+
+
+@pytest.mark.asyncio
+async def test_the_end_of_the_boost_clears_the_pushes_that_went_out(mm, clock):
+    risk_targets = [{"entity_id": "notify.mobile_app_pixel"}]
+    prevention_targets = [{"entity_id": "notify.mobile_app_fold"}]
+    settings = _settings_prevention_notify(
+        mold_notification_targets=risk_targets,
+        mold_prevention_notify_targets=prevention_targets,
+        mold_notification_cooldown=60,
+    )
+    with patch("custom_components.roommind.managers.mold_manager.async_clear_mold_notification") as clear:
+        assert await _sent(mm, "warning", 72.0, settings) == ["risk", "prevention"]
+        await _release(mm, clock, settings)
+        assert [c.args[2:] for c in clear.await_args_list] == [
+            (risk_targets, "risk"),
+            (prevention_targets, "prevention"),
+        ]
+        await _release_again(mm, clock, settings)
+        assert clear.await_count == 2
+
+
+async def _release_again(mm, clock, settings):
+    await _sent(mm, "ok", 60.0, settings, humidity=50.0)
+    clock["t"] += RELEASE_S
+
+
+@pytest.mark.asyncio
+async def test_the_end_of_the_boost_clears_no_push_when_none_went_out(mm, clock):
+    settings = _settings_prevention_notify(mold_detection_enabled=False, mold_prevention_notify_enabled=False)
+    with patch("custom_components.roommind.managers.mold_manager.async_clear_mold_notification") as clear:
+        await _sent(mm, "warning", 72.0, settings)
+        await _release(mm, clock, settings)
+    clear.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_dismissing_a_deleted_room_clears_sidebar_and_pushes(mm, clock):
+    targets = [{"entity_id": "notify.mobile_app_pixel"}]
+    settings = _notify_settings(mold_notification_targets=targets)
+    with patch("custom_components.roommind.managers.mold_manager.async_clear_mold_notification") as clear:
+        assert await _sent(mm, "warning", 72.0, settings) == ["risk"]
+        with patch("custom_components.roommind.managers.mold_manager.dismiss_mold_notification") as sidebar:
+            await mm.async_dismiss_room("bath")
+        clear.assert_awaited_once_with(mm.hass, "bath", targets, "risk")
+        assert [c.args[1:] for c in sidebar.call_args_list] == [("bath", "risk"), ("bath", "prevention")]
+        await mm.async_dismiss_room("bath")
+        clear.assert_awaited_once()
