@@ -1046,6 +1046,19 @@ async def test_a_degree_held_at_its_release_value_does_not_keep_the_release_goin
 
 
 @pytest.mark.asyncio
+async def test_a_release_that_reads_like_the_held_position_ends():
+    """On a 0-10 scale 97 % and 100 % both show as 10: nothing tells them apart, nothing goes out."""
+    states = {OPEN: _number(10, hi=10), CLOSE: _number(0, hi=10)}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 97, 21.0, OPEN, CLOSE)
+    assert await _release_at(hass, 1000.0) == [(OPEN, 10.0), (CLOSE, 10.0)]
+    states[CLOSE] = _number(10, hi=10)
+
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == []
+    assert TRV not in direct_valve._releasing
+
+
+@pytest.mark.asyncio
 async def test_a_resend_leaves_a_degree_alone_that_shows_the_position_rounded():
     states = {OPEN: _number(100, hi=99, step=0.01), CLOSE: _number(100, hi=99, step=0.01)}
     hass = _hass(states)

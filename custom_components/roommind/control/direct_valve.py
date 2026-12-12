@@ -347,7 +347,8 @@ async def _async_release_again(
     """Send a release again to the degrees that still show the position it released (#640).
 
     Same timing as a lost position in ``async_set_valve``. A degree that shows anything else
-    got the release or was set by hand after it and stays; the record ends with the last one.
+    got the release or was set by hand after it and stays (one set by hand to the very value
+    released looks like a lost release); the record ends with the last one.
     """
     record = _releasing.get(climate_eid)
     if record is None:
@@ -359,19 +360,20 @@ async def _async_release_again(
     shown = _degrees_shown(hass, held)
     if None in shown:
         return
-    held_closing = held.pct if held.idle_opening else 100 - held.pct
-    release = ((opening_eid, 100, held.pct), (closing_eid, 0 if idle_opening else 100, held_closing))
-    # A degree whose held value is its release value gives no sign either way
-    lost = [(eid, pct) for (eid, pct, was), still in zip(release, shown, strict=True) if still and pct != was]
+    release = ((opening_eid, 100), (closing_eid, 0 if idle_opening else 100))
+    # A degree whose held value reads as its release value gives no sign either way
+    lost = [
+        (eid, pct) for (eid, pct), still in zip(release, shown, strict=True) if still and not _shows(hass, eid, pct)
+    ]
     if not lost:
         _releasing.pop(climate_eid)
         return
     if _now() - held.at < _resend_due(held):
         return
     _log_resend(held, area_id, climate_eid, "release")
-    for eid, pct in lost:
-        await _async_set_number(hass, eid, pct, area_id)
-    _releasing[climate_eid] = (held._replace(at=_now(), resends=held.resends + 1), idle_opening)
+    results = [await _async_set_number(hass, eid, pct, area_id) for eid, pct in lost]
+    if True in results:
+        _releasing[climate_eid] = (held._replace(at=_now(), resends=held.resends + 1), idle_opening)
 
 
 async def async_release_orphaned_valves(hass: HomeAssistant, configured: dict[str, ValveEntities]) -> None:
