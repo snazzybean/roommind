@@ -57,6 +57,7 @@ from ..const import (
     is_override_active,
 )
 from ..managers.boost_limit_tracker import BoostLimits
+from ..managers.command_backoff import CommandBackoff
 from ..managers.heat_source_orchestrator import evaluate_heat_sources
 from ..managers.setback_limit_tracker import OFF as SETBACK_OFF
 from ..managers.setback_limit_tracker import SEND as SETBACK_SEND
@@ -161,6 +162,8 @@ _reports_stop: set[str] = set()
 setback_limits = SetbackLimits()
 # Proportional AC setpoints each device refuses in a mode (#624), in memory
 boost_limits = BoostLimits()
+# Failed climate commands, retried after a growing wait (#626)
+command_backoff = CommandBackoff()
 # hvac states in which a lower setpoint means more cooling, not less output
 # Outcome of MPCController._call
 _CALL_SENT = "sent"  # a command went to the device
@@ -174,6 +177,24 @@ _COOLING_CAPABLE_STATES = ("heat_cool", "auto")
 
 def _now() -> float:
     return time.monotonic()
+
+
+def _backed_off(service: str, data: dict) -> bool:
+    """Whether this command has to wait after a failed one (#626)."""
+    return command_backoff.waiting(data["entity_id"], service, data, _now())
+
+
+async def _send(hass: HomeAssistant, service: str, data: dict) -> None:
+    """``async_device_call`` for a climate command, noting the outcome for the backoff."""
+    eid = data.get("entity_id")
+    try:
+        await async_device_call(hass, "climate", service, data)
+    except Exception:
+        if eid:
+            command_backoff.failed(eid, service, data, _now())
+        raise
+    if eid:
+        command_backoff.succeeded(eid, service)
 
 
 def _controlled_setpoints(data: dict, temp_intent: str) -> dict[str, float]:
@@ -403,6 +424,7 @@ def clear_command_cache() -> None:
     _reports_stop.clear()
     setback_limits.clear()
     boost_limits.clear()
+    command_backoff.clear()
     clear_valve_cache()
 
 
@@ -493,13 +515,11 @@ async def _send_idle_setpoint(
             )
             _setpoint_override_warned.add(entity_id)
 
+    data = {"entity_id": entity_id, "temperature": setpoint}
+    if _backed_off("set_temperature", data):
+        return
     try:
-        await async_device_call(
-            hass,
-            "climate",
-            "set_temperature",
-            {"entity_id": entity_id, "temperature": setpoint},
-        )
+        await _send(hass, "set_temperature", data)
         _remember_command(entity_id, "set_temperature", {"temperature": setpoint})
     except Exception:  # noqa: BLE001
         _LOGGER.warning(
@@ -512,13 +532,11 @@ async def _send_idle_setpoint(
 
 
 async def _send_off(hass: HomeAssistant, entity_id: str, *, area_id: str) -> bool:
+    data = {"entity_id": entity_id, "hvac_mode": "off"}
+    if _backed_off("set_hvac_mode", data):
+        return False
     try:
-        await async_device_call(
-            hass,
-            "climate",
-            "set_hvac_mode",
-            {"entity_id": entity_id, "hvac_mode": "off"},
-        )
+        await _send(hass, "set_hvac_mode", data)
     except Exception:  # noqa: BLE001
         _LOGGER.warning(
             "Area '%s': climate.set_hvac_mode(off) failed on '%s'",
@@ -752,13 +770,10 @@ async def async_turn_off_climate(
         entity_id,
         fallback_temp,
     )
+    if _backed_off("set_temperature", svc_data):
+        return
     try:
-        await async_device_call(
-            hass,
-            "climate",
-            "set_temperature",
-            svc_data,
-        )
+        await _send(hass, "set_temperature", svc_data)
         _remember_command(entity_id, "set_temperature", svc_data)
     except Exception:  # noqa: BLE001
         _LOGGER.warning(
@@ -1075,10 +1090,13 @@ async def async_idle_device(
                 < celsius_to_ha_temp(hass, active_t + sensor_offset + head_offset) - probe_step / 2
             )
         )
+        if _backed_off("set_temperature", svc_data):
+            # nothing went out: the probe waits for the next send
+            return False
         # Before the call: an integration may write its echo while the call still runs
         sent_at = _now()
         try:
-            await async_device_call(hass, "climate", "set_temperature", svc_data)
+            await _send(hass, "set_temperature", svc_data)
             _remember_command(entity_id, "set_temperature", {"temperature": ha_t}, setback=True)
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning(
@@ -1132,10 +1150,11 @@ async def async_idle_device(
             (state.attributes.get("fan_modes") or []) if state else [],
         )
 
-    # Redundancy check: already in fan_only with correct fan_mode
+    speed = {"entity_id": entity_id, "fan_mode": fan_mode}
+    # Redundancy check: already in fan_only with correct fan_mode (or a speed that waits after failing)
     if state and state.state == "fan_only":
         current_fan = state.attributes.get("fan_mode")
-        if fan_mode is None or current_fan == fan_mode:
+        if fan_mode is None or current_fan == fan_mode or _backed_off("set_fan_mode", speed):
             return False
 
     # Cache fallback for IR devices (only when device has no reliable state)
@@ -1143,16 +1162,18 @@ async def async_idle_device(
         cached = _last_commands.get(entity_id)
         if cached and cached.get("service") == "set_hvac_mode" and cached.get("hvac_mode") == "fan_only":
             cached_fan = _last_by_service.get((entity_id, "set_fan_mode"))
-            if fan_mode is None or (cached_fan is not None and cached_fan.get("fan_mode") == fan_mode):
+            if (
+                fan_mode is None
+                or (cached_fan is not None and cached_fan.get("fan_mode") == fan_mode)
+                or _backed_off("set_fan_mode", speed)
+            ):
                 return False
 
+    fan_only = {"entity_id": entity_id, "hvac_mode": "fan_only"}
+    if _backed_off("set_hvac_mode", fan_only):
+        return False
     try:
-        await async_device_call(
-            hass,
-            "climate",
-            "set_hvac_mode",
-            {"entity_id": entity_id, "hvac_mode": "fan_only"},
-        )
+        await _send(hass, "set_hvac_mode", fan_only)
         _remember_command(entity_id, "set_hvac_mode", {"hvac_mode": "fan_only"})
         # The device may have come back to fan_only on another speed than last time
         _last_by_service.pop((entity_id, "set_fan_mode"), None)
@@ -1166,14 +1187,9 @@ async def async_idle_device(
         )
         return False
 
-    if fan_mode is not None:
+    if fan_mode is not None and not _backed_off("set_fan_mode", speed):
         try:
-            await async_device_call(
-                hass,
-                "climate",
-                "set_fan_mode",
-                {"entity_id": entity_id, "fan_mode": fan_mode},
-            )
+            await _send(hass, "set_fan_mode", speed)
             _note_applied(entity_id, "set_fan_mode", {"fan_mode": fan_mode})
         except Exception:  # noqa: BLE001
             _LOGGER.warning(
@@ -1194,13 +1210,11 @@ async def async_climate_command(
     For managers that drive a device outside ``async_apply`` (AC dry, #440): the cache then
     knows the device left its idle state, so an IR unit still gets the idle action afterwards.
     """
+    payload = {"entity_id": entity_id, **data}
+    if _backed_off(service, payload):
+        return False
     try:
-        await async_device_call(
-            hass,
-            "climate",
-            service,
-            {"entity_id": entity_id, **data},
-        )
+        await _send(hass, service, payload)
     except Exception:  # noqa: BLE001
         _LOGGER.warning("Area '%s': climate.%s%s failed on '%s'", area_id, service, data, entity_id, exc_info=True)
         return False
@@ -4120,9 +4134,12 @@ class MPCController:
         )
         if not isinstance(probe_before, (int, float)):
             probe_before = None
+        if eid and _backed_off(service, data):
+            _dwell_reasserting.pop(eid, None)
+            return _CALL_FAILED
         sent_at = _now()
         try:
-            await async_device_call(self.hass, "climate", service, data)
+            await _send(self.hass, service, data)
             if eid:
                 _remember_command(eid, service, data, proportional=probe_before is not None)
                 if probe_before is not None:

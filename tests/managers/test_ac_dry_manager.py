@@ -122,6 +122,19 @@ async def test_too_humid_idle_room_starts_dry_with_the_stop_point_as_setpoint(no
 
 
 @pytest.mark.asyncio
+async def test_the_dry_start_does_not_wait_for_an_earlier_failed_mode_switch(now):
+    """Sent once per spell (#626): a refused off just before must not swallow it."""
+    from custom_components.roommind.control import mpc_controller
+
+    mpc_controller.command_backoff.failed(
+        AC, "set_hvac_mode", {"entity_id": AC, "hvac_mode": "off"}, mpc_controller._now()
+    )
+    hass, ac, calls = _hass()
+    await _process(AcDryManager(hass))
+    assert calls[0] == ("set_hvac_mode", {"hvac_mode": "dry"})
+
+
+@pytest.mark.asyncio
 async def test_unit_already_in_dry_only_gets_the_setpoint(now):
     hass, _, calls = _hass(state="dry")
     await _process(AcDryManager(hass))

@@ -92,6 +92,7 @@ from .control.mpc_controller import (
     boost_cap_ha,
     boost_limits,
     check_acs_can_heat,
+    command_backoff,
     get_can_heat_cool,
     infer_running_mode,
     is_hold_throttled,
@@ -3241,6 +3242,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
     async def _async_switch_devices_off(self, area_id: str, devices: list[dict], targets: TargetTemps) -> None:
         for entity_id in get_all_entity_ids(devices):
+            # Sent once, no later cycle sends it again: it does not wait for an earlier failure (#626)
+            command_backoff.forget(entity_id)
             try:
                 await async_idle_device(self.hass, entity_id, devices, area_id=area_id, targets=targets, force_off=True)
             except Exception:  # noqa: BLE001

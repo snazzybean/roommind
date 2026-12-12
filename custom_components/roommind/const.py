@@ -215,6 +215,13 @@ PROPORTIONAL_SETPOINT_REPORT_TOLERANCE = (
 OFF_CONFIRM_SECONDS = 300  # Time a device may keep reporting the run after the off before it is sent again
 OFF_RESEND_INTERVAL_SECONDS = 600  # Minimum time between two sends of the same lost off
 OFF_RESEND_MAX = 3  # Sends per off before RoomMind gives up and leaves a warning
+# A climate command that failed goes out again after this wait, doubled with each further failure up to the
+# maximum, and is then retried at that pace (#626: a refused off sent every cycle kept a radio over its duty cycle)
+COMMAND_BACKOFF_FIRST_SECONDS = 60
+COMMAND_BACKOFF_MAX_SECONDS = 1800
+# Another command of a service that keeps failing (a setpoint drifting while the radio is down) waits as well,
+# at most this long, so a value the device refuses does not hold up the next one for long (#628, #624)
+COMMAND_BACKOFF_SERVICE_MAX_SECONDS = 120
 BOOST_CAP_FALLBACK_STEP = 0.5  # Distance kept below a device's max_temp for proportional heating setpoints when it reports no target_temp_step (#396)
 # Direct valve control (#413): TRVs whose valve opening RoomMind sets through number entities
 VALVE_DWELL_SECONDS = 600  # Minimum time a valve position stays before a small correction moves the motor again

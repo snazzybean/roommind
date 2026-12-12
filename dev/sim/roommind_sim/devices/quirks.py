@@ -85,7 +85,9 @@ class RejectValues(Quirk):
 
 @register("duty_cycle")
 class DutyCycle(Quirk):
-    """Radio duty-cycle budget (#317 Homematic): too many frames per hour get rejected."""
+    """Radio duty-cycle budget (#317 Homematic): too many frames per hour get rejected.
+    ``charge_rejected``: a refused command still costs airtime (the CCU retries it, #626), so a
+    sender that repeats it keeps the budget exhausted."""
 
     def __init__(self, params: dict[str, Any]) -> None:
         super().__init__(params)
@@ -95,6 +97,8 @@ class DutyCycle(Quirk):
         while self.sent and now - self.sent[0] > 3600:
             self.sent.popleft()
         if len(self.sent) >= int(self.p.get("budget_per_hour", 30)):
+            if self.p.get("charge_rejected"):
+                self.sent.append(now)
             return CommandResult(False, self.p.get("reject_message", "duty cycle exhausted"))
         self.sent.append(now)
         return None

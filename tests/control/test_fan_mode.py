@@ -6,7 +6,7 @@ from unittest.mock import ANY, MagicMock
 
 import pytest
 
-from custom_components.roommind.const import MODE_IDLE, TargetTemps
+from custom_components.roommind.const import COMMAND_BACKOFF_FIRST_SECONDS, MODE_IDLE, TargetTemps
 from custom_components.roommind.control.mpc_controller import (
     MPCController,
     _last_commands,
@@ -271,8 +271,8 @@ async def test_fan_only_without_state_feedback_sends_a_changed_speed():
 
 
 @pytest.mark.asyncio
-async def test_failed_fan_mode_send_is_retried_without_state_feedback():
-    """A speed that did not go out is not cached, so the next cycle tries again."""
+async def test_failed_fan_mode_send_is_retried_without_state_feedback(mono_clock):
+    """A speed that did not go out is not cached, so it is tried again once its wait ran out (#626)."""
     clear_command_cache()
     hass = build_hass()
     devices = _fan_only_ac(hass, "unknown", ["Auto", "Low", "High"])
@@ -285,7 +285,9 @@ async def test_failed_fan_mode_send_is_retried_without_state_feedback():
     flaky.failed = False
     hass.services.async_call.side_effect = flaky
     await async_idle_device(hass, "climate.ac1", devices, area_id="living_room")
+    mono_clock["now"] += COMMAND_BACKOFF_FIRST_SECONDS
     await async_idle_device(hass, "climate.ac1", devices, area_id="living_room")
+    mono_clock["now"] += COMMAND_BACKOFF_FIRST_SECONDS
     await async_idle_device(hass, "climate.ac1", devices, area_id="living_room")
     fan_calls = [c for c in hass.services.async_call.call_args_list if c[0][1] == "set_fan_mode"]
     assert len(fan_calls) == 2
@@ -1459,7 +1461,7 @@ async def test_mpc_apply_idle_force_off_keeps_low_exempt():
 
 
 @pytest.mark.asyncio
-async def test_speed_from_an_earlier_fan_only_period_does_not_count():
+async def test_speed_from_an_earlier_fan_only_period_does_not_count(mono_clock):
     """Back in fan_only after cooling: a speed that failed to go out now is retried, not taken from before."""
     from custom_components.roommind.control.mpc_controller import _remember_command
 
@@ -1476,6 +1478,7 @@ async def test_speed_from_an_earlier_fan_only_period_does_not_count():
     hass.services.async_call.reset_mock()
     hass.services.async_call.side_effect = fan_fails
     await async_idle_device(hass, "climate.ac1", devices, area_id="living_room")
+    mono_clock["now"] += COMMAND_BACKOFF_FIRST_SECONDS
     await async_idle_device(hass, "climate.ac1", devices, area_id="living_room")
     fan_calls = [c for c in hass.services.async_call.call_args_list if c[0][1] == "set_fan_mode"]
     assert len(fan_calls) == 2

@@ -41,7 +41,12 @@ from ..const import (
     MODE_HEATING,
     MODE_IDLE,
 )
-from ..control.mpc_controller import async_climate_command, async_turn_off_climate, device_setpoint_ha
+from ..control.mpc_controller import (
+    async_climate_command,
+    async_turn_off_climate,
+    command_backoff,
+    device_setpoint_ha,
+)
 from ..utils.device_utils import IDLE_ACTION_SETBACK, get_ac_eids, get_idle_action, get_setpoint_offset
 
 _LOGGER = logging.getLogger(__name__)
@@ -321,6 +326,8 @@ class AcDryManager:
         self._dirty = True
         _LOGGER.debug("Area '%s': '%s' dries (room too humid, no heating or cooling needed)", area_id, eid)
         if state.state != DRY:
+            # sent once per spell: it must not wait for an earlier failure (#626)
+            command_backoff.forget(eid)
             await async_climate_command(self.hass, eid, "set_hvac_mode", {"hvac_mode": DRY}, area_id=area_id)
         await self._keep_setpoint(eid, st, self.hass.states.get(eid), area_id, stop_temp, devices)
 
@@ -350,6 +357,7 @@ class AcDryManager:
         if reason == _END_CONTROL_OFF:
             # #36: nothing is sent while control is off, only the dry RoomMind started goes off once
             if in_dry:
+                command_backoff.forget(eid)
                 await async_turn_off_climate(self.hass, eid, area_id=area_id)
             return False
         if (

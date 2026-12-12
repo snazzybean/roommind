@@ -16,7 +16,13 @@ from ..const import (
     TargetTemps,
     async_device_call,
 )
-from ..control.mpc_controller import async_idle_device, async_turn_off_climate, below_max_temp, resolve_hvac_mode
+from ..control.mpc_controller import (
+    async_idle_device,
+    async_turn_off_climate,
+    below_max_temp,
+    command_backoff,
+    resolve_hvac_mode,
+)
 from ..utils.device_utils import build_rooms_devices_map, get_trv_eids
 from ..utils.temp_utils import celsius_to_ha_temp
 
@@ -86,6 +92,8 @@ class ValveManager:
         action ends in off (a setback would hold heat in a room nobody controls).
         Otherwise falls back to async_turn_off_climate for backward compatibility.
         """
+        # sent once at the end of the cycle: it must not wait for an earlier failure (#626)
+        command_backoff.forget(eid)
         try:
             devices = rooms_devices.get(eid) if rooms_devices else None
             if devices is not None:

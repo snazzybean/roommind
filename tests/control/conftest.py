@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 
 def build_hass():
     hass = MagicMock()
@@ -40,3 +42,13 @@ def _make_ac_state_for_plan(hvac_modes, current_state="heat"):
     state.state = current_state
     state.attributes = {"hvac_modes": hvac_modes, "min_temp": 5.0, "max_temp": 30.0, "temperature": None}
     return state
+
+
+@pytest.fixture
+def mono_clock(monkeypatch):
+    """The controller's monotonic clock, moved by the test (``mono_clock["now"] += s``)."""
+    from custom_components.roommind.control import mpc_controller
+
+    t = {"now": 1000.0}
+    monkeypatch.setattr(mpc_controller, "_now", lambda: t["now"])
+    return t

@@ -8,8 +8,8 @@ from unittest.mock import MagicMock
 import pytest
 from homeassistant.util import dt as dt_util
 
+from custom_components.roommind.const import COMMAND_BACKOFF_FIRST_SECONDS, TargetTemps
 from custom_components.roommind.const import SETBACK_CONFIRM_SECONDS as C
-from custom_components.roommind.const import TargetTemps
 from custom_components.roommind.control import mpc_controller
 from custom_components.roommind.control.mpc_controller import async_idle_device, setback_limits
 
@@ -202,7 +202,8 @@ async def test_a_timeout_on_the_retry_starts_the_series_over(clock):
     hass.services.async_call.side_effect = TimeoutError("no answer")
     await _idle(hass)
     hass.services.async_call.side_effect = None
-    clock[0] += 30
+    # the second failure of the same value doubles its wait (#626)
+    clock[0] += 2 * COMMAND_BACKOFF_FIRST_SECONDS
     await _idle(hass)
     assert [d["temperature"] for d in _sent(hass)] == [16.0, 16.0, 16.0]
 
@@ -215,6 +216,8 @@ async def test_a_timeout_is_no_answer_and_the_setback_goes_out_again(clock):
     assert not await _idle(hass)
     hass.services.async_call.side_effect = None
     clock[0] += 30
+    assert not await _idle(hass)
+    clock[0] += COMMAND_BACKOFF_FIRST_SECONDS - 30
     assert await _idle(hass)
     assert [d["temperature"] for d in _sent(hass)] == [16.0, 16.0]
     assert setback_limits.limit(EID, "heat") is None
@@ -236,3 +239,18 @@ async def test_a_half_degree_device_steps_by_its_own_step(clock):
     clock[0] += C + 1
     await _idle(hass)
     assert [d["temperature"] for d in _sent(hass)] == [16.0, 16.5]
+
+
+@pytest.mark.asyncio
+async def test_a_retry_held_back_by_the_backoff_is_still_sent_before_the_next_step(clock):
+    """#626 holds a value that failed before for longer than the 3-min verdict: its retry comes late, not never."""
+    unit = _Unit(29.0, clock)
+    hass = _setup(unit)
+    hass.services.async_call.side_effect = Exception("value rejected by device")
+    sixteen = {"entity_id": EID, "temperature": 16.0}
+    mpc_controller.command_backoff.failed(EID, "set_temperature", sixteen, clock[0] - 1000)
+    mpc_controller.command_backoff.failed(EID, "set_temperature", sixteen, clock[0] - 900)
+    for _ in range(30):
+        await _idle(hass)
+        clock[0] += 30
+    assert [d["temperature"] for d in _sent(hass)][:4] == [16.0, 16.0, 17.0, 17.0]

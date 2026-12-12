@@ -369,6 +369,29 @@ async def test_finish_cycles_happy_path(vm):
     assert vm.actuation_dirty is True
 
 
+@pytest.mark.asyncio
+async def test_finish_cycles_close_does_not_wait_for_an_earlier_failure(vm):
+    """The close goes out once (#626): an earlier failed off must not hold it back."""
+    from custom_components.roommind.control import mpc_controller
+
+    data = {"entity_id": "climate.trv1", "hvac_mode": "off"}
+    mpc_controller.command_backoff.failed("climate.trv1", "set_hvac_mode", data, mpc_controller._now())
+    vm._cycling["climate.trv1"] = time.time() - 100
+    free_at_send = []
+
+    async def _off(*_a, **_kw):
+        free_at_send.append(
+            not mpc_controller.command_backoff.waiting("climate.trv1", "set_hvac_mode", data, mpc_controller._now())
+        )
+
+    with patch(
+        "custom_components.roommind.managers.valve_manager.async_turn_off_climate",
+        new=AsyncMock(side_effect=_off),
+    ):
+        await vm.async_finish_cycles()
+    assert free_at_send == [True]
+
+
 # --- record_heating updates actuation ---
 
 

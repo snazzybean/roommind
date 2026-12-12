@@ -148,8 +148,8 @@ class SetbackLimits:
             self._probes.pop(entity_id)
             return SEND, want
         if not probe.ok and not probe.retried:
-            # One error may be the connection, not the device refusing the value
-            probe.retried = True
+            # One error may be the connection, not the device refusing the value; counted once
+            # it went out (``sent``), a send held back by the #626 backoff is asked for again
             return SEND, last
         nxt = round(last + step if heat else last - step, 2)
         if deeper(last_allowed, nxt):
@@ -177,6 +177,8 @@ class SetbackLimits:
             probe.sent.append(value)
             probe.before = before
             probe.retried = False
+        elif not probe.ok:
+            probe.retried = True
         probe.at = now
         probe.ok = ok
         probe.failed = probe.failed or not ok

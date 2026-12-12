@@ -438,6 +438,26 @@ class TestRoomClimateEntity:
         assert coordinator._rooms_to_switch_off == {"living_room"}
         coordinator.async_request_refresh.assert_awaited_once()
 
+    @pytest.mark.asyncio
+    async def test_a_one_time_switch_off_does_not_wait_for_an_earlier_failure(self, hass, mock_config_entry):
+        """The room's off goes out once; a refused off before it must not swallow it (#626)."""
+        from custom_components.roommind.const import TargetTemps
+        from custom_components.roommind.control.mpc_controller import command_backoff
+
+        coordinator = _create_coordinator(hass, mock_config_entry)
+        off = {"entity_id": "climate.trv", "hvac_mode": "off"}
+        command_backoff.failed("climate.trv", "set_hvac_mode", off, 0.0)
+        devices = [{"entity_id": "climate.trv", "type": "trv"}]
+        free_at_send = []
+
+        async def _idle(*_a, **_kw):
+            free_at_send.append(not command_backoff.waiting("climate.trv", "set_hvac_mode", off, 1.0))
+            return False
+
+        with patch("custom_components.roommind.coordinator.async_idle_device", new=AsyncMock(side_effect=_idle)):
+            await coordinator._async_switch_devices_off("living_room", devices, TargetTemps(heat=20.0, cool=None))
+        assert free_at_send == [True]
+
 
 def test_cleanup_removes_leftover_residual_heat_switches(hass, mock_config_entry):
     """The per-room residual heat switch is gone: entities a pre-release build created are orphaned."""
