@@ -444,9 +444,7 @@ class AcDryManager:
                 await async_turn_off_climate(self.hass, eid, area_id=st.area_id)
 
     def remove_room(self, area_id: str) -> None:
-        for eid in [e for e, st in self._running.items() if st.area_id == area_id]:
-            del self._running[eid]
-            self._dirty = True
+        """Forget the room's timers; its running units stay, so async_release_unconfigured hands back the ones no room has."""
         self._heated_at.pop(area_id, None)
         self._rest_until.pop(area_id, None)
         self._dried_at.pop(area_id, None)
