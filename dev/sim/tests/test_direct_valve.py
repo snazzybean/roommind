@@ -157,6 +157,19 @@ def test_lost_valve_writes_are_taken_but_never_reach_the_trv():
     assert d.valve_opening_deg == 100
 
 
+def test_valve_writes_can_fail_with_an_error_626():
+    """ZHA waits for the answer: the write fails instead of being lost silently."""
+    w, d = _one(quirks=[{"type": "lost_valve_writes", "after_s": 7200, "for_s": 1800, "error": "zigbee timeout"}])
+    assert w.valve_call(OPEN, 9, w.now).status == "accepted"
+    run(w, 3600)
+    result = w.valve_call(OPEN, 100, w.now)
+    assert not result.ok and "zigbee timeout" in result.status
+    assert d.valve_opening_deg == 9
+    run(w, 1800)
+    assert w.valve_call(OPEN, 100, w.now).ok
+    assert d.valve_opening_deg == 100
+
+
 def test_numbers_change_with_the_device_state():
     w, d = _one()
     assert {OPEN, CLOSE} <= w.step(10, w.now + 10)

@@ -3252,8 +3252,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             # Control stays off, so no later cycle reports this member to its compressor group
             self._compressor_manager.update_member(entity_id, False)
 
-    async def _async_release_valves(self, area_id: str, devices: list[dict], *, hand_back: bool = True) -> None:
-        """Hand every valve RoomMind pins in this room back to its TRV (#413)."""
+    async def _async_release_valves(
+        self, area_id: str, devices: list[dict], *, hand_back: bool = True, once: bool = False
+    ) -> None:
+        """Hand every valve RoomMind pins in this room back to its TRV (#413); ``once``: sent only this time (#626)."""
         for entity_id, valve in get_valve_entities(devices).items():
             try:
                 await async_release_valve(
@@ -3264,6 +3266,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     area_id=area_id,
                     hand_back=hand_back,
                     idle_opening=valve.idle_opening,
+                    once=once,
                 )
             except Exception:  # noqa: BLE001
                 _LOGGER.warning("Room '%s': releasing the valve of '%s' failed", area_id, entity_id, exc_info=True)
@@ -3631,7 +3634,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             live = (self.rooms or {}).get(area_id, {})
             targets = TargetTemps(heat=live.get("heat_target"), cool=live.get("cool_target"))
             await self._async_switch_devices_off(area_id, devices, targets)
-            await self._async_release_valves(area_id, devices, hand_back=False)
+            await self._async_release_valves(area_id, devices, hand_back=False, once=True)
             await self._async_mark_rest_switched_off(area_id, True)
 
     def note_room_deleted(self, area_id: str, room: dict) -> bool:
@@ -3668,7 +3671,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 continue
             own = [d for d in devices if d.get("entity_id") not in driven]
             await self._async_switch_devices_off(area_id, own, targets)
-            await self._async_release_valves(area_id, own, hand_back=False)
+            await self._async_release_valves(area_id, own, hand_back=False, once=True)
 
     async def _async_mark_rest_switched_off(self, area_id: str, value: bool) -> None:
         try:

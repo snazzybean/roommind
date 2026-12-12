@@ -770,6 +770,7 @@ async def _async_release_dropped_valves(
                 area_id=area_id,
                 hand_back=hand_back,
                 idle_opening=valve.idle_opening,
+                once=True,
             )
         except Exception:  # noqa: BLE001
             _LOGGER.warning("Room '%s': releasing the valve of '%s' failed", area_id, climate_eid, exc_info=True)

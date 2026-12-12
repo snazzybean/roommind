@@ -432,7 +432,8 @@ class WriteCache(Quirk):
 class LostValveWrites(Quirk):
     """Valve degree writes from ``after_s`` to ``after_s + for_s`` after HA start never reach the
     TRV, while the call returns without error and the number entities keep the old degrees
-    (Zigbee2MQTT publishes the write, the Zigbee delivery fails behind a dead router; #640)."""
+    (Zigbee2MQTT publishes the write, the Zigbee delivery fails behind a dead router; #640).
+    ``error``: the call fails with this message instead (ZHA waits for the answer, #626)."""
 
     def before_command(self, dev, service, data, now):  # noqa: ANN001, ANN201
         if not service.startswith("set_valve_"):
@@ -440,5 +441,6 @@ class LostValveWrites(Quirk):
         since_start = now - dev.boot_time
         after = float(self.p.get("after_s", 0))
         if after <= since_start < after + float(self.p.get("for_s", 0)):
-            return CommandResult(True)
+            error = self.p.get("error")
+            return CommandResult(False, error) if error else CommandResult(True)
         return None

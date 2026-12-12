@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from custom_components.roommind.const import (
+    COMMAND_BACKOFF_MAX_SECONDS,
     VALVE_DWELL_SECONDS,
     VALVE_RESEND_MAX_SECONDS,
     VALVE_SINGLE_RESEND_SECONDS,
@@ -178,6 +179,53 @@ async def test_failed_call_is_not_remembered():
     await async_set_valve(hass, TRV, OPEN, CLOSE, 30, area_id="a")
 
     assert TRV not in direct_valve._valve_sent
+
+
+@pytest.mark.asyncio
+async def test_a_write_that_keeps_failing_is_not_sent_every_cycle():
+    """A held position whose write raises (ZHA) goes out again after 1, 2 ... min, not every 30 s (#626)."""
+    hass = _hass({OPEN: _number(), CLOSE: _number()})
+    hass.services.async_call.side_effect = RuntimeError("zigbee timeout")
+    sent_at = []
+    for t in range(0, 600, 30):
+        hass.services.async_call.reset_mock()
+        with patch.object(direct_valve, "_now", return_value=1000.0 + t):
+            await async_set_valve(hass, TRV, OPEN, CLOSE, 30, area_id="a")
+        if _number_calls(hass):
+            sent_at.append(t)
+    assert sent_at == [0, 60, 180, 420]
+
+    hass.services.async_call.side_effect = None
+    hass.services.async_call.reset_mock()
+    with patch.object(direct_valve, "_now", return_value=1000.0 + 420 + COMMAND_BACKOFF_MAX_SECONDS):
+        await async_set_valve(hass, TRV, OPEN, CLOSE, 30, area_id="a")
+    assert _number_calls(hass) == [(OPEN, 30.0), (CLOSE, 70.0)]
+    assert direct_valve.held_opening(TRV) == 0.3
+
+
+@pytest.mark.asyncio
+async def test_a_release_that_keeps_failing_is_not_sent_every_cycle():
+    """A held valve whose release raises is asked for every cycle (climate control off): it waits (#626)."""
+    hass = _hass({OPEN: _number(30), CLOSE: _number(70)})
+    with patch.object(direct_valve, "_now", return_value=1000.0):
+        await async_set_valve(hass, TRV, OPEN, CLOSE, 30, area_id="a")
+    hass.services.async_call.side_effect = RuntimeError("zigbee timeout")
+    sent_at = []
+    for t in range(30, 300, 30):
+        hass.services.async_call.reset_mock()
+        with patch.object(direct_valve, "_now", return_value=1000.0 + t):
+            await async_release_valve(hass, TRV, OPEN, CLOSE, area_id="a")
+        if _number_calls(hass):
+            sent_at.append(t)
+    assert sent_at == [30, 90, 210]
+    assert direct_valve.held_opening(TRV) == 0.3
+
+    # a release nobody asks for again (unload, a save dropping the valve) goes out at once
+    hass.services.async_call.side_effect = None
+    hass.services.async_call.reset_mock()
+    with patch.object(direct_valve, "_now", return_value=1300.0):
+        await async_release_valve(hass, TRV, OPEN, CLOSE, area_id="a", once=True)
+    assert _number_calls(hass) == [(OPEN, 100.0), (CLOSE, 100.0)]
 
 
 @pytest.mark.asyncio

@@ -64,7 +64,7 @@ class CommandBackoff:
         )
         if now >= until:
             return False
-        _LOGGER.debug("'%s': climate.%s failed before, next try in %d s", entity_id, service, until - now)
+        _LOGGER.debug("'%s': %s failed before, next try in %d s", entity_id, service, until - now)
         return True
 
     def failed(self, entity_id: str, service: str, data: dict[str, Any], now: float) -> None:

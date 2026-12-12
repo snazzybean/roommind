@@ -1,0 +1,26 @@
+name: trv-direct-valve-write-error
+extends: trv-direct-valve-lost-write
+description: >
+  The day of trv-direct-valve-lost-write on ZHA: the valve writes behind the dead router fail
+  with an error instead of getting lost silently. Before, RoomMind dropped the held position
+  and wrote both degrees again every 30 s for the whole outage. A failed write now goes out
+  again after 1, 2, 4 ... at most 30 min (#626); once the path is back the opening still
+  reaches the TRV, and the release at the end of the comfort block too.
+refs: [626, 640]
+house:
+  rooms:
+    wohnzimmer:
+      devices:
+        - entity_id: climate.wz_trv
+          profile: sonoff_trvzb
+          valve_flow_exponent: 0.6
+          quirks:
+            - {type: lost_valve_writes, after_s: 34920, for_s: 6000, error: "zigbee timeout"}
+            - {type: lost_valve_writes, after_s: 80700, for_s: 1800, error: "zigbee timeout"}
+        - {entity_id: climate.heizung_kessel, profile: generic_boiler}
+expect:
+  - {check: "not (dev('climate.wz_trv').valve_open_deg == 100 and dev('climate.wz_trv').valve_close_deg == 0)", at: "+11h15m", label: the full opening never reached the TRV}
+  - {check: "dev('climate.wz_trv').valve_open_deg == 100 and dev('climate.wz_trv').valve_close_deg == 0", at: "+12h00m", label: the held opening goes out again once the path is back}
+  - {check: "dev('climate.wz_trv').valve_open_deg == 100 and dev('climate.wz_trv').valve_close_deg == 100", at: "+23h03m", label: the release goes out again once the path is back}
+  # before (main with #640): 21.87 valve commands/h, failing writes every 30 s; after 2.12 (lost-write variant 1.62)
+  - {metric: device.valve_commands_per_hour, entity_id: climate.wz_trv, max: 3, label: a failing write is not repeated every cycle}

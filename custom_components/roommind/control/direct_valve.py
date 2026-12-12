@@ -39,6 +39,7 @@ from ..const import (
     VALVE_SINGLE_RESEND_SECONDS,
     async_device_call,
 )
+from ..managers.command_backoff import CommandBackoff
 from ..utils.device_utils import ValveEntities
 from ..utils.temp_utils import celsius_to_ha_temp
 
@@ -87,6 +88,10 @@ def _now() -> float:
     return time.monotonic()
 
 
+# A held position whose write raises goes out again only after a growing wait (#626, as climate commands)
+_write_backoff = CommandBackoff()
+
+
 def held_opening(climate_eid: str) -> float | None:
     """Opening (0-1) RoomMind holds the valve at, None when it does not hold it."""
     held = _valve_sent.get(climate_eid)
@@ -106,6 +111,7 @@ def clear_valve_cache() -> None:
     _checked.clear()
     _releasing.clear()
     _single_written.clear()
+    _write_backoff.clear()
     _stopped = False
 
 
@@ -185,13 +191,14 @@ def _resend_due(resends: int) -> float:
 
 
 async def _async_set_number(
-    hass: HomeAssistant, entity_id: str, pct: int, area_id: str, *, force: bool = False
+    hass: HomeAssistant, entity_id: str, pct: int, area_id: str, *, force: bool = False, backoff: bool = False
 ) -> bool | None:
     """Set a number entity to ``pct`` % of its range.
 
     True when sent, False when it already holds the value, None when it has no usable
     state or the call failed. ``force`` sends even if the state shows the value: right
-    after a send the state may not have caught up with the device yet.
+    after a send the state may not have caught up with the device yet. ``backoff``: after
+    a failed write the next one waits (#626).
     """
     limits = _number_range(hass, entity_id)
     if limits is None:
@@ -200,16 +207,16 @@ async def _async_set_number(
     current = _current(hass, entity_id)
     if not force and current is not None and abs(current - value) < limits[2] / 2:
         return False
+    data = {"entity_id": entity_id, "value": value}
+    if backoff and _write_backoff.waiting(entity_id, "number.set_value", data, _now()):
+        return None
     try:
-        await async_device_call(
-            hass,
-            "number",
-            "set_value",
-            {"entity_id": entity_id, "value": value},
-        )
+        await async_device_call(hass, "number", "set_value", data)
     except Exception:  # noqa: BLE001
+        _write_backoff.failed(entity_id, "number.set_value", data, _now())
         _LOGGER.warning("Area '%s': number.set_value(%s) failed on '%s'", area_id, value, entity_id, exc_info=True)
         return None
+    _write_backoff.succeeded(entity_id, "number.set_value")
     return True
 
 
@@ -284,11 +291,12 @@ async def async_set_valve(
         # Always sent, also when the state already shows the value: only a write keeps the TRV's
         # own controller off the valve, and the state may be the TRV's own position (restart)
         _single_written.add(climate_eid)
-        results = [await _async_set_number(hass, opening_eid, pct, area_id, force=True)]
+        results = [await _async_set_number(hass, opening_eid, pct, area_id, force=True, backoff=True)]
     else:
         results = [
-            arrived[0] or await _async_set_number(hass, opening_eid, pct, area_id),
-            arrived[1] or await _async_set_number(hass, closing_eid, pct if idle_opening else 100 - pct, area_id),
+            arrived[0] or await _async_set_number(hass, opening_eid, pct, area_id, backoff=True),
+            arrived[1]
+            or await _async_set_number(hass, closing_eid, pct if idle_opening else 100 - pct, area_id, backoff=True),
         ]
     if None in results:
         # Try again next cycle; a half-applied position is not remembered as held
@@ -308,6 +316,7 @@ async def async_release_valve(
     area_id: str,
     hand_back: bool = False,
     idle_opening: bool = False,
+    once: bool = False,
 ) -> None:
     """Hand the valve back to the TRV: both degrees to their maximum, the device default.
 
@@ -326,7 +335,13 @@ async def async_release_valve(
     TRV to the room target it was pinned for; its proportional setpoint would otherwise
     heat the room flat out once the valve is free. A TRV that was kept off while its valve
     was held (#537) is switched to ``heat`` with that target: off, it would not heat at all.
+
+    A release that failed waits before it goes out again (#626), like a held position.
+    ``once``: nobody asks for it again (unload, a save that drops the valve), it goes out now.
     """
+    if once:
+        _write_backoff.forget(opening_eid)
+        _write_backoff.forget(closing_eid)
     held = _valve_sent.get(climate_eid)
     # Checked in the other closing mode does not count: its hand-back would open a TRV-ZBT while idle
     if held is None and _checked.get(climate_eid) == idle_opening:
@@ -338,12 +353,12 @@ async def async_release_valve(
         # start, like the degrees above: a position written before a restart stays on the device
         # until the TRV's timeout, also while the TRV is off, and nothing else would close it.
         written = held is not None or climate_eid in _single_written
-        results = [await _async_set_number(hass, opening_eid, 0, area_id, force=written)]
+        results = [await _async_set_number(hass, opening_eid, 0, area_id, force=written, backoff=True)]
     else:
         before = (_current(hass, opening_eid), _current(hass, closing_eid))
         results = [
-            await _async_set_number(hass, opening_eid, 100, area_id, force=force),
-            await _async_set_number(hass, closing_eid, 0 if idle_opening else 100, area_id, force=force),
+            await _async_set_number(hass, opening_eid, 100, area_id, force=force, backoff=True),
+            await _async_set_number(hass, closing_eid, 0 if idle_opening else 100, area_id, force=force, backoff=True),
         ]
     if None in results:
         return
@@ -455,6 +470,7 @@ async def async_release_all_valves(hass: HomeAssistant, configured: dict[str, Va
                 area_id="unload",
                 hand_back=True,
                 idle_opening=valve.idle_opening,
+                once=True,
             )
         except Exception:  # noqa: BLE001
             _LOGGER.warning("Releasing the valve of '%s' on unload failed", climate_eid, exc_info=True)
