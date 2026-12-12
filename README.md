@@ -19,7 +19,7 @@
 | custom\_components/roommind/control/thermal\_model.py              |      586 |        2 |     99% | 553, 1372 |
 | custom\_components/roommind/coordinator.py                         |     2084 |       40 |     98% |348-349, 741-742, 1080, 1864-1865, 1875, 1877, 2579, 2651, 2684-2685, 2736, 2955, 3190-3193, 3834, 3843, 3865, 3873, 3879, 4070, 4075-4080, 4084, 4112, 4345, 4381-4382, 4478-4479, 4498, 4564-4565, 4584-4589, 4606-4607 |
 | custom\_components/roommind/deprecation.py                         |       56 |        0 |    100% |           |
-| custom\_components/roommind/diagnostics.py                         |      258 |        0 |    100% |           |
+| custom\_components/roommind/diagnostics.py                         |      269 |        0 |    100% |           |
 | custom\_components/roommind/managers/\_\_init\_\_.py               |        0 |        0 |    100% |           |
 | custom\_components/roommind/managers/ac\_coil\_dry\_manager.py     |      253 |        0 |    100% |           |
 | custom\_components/roommind/managers/ac\_dry\_manager.py           |      215 |        0 |    100% |           |
@@ -65,7 +65,7 @@
 | custom\_components/roommind/utils/sensor\_utils.py                 |       29 |        1 |     97% |        25 |
 | custom\_components/roommind/utils/temp\_utils.py                   |       26 |        0 |    100% |           |
 | custom\_components/roommind/websocket\_api.py                      |      417 |        3 |     99% |865, 1133-1138 |
-| **TOTAL**                                                          | **13342** |  **220** | **98%** |           |
+| **TOTAL**                                                          | **13353** |  **220** | **98%** |           |
 
 
 ## Setup coverage badge
