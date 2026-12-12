@@ -290,7 +290,7 @@ class RoomMindOverrideClimate(_RoomPerWrite, CoordinatorEntity, ClimateEntity):
 
     @property
     def hvac_mode(self) -> HVACMode:
-        if not self._is_override_active():
+        if not self._is_override_active() or is_override_off(self._room() or {}):
             return HVACMode.OFF
         mode = self._climate_mode()
         if mode == "auto":
@@ -512,6 +512,8 @@ class RoomMindRoomClimate(_RoomPerWrite, CoordinatorEntity, ClimateEntity):
     def hvac_mode(self) -> HVACMode:
         room = self._room()
         if room.get("is_outdoor", False) or not room.get("climate_control_enabled", True):
+            return HVACMode.OFF
+        if self._override_in_force() and is_override_off(room):
             return HVACMode.OFF
         return _CLIMATE_MODE_TO_HVAC.get(self._climate_mode(), HVACMode.HEAT_COOL)
 

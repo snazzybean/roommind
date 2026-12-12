@@ -960,6 +960,28 @@ def test_off_override_is_a_manual_hold_without_targets(setup):
     assert entity.extra_state_attributes["override_until"] == NEXT_EVENT.isoformat()
 
 
+def test_off_override_shows_hvac_mode_off(setup):
+    """#637: the held off reads as off, so the more-info "heat" pick is a change HA sends."""
+    make, *_ = setup
+    room = _room(override_heat=None, override_cool=None, override_type="off", override_until=None)
+    entity = make(room, live=_live(heat_target=None, cool_target=None, force_off=True))
+    assert entity.hvac_mode == HVACMode.OFF
+    assert HVACMode.HEAT_COOL in entity.hvac_modes
+    assert make(_room()).hvac_mode == HVACMode.HEAT_COOL
+
+
+@pytest.mark.asyncio
+async def test_set_hvac_mode_heat_cool_ends_the_off(setup):
+    make, _, store, _ = setup
+    room = _room(override_heat=None, override_cool=None, override_type="off", override_until=None)
+    await make(room, live=_live(heat_target=None, cool_target=None, force_off=True)).async_set_hvac_mode(
+        HVACMode.HEAT_COOL
+    )
+    written = _written(store)
+    assert written["climate_control_enabled"] is True
+    assert written["override_type"] is None
+
+
 @pytest.mark.asyncio
 async def test_set_override_with_only_an_end_keeps_the_off(setup):
     make, _, store, _ = setup

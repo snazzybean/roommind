@@ -1,0 +1,21 @@
+name: device-off-override-room-entity
+description: >
+  The room climate entity during an off held since a device was switched off (#637). It reads
+  off while the override holds, so the more-info dropdown offers "heat" as a change, and
+  switching it on ends the off and the room follows its schedule again. A room whose unit
+  RoomMind switched off itself never shows off for it.
+refs: [637, 238]
+tags: [override, ac]
+extends: device-off-override
+duration: 1d
+timeline:
+  - {at: "+0d10h", do: device.manual, entity_id: climate.buero_ac, hvac_mode: "off"}
+  - {at: "+0d10h", do: device.manual, entity_id: climate.atelier_ac, hvac_mode: "off"}
+  - {at: "+0d11h", do: ha.service, service: climate.set_hvac_mode, data: {entity_id: climate.roommind_atelier, hvac_mode: heat}}
+expect:
+  - {invariant: no_rejected_commands}
+  - {check: "state('climate.roommind_buero') == 'heat'", at: "+0d09h55m", label: heat before anyone touches a unit}
+  - {check: "room.buero.override_type == 'off' and state('climate.roommind_buero') == 'off'", at: "+0d10h30m", label: the room entity reads off in the off override}
+  - {check: "room.atelier.override_active == false and state('climate.roommind_atelier') == 'heat'", at: "+0d11h05m", label: switching the room entity on ends the off}
+  - {check: "state('climate.roommind_buero') == 'off'", at: "+0d17h25m", label: still off until the next schedule change}
+  - {check: "room.buero.override_active == false and state('climate.roommind_buero') == 'heat'", at: "+0d17h35m", label: heat again once the off ends}

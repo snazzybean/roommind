@@ -102,6 +102,13 @@ def test_hvac_mode_heat_cool_when_permanent_override(mock_coordinator):
     assert entity.hvac_mode == HVACMode.HEAT_COOL
 
 
+def test_deprecated_override_entity_is_off_in_an_off_override(mock_coordinator):
+    coordinator, store = mock_coordinator
+    store.get_room.return_value = _active_auto_room(override_heat=None, override_cool=None, override_type="off")
+    entity = RoomMindOverrideClimate(coordinator, "living_room")
+    assert entity.hvac_mode == HVACMode.OFF
+
+
 def test_hvac_mode_heat_cool_when_timed_override_active(mock_coordinator):
     """hvac_mode returns HEAT_COOL when timed override is still active."""
     coordinator, store = mock_coordinator
