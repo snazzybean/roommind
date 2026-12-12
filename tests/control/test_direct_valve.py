@@ -6,7 +6,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from custom_components.roommind.const import VALVE_DWELL_SECONDS, VALVE_SINGLE_RESEND_SECONDS, TargetTemps
+from custom_components.roommind.const import (
+    VALVE_DWELL_SECONDS,
+    VALVE_RESEND_MAX_SECONDS,
+    VALVE_SINGLE_RESEND_SECONDS,
+    TargetTemps,
+)
 from custom_components.roommind.control import direct_valve
 from custom_components.roommind.control.direct_valve import async_release_valve, async_set_valve
 from custom_components.roommind.control.mpc_controller import MODE_COOLING, MODE_HEATING, MODE_IDLE, MPCController
@@ -853,6 +858,99 @@ async def test_two_entity_valve_resends_a_position_that_never_arrived():
     with patch.object(direct_valve, "_now", return_value=1000.0 + VALVE_DWELL_SECONDS):
         await async_set_valve(hass, TRV, OPEN, CLOSE, 100, area_id="a", target=21.0)
     assert _number_calls(hass) == [(OPEN, 100.0), (CLOSE, 0.0)]
+
+
+async def _set_at(hass, t, pct=100, **kwargs):
+    with patch.object(direct_valve, "_now", return_value=t):
+        await async_set_valve(hass, TRV, OPEN, CLOSE, pct, area_id="a", target=21.0, **kwargs)
+    calls = _number_calls(hass)
+    hass.services.async_call.reset_mock()
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_a_resend_only_writes_the_entity_that_differs():
+    states = {OPEN: _number(9), CLOSE: _number(91)}
+    hass = _hass(states)
+    await _set_at(hass, 1000.0, urgent=True)
+    states[OPEN] = _number(100)
+
+    assert await _set_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == [(CLOSE, 0.0)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["unavailable", "unknown"])
+async def test_no_resend_while_the_degrees_have_no_state(state):
+    states = {OPEN: _number(9), CLOSE: _number(91)}
+    hass = _hass(states)
+    await _set_at(hass, 1000.0, urgent=True)
+    states[OPEN], states[CLOSE] = _number(state=state), _number(state=state)
+
+    assert await _set_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == []
+    assert direct_valve.held_opening(TRV) == 1.0
+
+    # Back with the old degrees: the position the TRV missed goes out
+    states[OPEN], states[CLOSE] = _number(9), _number(91)
+    assert await _set_at(hass, 1000.0 + VALVE_DWELL_SECONDS + 30) == [(OPEN, 100.0), (CLOSE, 0.0)]
+
+
+@pytest.mark.asyncio
+async def test_a_resend_within_the_deadband_keeps_the_held_position():
+    hass = _hass({OPEN: _number(9), CLOSE: _number(91)})
+    await _set_at(hass, 1000.0, urgent=True)
+
+    assert await _set_at(hass, 1000.0 + VALVE_DWELL_SECONDS, pct=97) == [(OPEN, 100.0), (CLOSE, 0.0)]
+    assert direct_valve.held_opening(TRV) == 1.0
+
+
+@pytest.mark.asyncio
+async def test_idle_opening_resends_both_positions_at_the_opening():
+    states = {OPEN: _number(100), CLOSE: _number(0)}
+    hass = _hass(states)
+    await _set_at(hass, 1000.0, pct=30, idle_opening=True)
+
+    assert await _set_at(hass, 1000.0 + VALVE_DWELL_SECONDS, pct=30, idle_opening=True) == [
+        (OPEN, 30.0),
+        (CLOSE, 30.0),
+    ]
+    states[OPEN], states[CLOSE] = _number(30), _number(30)
+    assert await _set_at(hass, 1000.0 + 3 * VALVE_RESEND_MAX_SECONDS, pct=30, idle_opening=True) == []
+
+
+@pytest.mark.asyncio
+async def test_resends_of_a_position_that_keeps_failing_get_rarer():
+    """A broken path gets a write every dwell at first, then every VALVE_RESEND_MAX_SECONDS, and never gives up."""
+    hass = _hass({OPEN: _number(9), CLOSE: _number(91)})
+    await _set_at(hass, 0.0, urgent=True)
+
+    sent = [t for t in range(0, 6 * 3600, 30) if await _set_at(hass, float(t))]
+
+    gaps = [b - a for a, b in zip([0, *sent], sent, strict=False)]
+    assert gaps[:2] == [VALVE_DWELL_SECONDS, 2 * VALVE_DWELL_SECONDS]
+    assert set(gaps[2:]) == {VALVE_RESEND_MAX_SECONDS}
+
+
+@pytest.mark.asyncio
+async def test_a_new_position_starts_the_resends_from_the_dwell_again():
+    hass = _hass({OPEN: _number(9), CLOSE: _number(91)})
+    await _set_at(hass, 0.0, urgent=True)
+    t = 0.0
+    for t in (VALVE_DWELL_SECONDS, 3 * VALVE_DWELL_SECONDS):
+        assert await _set_at(hass, float(t))
+
+    assert await _set_at(hass, t + VALVE_DWELL_SECONDS, pct=50) == [(OPEN, 50.0), (CLOSE, 50.0)]
+    assert await _set_at(hass, t + 2 * VALVE_DWELL_SECONDS, pct=50) == [(OPEN, 50.0), (CLOSE, 50.0)]
+
+
+@pytest.mark.asyncio
+async def test_a_degree_the_entity_shows_rounded_counts_as_arrived():
+    """An entity on 0-99 in 0.01 steps gets 8.91 for 9 %; the TRV reports whole degrees back."""
+    states = {OPEN: _number(100, hi=99, step=0.01), CLOSE: _number(100, hi=99, step=0.01)}
+    hass = _hass(states)
+    assert await _set_at(hass, 1000.0, pct=9) == [(OPEN, 8.91), (CLOSE, 90.09)]
+    states[OPEN], states[CLOSE] = _number(9, hi=99, step=0.01), _number(90, hi=99, step=0.01)
+
+    assert await _set_at(hass, 1000.0 + VALVE_DWELL_SECONDS, pct=9) == []
 
 
 @pytest.mark.asyncio
