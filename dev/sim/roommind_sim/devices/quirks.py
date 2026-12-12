@@ -422,3 +422,19 @@ class WriteCache(Quirk):
     def restore(self, data):  # noqa: ANN001, ANN201
         self.shown, self.held = data.get("shown"), data.get("held")
         self.until = data.get("until", 0.0)
+
+
+@register("lost_valve_writes")
+class LostValveWrites(Quirk):
+    """Valve degree writes from ``after_s`` to ``after_s + for_s`` after HA start never reach the
+    TRV, while the call returns without error and the number entities keep the old degrees
+    (Zigbee2MQTT publishes the write, the Zigbee delivery fails behind a dead router; #640)."""
+
+    def before_command(self, dev, service, data, now):  # noqa: ANN001, ANN201
+        if not service.startswith("set_valve_"):
+            return None
+        since_start = now - dev.boot_time
+        after = float(self.p.get("after_s", 0))
+        if after <= since_start < after + float(self.p.get("for_s", 0)):
+            return CommandResult(True)
+        return None
