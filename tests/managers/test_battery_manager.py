@@ -451,3 +451,64 @@ async def test_prune_drops_devices_no_room_has():
         mgr.prune(set())
         assert mgr.get_state() == {}
         assert mgr._low == set()
+
+
+@pytest.mark.asyncio
+async def test_low_survives_a_restart_without_messages_and_stays_in_the_band():
+    with _pct_env(15) as env:
+        mgr = BatteryManager(env.hass)
+        await mgr.async_update(ROOMS, NAMES, {}, NOW)
+        assert mgr.dirty
+        saved = mgr.get_low_state()
+        assert saved == [TRV]
+        restarted = BatteryManager(env.hass)
+        restarted.load_low_state(saved)
+        env.states["sensor.bad_trv_battery"] = _state("20", {"unit_of_measurement": "%"})
+        assert (await restarted.async_update(ROOMS, NAMES, {}, NOW + 60))["bad"][0]["state"] == "low"
+        env.states["sensor.bad_trv_battery"] = _state("26", {"unit_of_measurement": "%"})
+        assert (await restarted.async_update(ROOMS, NAMES, {}, NOW + 120)) == {"bad": []}
+        assert restarted.get_low_state() == []
+        assert restarted.dirty
+
+
+@pytest.mark.asyncio
+async def test_a_device_never_low_shows_nothing_in_the_band_after_a_restart():
+    with _pct_env(20) as env:
+        mgr = BatteryManager(env.hass)
+        mgr.load_low_state([])
+        assert (await mgr.async_update(ROOMS, NAMES, {}, NOW)) == {"bad": []}
+        assert not mgr.dirty
+
+
+@pytest.mark.asyncio
+async def test_persisted_low_stays_while_the_device_cannot_answer_after_a_restart():
+    with _pct_env(None, climate=_state("unavailable")) as env:
+        mgr = BatteryManager(env.hass)
+        mgr.load_low_state([TRV, 5])
+        result = await mgr.async_update(ROOMS, NAMES, {}, NOW)
+        assert result["bad"][0]["state"] == "low"
+
+
+@pytest.mark.asyncio
+async def test_no_second_message_after_a_restart_when_notifications_are_on():
+    with _pct_env(15) as env:
+        mgr = BatteryManager(env.hass)
+        await mgr.async_update(ROOMS, NAMES, NOTIFY, NOW)
+        restarted = BatteryManager(env.hass)
+        restarted.load_state(mgr.get_state())
+        restarted.load_low_state(mgr.get_low_state())
+        await restarted.async_update(ROOMS, NAMES, NOTIFY, NOW + 3600)
+    assert len(env.sent) == 1
+
+
+def test_load_low_state_ignores_garbage_and_prune_marks_dirty():
+    mgr = BatteryManager(MagicMock())
+    mgr.load_low_state(None)
+    mgr.load_low_state("x")
+    assert mgr.get_low_state() == []
+    mgr.load_low_state([TRV])
+    mgr.dirty = False
+    mgr.prune({TRV})
+    assert not mgr.dirty
+    mgr.prune(set())
+    assert mgr.dirty and mgr.get_low_state() == []

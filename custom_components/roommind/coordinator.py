@@ -567,6 +567,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._room_fans.load_state(settings.get("room_fan_state", {}))
             self._mold_manager.load_state(settings.get("mold_notify_state", {}))
             self._batteries.load_state(settings.get("battery_notify_state", {}))
+            self._batteries.load_low_state(settings.get("battery_low"))
             self._model_loaded = True
 
         # Initialize history store (once)
@@ -766,7 +767,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._mold_manager.dirty = False
         self._batteries.prune(set(build_rooms_devices_map(stored_rooms)))
         if self._batteries.dirty:
-            await store.async_save_settings({"battery_notify_state": self._batteries.get_state()})
+            await store.async_save_settings(
+                {"battery_notify_state": self._batteries.get_state(), "battery_low": self._batteries.get_low_state()}
+            )
             self._batteries.dirty = False
         self.device_setpoints.prune(set(build_rooms_devices_map(stored_rooms)))
         setback_limits.prune(set(build_rooms_devices_map(stored_rooms)))
