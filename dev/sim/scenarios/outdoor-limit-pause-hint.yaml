@@ -1,0 +1,22 @@
+name: outdoor-limit-pause-hint
+extends: heat-only-mixed-room
+description: >
+  A warm spell above the heating limit (22 °C) while both rooms sit below their comfort
+  target: the room reports that the outdoor limit holds heating back, with the outdoor
+  temperature and the limit (#269). Not under override, which lifts the limit (#198), and
+  gone once it is cold again and the room heats.
+refs: [269]
+tags: [outdoor, ui]
+duration: 1d
+timeline:
+  - {at: "+0d05h00m", do: weather.set, temperature: 24, for: 8h}
+  - {at: "+0d09h00m", do: roommind.ws, type: roommind/override/set, area_id: buero, override_type: boost, duration: 1}
+expect:
+  - {invariant: target_never_empty}
+  - {invariant: no_rejected_commands}
+  - {check: "room.wohnzimmer.outdoor_pause is None", at: "+0d04h00m", label: no pause before the warm spell}
+  - {check: "room.wohnzimmer.mode == 'idle' and room.wohnzimmer.outdoor_pause.mode == 'heating' and room.wohnzimmer.outdoor_pause.limit == 22", at: "+0d07h00m", label: heating paused by the outdoor limit}
+  - {check: "room.wohnzimmer.outdoor_pause.outdoor > 22", at: "+0d07h00m", label: names the outdoor temperature}
+  - {check: "room.buero.outdoor_pause.mode == 'heating'", at: "+0d08h00m", label: the AC-only room is paused too}
+  - {check: "room.buero.override_active == true and room.buero.outdoor_pause is None", at: "+0d09h10m", label: no pause under override}
+  - {check: "room.wohnzimmer.mode == 'heating' and room.wohnzimmer.outdoor_pause is None", at: "+0d15h00m", label: heats again once it is cold}

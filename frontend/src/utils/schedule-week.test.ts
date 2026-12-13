@@ -6,6 +6,8 @@ import {
   copyDay,
   dayIsValid,
   emptyWeek,
+  mergeWeeks,
+  type ScheduleBlock,
   parseTime,
   parseWeek,
   serializeWeek,
@@ -17,6 +19,8 @@ import {
   hasPositions,
   createBlock,
   COVER_TEMPLATES,
+  TEMPLATES,
+  templateRanges,
   type Week,
 } from "./schedule-week";
 
@@ -231,6 +235,30 @@ describe("cover positions", () => {
   });
 });
 
+describe("templateRanges", () => {
+  const h24 = { language: "de", time_format: "24" };
+  const ranges = (id: string) =>
+    templateRanges(
+      [...TEMPLATES, ...COVER_TEMPLATES].find((t) => t.id === id)!,
+      h24,
+    );
+
+  test("weekdays first, the weekend only when it differs", () => {
+    expect(ranges("split")).toEqual(["06:00–08:30", "17:00–22:30", "08:00–23:00"]);
+    expect(ranges("day")).toEqual(["07:00–22:00"]);
+    expect(ranges("home")).toEqual(["07:00–22:00", "08:00–23:00"]);
+  });
+
+  test("a night split at midnight reads as one range", () => {
+    expect(ranges("night")).toEqual(["22:00–07:00"]);
+    expect(
+      templateRanges(COVER_TEMPLATES[0], { language: "en", time_format: "12" }).map((r) =>
+        r.replace(/\u202f/g, " "),
+      ),
+    ).toEqual(["10:00 PM–7:00 AM"]);
+  });
+});
+
 describe("dayTimes", () => {
   test("lists the blocks of a day in order, empty without blocks", () => {
     const week = parseWeek({
@@ -239,8 +267,16 @@ describe("dayTimes", () => {
         { from: "06:00:00", to: "08:00:00" },
       ],
     });
-    expect(dayTimes(week[0])).toBe("06:00–08:00, 16:30–24:00");
-    expect(dayTimes(week[1])).toBe("");
+    const h24 = { language: "en", time_format: "24" };
+    expect(dayTimes(week[0], h24)).toBe("06:00–08:00, 16:30–24:00");
+    expect(dayTimes(week[1], h24)).toBe("");
+  });
+
+  test("follows the time format of the profile (#657)", () => {
+    const week = parseWeek({ monday: [{ from: "16:30:00", to: "23:59:59.999999" }] });
+    expect(dayTimes(week[0], { language: "en", time_format: "12" }).replace(/\u202f/g, " ")).toBe(
+      "4:30 PM–12:00 AM",
+    );
   });
 });
 
@@ -274,5 +310,46 @@ describe("block pre-heating", () => {
     expect(withPreheat({ preheat: true }, "room")).toBeUndefined();
     expect(withPreheat(undefined, 5000)).toEqual({ preheat: 720 });
     expect(withPreheat(undefined, 0.2)).toEqual({ preheat: 5 });
+  });
+});
+
+describe("mergeWeeks", () => {
+  const blk = (start: number, end: number, t?: number): ScheduleBlock => ({
+    start,
+    end,
+    ...(t === undefined ? {} : { data: { heat_temperature: t } }),
+  });
+  const week = (over: Record<number, ScheduleBlock[]> = {}): Week => {
+    const w = emptyWeek();
+    for (const [d, day] of Object.entries(over)) w[Number(d)] = day;
+    return w;
+  };
+
+  test("keeps a local change to a day the other side left alone", () => {
+    const base = week();
+    const { week: merged, lost } = mergeWeeks(
+      base,
+      week({ 0: [blk(0, 60)] }),
+      week({ 3: [blk(60, 120)] }),
+    );
+    expect(lost).toBe(false);
+    expect(merged[0]).toEqual([blk(0, 60)]);
+    expect(merged[3]).toEqual([blk(60, 120)]);
+  });
+
+  test("takes the remote version of a day both sides changed", () => {
+    const { week: merged, lost } = mergeWeeks(
+      week(),
+      week({ 1: [blk(0, 60)] }),
+      week({ 1: [blk(0, 120)] }),
+    );
+    expect(lost).toBe(true);
+    expect(merged[1]).toEqual([blk(0, 120)]);
+  });
+
+  test("the same change on both sides is no conflict, data key order does not matter", () => {
+    const a: ScheduleBlock = { start: 0, end: 60, data: { a: 1, b: 2 } };
+    const b: ScheduleBlock = { start: 0, end: 60, data: { b: 2, a: 1 } };
+    expect(mergeWeeks(week(), week({ 2: [a] }), week({ 2: [b] })).lost).toBe(false);
   });
 });

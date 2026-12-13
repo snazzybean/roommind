@@ -41,7 +41,12 @@ from ..const import (
     MODE_HEATING,
     MODE_IDLE,
 )
-from ..control.mpc_controller import async_climate_command, async_turn_off_climate, device_setpoint_ha
+from ..control.mpc_controller import (
+    async_climate_command,
+    async_turn_off_climate,
+    command_backoff,
+    device_setpoint_ha,
+)
 from ..utils.device_utils import IDLE_ACTION_SETBACK, get_ac_eids, get_idle_action, get_setpoint_offset
 
 _LOGGER = logging.getLogger(__name__)
@@ -321,6 +326,8 @@ class AcDryManager:
         self._dirty = True
         _LOGGER.debug("Area '%s': '%s' dries (room too humid, no heating or cooling needed)", area_id, eid)
         if state.state != DRY:
+            # sent once per spell: it must not wait for an earlier failure (#626)
+            command_backoff.forget(eid)
             await async_climate_command(self.hass, eid, "set_hvac_mode", {"hvac_mode": DRY}, area_id=area_id)
         await self._keep_setpoint(eid, st, self.hass.states.get(eid), area_id, stop_temp, devices)
 
@@ -350,6 +357,7 @@ class AcDryManager:
         if reason == _END_CONTROL_OFF:
             # #36: nothing is sent while control is off, only the dry RoomMind started goes off once
             if in_dry:
+                command_backoff.forget(eid)
                 await async_turn_off_climate(self.hass, eid, area_id=area_id)
             return False
         if (
@@ -412,16 +420,31 @@ class AcDryManager:
                 prev_temperature=float(prev_temperature) if isinstance(prev_temperature, int | float) else None,
             )
 
-    def prune(self, known_eids: set[str]) -> None:
-        """Forget units no longer configured in any room."""
+    async def async_release_unconfigured(self, known_eids: set[str], *, send: bool) -> None:
+        """Hand back units no longer configured in any room: setback back, else off (nothing sends them later).
+
+        ``send`` False (global climate control off, #36): the unit is only forgotten.
+        """
         for eid in [e for e in self._running if e not in known_eids]:
-            del self._running[eid]
+            st = self._running.pop(eid)
             self._dirty = True
+            state = self.hass.states.get(eid)
+            if not send or state is None or state.state != DRY:
+                continue
+            command_backoff.forget(eid)
+            if st.prev_mode is not None and st.prev_temperature is not None:
+                await async_climate_command(
+                    self.hass,
+                    eid,
+                    "set_temperature",
+                    {"hvac_mode": st.prev_mode, "temperature": st.prev_temperature},
+                    area_id=st.area_id,
+                )
+            else:
+                await async_turn_off_climate(self.hass, eid, area_id=st.area_id)
 
     def remove_room(self, area_id: str) -> None:
-        for eid in [e for e, st in self._running.items() if st.area_id == area_id]:
-            del self._running[eid]
-            self._dirty = True
+        """Forget the room's timers; its running units stay, so async_release_unconfigured hands back the ones no room has."""
         self._heated_at.pop(area_id, None)
         self._rest_until.pop(area_id, None)
         self._dried_at.pop(area_id, None)

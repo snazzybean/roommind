@@ -31,6 +31,8 @@ export class RsHeatSourceSection extends LitElement {
    */
   @property({ attribute: false }) public outdoorTemp: number | null | undefined = undefined;
   @property({ type: String }) public climateMode: ClimateMode = "auto";
+  /** The AC limit is at the heating limit: the AC never heats (#476). */
+  @property({ type: Boolean }) public acCoolOnly = false;
 
   static styles = [
     tokens,
@@ -62,6 +64,7 @@ export class RsHeatSourceSection extends LitElement {
         l,
       );
     }
+    if (this.acCoolOnly) return localize("heat_source.summary_ac_cool_only", l);
     const rule =
       this.outdoorTemp !== null
         ? localize("heat_source.rule_outdoor", l, { temp: this._abs(this.outdoorThreshold) })
@@ -137,7 +140,7 @@ export class RsHeatSourceSection extends LitElement {
                 .info=${localize("heat_source.ac_min_outdoor_hint", l)}
                 .value=${this.acMinOutdoor}
                 .min=${-30}
-                .max=${5}
+                .max=${40}
                 .step=${1}
                 @value-changed=${(e: CustomEvent<{ value: number }>) =>
                   this._emit("heat_source_ac_min_outdoor", e.detail.value)}

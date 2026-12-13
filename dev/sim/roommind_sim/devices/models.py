@@ -492,7 +492,12 @@ class SplitAc(SimDevice):
 
 @dataclass
 class HeatPump(SimDevice):
-    """Central ducted heat pump behind a thermostat (Ecobee-like), range setpoint."""
+    """Central ducted heat pump behind a thermostat (Ecobee-like), range setpoint.
+
+    ``heat_output_tau_s`` lags the delivered heat behind the burner or compressor: a furnace's
+    heat exchanger and ducts warm up after the start, and blower run-on plus duct heat keep
+    warming the room for minutes after the stop (#610). 0 (default) delivers at once.
+    """
 
     model = "heat_pump"
 
@@ -502,6 +507,7 @@ class HeatPump(SimDevice):
         self.on_since = 0.0
         self.frost = 0.0
         self.defrost_until = -1e12
+        self.lagged_heat_w = 0.0
 
     def _physics(self, dt: float, env: DeviceEnv) -> dict[str, Gains]:
         p = self.spec.params
@@ -545,7 +551,13 @@ class HeatPump(SimDevice):
                 if defrosting
                 else heat_w / max(1.5, a + b * env.outdoor.temp_c)
             )
-        elif self.running_mode == "cool":
+        tau = float(p.get("heat_output_tau_s", 0.0))
+        if tau > 0 and self.running_mode != "cool":
+            self.lagged_heat_w += (heat_w - self.lagged_heat_w) * (1 - math.exp(-dt / tau))
+            heat_w = self.lagged_heat_w
+        else:
+            self.lagged_heat_w = heat_w if self.running_mode == "heat" else 0.0
+        if self.running_mode == "cool":
             q = float(p.get("cool_capacity_w", 7000))
             electric = q / float(p.get("eer", 3.2))
             shr = float(p.get("shr", 0.7))
@@ -566,6 +578,7 @@ class HeatPump(SimDevice):
             "on_since": self.on_since,
             "frost": self.frost,
             "defrost_until": self.defrost_until,
+            "lagged_heat_w": self.lagged_heat_w,
         }
 
     def _restore_model_state(self, data: dict[str, Any]) -> None:
@@ -573,6 +586,7 @@ class HeatPump(SimDevice):
         self.on_since = data.get("on_since", 0.0)
         self.frost = data.get("frost", 0.0)
         self.defrost_until = data.get("defrost_until", -1e12)
+        self.lagged_heat_w = data.get("lagged_heat_w", 0.0)
 
 
 @dataclass
@@ -634,6 +648,7 @@ class Boiler(SimDevice):
         super().__post_init__()
         self.t_water: float | None = None
         self.load_w = 0.0  # last tick's draw from served devices (set by the world)
+        self.demand = 0.0  # last tick's largest valve share of the served devices (set by the world)
 
     def serves(self, entity_id: str) -> bool:
         serves = self.spec.params.get("serves", "all")
@@ -647,7 +662,7 @@ class Boiler(SimDevice):
         if self.t_water is None:
             self.t_water = env.zone.t_air
         on = self.hvac_mode == "heat" and self.available
-        target = curve_supply_c(p, env.outdoor.temp_c, 60.0) if on else env.zone.t_air
+        target = self._supply_target(p, env.outdoor.temp_c) if on else env.zone.t_air
         warmup = float(p.get("warmup_s", 120))
         self.t_water += (target - self.t_water) * min(1.0, dt / max(warmup, dt))
         self.sensor_c = round(self.t_water, 1)
@@ -655,6 +670,15 @@ class Boiler(SimDevice):
         self.hvac_action = "heating" if self.active else ("off" if not on else "idle")
         self._account(dt, 0.0, self.load_w / float(p.get("efficiency", 0.92)) if self.active else 0.0)
         return {}
+
+    def _supply_target(self, p: dict[str, Any], t_out: float) -> float:
+        """Heating curve, or with ``supply_control: demand`` (modulating, e.g. OpenTherm) a
+        supply between ``supply_min_c`` and the curve by the most open served valve."""
+        curve = curve_supply_c(p, t_out, 60.0)
+        if p.get("supply_control", "curve") != "demand":
+            return curve
+        low = min(float(p.get("supply_min_c", 30.0)), curve)
+        return low + (curve - low) * clamp(self.demand, 0.0, 1.0)
 
     def _model_state(self) -> dict[str, Any]:
         return {"t_water": self.t_water}

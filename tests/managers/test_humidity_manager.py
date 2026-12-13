@@ -212,3 +212,13 @@ def test_venting_rooms_persist_and_seed():
     assert not restarted.vented_before("bath")
     restarted.load_venting_rooms("garbage")
     assert not restarted.vented_before("bath")
+
+
+def test_is_venting_follows_this_sessions_run_not_the_loaded_one():
+    t = HumidityTracker()
+    t.load_venting_rooms(["bath"])
+    assert not t.is_venting("bath")
+    t.ventilation_dries("bed", 22, 90, 2, 90)
+    assert t.is_venting("bed")
+    t.stop_venting("bed")
+    assert not t.is_venting("bed")

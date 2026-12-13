@@ -172,3 +172,27 @@ class TestAsyncDeviceCall:
         hass.services.async_call = AsyncMock(side_effect=TimeoutError("integration timeout"))
         with pytest.raises(TimeoutError, match="integration timeout"):
             await async_device_call(hass, "number", "set_value", {})
+
+
+class TestOffOverride:
+    """An override that holds the room off has no targets (#637)."""
+
+    def test_active_without_targets(self):
+        room = {"override_heat": None, "override_cool": None, "override_type": "off", "override_until": None}
+        assert const.has_override(room) is True
+        assert const.is_override_off(room) is True
+        assert is_override_active(room) is True
+
+    def test_expired(self):
+        room = {"override_type": "off", "override_until": time.time() - 1}
+        assert const.has_override(room) is True
+        assert is_override_active(room) is False
+
+    def test_live_fields(self):
+        live = const.build_override_live({"override_type": "off", "override_until": None})
+        assert live["override_active"] is True
+        assert live["override_type"] == "off"
+        assert live["override_heat"] is None and live["override_cool"] is None
+
+    def test_not_settable_through_override_set(self):
+        assert const.OVERRIDE_OFF not in const.OVERRIDE_TYPES

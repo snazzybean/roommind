@@ -206,7 +206,7 @@ class TestCheckAcsCanHeat:
         state.attributes = {"hvac_modes": ["heat", "cool", "off"]}
         hass.states.get = MagicMock(return_value=state)
         room = make_room(thermostats=[], acs=["climate.hp"])
-        assert check_acs_can_heat(hass, room) is True
+        assert check_acs_can_heat(hass, room, outdoor_heating_max=22.0) is True
 
     def test_ac_with_heat_cool_mode(self):
         """AC with 'heat_cool' in hvac_modes → True."""
@@ -215,7 +215,7 @@ class TestCheckAcsCanHeat:
         state.attributes = {"hvac_modes": ["heat_cool", "off"]}
         hass.states.get = MagicMock(return_value=state)
         room = make_room(thermostats=[], acs=["climate.hp"])
-        assert check_acs_can_heat(hass, room) is True
+        assert check_acs_can_heat(hass, room, outdoor_heating_max=22.0) is True
 
     def test_ac_cool_only(self):
         """AC with only 'cool' → False."""
@@ -224,20 +224,20 @@ class TestCheckAcsCanHeat:
         state.attributes = {"hvac_modes": ["cool", "off"]}
         hass.states.get = MagicMock(return_value=state)
         room = make_room(thermostats=[], acs=["climate.ac"])
-        assert check_acs_can_heat(hass, room) is False
+        assert check_acs_can_heat(hass, room, outdoor_heating_max=22.0) is False
 
     def test_no_acs(self):
         """No ACs → False."""
         hass = build_hass()
         room = make_room(thermostats=["climate.trv"], acs=[])
-        assert check_acs_can_heat(hass, room) is False
+        assert check_acs_can_heat(hass, room, outdoor_heating_max=22.0) is False
 
     def test_ac_state_unavailable(self):
         """AC entity not found → False."""
         hass = build_hass()
         hass.states.get = MagicMock(return_value=None)
         room = make_room(thermostats=[], acs=["climate.hp"])
-        assert check_acs_can_heat(hass, room) is False
+        assert check_acs_can_heat(hass, room, outdoor_heating_max=22.0) is False
 
     def test_ac_off_unreliable_modes(self):
         """AC off with only 'off'+'fan_only' → True (unreliable modes, #100)."""
@@ -247,7 +247,7 @@ class TestCheckAcsCanHeat:
         state.attributes = {"hvac_modes": ["off", "fan_only"]}
         hass.states.get = MagicMock(return_value=state)
         room = make_room(thermostats=[], acs=["climate.ac"])
-        assert check_acs_can_heat(hass, room) is True
+        assert check_acs_can_heat(hass, room, outdoor_heating_max=22.0) is True
 
     def test_ac_off_reliable_no_heat(self):
         """AC off with reliable modes (cool only) → False."""
@@ -257,7 +257,7 @@ class TestCheckAcsCanHeat:
         state.attributes = {"hvac_modes": ["off", "cool"]}
         hass.states.get = MagicMock(return_value=state)
         room = make_room(thermostats=[], acs=["climate.ac"])
-        assert check_acs_can_heat(hass, room) is False
+        assert check_acs_can_heat(hass, room, outdoor_heating_max=22.0) is False
 
     def test_ac_fan_only_unreliable_modes(self):
         """AC in fan_only with no active modes uses assumed modes (#100)."""
@@ -267,7 +267,7 @@ class TestCheckAcsCanHeat:
         state.attributes = {"hvac_modes": ["off", "fan_only"]}
         hass.states.get = MagicMock(return_value=state)
         room = make_room(thermostats=[], acs=["climate.ac"])
-        assert check_acs_can_heat(hass, room) is True
+        assert check_acs_can_heat(hass, room, outdoor_heating_max=22.0) is True
 
 
 # ---------------------------------------------------------------------------
@@ -324,6 +324,7 @@ def test_acs_can_heat_auto_mode():
                 "acs": ["climate.ac1"],
                 "devices": [{"entity_id": "climate.ac1", "type": "ac", "role": "auto", "heating_system_type": ""}],
             },
+            outdoor_heating_max=22.0,
         )
         is True
     )

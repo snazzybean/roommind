@@ -194,6 +194,19 @@ class TestHeatSourceOrchestration:
         assert coordinator._heat_source_states["other_room_456"] == "secondary"
 
     @pytest.mark.asyncio
+    async def test_room_deletion_takes_down_its_mold_messages(self, hass, mock_config_entry):
+        coordinator = _create_coordinator(hass, mock_config_entry)
+        coordinator.async_request_refresh = AsyncMock()
+        coordinator._mold_manager.async_dismiss_room = AsyncMock()
+        registry = MagicMock()
+        registry.entities.values.return_value = []
+
+        with patch("homeassistant.helpers.entity_registry.async_get", return_value=registry):
+            await coordinator.async_room_removed("test_room_123")
+
+        coordinator._mold_manager.async_dismiss_room.assert_awaited_once_with("test_room_123")
+
+    @pytest.mark.asyncio
     async def test_active_heat_sources_in_live_data(self, hass, mock_config_entry):
         """_build_live_data includes active_heat_sources from _heat_source_states."""
         from custom_components.roommind.managers.heat_source_orchestrator import (

@@ -39,6 +39,7 @@ from .const import (
     CLIMATE_MODE_HEAT_ONLY,
     DEFAULT_COMFORT_COOL,
     DEFAULT_COMFORT_HEAT,
+    DEFAULT_OUTDOOR_HEATING_MAX,
     DOMAIN,
     MAX_TARGET_TEMP,
     MIN_TARGET_TEMP,
@@ -47,8 +48,10 @@ from .const import (
     OVERRIDE_BOOST,
     OVERRIDE_CUSTOM,
     OVERRIDE_ECO,
+    OVERRIDE_OFF,
     OVERRIDE_TURN_ON_REFRESH_DELAY_S,
     is_override_active,
+    is_override_off,
 )
 from .control.mpc_controller import check_acs_can_heat
 from .coordinator import RoomMindCoordinator, _get_area_name
@@ -76,6 +79,7 @@ _OVERRIDE_TO_PRESET: dict[str, str] = {
     OVERRIDE_BOOST: PRESET_COMFORT,
     OVERRIDE_ECO: PRESET_ECO,
     OVERRIDE_CUSTOM: PRESET_MANUAL,
+    OVERRIDE_OFF: PRESET_MANUAL,
 }
 _PRESET_TO_OVERRIDE: dict[str, str] = {PRESET_COMFORT: OVERRIDE_BOOST, PRESET_ECO: OVERRIDE_ECO}
 
@@ -286,7 +290,7 @@ class RoomMindOverrideClimate(_RoomPerWrite, CoordinatorEntity, ClimateEntity):
 
     @property
     def hvac_mode(self) -> HVACMode:
-        if not self._is_override_active():
+        if not self._is_override_active() or is_override_off(self._room() or {}):
             return HVACMode.OFF
         mode = self._climate_mode()
         if mode == "auto":
@@ -373,7 +377,7 @@ class RoomMindOverrideClimate(_RoomPerWrite, CoordinatorEntity, ClimateEntity):
                     "override_type": None,
                 },
             )
-        elif not self._is_override_active():
+        elif not self._is_override_active() or is_override_off(self._room() or {}):
             heat, cool = mask_override_band(*self._current_band(), self._climate_mode())
             # Marked before the write so a coordinator tick can never see the seed unflagged.
             self.coordinator.note_override_seed(self._area_id)
@@ -483,7 +487,16 @@ class RoomMindRoomClimate(_RoomPerWrite, CoordinatorEntity, ClimateEntity):
             return [HVACMode.OFF]
         devices = room.get("devices", [])
         can_cool = bool(get_ac_eids(devices))
-        can_heat = bool(get_trv_eids(devices)) or (can_cool and check_acs_can_heat(self.coordinator.hass, room))
+        can_heat = bool(get_trv_eids(devices)) or (
+            can_cool
+            and check_acs_can_heat(
+                self.coordinator.hass,
+                room,
+                outdoor_heating_max=self._store()
+                .get_settings()
+                .get("outdoor_heating_max", DEFAULT_OUTDOOR_HEATING_MAX),
+            )
+        )
         current = _CLIMATE_MODE_TO_HVAC.get(self._climate_mode(), HVACMode.HEAT_COOL)
         modes = [HVACMode.OFF]
         for hvac, available in (
@@ -499,6 +512,8 @@ class RoomMindRoomClimate(_RoomPerWrite, CoordinatorEntity, ClimateEntity):
     def hvac_mode(self) -> HVACMode:
         room = self._room()
         if room.get("is_outdoor", False) or not room.get("climate_control_enabled", True):
+            return HVACMode.OFF
+        if self._override_in_force() and is_override_off(room):
             return HVACMode.OFF
         return _CLIMATE_MODE_TO_HVAC.get(self._climate_mode(), HVACMode.HEAT_COOL)
 
@@ -733,6 +748,18 @@ class RoomMindRoomClimate(_RoomPerWrite, CoordinatorEntity, ClimateEntity):
                 raise ServiceValidationError(f"{self.entity_id} cannot take these temperatures in its climate mode")
             heat, cool = band
             override_type = OVERRIDE_CUSTOM
+        elif self._override_in_force() and is_override_off(room):
+            # Only the end of the off held since a device was switched off changes
+            await self._async_set_override(
+                None,
+                None,
+                OVERRIDE_OFF,
+                {
+                    **(end or {"override_until": override_until_for_room(self.coordinator.hass, room)}),
+                    "override_home_seen": room.get("override_home_seen", False),
+                },
+            )
+            return
         else:
             heat, cool = self._band()
             if heat is None and cool is None:
@@ -769,6 +796,12 @@ class RoomMindRoomClimate(_RoomPerWrite, CoordinatorEntity, ClimateEntity):
                     heat, cool = _fill_auto_band(heat, cool, room)
                 changes["override_heat"], changes["override_cool"] = mask_override_band(heat, cool, climate_mode)
                 changes["override_home_seen"] = room.get("override_home_seen", False)
+        if is_override_off(self._room()):
+            # Switching the room on ends an off taken over from a device (#637)
+            changes.update(
+                {"override_heat": None, "override_cool": None, "override_until": None, "override_type": None}
+            )
+            self.coordinator.clear_override_seed(self._area_id)
         await self._store().async_update_room(self._area_id, changes)
         self.async_write_ha_state()
         await self.coordinator.async_request_refresh()

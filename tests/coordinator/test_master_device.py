@@ -2567,7 +2567,15 @@ def _wake_coordinator(hass, mock_config_entry, rooms, states):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("unruled", [{"climate_control_enabled": False}, {"is_outdoor": True}])
+@pytest.mark.parametrize(
+    "unruled",
+    [
+        {"climate_control_enabled": False},
+        {"is_outdoor": True},
+        # held off since its AC was switched off by hand (#637)
+        {"override_type": "off", "override_heat": None, "override_cool": None, "override_until": None},
+    ],
+)
 async def test_wake_fallback_leaves_a_room_alone_that_receives_no_commands(hass, mock_config_entry, unruled):
     """No cycle would switch a zone of a room without control off again (#36), so it is never woken."""
     demanding = _room_with_device("room_a", "climate.zone_a")
@@ -2792,7 +2800,7 @@ async def test_a_woken_zone_gets_nothing_while_climate_control_is_off(hass, mock
 
 
 @pytest.mark.asyncio
-async def test_a_failed_switch_off_of_the_woken_zone_is_retried(hass, mock_config_entry):
+async def test_a_failed_switch_off_of_the_woken_zone_is_retried(hass, mock_config_entry, clock):
     coordinator, group, rooms, states = _woken_zone_setup(hass, mock_config_entry, master_mode="off")
     await coordinator._async_wake_member_zone(group, {"room_a": {"commanded_mode": "heating"}}, rooms)
     states["climate.zone_b"] = _make_ac_zone_state("fan_only")
@@ -2806,6 +2814,7 @@ async def test_a_failed_switch_off_of_the_woken_zone_is_retried(hass, mock_confi
     await coordinator._async_control_master_devices(idle, rooms, {"climate_control_active": True})
     assert coordinator._woken_zones == {"g1": "climate.zone_b"}
 
+    clock[0] += 61
     hass.services.async_call = AsyncMock()
     await coordinator._async_control_master_devices(idle, rooms, {"climate_control_active": True})
     assert len(_zone_offs(hass)) == 1
@@ -2893,7 +2902,7 @@ class TestUniformModeSetback:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("master_refuses_once", [False, True])
     async def test_units_in_the_old_mode_go_off_before_the_group_switches(
-        self, hass, mock_config_entry, master_refuses_once
+        self, hass, mock_config_entry, clock, master_refuses_once
     ):
         """Order of a switch: the unit in heat goes off before anything runs the other way (#533)."""
 
@@ -2971,6 +2980,7 @@ class TestUniformModeSetback:
         assert log == []
 
         for _ in range(3):
+            clock[0] += 61
             await coordinator._async_update_data()
 
         assert modes == {"climate.ac_living": "off", "climate.ac_sun": "cool", "climate.outdoor": "cool"}
@@ -3625,7 +3635,7 @@ class TestMasterOptions:
         await coordinator._async_update_data()
         # The mode switch counts: the run-on applies to it, not an immediate off
         assert coordinator._compressor_manager.get_state("g1").master_action == "heat"
-        assert caplog.text.count("set_temperature") == 1
+        assert caplog.text.count("set_temperature {'temperature': 60} failed") == 1
 
 
 class TestMasterOptionsFollowUp:
@@ -3763,9 +3773,9 @@ class TestMasterOptionsFollowUp:
             active_sources="secondary",
             reason="",
         )
-        assert coordinator._delivering_eids(room, "heating", ac_only) == ["climate.ac"]
-        assert coordinator._delivering_eids(room, "heating", None) == ["climate.trv", "climate.ac"]
-        assert coordinator._delivering_eids(room, "cooling", None) == ["climate.ac"]
+        assert coordinator._delivering_eids(room, "heating", ac_only, 22.0) == ["climate.ac"]
+        assert coordinator._delivering_eids(room, "heating", None, 22.0) == ["climate.trv", "climate.ac"]
+        assert coordinator._delivering_eids(room, "cooling", None, 22.0) == ["climate.ac"]
 
     @pytest.mark.asyncio
     async def test_an_ac_sitting_heating_out_does_not_count_as_heat(self, hass, mock_config_entry, monkeypatch):
@@ -3818,7 +3828,8 @@ class TestMasterOptionsFollowUp:
         ("modes", "state", "last", "target"),
         [
             (["off", "heat_cool"], "heat_cool", None, "off"),
-            (["off", "heat", "auto"], "heat", None, "off"),
+            (["off", "heat", "auto"], "heat", None, "heat"),
+            (["off", "heat", "auto"], "off", None, "off"),
             (["off", "heat"], "heat", None, "heat"),
             (["off", "heat", "cool"], "cool", "heat", "off"),
         ],
@@ -3855,3 +3866,86 @@ class TestMasterOptionsFollowUp:
         coordinator._compressor_manager.load_groups([group])
         coordinator._seed_uniform_modes()
         assert coordinator._compressor_manager.get_state("g1").last_mode_action == "heat"
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Seconds added to the monotonic clock, to run past a failed command's wait (#626)."""
+    import time as _time
+
+    offset = [0.0]
+    real = _time.monotonic
+    monkeypatch.setattr(_time, "monotonic", lambda: real() + offset[0])
+    return offset
+
+
+class TestMasterBackoff:
+    """A master or zone call that failed waits before it goes out again (#626)."""
+
+    @pytest.mark.asyncio
+    async def test_a_failing_master_is_called_again_after_the_wait_not_every_cycle(
+        self, hass, mock_config_entry, clock, caplog
+    ):
+        group = _group("switch.boiler")
+        failing = AsyncMock(side_effect=RuntimeError("offline"))
+        coordinator = _create_coordinator(hass, mock_config_entry)
+        hass.services.async_call = failing
+        for _ in range(3):
+            await _run_group_keep(hass, mock_config_entry, group, coordinator)
+        assert _master_calls(hass, "switch.boiler") == [("switch", "turn_on", {})]
+        assert caplog.text.count("Master 'switch.boiler' (group 'G1'): switch.turn_on") == 1
+        # A failed command is not taken as sent: no run started, so no min run applies
+        assert coordinator._compressor_manager.get_state("g1").master_action in (None, "idle")
+
+        clock[0] += 61
+        await _run_group_keep(hass, mock_config_entry, group, coordinator)
+        assert len(_master_calls(hass, "switch.boiler")) == 2
+
+    @pytest.mark.asyncio
+    async def test_success_ends_the_wait_and_sets_the_state(self, hass, mock_config_entry, clock):
+        group = _group("switch.boiler")
+        coordinator = _create_coordinator(hass, mock_config_entry)
+        hass.services.async_call = AsyncMock(side_effect=RuntimeError("offline"))
+        await _run_group_keep(hass, mock_config_entry, group, coordinator)
+        clock[0] += 61
+        await _run_group_keep(hass, mock_config_entry, group, coordinator, ok=True)
+        assert _master_calls(hass, "switch.boiler") == [("switch", "turn_on", {})]
+        assert coordinator._compressor_manager.get_state("g1").master_action == "heat"
+
+    @pytest.mark.asyncio
+    async def test_a_zone_that_failed_is_not_woken_or_switched_off_every_cycle(self, hass, mock_config_entry, clock):
+        coordinator, group, rooms, states = _woken_zone_setup(hass, mock_config_entry)
+        hass.services.async_call = AsyncMock(side_effect=RuntimeError("offline"))
+        room_states = {"room_a": {"commanded_mode": "heating"}}
+        for _ in range(3):
+            await coordinator._async_wake_member_zone(group, room_states, rooms)
+        assert len(_fan_only_wakes(hass)) == 1
+
+        clock[0] += 61
+        hass.services.async_call = AsyncMock()
+        await coordinator._async_wake_member_zone(group, room_states, rooms)
+        assert _fan_only_wakes(hass) == ["climate.zone_b"]
+
+        states["climate.zone_b"] = _make_ac_zone_state("fan_only")
+        coordinator._woken_zones["g1"] = "climate.zone_b"
+        hass.services.async_call = AsyncMock(side_effect=RuntimeError("offline"))
+        for _ in range(3):
+            await coordinator._async_release_woken_zone("g1", rooms)
+        assert len(_zone_offs(hass)) == 1
+        assert coordinator._woken_zones == {"g1": "climate.zone_b"}
+
+
+async def _run_group_keep(hass, mock_config_entry, group, coordinator, ok=False):
+    """Another cycle on the same coordinator, keeping the service mock set by the test."""
+    service = hass.services.async_call
+    states_get = make_mock_states_get(temp="18.0")
+    master = group["master_entity"]
+    store = _make_store_mock({"living_room_abc12345": _room_with_device("living_room_abc12345", "climate.living_trv")})
+    store.get_settings.return_value = {"climate_control_active": True, "compressor_groups": [group]}
+    hass.data = {"roommind": {"store": store}}
+    hass.states.get = MagicMock(side_effect=lambda eid: _switch_state("off") if eid == master else states_get(eid))
+    if ok:
+        hass.services.async_call = AsyncMock()
+    else:
+        hass.services.async_call = service
+    await coordinator._async_update_data()

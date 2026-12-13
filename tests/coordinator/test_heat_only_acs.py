@@ -145,3 +145,35 @@ async def test_device_setpoint_follows_the_direct_trv_alone(hass, mock_config_en
     state = coordinator.data["rooms"][AREA]
     assert state["mode"] == MODE_HEATING
     assert state["device_setpoint"] == state["heat_target"]
+
+
+@pytest.mark.asyncio
+async def test_ac_limit_at_the_heating_limit_keeps_the_orchestrated_ac_out(hass, mock_config_entry):
+    """An AC heating limit at or above the outdoor heating limit: the AC never heats, like heat only."""
+    room = _room(climate_mode="auto", heat_source_orchestration=True, heat_source_ac_min_outdoor=25.0)
+    coordinator = await _run(hass, mock_config_entry, room)
+
+    state = coordinator.data["rooms"][AREA]
+    assert state["mode"] == MODE_HEATING
+    assert state["active_heat_sources"] is None
+    assert "heat" not in _ac_modes(hass)
+    assert not coordinator._compressor_manager.check_must_stay_active(AC)
+    modes = coordinator._collect_member_room_modes(
+        [AC, NEIGHBOUR_AC], coordinator.data["rooms"], {AREA: room}, {"climate_control_active": True}
+    )
+    assert modes == []
+
+
+@pytest.mark.asyncio
+async def test_ac_limit_below_a_raised_heating_limit_keeps_the_ac_as_heat_source(hass, mock_config_entry):
+    room = _room(climate_mode="auto", heat_source_orchestration=True, heat_source_ac_min_outdoor=25.0)
+    store = _make_store_mock({AREA: room}, settings={"compressor_groups": [GROUP], "outdoor_heating_max": 28.0})
+    hass.data = {"roommind": {"store": store}}
+    base = make_mock_states_get(temp="18.0")
+    ac = _ac_state()
+    hass.states.get = MagicMock(side_effect=lambda eid: ac if eid == AC else base(eid))
+    hass.services.async_call = AsyncMock()
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    coordinator.data = await coordinator._async_update_data()
+
+    assert coordinator.data["rooms"][AREA]["active_heat_sources"] is not None

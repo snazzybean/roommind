@@ -58,6 +58,7 @@ class CoverPositionResult:
 
     shading_factor: float
     positions: list[int]
+    unreadable: bool = False  # covers configured, none reports a position
 
 
 @dataclass
@@ -117,7 +118,11 @@ class CoverOrchestrator:
             )
 
         shading_factor = compute_shading_factor(cover_positions)
-        return CoverPositionResult(shading_factor=shading_factor, positions=cover_positions)
+        return CoverPositionResult(
+            shading_factor=shading_factor,
+            positions=cover_positions,
+            unreadable=bool(cover_eids) and not cover_positions,
+        )
 
     async def async_process(
         self,
@@ -539,9 +544,8 @@ class CoverOrchestrator:
         ``COVER_COOLING_LINEAR_H`` (no envelope loss, the unit removes all solar
         heat; shorter, as the default gain is about twice a learned one). A
         confident idle model may raise it with the RC trajectories with and
-        without sun over ``COVER_COOLING_LOOKAHEAD_H``, but not lower it: the
-        confidence check passes on day one while the learned solar gain is
-        still ~0, and over the horizon its spread stays ~2 K for days. With cover
+        without sun over ``COVER_COOLING_LOOKAHEAD_H``, but not lower it: over
+        the horizon the spread of a young solar gain stays ~2 K for days. With cover
         orientations the series is GHI weighted by whether the sun is on the
         facade (see _sunlit_weight).
         """
@@ -676,11 +680,12 @@ class CoverOrchestrator:
     def _idle_solar_model_confident(self, area_id: str, T_room: float, T_outdoor: float) -> bool:
         """Check if idle model with solar is confident enough for trajectory prediction.
 
-        Uses a reference q_solar to include beta_s uncertainty (P[4][4]) in the check.
-        When beta_s hasn't learned from solar data yet, P[4][4] remains high,
-        making prediction_std exceed the threshold -> falls back to linear.
+        Needs beta_s learned from sun data: the prediction_std check with a reference
+        q_solar alone passes on day one, while beta_s still sits at its start value.
         """
         try:
+            if not self._model_manager.is_solar_learned(area_id):
+                return False
             pred_std = self._model_manager.get_prediction_std(
                 area_id,
                 0.0,

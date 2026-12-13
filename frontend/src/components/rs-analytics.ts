@@ -9,11 +9,11 @@ import { localize } from "../utils/localize";
 import { boostHoursLeft } from "../utils/learning";
 import {
   QUICK_RANGE_DAYS,
-  haTimeZone,
   isoDateInZone,
   quickRange,
   startOfDayInZone,
 } from "../utils/analytics-time";
+import { haTimeZone } from "../utils/time-format";
 import "./analytics/rs-analytics-toolbar";
 import "./analytics/rs-analytics-summary";
 import "./analytics/rs-analytics-chart";

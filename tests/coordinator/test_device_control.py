@@ -75,10 +75,33 @@ class TestComputeDeviceSetpoint:
         # Never below the target, like the sender
         assert (
             coordinator._compute_device_setpoint(
-                "heating", 1.0, 20.0, 21.0, True, device_max_temp=21.0, boost_caps=(20.5, None)
+                "heating", 1.0, 20.0, 21.0, True, device_max_temp=21.5, boost_caps=(20.5, None)
             )
             == 21.0
         )
+        # Unless the target reaches max_temp: nothing is sent there (#544)
+        assert (
+            coordinator._compute_device_setpoint(
+                "heating", 1.0, 20.0, 21.0, True, device_max_temp=21.0, boost_caps=(20.5, None)
+            )
+            == 20.5
+        )
+
+    def test_direct_display_at_max_temp_shows_the_cap(self, hass, mock_config_entry):
+        """Direct target + offset at or above max_temp is shown as sent: the boost cap (#544)."""
+        coordinator = _create_coordinator(hass, mock_config_entry)
+        sp = coordinator._compute_device_setpoint(
+            "heating",
+            1.0,
+            20.0,
+            21.0,
+            True,
+            device_max_temp=30.0,
+            all_direct=True,
+            direct_offset=10.0,
+            boost_caps=(29.5, None),
+        )
+        assert sp == 29.5
 
     def test_boost_cap_of_an_ac_only_room_is_in_the_device_frame(self, hass, mock_config_entry):
         coordinator = _create_coordinator(hass, mock_config_entry)

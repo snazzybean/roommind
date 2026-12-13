@@ -46,7 +46,7 @@ Boost, eco, or custom temperature with configurable duration and instant UI feed
 
 ### Changes made on the device
 
-Per room, optional (in the schedule settings). A temperature set on the TRV dial or the AC remote becomes the room target for the room's override duration (by default until the next schedule change), instead of being replaced by RoomMind. A device's lowest or highest setting is not taken over (some devices jump there by themselves). Needs devices that report their setpoint to Home Assistant; leave it off for devices that run their own schedule or are changed by automations, since RoomMind cannot tell those changes from a hand on the dial.
+Per room, optional (in the schedule settings). A temperature set on the TRV dial or the AC remote becomes the room target for the room's override duration (by default until the next schedule change), instead of being replaced by RoomMind. An AC switched off on the device, in its app or in Home Assistant keeps the room off for the same time, as long as no other device of the room is on (a thermostat in heat mode counts as on); switching it on again ends that. A device's lowest or highest setting is not taken over (some devices jump there by themselves). Needs devices that report their setpoint to Home Assistant; leave it off for devices that run their own schedule or are changed by automations, since RoomMind cannot tell those changes from a hand on the dial.
 
 ### Presence
 
@@ -76,9 +76,11 @@ Settings > Shared system (boiler, outdoor unit). Define groups of climate device
 
 Enforces minimum run and off times to prevent short-cycling. Until `min_run_minutes` has elapsed, a device keeps its last active setpoint, including a boost setpoint, so the room can overshoot its target further than without protection. A target that changes on purpose in the meantime (override, vacation, schedule off, presence) is passed on to the device right away (a device with a single heat/cool setpoint only when that cannot push the room the wrong way).
 
+RoomMind's own minimum run is 10 minutes. A group with `min_run_minutes` of 5 or less shortens it to 5 minutes for heating runs the room's ACs carry alone (no TRVs heating along). Every AC of the room must be in such a group. This suits a single-stage furnace behind an AC-type thermostat, which heats at full power whatever the setpoint and overheated small zones in 10-minute runs. Cooling keeps 10 minutes: shorter cooling runs only pull the air down, and the room warms back past the target. Radiator and underfloor heating keep their own minimum run.
+
 ### Idle modes
 
-AC and heat pump devices can switch to fan-only or setback mode instead of turning off, keeping air circulation or low-load operation active. Optionally, setback turns the device off after a long pause with no demand ahead.
+AC and heat pump devices can switch to fan-only or setback mode instead of turning off, keeping air circulation or low-load operation active. TRVs can stay on at a setback too. The setback distance is set per device (empty = 2 °C, or 0 °C for a Direct TRV with a room sensor, which then holds the target itself). Optionally, setback turns the device off after a long pause with no demand ahead. A device that does not take its setback (for example an AC whose real minimum in heat mode is above the one it reports) gets the closest value it takes, or is turned off when none short of the target works.
 
 ### Setpoint mode per device
 
@@ -111,6 +113,10 @@ Surface humidity estimation using the DIN 4108-2 method. Configurable notificati
 ### Air quality (CO₂/VOC)
 
 Per room, optional. Add a CO₂ and/or VOC sensor in the room's sensor settings. From the threshold on (CO₂: 1000 ppm by default, the level from which the German Environment Agency asks for more fresh air) the room page and its tile on the RoomMind dashboard show a hint and `binary_sensor.roommind_{area_id}_air_quality` turns on; it turns off again below 80 % of the threshold (800 ppm). VOC sensors report an index, ppb or µg/m³, so the VOC threshold is entered in the sensor's own unit; without one the reading is only shown. Optionally pick a ventilation entity (`fan.*`, `switch.*` or `input_boolean.*`, e.g. an extractor fan or the boost of a ventilation unit): RoomMind switches it on when the air turns bad and off again once it is good, after at least 15 minutes. It only switches off what it switched on itself, leaves a fan alone that someone switched off during a bad spell, switches nothing on while climate control is off and switches its own fan off then. An AC's fan mode only recirculates the air and does not lower the CO₂, so RoomMind does not use it for this.
+
+### Device batteries
+
+Nothing to set up. RoomMind finds the battery of every thermostat and AC in a room through its device: a battery sensor in %, a battery binary sensor, or a `battery`/`battery_level`/`battery_low` attribute on the climate entity when the device has no battery entity. At 15 % or less (or a low-battery flag) the room page and its tile show "Battery low", at 5 % or less "Battery empty", and a battery device that has been unavailable for over an hour shows "Battery empty?". The low hint stays until the battery is back above 25 %. Optionally, the notifications settings send one message per device when it turns low or empty (to the same recipients as mold messages), with a reminder after a week (low) or a day (empty). While all devices of a room are unavailable, the model does not learn, because the heating it would learn from cannot be known.
 
 ### Electricity price
 
