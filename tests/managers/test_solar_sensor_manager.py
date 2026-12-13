@@ -474,3 +474,48 @@ def test_a_sun_day_across_utc_midnight_counts_once(lat, lon):
     assert len(st.cal_days) == 1
     assert len(st.peak_days) == 1
     assert st.scale is None
+
+
+def test_a_unit_change_inside_the_same_kind_starts_the_calibration_over():
+    mgr, hass, ts = _calibrated(lambda ts, q, sf: 100.0 * q, unit="lx", device_class="illuminance")
+    assert mgr.get_state()["room"]["unit"] == "lx"
+    assert mgr.status("room")["state"] == "active"
+    mgr.dirty = False
+    t = ts + 3600
+    hass.set(SENSOR, _state(0.1, unit="klx", device_class="illuminance", reported=t))
+    assert mgr.update("room", SENSOR, _q(t), 1.0, t) is None
+    assert mgr.status("room")["state"] == "learning"
+    assert mgr._rooms["room"].scale is None and mgr._rooms["room"].unit == "klx"
+    assert mgr.dirty
+
+
+def test_a_missing_or_unavailable_unit_changes_nothing():
+    mgr, hass, ts = _calibrated(lambda ts, q, sf: 100.0 * q, unit="lx", device_class="illuminance")
+    scale = mgr._rooms["room"].scale
+    t = ts + 3600
+    for state in (
+        SimpleNamespace(state="unavailable", attributes={}, last_reported=None, last_updated=None),
+        _state(5, unit="", device_class="illuminance", reported=t),
+    ):
+        hass.set(SENSOR, state)
+        mgr.update("room", SENSOR, _q(t), 1.0, t)
+        assert mgr._rooms["room"].scale == scale and mgr._rooms["room"].unit == "lx"
+
+
+def test_a_store_without_the_unit_takes_the_first_reading_over_and_keeps_the_calibration():
+    mgr, hass, ts = _calibrated(lambda ts, q, sf: 100.0 * q, unit="lx", device_class="illuminance")
+    data = mgr.get_state()
+    del data["room"]["unit"]
+    other = SolarSensorManager(hass)
+    other.load_state(data)
+    assert other._rooms["room"].unit is None
+    other.dirty = False
+    t = ts + 12 * 3600
+    q = _q(t)
+    hass.set(SENSOR, _state(100.0 * q, unit="lx", device_class="illuminance", reported=t))
+    out = other.update("room", SENSOR, q, 1.0, t)
+    assert out is not None and out.measured
+    assert other._rooms["room"].unit == "lx" and other.dirty
+    assert other._rooms["room"].scale == pytest.approx(mgr._rooms["room"].scale)
+    other.load_state({"room": {"entity_id": SENSOR, "unit": 5}})
+    assert other._rooms["room"].unit is None
