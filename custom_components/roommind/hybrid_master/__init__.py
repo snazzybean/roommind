@@ -10,7 +10,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
-from ..const import DOMAIN, make_roommind_context
+from ..const import DEFAULT_OUTDOOR_HEATING_MAX, DOMAIN, make_roommind_context
 from ..utils.device_utils import get_trv_eids
 from .circulation import (
     CirculationAction,
@@ -335,12 +335,13 @@ class HybridMasterManager:
         climate_control_active: bool = True,
         rooms: dict[str, dict[str, Any]] | None = None,
         room_states: dict[str, dict[str, Any]] | None = None,
+        outdoor_heating_max: float = DEFAULT_OUTDOOR_HEATING_MAX,
     ) -> HybridMasterDecision:
         """Evaluate secondary demand, compute escalation/boost, and sync actuators.
 
         ``rooms`` and ``room_states`` are RoomMind's room config and this cycle's room states:
         rooms RoomMind heats count as demand (room_demand.py), and their TRVs may serve as
-        circulation TRVs.
+        circulation TRVs. ``outdoor_heating_max`` is RoomMind's outdoor heating limit.
         """
         await self._async_restore_state()
         if rooms is not None:
@@ -388,6 +389,7 @@ class HybridMasterManager:
             self.config.room_demand,
             climate_control_active=climate_control_active,
             exclude_trvs=held,
+            outdoor_heating_max=outdoor_heating_max,
         )
         demand: DemandEvaluationResult = evaluate_trv_demand_groups(
             self.hass,

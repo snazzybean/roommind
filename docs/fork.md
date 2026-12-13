@@ -57,7 +57,7 @@ Upstream files the fork changes. `scripts/check_fork_hooks.py` checks each of th
 | `custom_components/roommind/const.py` | `DOMAIN = "roommind_hybrid"` | Own domain (section 3) |
 | `custom_components/roommind/manifest.json` | `domain`, `name` | Same |
 | `custom_components/roommind/__init__.py` | Card/panel URLs `f"/{DOMAIN}/…"`, `frontend_url_path=DOMAIN`, sidebar title by domain, `async_remove_panel(hass, DOMAIN)` | Works under any domain; upstream had `"roommind"` fixed |
-| `custom_components/roommind/coordinator.py` | Hybrid Master imports, `self._hybrid_master = HybridMasterManager(hass)`, `async_evaluate_and_apply(..., rooms=rooms, room_states=room_states)` and `ensure_hybrid_master_sensors(self)` each cycle; `cycling_eids \|= self._hybrid_master.held_valves() & …` in the room processing; history in `f".storage/{DOMAIN}_history"` | Runs the layer with the rooms' demand, keeps RoomMind off held circulation TRVs, adds its sensors once; own history folder |
+| `custom_components/roommind/coordinator.py` | Hybrid Master imports, `self._hybrid_master = HybridMasterManager(hass)`, `async_evaluate_and_apply(..., rooms=rooms, room_states=room_states, outdoor_heating_max=_heating_max(settings))` and `ensure_hybrid_master_sensors(self)` each cycle; `cycling_eids \|= self._hybrid_master.held_valves() & …` in the room processing; history in `f".storage/{DOMAIN}_history"` | Runs the layer with the rooms' demand, keeps RoomMind off held circulation TRVs, adds its sensors once; own history folder |
 | `custom_components/roommind/websocket_api.py` | Imports; `"hybrid_master"` in `_SETTINGS_SAVE_FIELDS` and the save schema; `normalize_hybrid_master_settings(..., rooms=...)` in `websocket_save_settings`; `room_conflict_message(...)` in `websocket_save_room`; `async_register_hybrid_master_commands(hass)` | Saves the settings page, status command, one controller per device |
 | `frontend/src/roommind-panel.ts` | Tab links, `_navigate`, `_navigateBack` use `panelUrl()` | Works under any domain |
 | `frontend/src/components/rs-settings.ts` | Category links via `panelUrl()`; import, `hybrid_master` entry in `SETTINGS`, `_hybridMaster` state, render case (with `.rooms`), summary case, `setHybridSettings(...)` in `_adopt` | Same; settings page wiring; room pages see changes |
@@ -338,6 +338,16 @@ separate targets) and keep the phone question as a small automation; then the tw
 features in bold.
 
 ## 10. Changelog (fork)
+
+### 2026-12-13 – Upstream 2.2.0+
+- Merged upstream up to `1cc1c41f` (version 2.2.0 and 87 commits: retry backoff for failed
+  commands, battery judgement, AC kept off when switched off on the device, setback and boost
+  limit trackers, Polish translation, many TRV/valve fixes). Conflicts only in `const.py`
+  (`DOMAIN`/`VERSION`) and `tests/test_websocket_api.py` (both sides kept).
+- Fixed: upstream's `ac_heating_excluded()` now needs `outdoor_heating_max` (#476). Hybrid
+  Master's room demand passes RoomMind's outdoor heating limit through from the coordinator
+  hook, so a room whose AC may only cool counts its TRVs the same way the coordinator does.
+  Without this fix every cycle with RoomMind's climate control on raised a `TypeError`.
 
 ### 2026-12-04 – Demand from RoomMind rooms, circulation TRVs in rooms, Quatt daily figures
 - Merged upstream (device setpoint changes no longer become an override, HA 2026.12).

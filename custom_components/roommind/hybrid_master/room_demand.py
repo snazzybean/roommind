@@ -22,7 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..const import MODE_HEATING
+from ..const import DEFAULT_OUTDOOR_HEATING_MAX, MODE_HEATING
 from ..control.mpc_controller import ac_heating_excluded
 from ..utils.device_utils import get_trv_eids, room_contributes_to_group
 from .models import RoomDemandConfig
@@ -53,9 +53,9 @@ def _number(value: Any) -> float | None:
     return parsed if parsed == parsed else None
 
 
-def _heating_sources(room: dict[str, Any], room_state: dict[str, Any]) -> str | None:
+def _heating_sources(room: dict[str, Any], room_state: dict[str, Any], outdoor_heating_max: float) -> str | None:
     """Which of a heating room's devices run (same reading as the coordinator's)."""
-    if ac_heating_excluded(room):
+    if ac_heating_excluded(room, outdoor_heating_max=outdoor_heating_max):
         return "primary"
     if room.get("heat_source_orchestration", False):
         return room_state.get("active_heat_sources")
@@ -69,8 +69,13 @@ def evaluate_room_demand(
     *,
     climate_control_active: bool,
     exclude_trvs: set[str] | None = None,
+    outdoor_heating_max: float = DEFAULT_OUTDOOR_HEATING_MAX,
 ) -> RoomDemandResult:
-    """Demand from RoomMind's rooms; empty when off or while RoomMind does not control rooms."""
+    """Demand from RoomMind's rooms; empty when off or while RoomMind does not control rooms.
+
+    ``outdoor_heating_max`` is RoomMind's outdoor heating limit; it decides, as in the
+    coordinator, whether a room's ACs sit out heating (upstream 2.2.0, #476).
+    """
     result = RoomDemandResult()
     if not cfg.enabled or not climate_control_active or not rooms or room_states is None:
         return result
@@ -91,7 +96,7 @@ def evaluate_room_demand(
         result.room_power[area_id] = power
         commanded = state.get("commanded_mode", state.get("mode"))
         heats_with_trvs = commanded == MODE_HEATING and room_contributes_to_group(
-            devices, set(trvs), _heating_sources(room, state)
+            devices, set(trvs), _heating_sources(room, state, outdoor_heating_max)
         )
         if heats_with_trvs and power >= cfg.min_power:
             result.any_demand = True

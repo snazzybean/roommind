@@ -632,6 +632,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             climate_control_active=bool(settings.get("climate_control_active", True)),
             rooms=rooms,  # fork extension: demand from RoomMind rooms, circulation TRVs in rooms
             room_states=room_states,
+            outdoor_heating_max=_heating_max(settings),  # fork extension: same AC limit as the rooms
         )
         ensure_hybrid_master_sensors(self)  # fork extension: status sensors, added once
         # Against the live config, not this cycle's snapshot: a save during the cycle released
