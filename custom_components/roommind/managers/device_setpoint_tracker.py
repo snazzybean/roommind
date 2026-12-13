@@ -118,11 +118,14 @@ def _own_switch_window(mode: str) -> float:
 class _ModeSwitch:
     """A mode switch RoomMind sent, until the device shows it."""
 
-    def __init__(self, at: float, mode: str) -> None:
+    def __init__(self, at: float, mode: str, before: dict[str, float]) -> None:
         self.at = at
         self.last = at
         self.mode = mode
         self.shown = False
+        # Setpoints seen when it was sent, and the attributes the device has since shown a send of in that mode
+        self.before = before
+        self.answered: set[str] = set()
 
 
 class DeviceSetpointTracker:
@@ -218,7 +221,8 @@ class DeviceSetpointTracker:
         # Resent while the device does not show it yet; the first send starts the setpoint settling,
         # the last one the own-switch windows. A send after a failed one may be the first to arrive (#637)
         if switch_to is not None and not (pending is not None and pending.mode == switch_to and not pending.shown):
-            self._switch[entity_id] = _ModeSwitch(now, switch_to)
+            before = {attr: seen[0] for attr in SETPOINT_ATTRS if (seen := self._seen.get((entity_id, attr)))}
+            self._switch[entity_id] = _ModeSwitch(now, switch_to, before)
         elif switch_to is not None and pending is not None:
             pending.last = now
             if retry:
@@ -323,10 +327,10 @@ class DeviceSetpointTracker:
         RoomMind's boost and idle values there on every run, which would hide real turns).
         """
         now = self._now()
-        settling = self._settling(entity_id, hvac_state, now)
-        if hvac_state == "off" and now - self._state[entity_id][1] < DEVICE_SETPOINT_MODE_REPORT_SECONDS:
-            # Just switched off: a setpoint the integration reports separately belongs to the switch
-            settling = True
+        restoring = self._settling(entity_id, hvac_state, now)
+        # Just switched off: a setpoint the integration reports separately belongs to the switch
+        just_off = hvac_state == "off" and now - self._state[entity_id][1] < DEVICE_SETPOINT_MODE_REPORT_SECONDS
+        switch = self._switch.get(entity_id)
         changes: dict[str, tuple[float, float]] = {}
         for attr in SETPOINT_ATTRS:
             value = _as_float(attributes.get(attr))
@@ -344,6 +348,8 @@ class DeviceSetpointTracker:
             if rounded is not None and abs(value - rounded[1]) > _SAME:
                 del self._rounded[key]
             if echo is not None:
+                if switch is not None and sent[echo][0] >= switch.at and _shows(switch.mode, hvac_state):
+                    switch.answered.add(attr)
                 self._shown.pop(key, None)
                 if abs(value - sent[echo][1]) <= _SAME:
                     self._shown[key] = sent[echo]
@@ -353,7 +359,14 @@ class DeviceSetpointTracker:
             shown = self._shown.get(key)
             if self._rounded_by_device(key, value, tolerance, echo_tolerance, now):
                 continue
-            if before is None or settling or abs(value - before) <= tolerance:
+            restore = restoring
+            if restore and switch is not None and attr in switch.answered:
+                # The device took the setpoint sent with the switch: only falling back to the one it
+                # had before is a restore, any other value is a turn (a dial step on a TRV RoomMind
+                # just switched on, #259)
+                fallback = switch.before.get(attr)
+                restore = fallback is not None and abs(value - fallback) <= tolerance
+            if before is None or just_off or restore or abs(value - before) <= tolerance:
                 continue
             sends = sent if shown is None else [shown, *sent]
             held = _held_short(value, sends, attributes, 2 * tolerance, now) if narrower_range else None

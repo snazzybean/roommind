@@ -846,3 +846,57 @@ def test_track_tells_a_send_after_a_failed_one():
     _observe(tracker, 21.0, state="heat")
     clock.t += 30
     assert _observe(tracker, 24.0, state="heat") == {}
+
+
+def _switch_on_with_boost(tracker, boost):
+    tracker.note_command(EID, "set_hvac_mode", {"entity_id": EID, "hvac_mode": "heat"}, switch_to="heat")
+    tracker.note_command(
+        EID, "set_temperature", {"entity_id": EID, "temperature": boost, "hvac_mode": "heat"}, switch_to=None
+    )
+
+
+def test_a_dial_step_after_roommind_switched_the_trv_on_counts():
+    """#259: the first step on an off TRV starts a run; the next one must not be taken for a restore."""
+    tracker, clock = _tracker()
+    _observe(tracker, 5.0, state="off")
+    clock.t += DEVICE_SETPOINT_MODE_REPORT_SECONDS
+    assert _observe(tracker, 23.0, state="off") == {"temperature": (5.0, 23.0)}
+    _switch_on_with_boost(tracker, 29.5)
+    clock.t += 30
+    assert _observe(tracker, 29.5) == {}
+    clock.t += 30
+    assert _observe(tracker, 22.0) == {"temperature": (29.5, 22.0)}
+
+
+def test_falling_back_to_the_value_before_the_switch_after_showing_the_send_is_no_turn():
+    """tado X over Matter: takes heat and 29, shows 29, then its old value again."""
+    tracker, clock = _tracker()
+    _observe(tracker, 5.0, state="off")
+    _switch_on_with_boost(tracker, 29.0)
+    clock.t += 30
+    assert _observe(tracker, 29.0) == {}
+    clock.t += 10
+    assert _observe(tracker, 5.0) == {}
+
+
+def test_a_send_shown_before_the_commanded_mode_keeps_the_restore_window():
+    tracker, clock = _tracker()
+    _observe(tracker, 21.0, state="off")
+    _switch_on_with_boost(tracker, 29.5)
+    clock.t += 10
+    assert _observe(tracker, 29.5, state="off") == {}
+    clock.t += 20
+    # The heat-mode setpoint the device restores with the switch
+    assert _observe(tracker, 24.0) == {}
+
+
+def test_a_third_value_after_the_switch_and_its_send_were_shown_counts():
+    """Accepted: once the device showed the switch and RoomMind's send, a value that is neither
+    the send nor the one before the switch is a turn, also within the minute after the switch."""
+    tracker, clock = _tracker()
+    _observe(tracker, 21.0, state="off")
+    _switch_on_with_boost(tracker, 29.5)
+    clock.t += 20
+    assert _observe(tracker, 29.5) == {}
+    clock.t += 20
+    assert _observe(tracker, 24.0) == {"temperature": (29.5, 24.0)}
