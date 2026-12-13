@@ -986,7 +986,7 @@ async def test_call_exception_does_not_propagate(monkeypatch, caplog):
 
     assert mgr.state_for(AC_EID).phase == "blow"  # state machine still advanced
     assert result.active is True
-    assert "coil dry climate.set_hvac_mode failed on 'climate.living_ac'" in caplog.text
+    assert "climate.set_hvac_mode{'hvac_mode': 'fan_only'} failed on 'climate.living_ac'" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -1204,3 +1204,43 @@ async def test_running_blow_ends_when_the_uniform_group_turns_to_heat(monkeypatc
 
     assert mgr.state_for(AC_EID).phase is None
     assert result.controlled_eids == set()
+
+
+@pytest.mark.asyncio
+async def test_blow_start_waits_for_an_earlier_failure(monkeypatch):
+    """A unit whose commands keep failing gets no blow command while the backoff waits (#626)."""
+    import custom_components.roommind.managers.ac_coil_dry_manager as mod
+    from custom_components.roommind.control import mpc_controller
+
+    now = [0.0]
+    monkeypatch.setattr(mod.time, "time", lambda: now[0])
+    hass = build_hass()
+    mgr = AcCoilDryManager(hass)
+    await process(mgr, mode="cooling")
+    now[0] += 900.0
+    data = {"entity_id": AC_EID, "hvac_mode": "fan_only"}
+    mpc_controller.command_backoff.failed(AC_EID, "set_hvac_mode", data, mpc_controller._now())
+    hass.services.async_call.reset_mock()
+
+    await process(mgr, mode="idle")
+
+    assert mgr.state_for(AC_EID).phase == "blow"
+    blow = [c for c in hass.services.async_call.call_args_list if c[0][2].get("hvac_mode") == "fan_only"]
+    assert blow == []
+
+
+@pytest.mark.asyncio
+async def test_failed_blow_command_counts_for_the_backoff(monkeypatch):
+    import custom_components.roommind.managers.ac_coil_dry_manager as mod
+    from custom_components.roommind.control import mpc_controller
+
+    now = [0.0]
+    monkeypatch.setattr(mod.time, "time", lambda: now[0])
+    hass = build_hass()
+    hass.services.async_call = AsyncMock(side_effect=RuntimeError("boom"))
+    mgr = AcCoilDryManager(hass)
+
+    await _wet(mgr, now)
+
+    data = {"entity_id": AC_EID, "hvac_mode": "fan_only"}
+    assert mpc_controller.command_backoff.waiting(AC_EID, "set_hvac_mode", data, mpc_controller._now())

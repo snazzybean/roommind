@@ -54,6 +54,15 @@ def connection():
     return conn
 
 
+@pytest.fixture(autouse=True)
+def _empty_entity_registry():
+    """The mocked hass has no registry: no entity is registered."""
+    registry = MagicMock()
+    registry.async_get.return_value = None
+    with patch("custom_components.roommind.websocket_api.er.async_get", return_value=registry):
+        yield
+
+
 @pytest.fixture
 def ws_hass(hass, store):
     """Return a hass instance with the store wired into hass.data."""
@@ -91,6 +100,7 @@ async def test_list_rooms_empty(ws_hass, store, connection):
             "presence_enabled": False,
             "price_entity": "",
             "price_status": None,
+            "outdoor_heating_max": 22,
             "presence_persons": [],
             "presence_away_action": "eco",
             "presence_clears_override": False,
@@ -3629,6 +3639,7 @@ async def test_list_rooms_forwards_occupancy_vacant(ws_hass, store, connection):
 
     rooms = connection.send_result.call_args[0][1]["rooms"]
     assert rooms["office"]["live"]["occupancy_vacant"] is True
+    assert rooms["office"]["live"]["target_reason"] == ""
 
 
 @pytest.mark.asyncio
@@ -3681,6 +3692,17 @@ async def test_analytics_reports_the_price_unit(ws_hass, store, connection):
     await _get_analytics(ws_hass, connection, msg)
 
     assert connection.send_result.call_args[0][1]["price_unit"] == "ct/kWh"
+
+
+@pytest.mark.asyncio
+async def test_list_rooms_reports_the_heating_limit(ws_hass, store, connection):
+    """The room pages need "No heating above" to know when an AC limit locks AC heating (#476)."""
+    await store.async_load()
+    await store.async_save_settings({"outdoor_heating_max": 18.5})
+
+    await _list_rooms(ws_hass, connection, {"id": 65, "type": "roommind/rooms/list"})
+
+    assert connection.send_result.call_args[0][1]["outdoor_heating_max"] == 18.5
 
 
 @pytest.mark.asyncio
@@ -4493,6 +4515,30 @@ async def test_save_settings_compressor_master_not_roommind_itself(ws_hass, stor
     )
     await _save_settings(ws_hass, connection, validated)
     assert connection.send_error.call_args[0][1] == "invalid_master_entity"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("platform", "master", "error"),
+    [
+        ("roommind", "switch.climate_control_own", True),
+        ("template", "switch.roommind_boiler", False),
+        (None, "switch.roommind_climate_control", True),
+        (None, "switch.boiler", False),
+    ],
+)
+async def test_save_settings_master_blocked_by_registry_platform(ws_hass, store, connection, platform, master, error):
+    """The registry decides which entities are RoomMind's own; the name prefix only without an entry."""
+    await store.async_load()
+    registry = MagicMock()
+    registry.async_get.return_value = MagicMock(platform=platform) if platform else None
+    group = {"id": "g1", "name": "G", "members": ["climate.trv1"], "master_entity": master}
+    validated = websocket_save_settings._ws_schema(
+        {"id": 34, "type": "roommind/settings/save", "compressor_groups": [group]}
+    )
+    with patch("custom_components.roommind.websocket_api.er.async_get", return_value=registry):
+        await _save_settings(ws_hass, connection, validated)
+    assert connection.send_error.called is error
 
 
 @pytest.mark.asyncio

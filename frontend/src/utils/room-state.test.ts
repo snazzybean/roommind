@@ -1,11 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type { RoomConfig, RoomLiveData } from "../types";
-import { hintText, roomHints, type RoomHintContext } from "./room-state";
+import { formatClock, hintText, roomHints, targetReason, type RoomHintContext } from "./room-state";
 
 const ctx: RoomHintContext = {
   climateControlActive: true,
   controlMode: "mpc",
   language: "de",
+  timeFormat: "language",
   displayDelta: (d) => d,
   formatTemp: (c) => c.toFixed(1).replace(".", ","),
   unit: "°C",
@@ -31,6 +32,19 @@ describe("roomHints pre-heat", () => {
     const hint = hints.find((h) => h.id === "preheat");
     expect(hint).toBeDefined();
     expect(hintText(hint!, "de")).toBe("Heizt vor auf 21,5 °C ab 06:00");
+  });
+
+  test("the start follows the time format of the HA profile (#657)", () => {
+    const preheat = room({
+      mode: "heating",
+      preheat: { mode: "heating", target: 21.5, at: sixAm },
+    });
+    const at = (language: string, timeFormat: string) =>
+      roomHints(preheat, "controlled", { ...ctx, language, timeFormat }).find(
+        (h) => h.id === "preheat",
+      )!.params!.time;
+    expect(at("en", "24")).toBe("06:00");
+    expect(String(at("de", "12")).replace("\u202f", " ")).toBe("6:00 AM");
   });
 
   test("pre-cooling has its own text", () => {
@@ -338,5 +352,71 @@ describe("roomHints battery (#229)", () => {
   test("no hint without a problem", () => {
     expect(battery(room({ battery: [] }))).toBeUndefined();
     expect(battery(room({}))).toBeUndefined();
+  });
+});
+
+describe("roomHints off held after a device was switched off (#637)", () => {
+  test("shows the off as an override with its end", () => {
+    const hints = roomHints(
+      room({
+        override_active: true,
+        override_type: "off",
+        override_heat: null,
+        override_cool: null,
+        override_until: new Date(2026, 10, 12, 17, 30).getTime() / 1000,
+      }),
+      "controlled",
+      ctx,
+    );
+    const hint = hints.find((h) => h.id === "override")!;
+    expect(hint.icon).toBe("mdi:power");
+    expect(hintText(hint, "de")).toContain("Aus");
+    expect(hintText(hint, "de")).toContain("17:30");
+  });
+});
+
+describe("formatClock zone", () => {
+  const at = Date.UTC(2026, 10, 12, 23, 30) / 1000;
+  const now = Date.UTC(2026, 10, 12, 12);
+  const base = { language: "en", time_format: "24" };
+
+  test("same day is judged in the shown zone", () => {
+    expect(formatClock(at, { ...base, time_zone: "UTC" }, now)).toBe("23:30");
+    expect(formatClock(at, { ...base, time_zone: "Asia/Tokyo" }, now)).toBe("Fri 08:30");
+  });
+});
+
+describe("targetReason away", () => {
+  const away = (cfg: Partial<RoomConfig>) =>
+    targetReason(
+      { ...room({ presence_away: true, heat_target: 17 }), ...cfg } as RoomConfig,
+      { active: false } as never,
+      {
+        language: "en",
+        timeFormat: "24",
+        states: undefined,
+        vacationActive: false,
+        vacationUntil: null,
+        presenceAwayAction: "away",
+      },
+    ).detail;
+
+  test("an away temperature is named", () => {
+    expect(away({ away_heat: 17 })).toBe("Nobody home, away temperature");
+    expect(away({ away_cool: 28 })).toBe("Nobody home, away temperature");
+  });
+
+  test("an away level held back by the schedule says the schedule applies", () => {
+    expect(
+      away({
+        away_heat: 19,
+        live: { presence_away: true, target_reason: "away_schedule" } as never,
+      }),
+    ).toBe("Nobody home, schedule");
+  });
+
+  test("without one the room is at eco and says so", () => {
+    expect(away({})).toBe("Nobody home, eco");
+    expect(away({ away_heat: null, away_cool: null })).toBe("Nobody home, eco");
   });
 });

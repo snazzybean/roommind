@@ -263,6 +263,14 @@ class SimRuntime:
         rec: dict[str, Any] = {"t": round(time.time(), 1), "rooms": rooms}
         # Helpers and fans RoomMind may switch (ventilation, #267): their state for checks
         states = {s.entity_id: s.state for s in self.hass.states.async_all(OBSERVED_STATE_DOMAINS)}
+        # RoomMind's own room climate entities (hvac mode of the room, #637)
+        states.update(
+            {
+                s.entity_id: s.state
+                for s in self.hass.states.async_all("climate")
+                if s.entity_id.startswith("climate.roommind_")
+            }
+        )
         for eid in self.world.appliances:
             st = self.hass.states.get(eid)
             if st is not None:

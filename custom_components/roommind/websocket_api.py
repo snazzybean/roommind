@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 
 from .const import (
     CLIMATE_MODES,
@@ -19,6 +20,7 @@ from .const import (
     DEFAULT_COMPRESSOR_MIN_RUN_MINUTES,
     DEFAULT_CONFLICT_RESOLUTION,
     DEFAULT_CONTROL_MODE,
+    DEFAULT_OUTDOOR_HEATING_MAX,
     DOMAIN,
     HUMIDITY_DEVICE_DOMAINS,
     HUMIDITY_LIMIT_GAP,
@@ -435,6 +437,7 @@ async def websocket_list_rooms(
             "mpc_active": live.get("mpc_active", False),
             "presence_away": live.get("presence_away", False),
             "occupancy_vacant": live.get("occupancy_vacant", False),
+            "target_reason": live.get("target_reason", ""),
             "co2": live.get("co2"),
             "voc": live.get("voc"),
             "air_quality_bad": live.get("air_quality_bad", False),
@@ -516,6 +519,7 @@ async def websocket_list_rooms(
             "presence_enabled": settings.get("presence_enabled", False),
             "price_entity": settings.get("price_entity", ""),
             "price_status": coordinator.price_status() if coordinator else None,
+            "outdoor_heating_max": settings.get("outdoor_heating_max", DEFAULT_OUTDOOR_HEATING_MAX),
             "presence_persons": settings.get("presence_persons", []),
             "presence_away_action": settings.get("presence_away_action", "eco"),
             "presence_clears_override": settings.get("presence_clears_override", False),
@@ -772,6 +776,7 @@ async def _async_release_dropped_valves(
                 area_id=area_id,
                 hand_back=hand_back,
                 idle_opening=valve.idle_opening,
+                once=True,
             )
         except Exception:  # noqa: BLE001
             _LOGGER.warning("Room '%s': releasing the valve of '%s' failed", area_id, climate_eid, exc_info=True)
@@ -1006,6 +1011,14 @@ async def websocket_get_settings(
 # ---------------------------------------------------------------------------
 
 
+def _is_roommind_entity(hass: HomeAssistant, entity_id: str) -> bool:
+    """Whether RoomMind registered the entity; by name prefix only when the registry does not know it."""
+    entry = er.async_get(hass).async_get(entity_id)
+    if entry is not None:
+        return bool(entry.platform == DOMAIN)
+    return entity_id.partition(".")[2].startswith("roommind_")
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
@@ -1150,9 +1163,9 @@ async def websocket_save_settings(
         for g in groups:
             master = g.get("master_entity", "")
             if master:
-                domain, _, object_id = master.partition(".")
+                domain = master.partition(".")[0]
                 # RoomMind's own entities (e.g. its climate control switch) would switch RoomMind itself
-                if domain not in MASTER_ENTITY_DOMAINS or object_id.startswith("roommind_"):
+                if domain not in MASTER_ENTITY_DOMAINS or _is_roommind_entity(hass, master):
                     connection.send_error(
                         msg["id"],
                         "invalid_master_entity",

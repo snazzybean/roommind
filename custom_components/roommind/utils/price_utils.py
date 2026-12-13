@@ -51,6 +51,15 @@ EXPENSIVE_QUANTILE = 2 / 3
 # A flat tariff must not shift anything: the gap between the thirds has to be this share of
 # the typical price (median magnitude)
 MIN_RELATIVE_SPREAD = 0.1
+# A stepped tariff (peak/off-peak) holds most hours on a few fixed prices; hourly means only
+# differ by float noise there, and the hours a level changes in sit between the levels
+LEVEL_TOLERANCE = 1e-6
+# A level needs 3 hours a day: a tariff level recurs every day, a glitch in the price does not
+MIN_LEVEL_HOURS = 3
+MIN_LEVEL_SHARE = 1 / 8
+MAX_LEVELS = 3
+# Rounded spot prices also repeat; a tariff leaves at most a few hours per day off its levels
+MIN_STEPPED_SHARE = 3 / 4
 # Charging the house only pays off when an expensive stretch follows within this time
 PRICE_LOOKAHEAD_H = 6
 # Without a forecast: rank the current price against what was seen in this window
@@ -167,8 +176,44 @@ def price_thresholds(prices: list[float]) -> tuple[float, float] | None:
     typical = abs(_quantile(prices, 0.5))
     spread = high - low
     if spread <= 0 or (typical > 0 and spread < MIN_RELATIVE_SPREAD * typical):
-        return None
+        return _stepped_thresholds(prices, typical)
     return low, high
+
+
+def _stepped_thresholds(prices: list[float], typical: float) -> tuple[float, float] | None:
+    """Thresholds halfway between the levels of a stepped tariff, None if it is not one.
+
+    When the cheap or the expensive level holds less than a third of the hours, both thirds
+    land on the main level and the gap between them says flat although the tariff is not.
+    """
+    if typical <= 0:
+        return None
+    tolerance = LEVEL_TOLERANCE * typical
+    groups: list[list[float]] = []
+    for price in sorted(prices):
+        if groups and price - groups[-1][0] <= tolerance:
+            groups[-1].append(price)
+        else:
+            groups.append([price])
+    min_hours = max(MIN_LEVEL_HOURS, MIN_LEVEL_SHARE * len(prices))
+    levels = [(sum(g) / len(g), len(g)) for g in groups if len(g) >= min_hours]
+    # Hours that change level within the hour lie between the levels, rounded or noisy spot
+    # prices also beyond them
+    if not 2 <= len(levels) <= MAX_LEVELS or len(groups[0]) < min_hours or len(groups[-1]) < min_hours:
+        return None
+    median = _quantile(prices, 0.5)
+    main = next((lv for lv in levels if abs(lv[0] - median) <= tolerance), None)
+    if main is None or main[1] < CHEAP_QUANTILE * len(prices):
+        return None
+    gap = MIN_RELATIVE_SPREAD * typical
+    bottom = levels[0] if main[0] - levels[0][0] >= gap else None
+    top = levels[-1] if levels[-1][0] - main[0] >= gap else None
+    covered = main[1] + (bottom[1] if bottom else 0) + (top[1] if top else 0)
+    if (bottom is None and top is None) or covered < MIN_STEPPED_SHARE * len(prices):
+        return None
+    # With two levels both thresholds are the same: the main level is the expensive or the cheap one
+    between = [(level[0] + main[0]) / 2 for level in (bottom, top) if level is not None]
+    return between[0], between[-1]
 
 
 def level_of(price: float, thresholds: tuple[float, float] | None) -> str:

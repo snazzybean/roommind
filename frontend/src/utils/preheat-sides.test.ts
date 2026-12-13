@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { DeviceConfig, RoomConfig } from "../types";
+import { acHeatingLocked } from "./device-utils";
 import {
   joinPreheatSides,
   preheatSides,
@@ -18,6 +19,8 @@ const room = (over: Partial<PreheatRoom> = {}): PreheatRoom => ({
   climateMode: "auto",
   devices: [trv()],
   heatSourceOrchestration: false,
+  acMinOutdoor: -15,
+  outdoorHeatingMax: 22,
   ...over,
 });
 
@@ -47,6 +50,37 @@ describe("preheatSides", () => {
       ),
     ).toBe("heat");
   });
+
+  test("an AC limit at the heating limit takes the heat side away from underfloor heating (#476)", () => {
+    const ufh = room({
+      devices: [trv("underfloor"), ac],
+      climateMode: "auto",
+      heatSourceOrchestration: true,
+    });
+    expect(preheatSides({ ...ufh, acMinOutdoor: 21 })).toBe("both");
+    expect(preheatSides({ ...ufh, acMinOutdoor: 22 })).toBe("cool");
+    expect(preheatSides({ ...ufh, acMinOutdoor: 22, outdoorHeatingMax: 25 })).toBe("both");
+    // Radiators keep the heat side, whatever the AC does
+    expect(preheatSides(room({ devices: [trv(), ac], acMinOutdoor: 30 }))).toBe("both");
+  });
+});
+
+describe("acHeatingLocked", () => {
+  const base = {
+    devices: [trv(), ac],
+    heatSourceOrchestration: true,
+    tempSensor: "sensor.t",
+    acMinOutdoor: 22,
+    outdoorHeatingMax: 22,
+  };
+
+  test("only with orchestration, a thermostat and an AC limit at the heating limit", () => {
+    expect(acHeatingLocked(base)).toBe(true);
+    expect(acHeatingLocked({ ...base, acMinOutdoor: 21 })).toBe(false);
+    expect(acHeatingLocked({ ...base, heatSourceOrchestration: false })).toBe(false);
+    expect(acHeatingLocked({ ...base, tempSensor: "" })).toBe(false);
+    expect(acHeatingLocked({ ...base, devices: [ac] })).toBe(false);
+  });
 });
 
 describe("roomPreheatSides and joinPreheatSides", () => {
@@ -57,8 +91,8 @@ describe("roomPreheatSides and joinPreheatSides", () => {
       climate_mode: "auto",
       devices: [trv(), ac],
     } as unknown as RoomConfig;
-    expect(roomPreheatSides(config, "mpc")).toBe("both");
-    expect(roomPreheatSides(config, "bangbang")).toBe("");
+    expect(roomPreheatSides(config, "mpc", 22)).toBe("both");
+    expect(roomPreheatSides(config, "bangbang", 22)).toBe("");
   });
 
   test("rooms sharing a schedule add up their sides", () => {

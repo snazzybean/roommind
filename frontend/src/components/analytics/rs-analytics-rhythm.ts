@@ -10,7 +10,8 @@ import { formatTempLocale, tempUnit } from "../../utils/temperature";
 import { formatHours, formatPercent } from "../../utils/format";
 import { tokens, srOnly } from "../../styles/tokens";
 import { floatingStyles } from "../../styles/floating-styles";
-import { formatIsoDay, haTimeZone, isoDateInZone } from "../../utils/analytics-time";
+import { formatIsoDay, isoDateInZone } from "../../utils/analytics-time";
+import { formatHour, haTimeZone, timeLocale } from "../../utils/time-format";
 import "../shared/rs-list-card";
 import "../shared/rs-segmented";
 
@@ -308,9 +309,7 @@ export class RsAnalyticsRhythm extends LitElement {
   }
 
   private _formatHour(hour: number): string {
-    return new Intl.DateTimeFormat(this.language, { hour: "numeric" }).format(
-      new Date(2026, 0, 1, hour),
-    );
+    return formatHour(hour, timeLocale(this.hass, this.language));
   }
 
   private _onView(e: CustomEvent<{ value: string }>) {
