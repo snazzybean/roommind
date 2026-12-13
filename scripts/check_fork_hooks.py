@@ -72,6 +72,16 @@ HOOKS: tuple[Hook, ...] = (
     ),
     Hook(
         "custom_components/roommind/coordinator.py",
+        "await self._hybrid_master.async_prepare()",
+        "Hybrid Master state loaded before the rooms run (held valves after a restart)",
+    ),
+    Hook(
+        "custom_components/roommind/__init__.py",
+        "await coordinator._hybrid_master.async_shutdown()",
+        "unload hands circulation TRVs back and puts the master on its basis",
+    ),
+    Hook(
+        "custom_components/roommind/coordinator.py",
         "rooms=rooms,  # fork extension: demand from RoomMind rooms",
         "room config and states passed to Hybrid Master",
     ),
@@ -137,6 +147,7 @@ FORK_FILES: tuple[str, ...] = (
     "custom_components/roommind/hybrid_master/circulation.py",
     "custom_components/roommind/hybrid_master/heat_source.py",
     "custom_components/roommind/hybrid_master/room_demand.py",
+    "custom_components/roommind/hybrid_master/write_guard.py",
     "custom_components/roommind/hybrid_master/sensor.py",
     "frontend/src/components/analytics/rs-analytics-hybrid.ts",
     "frontend/src/utils/hybrid-analytics.ts",

@@ -332,6 +332,8 @@ export interface HybridEscalation {
   return_to_basis: boolean;
   max_room_target: number;
   min_change_minutes: number;
+  /** Most master setpoint writes per day (cloud quota); 0 = no limit. */
+  max_master_writes_per_day: number;
 }
 
 export interface HybridEconomicBoost {
@@ -353,6 +355,12 @@ export interface HybridCirculation {
   close_delay_minutes: number;
   min_open: number;
   min_flow_lph: number;
+  /** Hold circulation TRVs only while the heat source heats or pumps. */
+  only_while_heating: boolean;
+  /** Setpoint to open them to; null = the TRV's maximum. */
+  open_setpoint: number | null;
+  /** Open the TRVs of the coldest rooms first, swap away from too-warm rooms. */
+  prefer_cold_rooms: boolean;
 }
 
 export interface HybridMasterSettings {
@@ -379,6 +387,10 @@ export interface HybridRoomDemand {
   enabled: boolean;
   min_power: number;
   exclude_rooms: string[];
+  /** At least this many rooms must ask... */
+  min_rooms: number;
+  /** ...or their heating power must add up to this (%; 0 = off). */
+  min_total_power: number;
 }
 
 /** One finished day (hybrid_master/heat_source.py). */
@@ -395,6 +407,8 @@ export interface HybridHeatDay {
   avg_run_min: number | null;
   avg_outdoor: number | null;
   avg_supply: number | null;
+  /** The day's COP as % of the Carnot COP. */
+  carnot_pct?: number | null;
   health: string[];
 }
 
@@ -415,6 +429,8 @@ export interface HybridHeatSourceReading {
   gas_price: number | null;
   total_heat_power: number | null;
   boiler_active: boolean | null;
+  /** Live COP as % of the Carnot COP while the heat pump runs. */
+  carnot_pct?: number | null;
 }
 
 export interface HybridMasterStatus {

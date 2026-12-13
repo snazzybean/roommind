@@ -58,6 +58,35 @@ MODE_NAMES: dict[int, str] = {
     99: "fault",
 }
 BOILER_MODES = {3, 4}
+# Quatt asks for heat (1) or heats (2-4): circulation TRVs are needed.
+HEAT_REQUEST_MODES = {1, 2, 3, 4}
+# Quatt runs its pump without heating (pump protection, antifreeze): water must still flow.
+PUMP_MODES = {95, 96, 97, 98}
+
+
+def carnot_cop(supply: float, outdoor: float) -> float | None:
+    """Ideal COP between outdoor air and the supply water (HeatpumpMonitor's convention).
+
+    The condenser runs about 2 K above the supply and the evaporator about 6 K below the
+    outdoor air: COP_carnot = T_hot / (T_hot - T_cold) in kelvin.
+    """
+    hot = supply + 2.0
+    cold = outdoor - 6.0
+    lift = hot - cold
+    if lift < 5.0:
+        return None  # too small a lift to compare
+    return (hot + 273.15) / lift
+
+
+def carnot_percent(cop: float | None, supply: float | None, outdoor: float | None) -> int | None:
+    """Measured COP as % of the Carnot COP (typical heat pumps: 45-55 %)."""
+    if cop is None or cop <= 0 or supply is None or outdoor is None:
+        return None
+    ideal = carnot_cop(supply, outdoor)
+    if ideal is None:
+        return None
+    return round(100 * cop / ideal)
+
 
 _UNAVAILABLE = {"unavailable", "unknown", "none", ""}
 
@@ -111,10 +140,18 @@ class HeatSourceReading:
             return self.mode in BOILER_MODES or bool(self.boiler_flame)
         return self.boiler_flame
 
+    @property
+    def carnot_pct(self) -> int | None:
+        """The live COP as % of the Carnot COP, while the heat pump runs."""
+        if self.mode is not None and self.mode not in HEAT_PUMP_RUNNING_MODES:
+            return None
+        return carnot_percent(self.cop, self.supply_temp, self.outdoor_temp)
+
     def as_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["total_heat_power"] = self.total_heat_power
         data["boiler_active"] = self.boiler_active
+        data["carnot_pct"] = self.carnot_pct
         return data
 
 
@@ -199,6 +236,8 @@ SUPPLY_CURVE_BASE = 35.0
 SUPPLY_CURVE_BASE_OUTDOOR = 15.0
 SUPPLY_CURVE_SLOPE = 1.0
 SUPPLY_CURVE_MARGIN = 5.0
+# Below this % of Carnot the day's COP points at cycling, hydraulics or a measuring error.
+LOW_CARNOT_PCT = 35
 
 
 @dataclass
@@ -242,6 +281,7 @@ def _close_day(state: HeatLossState) -> dict[str, Any]:
         "avg_outdoor": round(state.outdoor_kh / state.hours, 1) if state.hours >= 1 else None,
         "avg_supply": round(state.supply_kh / run_hours, 1) if run_hours >= 0.5 else None,
     }
+    record["carnot_pct"] = carnot_percent(record["cop"], record["avg_supply"], record["avg_outdoor"])
     record["health"] = health_notes(record)
     return record
 
@@ -261,6 +301,9 @@ def health_notes(record: dict[str, Any]) -> list[str]:
         curve = SUPPLY_CURVE_BASE + max(0.0, SUPPLY_CURVE_BASE_OUTDOOR - outdoor) * SUPPLY_CURVE_SLOPE
         if supply > curve + SUPPLY_CURVE_MARGIN:
             notes.append("supply_high")
+    carnot = record.get("carnot_pct")
+    if carnot is not None and carnot < LOW_CARNOT_PCT:
+        notes.append("low_carnot")
     return notes
 
 

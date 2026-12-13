@@ -56,8 +56,8 @@ Upstream files the fork changes. `scripts/check_fork_hooks.py` checks each of th
 |---|---|---|
 | `custom_components/roommind/const.py` | `DOMAIN = "roommind_hybrid"` | Own domain (section 3) |
 | `custom_components/roommind/manifest.json` | `domain`, `name` | Same |
-| `custom_components/roommind/__init__.py` | Card/panel URLs `f"/{DOMAIN}/…"`, `frontend_url_path=DOMAIN`, sidebar title by domain, `async_remove_panel(hass, DOMAIN)` | Works under any domain; upstream had `"roommind"` fixed |
-| `custom_components/roommind/coordinator.py` | Hybrid Master imports, `self._hybrid_master = HybridMasterManager(hass)`, `async_evaluate_and_apply(..., rooms=rooms, room_states=room_states, outdoor_heating_max=_heating_max(settings))` and `ensure_hybrid_master_sensors(self)` each cycle; `cycling_eids \|= self._hybrid_master.held_valves() & …` in the room processing; history in `f".storage/{DOMAIN}_history"` | Runs the layer with the rooms' demand, keeps RoomMind off held circulation TRVs, adds its sensors once; own history folder |
+| `custom_components/roommind/__init__.py` | Card/panel URLs `f"/{DOMAIN}/…"`, `frontend_url_path=DOMAIN`, sidebar title by domain, `async_remove_panel(hass, DOMAIN)`; `await coordinator._hybrid_master.async_shutdown()` on unload | Works under any domain; upstream had `"roommind"` fixed. Unload hands circulation TRVs back and puts a raised master on its basis |
+| `custom_components/roommind/coordinator.py` | Hybrid Master imports, `self._hybrid_master = HybridMasterManager(hass)`, `async_evaluate_and_apply(..., rooms=rooms, room_states=room_states, outdoor_heating_max=_heating_max(settings))` and `ensure_hybrid_master_sensors(self)` each cycle; `await self._hybrid_master.async_prepare()` before the room loop; `cycling_eids \|= self._hybrid_master.held_valves() & …` in the room processing; history in `f".storage/{DOMAIN}_history"` | Runs the layer with the rooms' demand, keeps RoomMind off held circulation TRVs (state loaded before the rooms run, also right after a restart), adds its sensors once; own history folder |
 | `custom_components/roommind/websocket_api.py` | Imports; `"hybrid_master"` in `_SETTINGS_SAVE_FIELDS` and the save schema; `normalize_hybrid_master_settings(..., rooms=...)` in `websocket_save_settings`; `room_conflict_message(...)` in `websocket_save_room`; `async_register_hybrid_master_commands(hass)` | Saves the settings page, status command, one controller per device |
 | `frontend/src/roommind-panel.ts` | Tab links, `_navigate`, `_navigateBack` use `panelUrl()` | Works under any domain |
 | `frontend/src/components/rs-settings.ts` | Category links via `panelUrl()`; import, `hybrid_master` entry in `SETTINGS`, `_hybridMaster` state, render case (with `.rooms`), summary case, `setHybridSettings(...)` in `_adopt` | Same; settings page wiring; room pages see changes |
@@ -215,6 +215,23 @@ in the changelog below.
 - **Dry-run** evaluates and logs even while RoomMind's climate control is off.
 - **Minimum time between changes** (default 5 min): a raised target changes at most that often;
   the first raise and going back to basis are immediate. Applies in dry-run too.
+- **Paced writes** (`write_guard.py`): a setpoint sent to the master or a master-zone TRV is
+  not sent again while the device does not show it yet, for 3 min, then after a doubling wait
+  (up to 30 min); a different value goes out at once. Writes carry RoomMind's context. Master
+  writes are counted per day (status: *Master writes today*); *Maximum master writes per day*
+  (default 0 = no limit) holds raises back once reached, a return to basis always goes out.
+  The count starts again after a restart.
+- **Back to basis while not steering:** when Hybrid Master is switched off, RoomMind's climate
+  control goes off, `circulation_required` applies or the integration is unloaded, a master
+  this layer raised is put back on its basis (once it shows it, the escalation is cleared).
+  Never in dry-run.
+- **Another controller:** a master-zone TRV that changes away from what Hybrid Master set,
+  not by a person (`context.user_id`) and not by RoomMind, counts as a write by another
+  controller (an old automation): logged as a warning, shown on the settings page
+  (`foreign_writes`, `other_controller`), forgotten after 24 h without one.
+- **Room quorum:** *Minimum rooms* (default 1) and *Minimum total heating power* (sum of % of
+  the asking rooms, default 0 = off): rooms only raise the master together. Below it the status
+  says so (`rooms_below_quorum`).
 - **Restarts:** basis, written setpoints and timers are kept in
   `.storage/<domain>_hybrid_master_state` (`persistence.py`), so a restart while raised does not
   turn the raised setpoint into the basis.
@@ -234,6 +251,13 @@ in the changelog below.
   control off (live) hands them back at once. Kept across restarts; open time per day in
   `sensor.<domain>_hybrid_master_circulation`. Circulation TRVs may also be in a demand group
   or be a RoomMind room device, not the master or a master-zone TRV.
+  **Only while heating** (default on): held only while the heat source heats or is about to
+  (master `hvac_action: heating`, Hybrid Master raising, Quatt mode 1-4 or pump modes 95-98);
+  otherwise handed back after the close delay, and opened at once (no open delay) when heating
+  starts. Without any of these signals the old behaviour applies. **Coldest rooms first**
+  (default on): circulation TRVs of RoomMind rooms are ordered by target minus room
+  temperature; a held one whose room is 1 K above target is swapped for one at least 0.5 K
+  colder, at most every 30 min. **Open to** (default: the TRV's maximum) sets the open setpoint.
   **Required** with a heat pump: without circulation TRVs Hybrid Master does not steer live
   (reason `circulation_required`; dry-run still evaluates).
 - **Circulation TRV in a RoomMind room:** while held open the coordinator adds it to the room's
@@ -264,7 +288,10 @@ in the changelog below.
     boiler kWh stacked, heat loss W/K as a line).
   - **health notes** (heuristics, per day): `short_cycling` (≥ 6 starts with an average run
     under 15 min), `supply_high` (average supply temperature while the heat pump runs more than
-    5 K above a rough heating curve: 35 °C at 15 °C outdoor, +1 K per K colder).
+    5 K above a rough heating curve: 35 °C at 15 °C outdoor, +1 K per K colder), `low_carnot`
+    (the day's COP below 35 % of the Carnot COP between outdoor − 6 K and supply + 2 K;
+    typical 45–55 %, HeatpumpMonitor's convention). The live value is `carnot_pct` in the
+    Quatt reading while the heat pump runs.
   Still set by hand: master thermostat, TRVs, heat pump capacity, system mode.
 - **Analytics:** while Hybrid Master is on, the Analytics tab shows a card with the master's real
   setpoint and measured temperature, Hybrid Master's target and basis, and an optional
@@ -284,8 +311,6 @@ in the changelog below.
 
 ## 8. Known issues
 
-- **Switching RoomMind's climate control off during an escalation** leaves the master on its
-  raised setpoint (live mode stops evaluating); it returns at the next schedule change.
 - **Coverage of the Hybrid Master core:** `escalation.py` 80 %, `demand.py` 88 %,
   `master_sync.py` 72 %, `schema.py`/`conflicts.py` 100 %.
 - **hassfest** fails while the domain differs from the folder name (section 3).
@@ -338,6 +363,25 @@ separate targets) and keep the phone question as a small automation; then the tw
 features in bold.
 
 ## 10. Changelog (fork)
+
+### 2026-12-14 – Robustness, circulation v2, room quorum, Carnot
+- Fixed: after a restart RoomMind ran the rooms before Hybrid Master had loaded its state, so
+  it wrote its own setpoint to held circulation TRVs; they were released and opened again a few
+  minutes later. `async_prepare()` now loads the state before the room loop (new hook).
+- Fixed: switching Hybrid Master or RoomMind's climate control off, a missing circulation
+  setup or unloading the integration left a raised master raised (was a known issue). It goes
+  back to its basis (new unload hook).
+- Paced writes to the master and master-zone TRVs (`write_guard.py`): no resend every cycle
+  while a cloud thermostat reports late, growing wait on resends, master writes counted per
+  day and an optional daily limit (Tado API quota).
+- Writes by another controller to master-zone TRVs are detected and shown (found: an old
+  automation and Hybrid Master overriding each other on the living-room TRVs).
+- Circulation v2: only while the heat source heats or pumps, open at once when heating starts,
+  coldest rooms first with a swap away from rooms that got too warm, configurable open
+  setpoint (found: bathroom TRVs held at 35 °C for ~15 h a day, bathroom 6 K above target).
+- Room quorum: minimum rooms / minimum total heating power before rooms raise the master
+  (from Versatile Thermostat's central boiler threshold).
+- % of Carnot per day and live, with a `low_carnot` health note (HeatpumpMonitor).
 
 ### 2026-12-13 – Upstream 2.2.0+
 - Merged upstream up to `1cc1c41f` (version 2.2.0 and 87 commits: retry backoff for failed

@@ -59,6 +59,9 @@ class EscalationConfig:
     max_room_target: float = 25.0
     # Minimum minutes between two changes of the raised target (return to basis is immediate).
     min_change_minutes: int = 5
+    # Most setpoint writes to the master thermostat per day (cloud API quota, e.g. Tado);
+    # a raise past it is held back, a return to basis always goes out. 0 = no limit.
+    max_master_writes_per_day: int = 0
 
 
 @dataclass
@@ -92,6 +95,14 @@ class CirculationConfig:
     # Flow check (heat_source.py): while the heat pump runs and the measured flow stays below
     # this many litres per hour, one more radiator is kept open. 0 = off.
     min_flow_lph: int = 0
+    # Hold circulation TRVs only while the heat source heats or is about to (master thermostat
+    # heating, Hybrid Master raising, Quatt heating or pumping); otherwise hand them back.
+    only_while_heating: bool = True
+    # Setpoint a circulation TRV is opened to; None = the TRV's own maximum (fully open).
+    open_setpoint: float | None = None
+    # Among the circulation TRVs, open those whose RoomMind room is furthest below its target
+    # first, and swap a held one whose room got too warm for a colder one.
+    prefer_cold_rooms: bool = True
 
 
 @dataclass
@@ -103,6 +114,10 @@ class RoomDemandConfig:
     min_power: int = 10
     # Areas whose heat demand Hybrid Master ignores (e.g. the master's own room).
     exclude_rooms: list[str] = field(default_factory=list)
+    # Rooms must ask together before they count: at least this many rooms heat with their TRVs,
+    # or their heating power adds up to ``min_total_power`` (sum of % per room; 0 = off).
+    min_rooms: int = 1
+    min_total_power: int = 0
 
 
 @dataclass
@@ -164,6 +179,7 @@ class HybridMasterConfig:
             return_to_basis=bool(esc_raw.get("return_to_basis", True)),
             max_room_target=float(esc_raw.get("max_room_target", 25.0)),
             min_change_minutes=int(esc_raw.get("min_change_minutes", 5)),
+            max_master_writes_per_day=int(esc_raw.get("max_master_writes_per_day", 0)),
         )
 
         max_eco_target = parse_float(eco_raw.get("max_economic_boost_target"))
@@ -187,12 +203,17 @@ class HybridMasterConfig:
             close_delay_minutes=int(circ_raw.get("close_delay_minutes", 5)),
             min_open=int(circ_raw.get("min_open", 2)),
             min_flow_lph=int(circ_raw.get("min_flow_lph", 0)),
+            only_while_heating=bool(circ_raw.get("only_while_heating", True)),
+            open_setpoint=parse_float(circ_raw.get("open_setpoint")),
+            prefer_cold_rooms=bool(circ_raw.get("prefer_cold_rooms", True)),
         )
         room_raw = raw.get("room_demand") or {}
         room_demand = RoomDemandConfig(
             enabled=bool(room_raw.get("enabled", True)),
             min_power=int(room_raw.get("min_power", 10)),
             exclude_rooms=[str(a) for a in (room_raw.get("exclude_rooms") or []) if a],
+            min_rooms=int(room_raw.get("min_rooms", 1)),
+            min_total_power=int(room_raw.get("min_total_power", 0)),
         )
 
         return cls(
