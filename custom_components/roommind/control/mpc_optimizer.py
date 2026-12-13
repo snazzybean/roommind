@@ -1007,6 +1007,7 @@ class MPCOptimizer:
         w_comfort = self.w_comfort
         n_solar, n_occupancy, n_residual = len(solar), len(occupancy), len(residual)
         n_heat, n_cool = len(future_heat_targets), len(future_cool_targets)
+        # Near zero on purpose (a /1000 from watts): weighting it in below cw 70 saved 3 % heat for far more starts (#623)
         energy = self.w_energy * abs(Q) / 1000.0 if action != MODE_IDLE else 0.0
         heat_cap = (
             future_heat_targets[min(LOOKAHEAD_BASE_BLOCKS, n_heat) - 1] if radiator and future_heat_targets else None
