@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 import pytest
 
@@ -252,7 +252,7 @@ async def test_live_mode_writes_and_remembers_its_target():
     decision = await manager.async_evaluate_and_apply(now=T0)
     assert decision.master_target == 19.5
     hass.services.async_call.assert_any_call(
-        "climate", "set_temperature", {"entity_id": MASTER, "temperature": 19.5}, blocking=False
+        "climate", "set_temperature", {"entity_id": MASTER, "temperature": 19.5}, blocking=False, context=ANY
     )
     assert manager.state.written_targets == [19.5]
 

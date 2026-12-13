@@ -13,6 +13,11 @@ A room counts as demanding when, this cycle,
   may heat with the AC alone, then the central heating is not needed), and
 - its heating power reaches ``RoomDemandConfig.min_power``.
 
+The rooms then ask together: Hybrid Master sees demand once at least ``min_rooms`` rooms ask,
+or their heating power adds up to ``min_total_power`` (% summed over the rooms; 0 = off), so
+one slightly cold room does not raise the master on its own (like Versatile Thermostat's
+central boiler threshold).
+
 The TRVs of every room evaluated this way are "covered": the demand groups skip them. Pure
 logic on RoomMind's room config and room states; no service calls.
 """
@@ -41,6 +46,10 @@ class RoomDemandResult:
     covered_trvs: set[str] = field(default_factory=set)
     # Heating power (%) per evaluated room, for the status.
     room_power: dict[str, int] = field(default_factory=dict)
+    # Sum of the heating power of the asking rooms.
+    total_power: int = 0
+    # Rooms asked, but fewer than ``min_rooms`` and below ``min_total_power``.
+    below_quorum: bool = False
 
 
 def _number(value: Any) -> float | None:
@@ -99,7 +108,7 @@ def evaluate_room_demand(
             devices, set(trvs), _heating_sources(room, state, outdoor_heating_max)
         )
         if heats_with_trvs and power >= cfg.min_power:
-            result.any_demand = True
+            result.total_power += power
             result.demanding_rooms.append(area_id)
             result.demanding_entities.extend(trvs)
             target = _number(state.get("heat_target"))
@@ -107,6 +116,11 @@ def evaluate_room_demand(
                 target = _number(state.get("target_temp"))
             if target is not None:
                 targets.append(target)
-    if targets:
+    if result.demanding_rooms:
+        enough_rooms = len(result.demanding_rooms) >= max(1, cfg.min_rooms)
+        enough_power = cfg.min_total_power > 0 and result.total_power >= cfg.min_total_power
+        result.any_demand = enough_rooms or enough_power
+        result.below_quorum = not result.any_demand
+    if targets and result.any_demand:
         result.highest_target = max(targets)
     return result

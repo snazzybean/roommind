@@ -72,6 +72,7 @@ _ESCALATION = vol.Schema(
         vol.Optional("return_to_basis"): bool,
         vol.Optional("max_room_target"): _range(float, 15.0, 35.0),
         vol.Optional("min_change_minutes"): _range(int, 0, 60),
+        vol.Optional("max_master_writes_per_day"): _range(int, 0, 1000),
     }
 )
 
@@ -99,6 +100,9 @@ _CIRCULATION = vol.Schema(
         vol.Optional("close_delay_minutes"): _range(int, 0, 60),
         vol.Optional("min_open"): _range(int, 1, 5),
         vol.Optional("min_flow_lph"): _range(int, 0, 3000),
+        vol.Optional("only_while_heating"): bool,
+        vol.Optional("open_setpoint"): vol.Any(None, _range(float, 15.0, 35.0)),
+        vol.Optional("prefer_cold_rooms"): bool,
     }
 )
 
@@ -107,6 +111,8 @@ _ROOM_DEMAND = vol.Schema(
         vol.Optional("enabled"): bool,
         vol.Optional("min_power"): _range(int, 0, 100),
         vol.Optional("exclude_rooms"): vol.All([str], vol.Length(max=50)),
+        vol.Optional("min_rooms"): _range(int, 1, 10),
+        vol.Optional("min_total_power"): _range(int, 0, 1000),
     }
 )
 

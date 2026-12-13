@@ -120,4 +120,7 @@ def test_circulation_trv_may_also_be_in_a_demand_group():
         "close_delay_minutes": 5,
         "min_open": 2,
         "min_flow_lph": 0,
+        "only_while_heating": True,
+        "open_setpoint": None,
+        "prefer_cold_rooms": True,
     }

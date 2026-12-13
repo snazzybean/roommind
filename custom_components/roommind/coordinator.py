@@ -603,6 +603,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         await self._async_switch_resting_rooms_off(stored_rooms, rooms, settings)
         await self._async_switch_deleted_rooms_off(settings)
+        await self._hybrid_master.async_prepare()  # fork extension: held valves known before rooms run
         for area_id, room in rooms.items():
             # Live, not this cycle's snapshot: an area or room deleted while the cycle awaited another room
             if not rooms_with_area(self.hass, {area_id: room}) or store.get_room(area_id) is None:

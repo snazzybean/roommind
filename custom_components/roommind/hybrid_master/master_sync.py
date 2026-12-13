@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
+
+from .write_guard import WriteGuard
 
 _LOGGER = logging.getLogger(__name__)
 _UNAVAILABLE_STATES = {"unavailable", "unknown", "none", ""}
@@ -19,6 +22,10 @@ class SyncResult:
     trvs_updated: list[str] = field(default_factory=list)
     trv_target_sent: float | None = None
     errors: list[str] = field(default_factory=list)
+    # A raise was held back by the daily limit on master writes.
+    budget_blocked: bool = False
+    # Entities whose last write is not shown yet; not resent this cycle (write_guard.py).
+    waiting_for_device: list[str] = field(default_factory=list)
 
 
 def _safe_float(value: Any) -> float | None:
@@ -64,6 +71,20 @@ def _needs_setpoint_update(current: float | None, desired: float, tolerance: flo
     return abs(current - desired) > tolerance
 
 
+async def _async_set_temperature(hass: Any, entity_id: str, value: float, context: Any | None) -> str | None:
+    """Send one setpoint; returns an error message instead of raising."""
+    kwargs: dict[str, Any] = {"blocking": False}
+    if context is not None:
+        kwargs["context"] = context
+    try:
+        await hass.services.async_call(
+            "climate", "set_temperature", {"entity_id": entity_id, "temperature": value}, **kwargs
+        )
+    except Exception as err:  # noqa: BLE001
+        return f"Failed to set temperature {value} on {entity_id}: {err}"
+    return None
+
+
 async def async_sync_master_and_trvs(
     hass: Any,
     *,
@@ -74,6 +95,10 @@ async def async_sync_master_and_trvs(
     tado_basis: float | None,
     min_secondary_target: float = 18.0,
     dry_run: bool = False,
+    guard: WriteGuard | None = None,
+    now: datetime | None = None,
+    max_master_writes_per_day: int = 0,
+    context: Any | None = None,
 ) -> SyncResult:
     """Synchronize master thermostat and master-zone TRVs for the current cycle.
 
@@ -83,10 +108,16 @@ async def async_sync_master_and_trvs(
       while Tado escalates or boosts for other rooms.
     - When `hold_master_zone_trvs` is False, lets `master_zone_trvs` follow the
       master thermostat's setpoint when above `min_secondary_target`.
+
+    With a ``guard`` (write_guard.py) a value is not resent while the device may still be
+    reporting it, and raises stop at ``max_master_writes_per_day``; a return to the basis
+    always goes out. ``context`` marks the calls as RoomMind's own.
     """
     result = SyncResult()
     if hass is None:
         return result
+    now = now or datetime.now(UTC)
+    prefix = "[dry-run] " if dry_run else ""
 
     master_state = hass.states.get(master_thermostat) if master_thermostat else None
     master_sp = _current_setpoint(master_state)
@@ -94,29 +125,39 @@ async def async_sync_master_and_trvs(
     if master_thermostat and desired_master_target is not None:
         master_attrs = getattr(master_state, "attributes", {}) or {} if master_state is not None else {}
         clamped_master = _clamp_to_entity_bounds(desired_master_target, master_attrs)
-        if _needs_setpoint_update(master_sp, clamped_master):
+        is_return = tado_basis is not None and abs(clamped_master - tado_basis) <= 0.05
+        if not _needs_setpoint_update(master_sp, clamped_master):
+            if guard is not None:
+                guard.forget(master_thermostat)
+        elif guard is not None and not guard.should_send(master_thermostat, clamped_master, master_sp, now):
+            result.waiting_for_device.append(master_thermostat)
+        elif (
+            guard is not None
+            and not dry_run
+            and not is_return
+            and not guard.budget_left(max_master_writes_per_day, now)
+        ):
+            result.budget_blocked = True
+            _LOGGER.warning(
+                "Daily limit of %s master writes reached: %s stays at %s instead of %s",
+                max_master_writes_per_day,
+                master_thermostat,
+                master_sp,
+                clamped_master,
+            )
+        else:
             result.master_updated = True
             result.master_target_sent = clamped_master
-            _LOGGER.info(
-                "%sset_temperature %s -> %s (was %s)",
-                "[dry-run] " if dry_run else "",
-                master_thermostat,
-                clamped_master,
-                master_sp,
-            )
+            _LOGGER.info("%sset_temperature %s -> %s (was %s)", prefix, master_thermostat, clamped_master, master_sp)
             if not dry_run:
-                try:
-                    await hass.services.async_call(
-                        "climate",
-                        "set_temperature",
-                        {"entity_id": master_thermostat, "temperature": clamped_master},
-                        blocking=False,
-                    )
-                    master_sp = clamped_master
-                except Exception as err:  # noqa: BLE001
-                    msg = f"Failed to set temperature {clamped_master} on {master_thermostat}: {err}"
+                msg = await _async_set_temperature(hass, master_thermostat, clamped_master, context)
+                if guard is not None:
+                    guard.record_sent(master_thermostat, clamped_master, now, master=True)
+                if msg:
                     _LOGGER.warning(msg)
                     result.errors.append(msg)
+                else:
+                    master_sp = clamped_master
 
     # Determine desired setpoint for master-zone TRVs (e.g. living room TRVs).
     trv_desired: float | None = None
@@ -134,26 +175,21 @@ async def async_sync_master_and_trvs(
             trv_attrs = getattr(trv_state, "attributes", {}) or {}
             clamped_trv = _clamp_to_entity_bounds(trv_desired, trv_attrs)
             current_trv_sp = _current_setpoint(trv_state)
-            if _needs_setpoint_update(current_trv_sp, clamped_trv):
-                result.trvs_updated.append(trv_eid)
-                _LOGGER.info(
-                    "%sset_temperature %s -> %s (was %s)",
-                    "[dry-run] " if dry_run else "",
-                    trv_eid,
-                    clamped_trv,
-                    current_trv_sp,
-                )
-                if not dry_run:
-                    try:
-                        await hass.services.async_call(
-                            "climate",
-                            "set_temperature",
-                            {"entity_id": trv_eid, "temperature": clamped_trv},
-                            blocking=False,
-                        )
-                    except Exception as err:  # noqa: BLE001
-                        msg = f"Failed to set temperature {clamped_trv} on {trv_eid}: {err}"
-                        _LOGGER.warning(msg)
-                        result.errors.append(msg)
+            if not _needs_setpoint_update(current_trv_sp, clamped_trv):
+                if guard is not None:
+                    guard.forget(trv_eid)
+                continue
+            if guard is not None and not guard.should_send(trv_eid, clamped_trv, current_trv_sp, now):
+                result.waiting_for_device.append(trv_eid)
+                continue
+            result.trvs_updated.append(trv_eid)
+            _LOGGER.info("%sset_temperature %s -> %s (was %s)", prefix, trv_eid, clamped_trv, current_trv_sp)
+            if not dry_run:
+                msg = await _async_set_temperature(hass, trv_eid, clamped_trv, context)
+                if guard is not None:
+                    guard.record_sent(trv_eid, clamped_trv, now)
+                if msg:
+                    _LOGGER.warning(msg)
+                    result.errors.append(msg)
 
     return result

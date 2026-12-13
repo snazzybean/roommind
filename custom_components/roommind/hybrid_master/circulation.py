@@ -8,6 +8,16 @@ close delay, held TRVs get their own setpoint back, the most recently opened fir
 
 A TRV counts as open when it reports `hvac_action: heating`; TRVs without `hvac_action` count
 as open while their setpoint is above the room temperature. Pure logic; the manager applies it.
+
+Only while heating (`only_while_heating`, default on): the manager tells whether the heat source
+heats or is about to (master thermostat heating, Hybrid Master raising, Quatt asking, heating or
+running its pump). While it does not, held TRVs are handed back after the close delay; when it
+starts, the TRVs open at once instead of after the open delay.
+
+Coldest rooms first (`prefer_cold_rooms`, default on): with each TRV's room deficit (target
+minus room temperature, from RoomMind) the TRVs of the coldest rooms open first, and a held TRV
+whose room is ``SWAP_OVERHEAT`` above its target is swapped for a clearly colder one, at most
+once per ``SWAP_INTERVAL``.
 """
 
 from __future__ import annotations
@@ -27,6 +37,10 @@ _FALLBACK_OPEN_MARGIN = 0.3
 # A held TRV still showing its old setpoint is a report delay, not someone taking over.
 _SETPOINT_TOLERANCE = 0.25
 DEFAULT_MAX_SETPOINT = 30.0
+# Swap a held TRV whose room is this far above its target for one at least SWAP_MARGIN colder.
+SWAP_OVERHEAT = 1.0
+SWAP_MARGIN = 0.5
+SWAP_INTERVAL = timedelta(minutes=30)
 
 
 @dataclass
@@ -58,6 +72,10 @@ class CirculationState:
     held: dict[str, HeldTrv] = field(default_factory=dict)
     shortage_since: datetime | None = None
     surplus_since: datetime | None = None
+    # Not persisted: since when the heat source heats / stopped heating, last swap.
+    heating_since: datetime | None = None
+    idle_since: datetime | None = None
+    last_swap_at: datetime | None = None
     open_seconds_today: float = 0.0
     day: date | None = None
     last_tick: datetime | None = None
@@ -138,6 +156,23 @@ def release_all(state: CirculationState) -> CirculationAction | None:
     return action
 
 
+def _forced_setpoint(cfg: CirculationConfig, flow: TrvFlow) -> float:
+    if cfg.open_setpoint is None:
+        return flow.max_setpoint
+    return min(cfg.open_setpoint, flow.max_setpoint)
+
+
+def _hold(state: CirculationState, cfg: CirculationConfig, flow: TrvFlow, now: datetime) -> tuple[str, float]:
+    setpoint = _forced_setpoint(cfg, flow)
+    state.held[flow.entity_id] = HeldTrv(
+        restore_setpoint=flow.setpoint,
+        restore_hvac_mode=flow.hvac_mode,
+        forced_setpoint=setpoint,
+        opened_at=now,
+    )
+    return (flow.entity_id, setpoint)
+
+
 def evaluate_circulation(
     state: CirculationState,
     cfg: CirculationConfig,
@@ -146,15 +181,22 @@ def evaluate_circulation(
     monitored: Iterable[TrvFlow],
     *,
     check_takeover: bool = True,
+    heating: bool | None = None,
+    deficits: dict[str, float] | None = None,
 ) -> CirculationAction:
     """Open or release circulation TRVs so that at least `cfg.min_open` radiators are open.
 
     `candidates`: the configured circulation TRVs, in order of preference.
     `monitored`: every other radiator that can carry flow (demand groups, master zone).
     `check_takeover`: off in dry-run, where held TRVs were never really set.
+    `heating`: the heat source heats or is about to; None = unknown (always keep flow).
+    `deficits`: per TRV, its room's target minus its temperature (K); larger = colder room.
     """
     _account_open_time(state, now)
     candidate_list = list(candidates)
+    if cfg.prefer_cold_rooms and deficits:
+        # Stable: TRVs without a room (0) and ties keep the configured order.
+        candidate_list.sort(key=lambda f: -deficits.get(f.entity_id, 0.0))
     by_id = {c.entity_id: c for c in candidate_list}
     action = CirculationAction()
     replaced = False
@@ -186,6 +228,30 @@ def evaluate_circulation(
             others.append(flow.entity_id)
     action.others_open = others
 
+    # Only while the heat source heats or is about to (heating None: unknown, keep flow).
+    if cfg.only_while_heating and heating is False:
+        state.heating_since = None
+        state.shortage_since = None
+        state.surplus_since = None
+        if not state.held:
+            state.idle_since = None
+            action.reason = "not_heating"
+            return action
+        state.idle_since = state.idle_since or now
+        if now - state.idle_since < timedelta(minutes=max(0, cfg.close_delay_minutes)):
+            action.reason = "holding_until_heat_stops"
+            return action
+        for entity_id in list(state.held):
+            action.releases.append(_release(state, entity_id))
+        state.idle_since = None
+        action.reason = "not_heating"
+        return action
+    state.idle_since = None
+    just_started = False
+    if heating:
+        state.heating_since = state.heating_since or now
+        just_started = now - state.heating_since < timedelta(minutes=max(0, cfg.open_delay_minutes))
+
     needed = max(0, cfg.min_open - len(others))
     held_count = len(state.held)
 
@@ -193,7 +259,7 @@ def evaluate_circulation(
         state.surplus_since = None
         state.shortage_since = state.shortage_since or now
         delay = timedelta(minutes=max(0, cfg.open_delay_minutes))
-        if not replaced and now - state.shortage_since < delay:
+        if not replaced and not just_started and now - state.shortage_since < delay:
             action.reason = "waiting_for_flow"
             return action
         for flow in candidate_list:
@@ -201,13 +267,7 @@ def evaluate_circulation(
                 break
             if not flow.available or flow.entity_id in state.held or flow.entity_id in others:
                 continue
-            state.held[flow.entity_id] = HeldTrv(
-                restore_setpoint=flow.setpoint,
-                restore_hvac_mode=flow.hvac_mode,
-                forced_setpoint=flow.max_setpoint,
-                opened_at=now,
-            )
-            action.opens.append((flow.entity_id, flow.max_setpoint))
+            action.opens.append(_hold(state, cfg, flow, now))
         if len(state.held) < needed:
             action.reason = "not_enough_candidates"
         else:
@@ -231,5 +291,41 @@ def evaluate_circulation(
         return action
 
     state.surplus_since = None
+    if (
+        state.held
+        and cfg.prefer_cold_rooms
+        and deficits
+        and _swap_to_colder(state, cfg, now, candidate_list, others, deficits, action)
+    ):
+        return action
     action.reason = "holding_open" if state.held else "flow_ok"
     return action
+
+
+def _swap_to_colder(
+    state: CirculationState,
+    cfg: CirculationConfig,
+    now: datetime,
+    candidates: list[TrvFlow],
+    others: list[str],
+    deficits: dict[str, float],
+    action: CirculationAction,
+) -> bool:
+    """Hand back the held TRV of the warmest too-warm room for the coldest free one."""
+    if state.last_swap_at is not None and now - state.last_swap_at < SWAP_INTERVAL:
+        return False
+    too_warm = [eid for eid in state.held if eid in deficits and deficits[eid] <= -SWAP_OVERHEAT]
+    if not too_warm:
+        return False
+    warmest = min(too_warm, key=lambda eid: deficits[eid])
+    for flow in candidates:  # coldest first
+        if not flow.available or flow.entity_id in state.held or flow.entity_id in others:
+            continue
+        if deficits.get(flow.entity_id, 0.0) < deficits[warmest] + SWAP_MARGIN:
+            return False  # sorted: nothing colder enough follows
+        action.releases.append(_release(state, warmest))
+        action.opens.append(_hold(state, cfg, flow, now))
+        state.last_swap_at = now
+        action.reason = "swapped_to_colder_room"
+        return True
+    return False

@@ -50,6 +50,7 @@ def serialize_hybrid_master_config(config: HybridMasterConfig) -> dict[str, Any]
             "return_to_basis": bool(config.escalation.return_to_basis),
             "max_room_target": float(config.escalation.max_room_target),
             "min_change_minutes": int(config.escalation.min_change_minutes),
+            "max_master_writes_per_day": int(config.escalation.max_master_writes_per_day),
         },
         "economic_boost": {
             "enabled": bool(config.economic_boost.enabled),
@@ -73,11 +74,18 @@ def serialize_hybrid_master_config(config: HybridMasterConfig) -> dict[str, Any]
             "close_delay_minutes": int(config.circulation.close_delay_minutes),
             "min_open": int(config.circulation.min_open),
             "min_flow_lph": int(config.circulation.min_flow_lph),
+            "only_while_heating": bool(config.circulation.only_while_heating),
+            "open_setpoint": (
+                float(config.circulation.open_setpoint) if config.circulation.open_setpoint is not None else None
+            ),
+            "prefer_cold_rooms": bool(config.circulation.prefer_cold_rooms),
         },
         "room_demand": {
             "enabled": bool(config.room_demand.enabled),
             "min_power": int(config.room_demand.min_power),
             "exclude_rooms": list(config.room_demand.exclude_rooms),
+            "min_rooms": int(config.room_demand.min_rooms),
+            "min_total_power": int(config.room_demand.min_total_power),
         },
     }
 
