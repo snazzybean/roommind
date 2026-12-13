@@ -194,6 +194,12 @@ export class RsSettingsHybrid extends RsSettingsBase {
     const circMinutes = Math.round(Number(d.metadata?.circulation_minutes_today ?? 0));
     const heatLossToday = d.metadata?.heat_loss_today as number | null | undefined;
     const heatLossYesterday = d.metadata?.heat_loss_yesterday as number | null | undefined;
+    const writesToday = d.metadata?.master_writes_today as number | undefined;
+    const foreign = Object.keys(
+      (d.metadata?.foreign_writes as Record<string, number> | undefined) ?? {},
+    );
+    const belowQuorum = Boolean(d.metadata?.rooms_below_quorum);
+    const notHeating = d.metadata?.circulation_heating === false;
     return html`<div class="status" role="status">
       <div class="status-head">
         <strong>${localize(d.active ? "hybrid.status_active" : "hybrid.status_idle", l)}</strong>
@@ -223,7 +229,32 @@ export class RsSettingsHybrid extends RsSettingsBase {
         <dd>
           ${d.demanding_entities.length ? d.demanding_entities.map((e) => this._name(e)).join(", ") : "–"}
         </dd>
+        ${
+          writesToday != null
+            ? html`<dt>${localize("hybrid.status_writes", l)}</dt>
+                <dd>${writesToday}</dd>`
+            : nothing
+        }
       </dl>
+      ${
+        foreign.length
+          ? html`<p class="warn">
+              ${localize("hybrid.status_other_controller", l, {
+                names: foreign.map((e) => this._name(e)).join(", "),
+              })}
+            </p>`
+          : nothing
+      }
+      ${
+        d.metadata?.budget_blocked
+          ? html`<p class="warn">${localize("hybrid.status_budget_blocked", l)}</p>`
+          : nothing
+      }
+      ${
+        belowQuorum
+          ? html`<p class="note">${localize("hybrid.room_demand.below_quorum", l)}</p>`
+          : nothing
+      }
       ${
         ignored.length
           ? html`<p class="note">
@@ -241,7 +272,12 @@ export class RsSettingsHybrid extends RsSettingsBase {
                   ? localize("hybrid.circulation.status_open", l, {
                       name: circHeld.map((e) => this._name(e)).join(", "),
                     })
-                  : localize("hybrid.circulation.status_closed", l)
+                  : localize(
+                      notHeating
+                        ? "hybrid.circulation.not_heating"
+                        : "hybrid.circulation.status_closed",
+                      l,
+                    )
               }
               · ${localize("hybrid.circulation.minutes_today", l, { minutes: String(circMinutes) })}
               ${flowLow ? html`· ${localize("hybrid.circulation.flow_low", l)}` : nothing}
@@ -309,7 +345,10 @@ export class RsSettingsHybrid extends RsSettingsBase {
               <dt>${localize("hybrid.quatt.heat_power", l)}</dt>
               <dd>${watt(r.heat_power)} + ${watt(r.boiler_heat_power)}</dd>
               <dt>${localize("hybrid.quatt.cop", l)}</dt>
-              <dd>${r.cop == null ? "–" : r.cop.toFixed(1)}</dd>
+              <dd>
+                ${r.cop == null ? "–" : r.cop.toFixed(1)}
+                ${r.carnot_pct == null ? nothing : html`(${r.carnot_pct} % Carnot)`}
+              </dd>
               <dt>${localize("hybrid.quatt.flow", l)}</dt>
               <dd>
                 ${r.flow_rate == null ? "–" : `${Math.round(r.flow_rate)}\u00a0${this._flowUnit()}`}
@@ -342,6 +381,12 @@ export class RsSettingsHybrid extends RsSettingsBase {
           starts: String(day.starts),
           run: num(day.avg_run_min, 0),
         })}
+        ${
+          day.carnot_pct == null
+            ? nothing
+            : html`·
+              ${localize("hybrid.quatt.carnot_yesterday", l, { pct: String(day.carnot_pct) })}`
+        }
       </p>
       ${day.health.map(
         (note) =>
@@ -613,6 +658,26 @@ export class RsSettingsHybrid extends RsSettingsBase {
               value: rd.min_power,
               onChange: (v) => this._updateRoomDemand({ min_power: v }),
             })}
+            ${numberRow({
+              hass: this.hass,
+              label: localize("hybrid.room_demand.min_rooms", l),
+              info: localize("hybrid.room_demand.min_rooms_hint", l),
+              min: 1,
+              max: 10,
+              value: rd.min_rooms,
+              onChange: (v) => this._updateRoomDemand({ min_rooms: v }),
+            })}
+            ${numberRow({
+              hass: this.hass,
+              label: localize("hybrid.room_demand.min_total_power", l),
+              info: localize("hybrid.room_demand.min_total_power_hint", l),
+              unit: "%",
+              min: 0,
+              max: 1000,
+              step: 10,
+              value: rd.min_total_power,
+              onChange: (v) => this._updateRoomDemand({ min_total_power: v }),
+            })}
             ${
               rooms.length
                 ? rooms.map(
@@ -685,6 +750,43 @@ export class RsSettingsHybrid extends RsSettingsBase {
         max: 5,
         value: circ.min_open,
         onChange: (v) => this._updateCirculation({ min_open: v }),
+      })}
+      <rs-list-row
+        switch
+        wrap
+        .heading=${localize("hybrid.circulation.only_while_heating", l)}
+        .checked=${circ.only_while_heating}
+        @toggle-changed=${(e: CustomEvent<boolean>) =>
+          this._updateCirculation({ only_while_heating: e.detail })}
+      >
+        <rs-info-icon
+          slot="end"
+          .text=${localize("hybrid.circulation.only_while_heating_hint", l)}
+        ></rs-info-icon>
+      </rs-list-row>
+      <rs-list-row
+        switch
+        wrap
+        .heading=${localize("hybrid.circulation.prefer_cold_rooms", l)}
+        .checked=${circ.prefer_cold_rooms}
+        @toggle-changed=${(e: CustomEvent<boolean>) =>
+          this._updateCirculation({ prefer_cold_rooms: e.detail })}
+      >
+        <rs-info-icon
+          slot="end"
+          .text=${localize("hybrid.circulation.prefer_cold_rooms_hint", l)}
+        ></rs-info-icon>
+      </rs-list-row>
+      ${numberRow({
+        hass: this.hass,
+        label: localize("hybrid.circulation.open_setpoint", l),
+        info: localize("hybrid.circulation.open_setpoint_hint", l),
+        unit: "°C",
+        min: 0,
+        max: 35,
+        step: 0.5,
+        value: circ.open_setpoint ?? 0,
+        onChange: (v) => this._updateCirculation({ open_setpoint: v >= 15 ? v : null }),
       })}
       ${
         this._quattEntities().flow_rate
@@ -824,6 +926,7 @@ export class RsSettingsHybrid extends RsSettingsBase {
       ${row("frost_boost_delay_minutes", 0, 480, { unit: minutes, step: 5 })}
       ${row("winter_boost_delay_minutes", 0, 480, { unit: minutes, step: 5 })}
       ${row("min_change_minutes", 0, 60, { unit: minutes })}
+      ${row("max_master_writes_per_day", 0, 1000, { step: 10 })}
       ${row("debounce_start_minutes", 0, 120, { unit: minutes })}
       ${row("debounce_stop_minutes", 0, 120, { unit: minutes })}
       ${

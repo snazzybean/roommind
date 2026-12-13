@@ -87,7 +87,15 @@ describe("circulation", () => {
 describe("room demand", () => {
   it("is on by default with a minimum heating power", () => {
     const cfg = withHybridDefaults({ enabled: true, room_demand: { exclude_rooms: ["living"] } });
-    expect(cfg.room_demand).toEqual({ enabled: true, min_power: 10, exclude_rooms: ["living"] });
+    expect(cfg.room_demand).toEqual({
+      enabled: true,
+      min_power: 10,
+      min_rooms: 1,
+      min_total_power: 0,
+      exclude_rooms: ["living"],
+    });
     expect(withHybridDefaults({}).circulation.min_flow_lph).toBe(0);
+    expect(withHybridDefaults({}).circulation.only_while_heating).toBe(true);
+    expect(withHybridDefaults({}).circulation.open_setpoint).toBeNull();
   });
 });

@@ -34,6 +34,7 @@ export const DEFAULT_HYBRID_MASTER: HybridMasterSettings = {
     return_to_basis: true,
     max_room_target: 25,
     min_change_minutes: 5,
+    max_master_writes_per_day: 0,
   },
   economic_boost: {
     enabled: false,
@@ -53,8 +54,17 @@ export const DEFAULT_HYBRID_MASTER: HybridMasterSettings = {
     close_delay_minutes: 5,
     min_open: 2,
     min_flow_lph: 0,
+    only_while_heating: true,
+    open_setpoint: null,
+    prefer_cold_rooms: true,
   },
-  room_demand: { enabled: true, min_power: 10, exclude_rooms: [] },
+  room_demand: {
+    enabled: true,
+    min_power: 10,
+    exclude_rooms: [],
+    min_rooms: 1,
+    min_total_power: 0,
+  },
 };
 
 /** Stored (possibly partial or missing) settings merged over the defaults. */
