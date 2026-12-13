@@ -99,7 +99,9 @@ expect:
   # a run may end a little past the target; the stored heat must not carry the room ~1 K over
   # (v1.8.2: mean 1.0/1.04/0.82 K per run, 28/30/32 runs over 0.5 K; learned residual heat
   # alone 0.55/0.59/0.63 K, with the single-block min run 0.26/0.24/0.30 K)
-  - {metric: room.run_overshoot_mean_k, room: wohnzimmer, max: 0.4, label: stored heat counted}
+  # wohnzimmer 0.55: since the lookahead cap of #493 (heat targets past block 5 capped, pre-heat only via
+  # the deadline) seeds 2/3 reach 0.41-0.51 K; undoing it costs ~10 % more boiler starts (owner 2026-12-13)
+  - {metric: room.run_overshoot_mean_k, room: wohnzimmer, max: 0.55, label: stored heat counted}
   - {metric: room.run_overshoot_mean_k, room: kinderzimmer, max: 0.4, label: stored heat counted}
   - {metric: room.run_overshoot_mean_k, room: schlafzimmer, max: 0.4, label: stored heat counted}
   - {metric: comfort.in_band_pct, room: wohnzimmer, min: 95}
