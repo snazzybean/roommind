@@ -180,3 +180,25 @@ async def test_dry_run_holds_nothing_for_roommind():
     decision = await manager.async_evaluate_and_apply(now=T0, rooms={"hall": ROOMS["hall"]}, room_states={})
     assert decision.metadata["circulation_entities"] == [HALL_TRV]
     assert manager.held_valves() == set()
+
+
+def test_ac_that_may_only_cool_follows_the_outdoor_heating_limit():
+    """Upstream 2.2.0 (#476): an AC heating limit at or above the outdoor heating limit sits the AC out."""
+    rooms = {
+        "study": {
+            "devices": [_trv(STUDY_TRV), {"entity_id": AC, "type": "ac"}],
+            "heat_source_orchestration": True,
+            "temperature_sensor": "sensor.study_temp",
+            "heat_source_ac_min_outdoor": 18.0,
+        }
+    }
+    # RoomMind reports only the AC running; with the AC out of heating the TRVs carry the room.
+    states = {"study": _rs("heating", 80, 21.0, sources="secondary")}
+    sat_out = evaluate_room_demand(
+        rooms, states, RoomDemandConfig(), climate_control_active=True, outdoor_heating_max=18.0
+    )
+    assert sat_out.demanding_rooms == ["study"]
+    may_heat = evaluate_room_demand(
+        rooms, states, RoomDemandConfig(), climate_control_active=True, outdoor_heating_max=22.0
+    )
+    assert not may_heat.any_demand

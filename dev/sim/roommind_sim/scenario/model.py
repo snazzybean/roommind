@@ -15,6 +15,7 @@ class Location:
     time_zone: str = "Europe/Berlin"
     unit_system: str = "metric"  # or "us_customary"
     country: str = "DE"
+    language: str = "en"
 
 
 @dataclass
@@ -51,6 +52,15 @@ class DeviceSpec:
             }
         return {kind: f"number.{object_id}_valve_{kind}_degree" for kind in ("opening", "closing")}
 
+    def battery_entity(self) -> str | None:
+        """``sensor.<object_id>_battery`` of a device with the ``battery_pct`` param (#229), else None.
+
+        The sensor exists only when the scenario starts with the param; ``sim.param`` moves it.
+        """
+        if self.params.get("battery_pct") is None:
+            return None
+        return f"sensor.{self.entity_id.split('.', 1)[1]}_battery"
+
 
 @dataclass
 class ApplianceSpec:
@@ -67,7 +77,7 @@ class ApplianceSpec:
 @dataclass
 class SensorSpec:
     entity_id: str
-    kind: str  # temperature | humidity | occupancy | solar | outdoor_temperature | outdoor_humidity
+    kind: str  # temperature | humidity | occupancy | solar | supply | outdoor_temperature | outdoor_humidity
     room: str | None
     name: str
     params: dict[str, Any] = field(default_factory=dict)

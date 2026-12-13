@@ -1,11 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type { RoomConfig, RoomLiveData } from "../types";
-import { hintText, roomHints, type RoomHintContext } from "./room-state";
+import { formatClock, hintText, roomHints, targetReason, type RoomHintContext } from "./room-state";
 
 const ctx: RoomHintContext = {
   climateControlActive: true,
   controlMode: "mpc",
   language: "de",
+  timeFormat: "language",
   displayDelta: (d) => d,
   formatTemp: (c) => c.toFixed(1).replace(".", ","),
   unit: "°C",
@@ -31,6 +32,19 @@ describe("roomHints pre-heat", () => {
     const hint = hints.find((h) => h.id === "preheat");
     expect(hint).toBeDefined();
     expect(hintText(hint!, "de")).toBe("Heizt vor auf 21,5 °C ab 06:00");
+  });
+
+  test("the start follows the time format of the HA profile (#657)", () => {
+    const preheat = room({
+      mode: "heating",
+      preheat: { mode: "heating", target: 21.5, at: sixAm },
+    });
+    const at = (language: string, timeFormat: string) =>
+      roomHints(preheat, "controlled", { ...ctx, language, timeFormat }).find(
+        (h) => h.id === "preheat",
+      )!.params!.time;
+    expect(at("en", "24")).toBe("06:00");
+    expect(String(at("de", "12")).replace("\u202f", " ")).toBe("6:00 AM");
   });
 
   test("pre-cooling has its own text", () => {
@@ -261,5 +275,148 @@ describe("roomHints room fan (#266)", () => {
   test("no hint while RoomMind does not run it", () => {
     expect(ids(room({ mode: "heating", room_fan_active: false }))).not.toContain("room_fan");
     expect(ids(room({ mode: "heating" }))).not.toContain("room_fan");
+  });
+});
+
+describe("roomHints outdoor limit (#269)", () => {
+  const ids = (r: RoomConfig) => roomHints(r, "controlled", ctx).map((h) => h.id);
+
+  test("names the outdoor temperature and the limit", () => {
+    const r = room({ outdoor_pause: { mode: "heating", outdoor: 23.4, limit: 22 } });
+    const hint = roomHints(r, "controlled", ctx).find((h) => h.id === "outdoor_pause")!;
+    expect(hint.severity).toBe("info");
+    expect(hintText(hint, "de")).toBe("Heizen pausiert: draußen 23,4 °C (Grenze 22,0 °C)");
+    expect(hintText(hint, "en")).toBe("Heating paused: 23,4 °C outside (limit 22,0 °C)");
+  });
+
+  test("cooling held back by a cold day", () => {
+    const r = room({ outdoor_pause: { mode: "cooling", outdoor: 12, limit: 16 } });
+    const hint = roomHints(r, "controlled", ctx).find((h) => h.id === "outdoor_pause")!;
+    expect(hint.icon).toBe("mdi:snowflake-thermometer");
+    expect(hintText(hint, "de")).toBe("Kühlen pausiert: draußen 12,0 °C (Grenze 16,0 °C)");
+  });
+
+  test("comes right after the window and before the learning hint", () => {
+    const r = room({
+      mpc_active: false,
+      outdoor_pause: { mode: "heating", outdoor: 23, limit: 22 },
+      window_open: true,
+    });
+    expect(ids(r)).toEqual(["window_open", "outdoor_pause", "mpc_learning"]);
+  });
+
+  test("no hint without a pause", () => {
+    expect(ids(room({ outdoor_pause: null }))).not.toContain("outdoor_pause");
+    expect(ids(room({}))).not.toContain("outdoor_pause");
+  });
+});
+
+describe("roomHints battery (#229)", () => {
+  const low = { entity_id: "climate.a", name: "Thermostat Bad", state: "low" as const, level: 12 };
+  const battery = (r: RoomConfig) =>
+    roomHints(r, "controlled", ctx).find((h) => h.id === "battery");
+
+  test("names the device and its level", () => {
+    const hint = battery(room({ battery: [low] }))!;
+    expect(hint.severity).toBe("warn");
+    expect(hintText(hint, "de")).toBe("Batterie schwach (12 %): Thermostat Bad");
+  });
+
+  test("empty and unreachable are errors, further devices are counted", () => {
+    const empty = { entity_id: "climate.b", name: "TRV", state: "empty" as const, level: 4 };
+    const hint = battery(room({ battery: [empty, low] }))!;
+    expect(hint.severity).toBe("error");
+    expect(hintText(hint, "de")).toBe("Batterie leer (4 %): TRV und 1 weitere");
+    const gone = {
+      entity_id: "climate.c",
+      name: "TRV 2",
+      state: "unreachable" as const,
+      level: null,
+    };
+    const unreachable = battery(room({ battery: [gone] }))!;
+    expect(unreachable.icon).toBe("mdi:battery-unknown");
+    expect(hintText(unreachable, "de")).toBe("Batterie leer? TRV 2 antwortet nicht");
+  });
+
+  test("without a level only the device is named", () => {
+    const flagged = { ...low, level: null };
+    expect(hintText(battery(room({ battery: [flagged] }))!, "de")).toBe(
+      "Batterie schwach: Thermostat Bad",
+    );
+    const empty = { ...low, state: "empty" as const, level: null };
+    expect(hintText(battery(room({ battery: [empty] }))!, "en")).toBe(
+      "Battery empty: Thermostat Bad",
+    );
+  });
+
+  test("no hint without a problem", () => {
+    expect(battery(room({ battery: [] }))).toBeUndefined();
+    expect(battery(room({}))).toBeUndefined();
+  });
+});
+
+describe("roomHints off held after a device was switched off (#637)", () => {
+  test("shows the off as an override with its end", () => {
+    const hints = roomHints(
+      room({
+        override_active: true,
+        override_type: "off",
+        override_heat: null,
+        override_cool: null,
+        override_until: new Date(2026, 10, 12, 17, 30).getTime() / 1000,
+      }),
+      "controlled",
+      ctx,
+    );
+    const hint = hints.find((h) => h.id === "override")!;
+    expect(hint.icon).toBe("mdi:power");
+    expect(hintText(hint, "de")).toContain("Aus");
+    expect(hintText(hint, "de")).toContain("17:30");
+  });
+});
+
+describe("formatClock zone", () => {
+  const at = Date.UTC(2026, 10, 12, 23, 30) / 1000;
+  const now = Date.UTC(2026, 10, 12, 12);
+  const base = { language: "en", time_format: "24" };
+
+  test("same day is judged in the shown zone", () => {
+    expect(formatClock(at, { ...base, time_zone: "UTC" }, now)).toBe("23:30");
+    expect(formatClock(at, { ...base, time_zone: "Asia/Tokyo" }, now)).toBe("Fri 08:30");
+  });
+});
+
+describe("targetReason away", () => {
+  const away = (cfg: Partial<RoomConfig>) =>
+    targetReason(
+      { ...room({ presence_away: true, heat_target: 17 }), ...cfg } as RoomConfig,
+      { active: false } as never,
+      {
+        language: "en",
+        timeFormat: "24",
+        states: undefined,
+        vacationActive: false,
+        vacationUntil: null,
+        presenceAwayAction: "away",
+      },
+    ).detail;
+
+  test("an away temperature is named", () => {
+    expect(away({ away_heat: 17 })).toBe("Nobody home, away temperature");
+    expect(away({ away_cool: 28 })).toBe("Nobody home, away temperature");
+  });
+
+  test("an away level held back by the schedule says the schedule applies", () => {
+    expect(
+      away({
+        away_heat: 19,
+        live: { presence_away: true, target_reason: "away_schedule" } as never,
+      }),
+    ).toBe("Nobody home, schedule");
+  });
+
+  test("without one the room is at eco and says so", () => {
+    expect(away({})).toBe("Nobody home, eco");
+    expect(away({ away_heat: null, away_cool: null })).toBe("Nobody home, eco");
   });
 });

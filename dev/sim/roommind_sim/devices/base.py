@@ -82,6 +82,9 @@ class SimDevice:
         # null: the integration reports no step (ZHA), HA then shows no target_temp_step
         self.step_size = float(step) if step is not None else None
         self.range_setpoint = bool(caps.get("range_setpoint", False))
+        # [min, max] the integration reports while off (HomeKit falls back to HA's 7..35 °C, #544)
+        off_limits = caps.get("off_limits")
+        self.off_limits = (float(off_limits[0]), float(off_limits[1])) if off_limits else None
         p = self.spec.params
         self.hvac_mode = p.get("initial_mode", "off")
         self.target = self._snap(self.from_c(float(p.get("initial_target_c", 20.0))))
@@ -108,6 +111,12 @@ class SimDevice:
     def from_c(self, value: float) -> float:
         return value * 9.0 / 5.0 + 32.0 if self.unit == "F" else value
 
+    def limits(self) -> tuple[float, float]:
+        """min_temp/max_temp as the integration reports them in the current mode."""
+        if self.off_limits is not None and self.hvac_mode == "off":
+            return self.off_limits
+        return self.min_temp, self.max_temp
+
     def _snap(self, value: float) -> float:
         step = self.step_size or 0.5
         return round(round(value / step) * step, 2)
@@ -131,8 +140,8 @@ class SimDevice:
             "hvac_modes": self.hvac_modes,
             "hvac_action": self.hvac_action,
             "current_temperature": None if self.sensor_c is None else round(self.from_c(self.sensor_c), 1),
-            "min_temp": self.min_temp,
-            "max_temp": self.max_temp,
+            "min_temp": self.limits()[0],
+            "max_temp": self.limits()[1],
             "target_temp_step": self.step_size,
             "unit": self.unit,
         }

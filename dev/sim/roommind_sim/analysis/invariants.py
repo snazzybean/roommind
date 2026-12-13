@@ -5,8 +5,10 @@ Add one: write ``def name(run, **args) -> list[Violation]`` and register it in I
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from .load import Interval, RunData
@@ -310,12 +312,63 @@ def no_full_cooling_at_target(run: RunData, tolerance_k: float = 0.0, after_s: f
     return out
 
 
+def no_full_ac_heating_at_target(
+    run: RunData, tolerance_k: float = 0.3, after_s: float = 35.0, cap_k: float = 1.05
+) -> list[Violation]:
+    """No AC gets its highest heating setpoint while the room is within ``tolerance_k`` of its heat target (#601).
+
+    Mirror of ``no_full_cooling_at_target``, ACs only (a TRV's boost near the target is deliberate).
+    "Highest" is anything from one step (``cap_k``) below ``max_temp``. Only MPC rooms.
+    """
+    caps = {
+        d.entity_id: (d.room, float(d.capabilities["max_temp"]) - cap_k)
+        for d in run.scenario.all_devices()
+        if d.model == "ac" and "max_temp" in d.capabilities
+    }
+    out: list[Violation] = []
+    for c in run.commands:
+        dev = caps.get(c["entity_id"])
+        sp = c["data"].get("temperature")
+        if dev is None or sp is None or c["service"] != "set_temperature" or c["data"].get("hvac_mode") != "heat":
+            continue
+        area, cap = dev
+        room = ((run.observer_at(c["t"] + after_s) or {}).get("rooms") or {}).get(area) or {}
+        temp, heat = room.get("current_temp"), room.get("heat_target")
+        if not room.get("mpc_active") or temp is None or heat is None:
+            continue
+        if float(sp) >= cap and temp >= heat - tolerance_k:
+            out.append(Violation(c["t"], f"{c['entity_id']} set to {sp} with {area} at {temp} (heat target {heat})"))
+    return out
+
+
 def no_rejected_commands(run: RunData) -> list[Violation]:
     return [
         Violation(c["t"], f"{c['entity_id']} {c['service']} {c['data']} -> {c['result']}")
         for c in run.commands
         if str(c.get("result", "")).startswith("rejected")
     ]
+
+
+_FAILED_CALL = re.compile(
+    r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+) WARNING \([^)]*\) \[custom_components\.roommind[^\]]*\] (.*failed on '.*)$"
+)
+
+
+def no_failed_device_calls(run: RunData) -> list[Violation]:
+    """No device call RoomMind logs as "... failed on '<entity>'", e.g. one HA validates out of range (#544).
+
+    HA rejects such a call before the device sees it, so it is missing from the command log.
+    HA logs in the host's local time (on the virtual clock), not in the scenario's zone.
+    """
+    log = run.dir / "logs" / "home-assistant.log" if run.dir is not None else None
+    if log is None or not log.exists():
+        return []
+    out: list[Violation] = []
+    for line in log.read_text(errors="replace").splitlines():
+        if m := _FAILED_CALL.match(line):
+            t = datetime.strptime(m[1], "%Y-%m-%d %H:%M:%S.%f").timestamp()
+            out.append(Violation(t, m[2]))
+    return out
 
 
 def window_open_pauses(run: RunData, grace_s: float = 120.0) -> list[Violation]:
@@ -344,6 +397,41 @@ def window_open_pauses(run: RunData, grace_s: float = 120.0) -> list[Violation]:
                             )
                         )
                         break
+    return out
+
+
+def no_device_heat_over_open_window(run: RunData, grace_s: float = 300.0) -> list[Violation]:
+    """No device of a room heats or cools while its window is open (past its delay), also
+    not one held at its setback: that goes to its limit instead.
+
+    The grace covers a radiator still giving off what is in it after the valve closed.
+    """
+    out: list[Violation] = []
+    rooms_cfg = run.rooms_config()
+    sample_s = float(run.scenario.sample_interval)
+    for area, intervals in run.window_open_intervals().items():
+        cfg = rooms_cfg.get(area) or {}
+        if not cfg.get("window_sensors"):
+            continue
+        eids = [d["entity_id"] for d in cfg.get("devices") or [] if d.get("entity_id")]
+        delay = float(cfg.get("window_open_delay", 0)) + grace_s
+        for iv in intervals:
+            for s in run.samples:
+                if not iv.start + delay <= s["t"] <= iv.end - sample_s:
+                    continue
+                running = [
+                    eid
+                    for eid in eids
+                    if (dev := s["devices"].get(eid)) and dev.get("active") and dev.get("action") in ("heating", "cooling")
+                ]
+                if running:
+                    out.append(
+                        Violation(
+                            s["t"],
+                            f"{', '.join(running)} running with {area}'s window open since {(s['t'] - iv.start) / 60:.0f} min",
+                        )
+                    )
+                    break
     return out
 
 
@@ -552,8 +640,11 @@ INVARIANTS: dict[str, Callable[..., list[Violation]]] = {
         no_cooling_below_outdoor_min,
         setpoints_within_device_range,
         no_full_cooling_at_target,
+        no_full_ac_heating_at_target,
         no_rejected_commands,
+        no_failed_device_calls,
         window_open_pauses,
+        no_device_heat_over_open_window,
         no_cover_lowered_over_open_window,
         no_heat_and_cool_same_group,
         uniform_group_one_mode,

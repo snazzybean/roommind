@@ -27,6 +27,10 @@ DEFAULT_IDLE_FAN_MODE = "low"
 IDLE_ACTION_SETBACK = "setback"
 IDLE_ACTION_LOW = "low"
 DEFAULT_IDLE_SETBACK_OFFSET = 2.0
+# Per-device setback distance (°C, D490/D594): 0 keeps the target, the device then
+# regulates on its own sensor while RoomMind idles.
+SETBACK_OFFSET_MIN = 0.0
+SETBACK_OFFSET_MAX = 10.0
 
 # What the second valve entity of a TRV with direct valve control means (#482): a closing
 # degree (SONOFF TRVZB, closed position = 100 - value) or the opening while the TRV does
@@ -45,6 +49,11 @@ SETPOINT_MODE_DIRECT = "direct"
 SETPOINT_OFFSET_MIN = -10.0
 SETPOINT_OFFSET_MAX = 10.0
 SETPOINT_OFFSET_STEP = 0.5
+
+# Per-AC ceiling (°C) of the proportional setpoint beyond the room target (#601). Below
+# 2 K the unit stops on its own sensor before the room reaches the target (sim).
+MAX_BOOST_MIN = 2.0
+MAX_BOOST_MAX = 15.0
 
 # --- Coil dry (evaporator anti-odour run) ---
 # These live here, not in const.py, because get_coil_dry_config() resolves them
@@ -293,6 +302,25 @@ def get_setback_auto_off(devices: list[dict], entity_id: str) -> bool:
     return bool(dev and dev.get("setback_auto_off", False))
 
 
+def get_setback_offset(device: dict | None, *, external_sensor: bool) -> float:
+    """How far below the heat target (above the cool target) a setback holds the device (°C).
+
+    Unset: 0 for a direct TRV next to a room sensor, which holds the target on its own
+    (D594), else ``DEFAULT_IDLE_SETBACK_OFFSET``.
+    """
+    if device is None:
+        return DEFAULT_IDLE_SETBACK_OFFSET
+    try:
+        value = float(device["setback_offset"])
+    except (KeyError, TypeError, ValueError):
+        value = float("nan")
+    if value == value:
+        return max(SETBACK_OFFSET_MIN, min(SETBACK_OFFSET_MAX, value))
+    if external_sensor and device.get("type") == DEVICE_TYPE_TRV and _is_direct(device):
+        return 0.0
+    return DEFAULT_IDLE_SETBACK_OFFSET
+
+
 def get_direct_setpoint_eids(devices: list[dict]) -> set[str]:
     """Return entity IDs of devices with setpoint_mode='direct'."""
     return {d["entity_id"] for d in devices if d.get("entity_id") and _is_direct(d)}
@@ -330,6 +358,25 @@ def get_setpoint_offsets(devices: list[dict]) -> dict[str, float]:
     """Return {entity_id: offset} for direct-mode devices with a non-zero offset."""
     offsets = {d["entity_id"]: get_setpoint_offset(devices, d["entity_id"]) for d in devices if d.get("entity_id")}
     return {eid: off for eid, off in offsets.items() if off}
+
+
+def get_max_boost(device: dict) -> float | None:
+    """How far past the room target a proportional AC may be set (°C); None = no own limit."""
+    if device.get("type") != DEVICE_TYPE_AC or _is_direct(device):
+        return None
+    try:
+        value = float(device["max_boost"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if value != value:  # NaN
+        return None
+    return max(MAX_BOOST_MIN, min(MAX_BOOST_MAX, value))
+
+
+def get_max_boosts(devices: list[dict]) -> dict[str, float]:
+    """Return {entity_id: max_boost} for the ACs that have one."""
+    boosts = {d["entity_id"]: get_max_boost(d) for d in devices if d.get("entity_id")}
+    return {eid: b for eid, b in boosts.items() if b is not None}
 
 
 def valve_keeps_thermostat_off(device: dict) -> bool:

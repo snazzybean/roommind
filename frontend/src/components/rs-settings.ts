@@ -28,6 +28,7 @@ import { moldDeltaText } from "../utils/mold";
 import { formatTempLocale, tempUnit } from "../utils/temperature";
 import { describePriceStatus } from "../utils/price-status";
 import { fanModeLabel, type FanModeOption } from "../utils/device-utils";
+import { formatTimeOfDay, timeLocale } from "../utils/time-format";
 import { tokens, alertStyles } from "../styles/tokens";
 import {
   SETTINGS_GROUPS,
@@ -98,6 +99,7 @@ const SETTINGS: [keyof GlobalSettings, SettingSync][] = [
   ["climate_control_active", plain("climateControlActive", true)],
   ["learning_disabled_rooms", plain("learningDisabledRooms", [])],
   ["outdoor_temp_sensor", plain("outdoorTempSensor", "")],
+  ["flow_temp_sensor", plain("flowTempSensor", "")],
   ["price_entity", plain("priceEntity", "")],
   ["outdoor_humidity_sensor", plain("outdoorHumiditySensor", "")],
   ["outdoor_cooling_min", plain("outdoorCoolingMin", 16)],
@@ -188,6 +190,7 @@ const SETTINGS: [keyof GlobalSettings, SettingSync][] = [
   ["mold_prevention_enabled", plain("moldPreventionEnabled", false)],
   ["mold_prevention_intensity", plain("moldPreventionIntensity", "medium")],
   ["mold_prevention_notify_enabled", plain("moldPreventionNotify", false)],
+  ["battery_notify_enabled", plain("batteryNotify", false)],
   [
     "mold_prevention_notify_targets",
     {
@@ -220,6 +223,7 @@ export class RsSettings extends LitElement {
   @state() private _climateControlActive = true;
   @state() private _learningDisabledRooms: string[] = [];
   @state() private _outdoorTempSensor = "";
+  @state() private _flowTempSensor = "";
   @state() private _priceEntity = "";
   @state() private _outdoorHumiditySensor = "";
   @state() private _outdoorCoolingMin = 16;
@@ -250,6 +254,7 @@ export class RsSettings extends LitElement {
   @state() private _moldPreventionEnabled = false;
   @state() private _moldPreventionIntensity: "light" | "medium" | "strong" = "medium";
   @state() private _moldPreventionNotify = false;
+  @state() private _batteryNotify = false;
   @state() private _compressorGroups: CompressorGroup[] = [];
   @state() private _hybridMaster: HybridMasterSettings = DEFAULT_HYBRID_MASTER;
   @state() private _coilDryEnabled = false;
@@ -504,6 +509,7 @@ export class RsSettings extends LitElement {
         return html`<rs-settings-sensors
           .hass=${this.hass}
           .outdoorTempSensor=${this._outdoorTempSensor}
+          .flowTempSensor=${this._flowTempSensor}
           .outdoorHumiditySensor=${this._outdoorHumiditySensor}
           .weatherEntity=${this._weatherEntity}
           .outdoorUnavailableNotify=${this._outdoorUnavailableNotify}
@@ -597,6 +603,7 @@ export class RsSettings extends LitElement {
           .moldDetectionEnabled=${this._moldDetectionEnabled}
           .moldPreventionEnabled=${this._moldPreventionEnabled}
           .moldPreventionNotify=${this._moldPreventionNotify}
+          .batteryNotify=${this._batteryNotify}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-notifications>`;
       case "learning":
@@ -657,13 +664,11 @@ export class RsSettings extends LitElement {
             until && !isNaN(until.getTime())
               ? localize("settings.summary.vacation_until", l, {
                   temp,
-                  date: new Intl.DateTimeFormat(l, {
+                  date: formatTimeOfDay(until, timeLocale(this.hass), {
                     weekday: "short",
                     day: "numeric",
                     month: "short",
-                    hour: "numeric",
-                    minute: "2-digit",
-                  }).format(until),
+                  }),
                 })
               : localize("settings.summary.vacation_open", l, { temp }),
           on: true,
@@ -820,10 +825,11 @@ export class RsSettings extends LitElement {
           : { text: off, on: false };
       case "notifications": {
         if (!this._moldNotificationsEnabled) return { text: off, on: false };
-        // Only mold detection and the prevention notice send anything from this page
+        // Only mold detection, the prevention notice and battery warnings send anything from this page
         if (
           !this._moldDetectionEnabled &&
-          !(this._moldPreventionEnabled && this._moldPreventionNotify)
+          !(this._moldPreventionEnabled && this._moldPreventionNotify) &&
+          !this._batteryNotify
         ) {
           return { text: localize("settings.summary.notify_no_source", l), on: false };
         }

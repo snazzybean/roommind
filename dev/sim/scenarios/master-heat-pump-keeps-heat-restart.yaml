@@ -1,0 +1,34 @@
+name: master-heat-pump-keeps-heat-restart
+extends: shared-boiler-rooms-needed
+description: >
+  The main device is a heat pump that can also cool, kept in heat at its off temperature
+  between runs. Until v2.2.0 RoomMind forgot how it had run on a restart and switched such
+  a unit off once, until it heated again; now it stays in heat when it sits in heat.
+refs: [519]
+tags: [trv, compressor-group, master, restart]
+house:
+  rooms:
+    wohnzimmer:
+      devices:
+        - {entity_id: climate.wz_trv, profile: generic_trv}
+        - {entity_id: climate.kessel, profile: generic_split_ac}
+roommind:
+  settings:
+    compressor_groups:
+      - id: kessel
+        name: Waermepumpe
+        members: [climate.wz_trv, climate.bu_trv, climate.sz_trv]
+        master_entity: climate.kessel
+        min_run_minutes: 1
+        min_off_minutes: 1
+        min_rooms: 2
+        start_delay_seconds: 120
+        run_on_seconds: 600
+        on_temperature: 45
+        off_temperature: 20
+        off_mode: temperature
+timeline:
+  - {at: "+1d03h", do: ha.restart}
+expect:
+  - {check: "dev('climate.kessel').mode == 'heat'", at: "+1d02h59m", label: the idle heat pump sits in heat before the restart}
+  - {check: "dev('climate.kessel').mode == 'heat'", at: "+1d03h20m", label: it still sits in heat after the restart}

@@ -16,6 +16,7 @@ export class RsSettingsSensors extends RsSettingsBase {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ type: String }) public outdoorTempSensor = "";
   @property({ type: String }) public outdoorHumiditySensor = "";
+  @property({ type: String }) public flowTempSensor = "";
   @property({ type: String }) public weatherEntity = "";
   @property({ type: Boolean }) public outdoorUnavailableNotify = true;
 
@@ -42,6 +43,7 @@ export class RsSettingsSensors extends RsSettingsBase {
     const outdoorHumidity = this.outdoorHumiditySensor
       ? this._getSensorValue(this.outdoorHumiditySensor)
       : null;
+    const flowTemp = this.flowTempSensor ? this._getSensorValue(this.flowTempSensor) : null;
 
     return html`
       <div class="settings-section first">
@@ -133,6 +135,36 @@ export class RsSettingsSensors extends RsSettingsBase {
             .text=${localize("settings.outdoor_unavailable_notify_hint", l)}
           ></rs-info-icon>
         </rs-list-row>
+      </div>
+
+      <div class="settings-section">
+        <rs-field .info=${localize("settings.flow_sensor_hint", l)}>
+          <ha-entity-picker
+            .hass=${this.hass}
+            .value=${this.flowTempSensor}
+            .includeDomains=${["sensor"]}
+            .entityFilter=${this._filterTemperature}
+            .label=${localize("settings.flow_sensor_label", l)}
+            allow-custom-entity
+            @value-changed=${(e: CustomEvent) => {
+              const v = (e.detail?.value as string) ?? "";
+              if (v !== this.flowTempSensor) this._fire("flowTempSensor", v);
+            }}
+          ></ha-entity-picker>
+        </rs-field>
+        ${
+          flowTemp !== null
+            ? html`<div class="current-value">
+                ${localize("settings.flow_current", l, {
+                  temp: `${formatNumber(flowTemp, this.hass, 1)}\u00a0${tempUnit(this.hass)}`,
+                })}
+              </div>`
+            : this.flowTempSensor
+              ? html`<div class="current-value muted">
+                  ${localize("settings.outdoor_waiting", l)}
+                </div>`
+              : nothing
+        }
       </div>
     `;
   }

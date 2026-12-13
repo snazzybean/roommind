@@ -82,6 +82,7 @@ export class RoomMindPanel extends LitElement {
   @state() private _climateControlActive = true;
   @state() private _presenceEnabled = false;
   @state() private _priceEntity = "";
+  @state() private _outdoorHeatingMax = 22;
   @state() private _priceStatus: PriceStatus | null = null;
   @state() private _valveProtectionEnabled = false;
   @state() private _coilDryEnabled = false;
@@ -496,6 +497,7 @@ export class RoomMindPanel extends LitElement {
         .rooms=${this._rooms}
         .scheduleOffAction=${this._scheduleOffAction}
         .controlMode=${this._controlMode}
+        .outdoorHeatingMax=${this._outdoorHeatingMax}
         @schedule-closed=${this._onScheduleClosed}
       ></rs-schedule-editor>`;
     }
@@ -555,6 +557,7 @@ export class RoomMindPanel extends LitElement {
             .presenceAwayAction=${this._presenceAwayAction}
             .valveProtectionEnabled=${this._valveProtectionEnabled}
             .controlMode=${this._controlMode}
+            .outdoorHeatingMax=${this._outdoorHeatingMax}
             .coilDryEnabled=${this._coilDryEnabled}
             .coilDryMinutes=${this._coilDryMinutes}
             .coilDryMode=${this._coilDryMode}
@@ -704,6 +707,7 @@ export class RoomMindPanel extends LitElement {
         climate_control_active: boolean;
         presence_enabled: boolean;
         price_entity?: string;
+        outdoor_heating_max?: number;
         price_status?: PriceStatus | null;
         anyone_home: boolean;
         presence_persons: string[];
@@ -742,6 +746,7 @@ export class RoomMindPanel extends LitElement {
       this._climateControlActive = result.climate_control_active ?? true;
       this._presenceEnabled = result.presence_enabled ?? false;
       this._priceEntity = result.price_entity ?? "";
+      this._outdoorHeatingMax = result.outdoor_heating_max ?? 22;
       this._priceStatus = result.price_status ?? null;
       this._valveProtectionEnabled = result.valve_protection_enabled ?? false;
       this._coilDryEnabled = result.coil_dry_enabled ?? false;

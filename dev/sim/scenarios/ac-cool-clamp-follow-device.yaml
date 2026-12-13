@@ -1,0 +1,32 @@
+name: ac-cool-clamp-follow-device
+extends: ac-cool-clamp-not-limited
+description: >
+  #565 part 2: a heat pump reports min_temp 8 but keeps cool setpoints at 19 or above, its
+  integration shows the sent value first and the kept one 2 min later, and the room takes
+  changes on the device over (follow_device_setpoint). The unit does not take RoomMind's 8,
+  so after 10 min RoomMind sends the room target 17 instead (#624); the unit shows 17 and
+  then keeps 19, which is read as a turn on the device and becomes a custom override at 19
+  (the report: "Custom 17-19"). Clamps of the 8 itself (the reported edge) are filtered
+  (#617/#620). With a unit clamping at 16 the override comes too, later (13 -> 16); with an
+  integration reading the kept value back at once, none.
+refs: [565, 259, 624]
+tags: [ac, setpoint, override]
+duration: 2d
+house:
+  rooms:
+    wohnzimmer:
+      devices:
+        - entity_id: climate.wz_ac
+          profile: generic_split_ac
+          cool_capacity_w: 3500
+          capabilities: {min_temp: 8}
+          quirks: [{type: setpoint_limit, min: 19, report_after_s: 120}]
+roommind:
+  rooms:
+    wohnzimmer:
+      follow_device_setpoint: true
+expect:
+  - {check: "dev('climate.wz_ac').target >= 19", at: "+0d12h00m", label: the unit keeps 19 or above}
+  # main 2026-12-12 (seed 1): custom override cool 19 from +16 min on, right after the target 17 went out
+  - {check: "room.wohnzimmer.override_active == false", at: "+0d06h00m", label: no override from the clamp, known_failure: 'clamp of a send away from the reported edge, shown as sent first (open-points #565 part 2)'}
+  - {check: "room.wohnzimmer.override_active == false", at: "+1d23h55m", label: no override from the clamp, known_failure: 'clamp of a send away from the reported edge, shown as sent first (open-points #565 part 2)'}

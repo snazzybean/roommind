@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from helpers import scenario
 
 from roommind_sim.analysis.invariants import (
@@ -13,6 +15,9 @@ from roommind_sim.analysis.invariants import (
     min_run_respected,
     no_cooling_below_outdoor_min,
     no_cover_lowered_over_open_window,
+    no_device_heat_over_open_window,
+    no_failed_device_calls,
+    no_full_ac_heating_at_target,
     no_full_cooling_at_target,
     target_never_empty,
     uniform_group_one_mode,
@@ -99,6 +104,15 @@ def test_cooling_below_outdoor_min_unless_override():
     assert len(no_cooling_below_outdoor_min(run)) == 1
     run.observer[0]["rooms"]["r"]["override_active"] = True
     assert no_cooling_below_outdoor_min(run) == []
+
+
+def test_device_heat_over_open_window():
+    windows = [False] * 5 + [True] * 25
+    # heating 3 min into the window: radiator grace, then still heating at 10 min
+    assert no_device_heat_over_open_window(_run([True] * 8 + [False] * 22, windows=windows)) == []
+    found = no_device_heat_over_open_window(_run([False] * 14 + [True] * 2 + [False] * 14, windows=windows))
+    assert len(found) == 1 and AC in found[0].detail
+    assert no_device_heat_over_open_window(_run([True] * 30)) == []
 
 
 def test_window_open_pause():
@@ -397,3 +411,39 @@ def test_master_stuck_is_a_violation_but_a_turned_wish_restarts_the_clock():
     # Off after the run-on just as demand returns: on again after the start delay, not stuck
     back = [(2, True)] * 2 + [(1, True)] * 20 + [(2, False)] * 4 + [(2, True)] * 6
     assert master_rooms_and_delays(_master_run(back)) == []
+
+
+def test_failed_device_calls_come_from_the_ha_log(tmp_path):
+    run = _run([False])
+    run.dir = tmp_path
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "home-assistant.log").write_text(
+        "2026-01-12 07:00:30.000 WARNING (MainThread) [custom_components.roommind.control.mpc_controller] "
+        "Area 'r': climate.set_temperature failed on 'climate.r_ac'\n"
+        "Traceback (most recent call last):\n"
+        "2026-01-12 00:01:00.000 WARNING (MainThread) [homeassistant.loader] failed on 'something else'\n"
+    )
+    found = no_failed_device_calls(run)
+    assert [v.detail for v in found] == ["Area 'r': climate.set_temperature failed on 'climate.r_ac'"]
+    assert found[0].t == datetime(2026, 1, 12, 7, 0, 30).timestamp()
+
+
+def test_no_log_no_failed_device_calls():
+    assert no_failed_device_calls(_run([False])) == []
+
+
+def _heating_observer(t: float, temp: float) -> dict:
+    return {"t": t, "rooms": {"r": {"mpc_active": True, "current_temp": temp, "heat_target": 21.0}}}
+
+
+def test_highest_ac_heat_setpoint_near_the_target_601():
+    probe = _run([False] * 10)
+    t0 = probe.scenario.start
+    heat = {"temperature": 29.0, "hvac_mode": "heat"}
+    observer = [_heating_observer(t0 + 30, 20.8), _heating_observer(t0 + 330, 19.5)]
+    near = _run([False] * 10, commands=[(10, "set_temperature", heat)], observer=observer)
+    assert no_full_ac_heating_at_target(near)
+    far = _run([False] * 10, commands=[(310, "set_temperature", heat)], observer=observer)
+    assert not no_full_ac_heating_at_target(far)
+    gentle = _run([False] * 10, commands=[(10, "set_temperature", {**heat, "temperature": 23.0})], observer=observer)
+    assert not no_full_ac_heating_at_target(gentle)

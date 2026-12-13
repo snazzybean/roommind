@@ -7,6 +7,7 @@ import { deviceAbilities, modeFits } from "../utils/device-utils";
 import {
   getModeClass,
   hintText,
+  outdoorPauseHint,
   roomKind,
   roomStateInfo,
   scheduleNextChange,
@@ -14,7 +15,7 @@ import {
 } from "../utils/room-state";
 import { formatHours, formatMinutes, formatPercent, formatRemaining } from "../utils/format";
 import { modeStyles } from "../styles/shared-mode-styles";
-import { tokens } from "../styles/tokens";
+import { srOnly, tokens } from "../styles/tokens";
 import {
   formatTempLocale,
   tempUnit,
@@ -23,6 +24,7 @@ import {
   usesFahrenheit,
 } from "../utils/temperature";
 import { MAX_TARGET_TEMP_C, MIN_TARGET_TEMP_C } from "../utils/temperature";
+import { acceptEntry, formatEntry, stepOnGrid } from "../utils/number-entry";
 import { serverNow } from "../utils/server-clock";
 import {
   OVERRIDE_DURATIONS_H,
@@ -59,13 +61,15 @@ const OVERRIDE_KEYS: Record<OverrideType, TranslationKey> = {
   boost: "override.comfort",
   eco: "override.eco",
   custom: "override.custom",
+  off: "override.off",
 };
 
-/** Quick choice value of an override type; custom is the card's extra option. */
-const QUICK_OF: Record<OverrideType, QuickValue | "custom"> = {
+/** Quick choice value of an override type; custom is the card's extra option, off has none. */
+const QUICK_OF: Record<OverrideType, QuickValue | "custom" | null> = {
   boost: "comfort",
   eco: "eco",
   custom: "custom",
+  off: null,
 };
 
 const CLIMATE_MODES: { value: ClimateMode; icon: string; key: TranslationKey }[] = [
@@ -384,6 +388,7 @@ export class RoomMindRoomCard extends LitElement {
     const fmt = (c: number) => formatTempLocale(c, this.hass, 0, 1);
     const paused = !this._optimisticOverride && !!live.override_suppressed;
     const setback = setbackHint(live, l);
+    const pause = outdoorPauseHint(live, fmt, unit);
     let remaining = "";
     if (paused) {
       remaining = localize("roomcard.paused", l);
@@ -474,7 +479,11 @@ export class RoomMindRoomCard extends LitElement {
       }
       ${
         controlled
-          ? nothing
+          ? pause
+            ? html`<div class="hint pause">
+                <ha-icon icon=${pause.icon} aria-hidden="true"></ha-icon>${hintText(pause, l)}
+              </div>`
+            : nothing
           : html`<div class="hint">
               ${localize(
                 this._feed?.climate_control_active === false
@@ -698,44 +707,81 @@ export class RoomMindRoomCard extends LitElement {
     sideIcon?: string,
   ) {
     const l = this._lang;
+    const unit = tempUnit(this.hass);
+    // Same entry as the panel's steppers (#532): exact decimals typed, buttons on the grid
+    const shown = toDisplay(valueC, this.hass);
+    const min = Math.ceil(toDisplay(MIN_TARGET_TEMP_C, this.hass));
+    const max = Math.floor(toDisplay(MAX_TARGET_TEMP_C, this.hass));
+    const step = usesFahrenheit(this.hass) ? 1 : 0.5;
+    const text = formatEntry(shown, l);
+    const move = (dir: 1 | -1) =>
+      onChange(toCelsius(stepOnGrid(shown, step, dir, min, max), this.hass));
+    // As wide as its text (plus the caret while typing), so a compact card keeps room for the buttons
+    const fit = (input: HTMLInputElement, typing = false) => {
+      input.style.width = `${Math.max(input.value.length, 2) + (typing ? 1 : 0.5)}ch`;
+    };
+    const commit = (input: HTMLInputElement) => {
+      const value = acceptEntry(input.value, shown, min, max, l);
+      if (value !== null) onChange(toCelsius(value, this.hass));
+      input.value = text;
+      fit(input);
+    };
     return html`
       <div class="stepper" role="group" aria-label=${label}>
         <button
           class="step"
           aria-label=${localize("roomcard.lower", l, { name: label })}
-          aria-disabled=${valueC <= MIN_TARGET_TEMP_C ? "true" : "false"}
-          @click=${() => valueC > MIN_TARGET_TEMP_C && onChange(this._step(valueC, -1))}
+          aria-disabled=${shown <= min ? "true" : "false"}
+          @click=${() => shown > min && move(-1)}
         >
           <ha-icon icon="mdi:minus"></ha-icon>
         </button>
-        <span class="value" aria-live="polite"
+        <label class="value"
           >${
             sideIcon
               ? html`<ha-icon class="side-icon" icon=${sideIcon} aria-hidden="true"></ha-icon>`
               : nothing
-          }${formatTempLocale(valueC, this.hass, 0, 1)}
-          ${tempUnit(this.hass)}</span
-        >
+          }<input
+            type="text"
+            inputmode="decimal"
+            enterkeyhint="done"
+            autocomplete="off"
+            aria-label=${`${label} (${unit})`}
+            style=${`width: ${Math.max(text.length, 2) + 0.5}ch`}
+            .value=${text}
+            @focus=${(e: FocusEvent) => {
+              const input = e.target as HTMLInputElement;
+              // Safari drops a selection made on focus when the tap ends; select once it has.
+              requestAnimationFrame(() => input.setSelectionRange(0, input.value.length));
+            }}
+            @input=${(e: InputEvent) => fit(e.target as HTMLInputElement, true)}
+            @blur=${(e: FocusEvent) => commit(e.target as HTMLInputElement)}
+            @keydown=${(e: KeyboardEvent) => {
+              const input = e.target as HTMLInputElement;
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commit(input);
+                input.blur();
+              } else if (e.key === "Escape" && input.value !== text) {
+                e.preventDefault();
+                e.stopPropagation();
+                input.value = text;
+                fit(input);
+                input.select();
+              }
+            }}
+          /><span class="unit" aria-hidden="true">${unit}</span></label
+        ><span class="sr-only" aria-live="polite" aria-atomic="true">${text} ${unit}</span>
         <button
           class="step"
           aria-label=${localize("roomcard.raise", l, { name: label })}
-          aria-disabled=${valueC >= MAX_TARGET_TEMP_C ? "true" : "false"}
-          @click=${() => valueC < MAX_TARGET_TEMP_C && onChange(this._step(valueC, 1))}
+          aria-disabled=${shown >= max ? "true" : "false"}
+          @click=${() => shown < max && move(1)}
         >
           <ha-icon icon="mdi:plus"></ha-icon>
         </button>
       </div>
     `;
-  }
-
-  /** One display step (0.5 °C / 1 °F) from the value, snapped to the step grid. */
-  private _step(valueC: number, dir: 1 | -1): number {
-    const step = usesFahrenheit(this.hass) ? 1 : 0.5;
-    const grid = toDisplay(valueC, this.hass) / step;
-    // A value off the grid (set elsewhere, unit conversion) moves to the next grid point.
-    const index = dir > 0 ? Math.floor(grid + 1e-6) + 1 : Math.ceil(grid - 1e-6) - 1;
-    const next = toCelsius(index * step, this.hass);
-    return Math.min(MAX_TARGET_TEMP_C, Math.max(MIN_TARGET_TEMP_C, next));
   }
 
   // ---- Actions ----
@@ -910,6 +956,7 @@ export class RoomMindRoomCard extends LitElement {
 
   static styles = [
     tokens,
+    srOnly,
     modeStyles,
     css`
       :host {
@@ -1066,10 +1113,27 @@ export class RoomMindRoomCard extends LitElement {
         background: color-mix(in srgb, var(--rs-cool) 12%, transparent);
       }
 
+      .override-status.off {
+        color: var(--primary-text-color);
+        background: rgba(var(--rgb-primary-text-color, 0, 0, 0), 0.06);
+      }
+
       .hint {
         margin-top: 10px;
         font-size: 13px;
         color: var(--secondary-text-color);
+      }
+
+      .hint.pause {
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+      }
+
+      .hint.pause ha-icon {
+        flex: none;
+        margin-top: 1px;
+        --mdc-icon-size: 16px;
       }
 
       .hint.error,
@@ -1308,6 +1372,11 @@ export class RoomMindRoomCard extends LitElement {
         .temp-grid.single {
           grid-template-columns: minmax(0, 1fr);
         }
+
+        /* The typed value keeps its full width; the section already says these are temperatures. */
+        .value .unit {
+          display: none;
+        }
       }
 
       .col-head {
@@ -1388,13 +1457,38 @@ export class RoomMindRoomCard extends LitElement {
         flex: 1;
         min-width: 48px;
         display: inline-flex;
-        align-items: center;
+        align-items: baseline;
         justify-content: center;
+        gap: 2px;
         white-space: nowrap;
-        text-align: center;
         font-size: 15px;
         font-variant-numeric: tabular-nums;
         color: var(--primary-text-color);
+      }
+
+      /* 16 px keeps iOS Safari from zooming in on focus. */
+      .value input {
+        flex: none;
+        min-height: 44px;
+        padding: 0;
+        border: none;
+        background: transparent;
+        color: inherit;
+        font-family: inherit;
+        font-size: 16px;
+        font-variant-numeric: tabular-nums;
+        text-align: end;
+      }
+
+      .value input:focus-visible {
+        padding-inline: 4px;
+        outline: 2px solid var(--primary-color);
+        outline-offset: -2px;
+        border-radius: 4px;
+      }
+
+      .value .side-icon {
+        align-self: center;
       }
 
       .switch-icon {

@@ -9,7 +9,8 @@ import { customElement, property, state } from "lit/decorators.js";
 import type { HomeAssistant, RoomConfig } from "../../types";
 import { localize } from "../../utils/localize";
 import { isAdmin } from "../../utils/schedule-api";
-import { formatClock, haTimeZone, sameDayInZone } from "../../utils/analytics-time";
+import { formatClock, sameDayInZone } from "../../utils/analytics-time";
+import { formatTimeOfDay, timeLocale } from "../../utils/time-format";
 import { openEntityInfo } from "../../utils/events";
 import { roomNameOf, usageText } from "../../utils/schedule-usage";
 import { tokens } from "../../styles/tokens";
@@ -114,15 +115,10 @@ export class RsScheduleOverview extends LitElement {
     const on = st.state === "on";
     const next = Date.parse(String(st.attributes?.next_event ?? ""));
     if (!Number.isFinite(next)) return localize(on ? "schedules.on" : "schedules.off", l);
-    const zone = haTimeZone(this.hass);
-    const time = sameDayInZone(next, Date.now(), zone)
-      ? formatClock(next, l, zone)
-      : new Intl.DateTimeFormat(l, {
-          weekday: "short",
-          hour: "2-digit",
-          minute: "2-digit",
-          timeZone: zone,
-        }).format(next);
+    const clock = timeLocale(this.hass);
+    const time = sameDayInZone(next, Date.now(), clock.time_zone)
+      ? formatClock(next, clock)
+      : formatTimeOfDay(next, clock, { weekday: "short" });
     return localize(on ? "schedules.on_until" : "schedules.off_until", l, { time });
   }
 

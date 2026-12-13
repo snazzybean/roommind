@@ -1,0 +1,47 @@
+name: presence-away-price-shift
+description: >
+  Away temperature next to the electricity price (#530). The living room (comfort 20 in the
+  day block, price_shift 1) has an away level of 20.5. In an expensive hour the room at home
+  coasts to 19, so leaving must not hold it at 20: away is never warmer than home at that
+  moment. In a cheap or normal hour the away level still counts. Without price_shift the run
+  is the same as presence-away-temperature.
+refs: [530, 531, 257]
+tags: [trv, presence, price]
+extends: presence-away-temperature
+duration: 2d
+helpers:
+  template:
+    - sensor:
+        - name: Strompreis
+          unique_id: sim_strompreis
+          unit_of_measurement: ct/kWh
+          state: >-
+            {% set p = [22,21,20,20,21,24,30,34,31,27,25,24,23,23,24,26,30,36,38,35,30,27,25,23] %}
+            {{ p[now().hour] }}
+          attributes:
+            raw_today: >-
+              {% set p = [22,21,20,20,21,24,30,34,31,27,25,24,23,23,24,26,30,36,38,35,30,27,25,23] %}
+              {% set ns = namespace(out=[]) %}
+              {% for h in range(24) %}{% set s = today_at('00:00') + timedelta(hours=h) %}
+              {% set ns.out = ns.out + [{'start': s.isoformat(), 'end': (s + timedelta(hours=1)).isoformat(), 'value': p[h]}] %}
+              {% endfor %}{{ ns.out }}
+            raw_tomorrow: >-
+              {% set p = [22,21,20,20,21,24,30,34,31,27,25,24,23,23,24,26,30,36,38,35,30,27,25,23] %}
+              {% set ns = namespace(out=[]) %}
+              {% for h in range(24) %}{% set s = today_at('00:00') + timedelta(days=1, hours=h) %}
+              {% set ns.out = ns.out + [{'start': s.isoformat(), 'end': (s + timedelta(hours=1)).isoformat(), 'value': p[h]}] %}
+              {% endfor %}{{ ns.out }}
+roommind:
+  settings:
+    price_entity: sensor.strompreis
+  rooms:
+    wohnzimmer:
+      away_heat: 20.5
+      price_shift: 1.0
+timeline:
+  - {at: "+1d17h", do: person.leave, person: anna, for: 3h}
+expect:
+  - {invariant: no_rejected_commands}
+  - {invariant: target_never_empty}
+  - {check: "room.wohnzimmer.presence_away == false and room.wohnzimmer.price_level == 'expensive' and room.wohnzimmer.target_temp == 19.0", at: "+1d16h30m", label: expensive hour at home coasts to 19}
+  - {check: "room.wohnzimmer.presence_away == true and room.wohnzimmer.price_level == 'expensive' and room.wohnzimmer.target_temp == 19.0", at: "+1d18h30m", label: away in an expensive hour is not warmer than home}

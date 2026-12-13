@@ -1,0 +1,31 @@
+name: device-setpoint-follow-from-off
+description: >
+  Turning the dial of a TRV that RoomMind keeps off between runs (#259). The first step
+  becomes the target and RoomMind switches the TRV on with its boost; every further step
+  of the same turn must still be taken over, not read as the setpoint the TRV restores
+  with the switch. Day 1: two steps 45 s apart (23, then 22); day 2: four steps (19 to 22), the second 45 s after the first.
+refs: [259]
+extends: device-setpoint-override
+duration: 2d
+roommind:
+  rooms:
+    wohnzimmer:
+      preheat_enabled: false
+timeline:
+  - {at: "+0d10h", do: mark, label: two steps}
+  - {at: "+0d10h", do: device.manual, entity_id: climate.wz_trv, temperature: 23}
+  - {at: "+0d10h00m45s", do: device.manual, entity_id: climate.wz_trv, temperature: 22}
+  - {at: "+1d10h", do: mark, label: four steps}
+  - {at: "+1d10h", do: device.manual, entity_id: climate.wz_trv, temperature: 19}
+  - {at: "+1d10h00m45s", do: device.manual, entity_id: climate.wz_trv, temperature: 20}
+  - {at: "+1d10h02m30s", do: device.manual, entity_id: climate.wz_trv, temperature: 21}
+  - {at: "+1d10h03m15s", do: device.manual, entity_id: climate.wz_trv, temperature: 22}
+expect:
+  - {invariant: no_rejected_commands}
+  - {check: "dev('climate.wz_trv').mode == 'off'", at: "+0d09h59m", label: the TRV is off before the first turn}
+  - {check: "room.wohnzimmer.override_active == true and room.wohnzimmer.heat_target == 22.0", at: "+0d10h05m", label: Full Control takes the second dial step from an off TRV}
+  - {check: "room.wohnzimmer.override_active == false and room.wohnzimmer.heat_target == 21.0", at: "+0d16h35m", label: the hold ends with the next schedule change}
+  - {check: "dev('climate.wz_trv').mode == 'off'", at: "+1d09h59m", label: the TRV is off before the second turn}
+  # the second step comes while the TRV has just shown the switch-on; v2.2.0 skipped it (19 until 21)
+  - {check: "room.wohnzimmer.heat_target == 20.0", at: "+1d10h02m", label: the step right after the switch-on is taken over}
+  - {check: "room.wohnzimmer.override_active == true and room.wohnzimmer.heat_target == 22.0", at: "+1d10h05m", label: Full Control takes the last of four dial steps from an off TRV}

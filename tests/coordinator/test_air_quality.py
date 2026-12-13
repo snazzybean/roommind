@@ -250,3 +250,16 @@ async def test_a_run_from_before_the_restart_goes_on(hass, mock_config_entry, co
     assert room["air_quality_bad"] is True
     assert room["ventilation_active"] is True
     assert _fan_calls(calls) == []
+
+
+@pytest.mark.asyncio
+async def test_a_humidity_run_of_this_session_does_not_make_a_new_co2_sensor_bad(hass, mock_config_entry):
+    """The CO2 sensor is entered while the fan runs for humidity: 900 ppm is between release and threshold."""
+    import time
+
+    coordinator, _, _, _ = _setup(
+        hass, mock_config_entry, AQ_ROOM, settings={"ventilation_state": {FAN: time.time() - 60}}, co2="900", fan="on"
+    )
+    coordinator._humidity.ventilation_dries(AREA, 22, 90, 2, 90)
+    room = (await coordinator._async_update_data())["rooms"][AREA]
+    assert room["air_quality_bad"] is False

@@ -1,0 +1,22 @@
+name: ac-heat-max-boost
+extends: ac-heat-near-target-efficiency
+description: >
+  The AC room of ac-heat-near-target-efficiency at the default priority, where the slider
+  does not limit the AC: near the target the proportional setpoint still reaches 29 °C
+  (closed form on the learned model). With the unit's own max_boost of 3 K the highest
+  heating setpoint is 26 (21 + 3 + the learned sensor offset 1.5, whole degrees), without
+  it 29; comfort and energy equal (#601).
+refs: [601]
+tags: [ac, control]
+roommind:
+  settings:
+    comfort_weight: 70
+  rooms:
+    wohnzimmer:
+      devices:
+        - {entity_id: climate.wz_ac, type: ac, setpoint_mode: proportional, idle_action: setback, max_boost: 3}
+expect:
+  - {invariant: target_never_empty}
+  - {invariant: no_rejected_commands}
+  - {invariant: no_full_ac_heating_at_target, label: no highest AC setpoint near the heat target}
+  - {metric: comfort.undershoot_kh, room: wohnzimmer, max: 9, label: the limit keeps the room at its target}

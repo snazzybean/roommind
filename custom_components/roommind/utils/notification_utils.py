@@ -80,6 +80,10 @@ class NotificationThrottler:
         if (self._last_sent.pop(key, None), self._open.pop(key, None)) != (None, None):
             self.dirty = True
 
+    def is_open(self, key: str) -> bool:
+        """Return True while *key* has an episode running."""
+        return key in self._open
+
     def keys(self) -> list[str]:
         """Return every key with state."""
         return list(self._last_sent)
@@ -127,6 +131,7 @@ async def async_send_mold_notification(
     message: str,
     title: str,
     tag_suffix: str = "risk",
+    prefix: str = NOTIF_PREFIX,
 ) -> asyncio.Task[None] | None:
     """Send mold notification to configured targets.
 
@@ -148,8 +153,9 @@ async def async_send_mold_notification(
         message: Notification body text.
         title: Notification title.
         tag_suffix: Suffix for deduplication tag (e.g. "risk", "prevention").
+        prefix: Start of the tag and notification id (battery messages have their own).
     """
-    tag = f"{NOTIF_PREFIX}{area_id}_{tag_suffix}"
+    tag = f"{prefix}{area_id}_{tag_suffix}"
     notification_id = tag
 
     if not targets:
@@ -169,7 +175,7 @@ async def async_send_mold_notification(
         if notify_when == "home_only" and person_entity:
             if not _is_person_home(hass, person_entity):
                 _LOGGER.debug(
-                    "Skipping mold notification to %s — person %s is away",
+                    "Skipping notification to %s — person %s is away",
                     entity_id,
                     person_entity,
                 )
@@ -195,7 +201,7 @@ async def _async_deliver(hass: HomeAssistant, recipients: list[str], message: st
                 await _async_notify(hass, entity_id, message, title, tag)
             sent_any = True
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("Failed to send mold notification to %s: %s", entity_id, repr(err))
+            _LOGGER.warning("Failed to send notification to %s: %s", entity_id, repr(err))
     if not sent_any:
         async_create(hass, message, title=title, notification_id=tag)
 
@@ -257,7 +263,48 @@ def dismiss_mold_notification(
     hass: HomeAssistant,
     area_id: str,
     tag_suffix: str = "risk",
+    prefix: str = NOTIF_PREFIX,
 ) -> None:
     """Dismiss the persistent mold notification for a room."""
-    notification_id = f"{NOTIF_PREFIX}{area_id}_{tag_suffix}"
+    notification_id = f"{prefix}{area_id}_{tag_suffix}"
     async_dismiss(hass, notification_id)
+
+
+def _mobile_app_service(hass: HomeAssistant, target: str) -> str | None:
+    """The Companion app notify service behind a notify entity or a legacy service name, if it is one."""
+    if hass.states.get(target) is not None:
+        service = _companion_service(hass, target)
+    else:
+        domain, _, service = target.partition(".")
+        if domain != "notify" or not hass.services.has_service("notify", service):
+            return None
+    return service if service and service.startswith("mobile_app_") else None
+
+
+async def async_clear_mold_notification(
+    hass: HomeAssistant,
+    area_id: str,
+    targets: list[dict],
+    tag_suffix: str = "risk",
+    prefix: str = NOTIF_PREFIX,
+) -> None:
+    """Take the push with this room's tag off the phones of the targets (Companion app ``clear_notification``).
+
+    The home/away filter does not apply: clearing a push that never arrived does nothing.
+    """
+    tag = f"{prefix}{area_id}_{tag_suffix}"
+    for target in targets:
+        entity_id = target.get("entity_id", "")
+        service = _mobile_app_service(hass, entity_id) if entity_id else None
+        if service is None:
+            continue
+        try:
+            async with asyncio.timeout(NOTIFY_TIMEOUT_S):
+                await hass.services.async_call(
+                    "notify",
+                    service,
+                    {"message": "clear_notification", "data": {"tag": tag}},
+                    blocking=True,
+                )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Failed to clear notification on %s: %s", entity_id, repr(err))

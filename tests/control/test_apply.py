@@ -421,7 +421,7 @@ async def test_turn_off_climate_heat_only_uses_min_temp():
 
 @pytest.mark.asyncio
 async def test_turn_off_climate_cool_only_uses_max_temp():
-    """Cool-only device without 'off' uses max_temp as fallback."""
+    """Cool-only device without 'off' parks on the boost cap below max_temp (#544): whole degrees, floor(29.5)."""
     hass = build_hass()
     state = MagicMock()
     state.state = "cool"
@@ -432,7 +432,7 @@ async def test_turn_off_climate_cool_only_uses_max_temp():
     hass.services.async_call.assert_called_once_with(
         "climate",
         "set_temperature",
-        {"entity_id": "climate.ac", "temperature": 30.0},
+        {"entity_id": "climate.ac", "temperature": 29.0},
         blocking=True,
         context=ANY,
     )
@@ -1461,7 +1461,7 @@ async def test_call_service_exception_caught():
 
 @pytest.mark.asyncio
 async def test_call_clamps_to_device_max():
-    """Temperature is clamped to device max_temp."""
+    """Temperature above max_temp lands on the boost cap, one step below it (#544)."""
     hass = build_hass()
     state = MagicMock()
     state.state = "heat"
@@ -1479,9 +1479,9 @@ async def test_call_clamps_to_device_max():
         has_external_sensor=True,
     )
     await ctrl._call("set_temperature", {"entity_id": "climate.living_trv", "temperature": 30.0})
-    # Should have been clamped to 25
+    # No step, whole degrees shown: floor(25 - 0.5)
     call_args = hass.services.async_call.call_args[0]
-    assert call_args[2]["temperature"] == 25
+    assert call_args[2]["temperature"] == 24
 
 
 # ---------------------------------------------------------------------------
@@ -2354,7 +2354,7 @@ async def test_turn_off_cool_only_cache_fallback_single_setpoint():
     await async_turn_off_climate(hass, "climate.ac", area_id="living")
     assert hass.services.async_call.call_count == 1
     call_data = hass.services.async_call.call_args[0][2]
-    assert call_data["temperature"] == 30.0
+    assert call_data["temperature"] == 29.5  # no value shown: keeps the 0.5 margin below max_temp
 
     # Cached → skipped
     await async_turn_off_climate(hass, "climate.ac", area_id="living")
@@ -2383,8 +2383,8 @@ async def test_turn_off_cool_only_cache_fallback_range_device():
     await async_turn_off_climate(hass, "climate.ac", area_id="living")
     assert hass.services.async_call.call_count == 1
     call_data = hass.services.async_call.call_args[0][2]
-    assert call_data["target_temp_low"] == 30.0
-    assert call_data["target_temp_high"] == 30.0
+    assert call_data["target_temp_low"] == 29.0
+    assert call_data["target_temp_high"] == 29.0
 
     # Cached → skipped
     await async_turn_off_climate(hass, "climate.ac", area_id="living")
@@ -4825,7 +4825,8 @@ async def test_managed_mode_range_device_parks_unused_side_on_its_limit():
     ]
     assert ranges, "range device must receive a band, not a single setpoint"
     assert ranges[-1]["target_temp_low"] == 21.0
-    assert ranges[-1]["target_temp_high"] == 30.0
+    # The unused side parks on the boost cap below max_temp (#544): whole degrees shown, floor(30 - 0.5)
+    assert ranges[-1]["target_temp_high"] == 29.0
 
 
 @pytest.mark.asyncio

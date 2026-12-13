@@ -148,6 +148,7 @@ def _sun_day(now: float, lon: float) -> int:
 class _SensorState:
     entity_id: str
     kind: str | None
+    unit: str | None = None  # None = not seen yet (older store), taken over at the first reading
     scale: float | None = None
     cal_raw: list[float] = field(default_factory=_zeros)
     cal_model: list[float] = field(default_factory=_zeros)
@@ -188,6 +189,7 @@ class SolarSensorManager:
         q_model: float,
         shading_factor: float,
         now: float,
+        covers_known: bool = True,
     ) -> RoomSolar | None:
         """Solar input of the room this cycle; None while it runs on the weather model (no or new sensor)."""
         if not entity_id:
@@ -196,13 +198,23 @@ class SolarSensorManager:
             return None
         state = self.hass.states.get(entity_id)
         kind = solar_sensor_kind(state)
+        unit = (getattr(state, "attributes", None) or {}).get("unit_of_measurement") or None
         st = self._rooms.get(area_id)
-        if st is None or st.entity_id != entity_id or (kind is not None and st.kind not in (None, kind)):
-            st = _SensorState(entity_id=entity_id, kind=kind)
+        if (
+            st is None
+            or st.entity_id != entity_id
+            or (kind is not None and st.kind not in (None, kind))
+            or (unit is not None and st.unit is not None and st.unit != unit)
+        ):
+            st = _SensorState(entity_id=entity_id, kind=kind, unit=unit)
             self._rooms[area_id] = st
             self.dirty = True
-        elif st.kind is None and kind is not None:
-            st.kind = kind
+        else:
+            if st.kind is None and kind is not None:
+                st.kind = kind
+            if st.unit is None and unit is not None:
+                st.unit = unit
+                self.dirty = True
         dt_h = 0.0 if st.last_ts is None else max(0.0, min(now - st.last_ts, _MAX_SAMPLE_S)) / 3600.0
         st.last_ts = now
 
@@ -212,7 +224,8 @@ class SolarSensorManager:
         capped = raw is not None and self._at_cap(st, raw, _sun_day(now, lon))
         b = _bin(solar_azimuth(lat, lon, now))
         is_open = shading_factor >= SOLAR_SENSOR_OPEN_SHADING
-        learn = raw is not None and not capped and is_open and q_model >= SOLAR_SENSOR_LEARN_MIN_Q
+        # Covers that report nothing (after a restart) give no sample for calibration, profile or position
+        learn = raw is not None and not capped and is_open and covers_known and q_model >= SOLAR_SENSOR_LEARN_MIN_Q
 
         if st.scale is None:
             # Unsupported only once the sensor shows a unit RoomMind cannot use, not while it has no state
@@ -241,7 +254,7 @@ class SolarSensorManager:
         if learn and m is not None:
             self._learn(st, b, m / q_model, dt_h, now)
             self.learned = True
-        elif m is not None and not capped and not is_open and q_model >= SOLAR_SENSOR_LEARN_MIN_Q:
+        elif m is not None and not capped and covers_known and not is_open and q_model >= SOLAR_SENSOR_LEARN_MIN_Q:
             self._judge_position(st, b, m / q_model, shading_factor, q_model * dt_h)
 
         dev = _fade(st.deviation, now - st.deviation_ts) if st.deviation_ts is not None else 1.0
@@ -404,6 +417,7 @@ class SolarSensorManager:
             area_id: {
                 "entity_id": st.entity_id,
                 "kind": st.kind,
+                "unit": st.unit,
                 "scale": st.scale,
                 "cal": [st.cal_raw, st.cal_model, st.cal_hours, st.cal_sun] if st.scale is None else None,
                 "cal_days": st.cal_days if st.scale is None else [],
@@ -423,6 +437,7 @@ class SolarSensorManager:
         for area_id, d in (data or {}).items():
             try:
                 st = _SensorState(entity_id=str(d["entity_id"]), kind=d.get("kind"))
+                st.unit = d["unit"] if isinstance(d.get("unit"), str) and d["unit"] else None
                 scale = d.get("scale")
                 st.scale = float(scale) if scale is not None and float(scale) > 0.0 else None
                 cal = d.get("cal")

@@ -141,6 +141,10 @@ class HumidityTracker:
         self._venting[area_id] = dries
         return dries
 
+    def is_venting(self, area_id: str) -> bool:
+        """The room wanted its ventilation for humidity in the last cycle (this run, not before a restart)."""
+        return self._venting.get(area_id, False)
+
     def stop_venting(self, area_id: str) -> None:
         self._venting.pop(area_id, None)
 
