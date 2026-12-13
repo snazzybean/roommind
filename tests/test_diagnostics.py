@@ -51,6 +51,7 @@ def _make_coordinator(
     compressor_states=None,
     valve_cycling=None,
     valve_last_actuation=None,
+    battery=None,
 ):
     """Build a mock coordinator with all manager attributes."""
     coordinator = MagicMock()
@@ -79,6 +80,8 @@ def _make_coordinator(
     # Valve manager
     coordinator._valve_manager._cycling = valve_cycling or {}
     coordinator._valve_manager._last_actuation = valve_last_actuation or {}
+
+    coordinator._batteries.describe.return_value = battery or []
 
     # Coil dry manager
     coordinator._coil_dry_manager.get_state.return_value = {}
@@ -176,7 +179,9 @@ async def test_diagnostics_with_coordinator_and_model(hass, mock_config_entry):
     assert result["outdoor"]["temp"] == 5.0
     assert result["outdoor"]["forecast_available"] is False
     assert result["presence"]["enabled"] is True
-    assert result["presence"]["person_states"]["person.alice"] == "home"
+    assert result["presence"]["persons"] == ["person_1"]
+    assert result["presence"]["person_states"] == {"person_1": "home"}
+    assert "person.alice" not in str(result)  # exports are public: no person entity ids
     # control_mode was never saved: the export shows the effective default
     assert result["settings"]["control_mode"] == "mpc"
 
@@ -256,7 +261,7 @@ async def test_diagnostics_presence_person_unavailable(hass, mock_config_entry):
     hass.data[DOMAIN] = {"store": store}
 
     result = await async_get_config_entry_diagnostics(hass, mock_config_entry)
-    assert result["presence"]["person_states"]["person.ghost"] == "unavailable"
+    assert result["presence"]["person_states"]["person_1"] == "unavailable"
 
 
 @pytest.mark.asyncio
@@ -472,6 +477,24 @@ async def test_diagnostics_heat_source_routing(hass, mock_config_entry):
 
 
 @pytest.mark.asyncio
+async def test_diagnostics_battery_state(hass, mock_config_entry):
+    """The battery judgement per device is included, only for rooms with a battery device."""
+    store = MagicMock()
+    store.get_settings.return_value = {}
+    store.get_rooms.return_value = {
+        "room_a": {"devices": [{"entity_id": "climate.trv", "type": "trv"}]},
+        "room_b": {},
+    }
+    entry = {"entity_id": "climate.trv", "level": 20.0, "judged_low": True}
+    coordinator = _make_coordinator(battery=[entry])
+    coordinator._batteries.describe.side_effect = lambda eids: [entry] if eids == ["climate.trv"] else []
+    hass.data[DOMAIN] = {"store": store, "coordinator": coordinator}
+
+    result = await async_get_config_entry_diagnostics(hass, mock_config_entry)
+    assert result["rooms"]["room_a"]["battery"] == [entry]
+    assert "battery" not in result["rooms"]["room_b"]
+
+
 async def test_diagnostics_compressor_groups(hass, mock_config_entry):
     """Compressor group state is included."""
     store = MagicMock()
@@ -795,6 +818,28 @@ async def test_diagnostics_radiator_room_reports_its_learned_afterglow(hass, moc
 
 
 @pytest.mark.asyncio
+async def test_diagnostics_show_persons_as_aliases_everywhere(hass, mock_config_entry):
+    """Settings, room config and presence name persons person_1, person_2, ... in the same way."""
+    store = MagicMock()
+    store.get_settings.return_value = {"presence_enabled": True, "presence_persons": ["person.alice", "person.bob"]}
+    store.get_rooms.return_value = {
+        "room_a": {"presence_persons": ["person.bob"]},
+        "room_b": {"presence_persons": ["person.carol"]},  # a person only this room names
+    }
+    hass.data[DOMAIN] = {"store": store}
+    hass.states.get = MagicMock(return_value=None)
+    mock_config_entry.runtime_data = None
+
+    result = await async_get_config_entry_diagnostics(hass, mock_config_entry)
+
+    assert result["settings"]["presence_persons"] == ["person_1", "person_2"]
+    assert result["rooms"]["room_a"]["config"]["presence_persons"] == ["person_2"]
+    assert result["rooms"]["room_b"]["config"]["presence_persons"] == ["person_3"]
+    assert list(result["presence"]["person_states"]) == ["person_1", "person_2"]
+    assert "person." not in str(result)
+    assert store.get_rooms.return_value["room_a"]["presence_persons"] == ["person.bob"]  # store untouched
+
+
 async def test_diagnostics_compressor_overheat_protection(hass, mock_config_entry):
     """A boiler group with overheat protection shows its hold time, waiting rooms and holds."""
     from custom_components.roommind.managers.compressor_group_manager import (

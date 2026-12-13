@@ -81,6 +81,8 @@ expect:
   - {check: "room.wohnzimmer.target_temp == 18.0", at: "+0d01h", label: night at home -> eco}
   - {check: "room.wohnzimmer.presence_away == true and room.wohnzimmer.target_temp == 18.0", at: "+0d03h", label: leaving at night keeps the 18 of the schedule}
   - {check: "room.wohnzimmer.target_temp == 20.0", at: "+1d09h", label: day at home -> comfort}
+  - {check: "room.wohnzimmer.presence_away == true and room.wohnzimmer.target_temp == 18.0 and room.wohnzimmer.target_reason == 'away_schedule'", at: "+0d03h", label: night away level held back by the schedule is named}
+  - {check: "room.wohnzimmer.presence_away == true and room.wohnzimmer.target_temp == 19.0 and room.wohnzimmer.target_reason == 'away'", at: "+1d11h", label: leaving during the day -> away 19 named as away}
   - {check: "room.wohnzimmer.presence_away == true and room.wohnzimmer.target_temp == 19.0", at: "+1d11h", label: leaving during the day -> away 19}
   - {check: "room.wohnzimmer.presence_away == false and room.wohnzimmer.target_temp == 20.0", at: "+1d14h", label: home again -> comfort}
   - {check: "room.buero.occupancy_vacant == true and room.buero.target_temp == 17.0", at: "+1d09h", label: empty office at home -> eco}

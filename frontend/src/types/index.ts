@@ -7,7 +7,8 @@ export type OverrideDurationMode = "schedule" | "minutes" | "permanent";
 
 export type RoomMode = "idle" | "heating" | "cooling";
 
-export type OverrideType = "boost" | "eco" | "custom";
+/** "off": a device was switched off on the device itself (#637); only the backend sets it. */
+export type OverrideType = "boost" | "eco" | "custom" | "off";
 
 export interface NotificationTarget {
   entity_id: string;
@@ -62,6 +63,8 @@ export interface RoomLiveData {
   mpc_active: boolean;
   presence_away: boolean;
   occupancy_vacant?: boolean;
+  /** What set the target besides the schedule (backend TARGET_REASON_*), empty for the schedule. */
+  target_reason?: string;
   /** Air quality readings (#267), null without sensor or reading. */
   co2?: number | null;
   voc?: number | null;
@@ -363,6 +366,11 @@ export interface GlobalSettings {
 export interface HassConnection {
   addEventListener(event: string, callback: () => void): void;
   removeEventListener(event: string, callback: () => void): void;
+  /** Resolves with the function that ends the subscription. */
+  subscribeMessage?<T>(
+    callback: (message: T) => void,
+    subscribeMessage: Record<string, unknown>,
+  ): Promise<() => void>;
 }
 
 export interface HomeAssistant {
@@ -374,6 +382,8 @@ export interface HomeAssistant {
   entities: Record<string, HassEntityRegistryEntry>;
   devices: Record<string, HassDeviceRegistryEntry>;
   language: string;
+  /** Profile settings; `time_format` is "language", "system", "12" or "24", `time_zone` "local" or "server". */
+  locale?: { language: string; time_format?: string; time_zone?: string };
   config: { unit_system: { temperature: string }; time_zone?: string };
   user?: { is_admin: boolean; name?: string };
   connection?: HassConnection;

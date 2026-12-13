@@ -65,6 +65,7 @@ class BatteryManager:
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
         self._low: set[str] = set()  # devices judged low, kept until BATTERY_RECOVERED_PCT
+        self._low_dirty = False
         self._last: dict[str, str] = {}  # last problem judged per device, kept while nothing reads
         self._attribute_seen: set[str] = set()  # climate entities that reported a battery attribute
         self._throttler = NotificationThrottler()
@@ -72,11 +73,33 @@ class BatteryManager:
     @property
     def dirty(self) -> bool:
         """The notification state changed and wants saving."""
-        return self._throttler.dirty
+        return self._throttler.dirty or self._low_dirty
 
     @dirty.setter
     def dirty(self, value: bool) -> None:
         self._throttler.dirty = value
+        self._low_dirty = value
+
+    def get_low_state(self) -> list[str]:
+        """Return the devices judged low to persist."""
+        return sorted(self._low)
+
+    def load_low_state(self, data: object) -> None:
+        """Restore the devices judged low: they stay shown after a restart until back above the recovery level."""
+        if not isinstance(data, list):
+            return
+        for eid in data:
+            if isinstance(eid, str):
+                self._low.add(eid)
+                self._last.setdefault(eid, BATTERY_LOW)
+
+    def _mark_low(self, entity_id: str, low: bool) -> None:
+        if low and entity_id not in self._low:
+            self._low.add(entity_id)
+            self._low_dirty = True
+        elif not low and entity_id in self._low:
+            self._low.discard(entity_id)
+            self._low_dirty = True
 
     def get_state(self) -> dict[str, dict]:
         """Return the notification state to persist."""
@@ -171,12 +194,12 @@ class BatteryManager:
     def _judge(self, entity_id: str, now: float) -> tuple[str | None, float | None, bool]:
         reading = self._read(entity_id)
         if not reading.has_battery:
-            self._low.discard(entity_id)
+            self._mark_low(entity_id, False)
             return None, None, True
         state = self.hass.states.get(entity_id)
         level = reading.level
         if level is not None and level <= BATTERY_EMPTY_PCT:
-            self._low.add(entity_id)
+            self._mark_low(entity_id, True)
             return BATTERY_EMPTY, level, True
         if (
             state is not None
@@ -193,9 +216,9 @@ class BatteryManager:
             # Nothing readable (restart, reconnect): keep what was judged
             return self._last.get(entity_id), None, False
         if low:
-            self._low.add(entity_id)
+            self._mark_low(entity_id, True)
             return BATTERY_LOW, level, True
-        self._low.discard(entity_id)
+        self._mark_low(entity_id, False)
         return None, level, True
 
     def _name(self, entity_id: str) -> str:
@@ -280,11 +303,32 @@ class BatteryManager:
         )
         self._throttler.record_sent(eid, now, severity)
 
+    def describe(self, entity_ids: list[str]) -> list[dict]:
+        """What the judgement rests on per device with a battery, for the diagnostics (no names)."""
+        result = []
+        for eid in entity_ids:
+            reading = self._read(eid)
+            if not reading.has_battery:
+                continue
+            result.append(
+                {
+                    "entity_id": eid,
+                    "level": reading.level,
+                    "low_flag": reading.low_flag,
+                    "judged_low": eid in self._low,
+                    "last_problem": self._last.get(eid),
+                    "episode_open": self._throttler.is_open(eid),
+                }
+            )
+        return result
+
     def prune(self, entity_ids: set[str]) -> None:
         """Drop the state of devices no stored room has any more."""
         for key in self._throttler.keys():
             if key not in entity_ids:
                 self._throttler.clear(key)
-        self._low &= entity_ids
+        if self._low - entity_ids:
+            self._low &= entity_ids
+            self._low_dirty = True
         self._last = {eid: problem for eid, problem in self._last.items() if eid in entity_ids}
         self._attribute_seen &= entity_ids

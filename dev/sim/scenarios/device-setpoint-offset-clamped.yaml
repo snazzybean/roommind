@@ -1,0 +1,45 @@
+name: device-setpoint-offset-clamped
+description: >
+  Dial turned on a Direct TRV whose send carried only part of its setpoint offset (#543, #259).
+  Target 21 with offset +10 wants 31, the TRV holds 30 (its max_temp) or the boost cap below it.
+  A turn down by 1 K from what the TRV shows moves the room target down by 1 K, not by 1 K
+  plus the offset RoomMind could not send.
+refs: [543, 259]
+tags: [override, trv, direct, setpoint-offset]
+start: 2026-01-12T00:00
+duration: 1d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: temperate}
+house:
+  building: bestand_teilsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    wohnzimmer:
+      floor_area_m2: 22
+      initial: {temperature: 17.0}
+      devices: [{entity_id: climate.wz_trv, profile: generic_trv}]
+      sensors: {temperature: {entity_id: sensor.wz_temp}}
+helpers:
+  schedule:
+    plan_wohnen: {weekdays: ["06:00-08:00", "16:30-22:30"], weekend: ["07:30-23:00"]}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+  rooms:
+    wohnzimmer:
+      devices: [{entity_id: climate.wz_trv, type: trv, heating_system_type: radiator, setpoint_mode: direct, setpoint_offset: 10.0}]
+      temperature_sensor: sensor.wz_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_wohnen}]
+      comfort_temp: 21.0
+      eco_temp: 18.0
+      follow_device_setpoint: true
+timeline:
+  - {at: "+0d17h", do: mark, label: dial}
+  - {at: "+0d17h", do: device.manual, entity_id: climate.wz_trv, temperature: 28.5}
+expect:
+  - {invariant: no_rejected_commands}
+  - {check: "room.wohnzimmer.override_active == false", at: "+0d16h55m", label: no override before the turn}
+  - {check: "dev('climate.wz_trv').target >= 29.5", at: "+0d16h55m", label: the TRV holds the clamped send}
+  - {check: "room.wohnzimmer.override_active == true and abs(room.wohnzimmer.heat_target - 20.0) < 0.05", at: "+0d17h05m", label: one K down on the dial is one K down on the target}
+  - {check: "room.wohnzimmer.override_active == false and room.wohnzimmer.heat_target == 18.0", at: "+0d22h35m", label: the hold ends with the next schedule change}

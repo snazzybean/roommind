@@ -20,8 +20,8 @@ def _room(mode="auto", devices=(TRV, AC), **extra):
     return {"climate_mode": mode, "devices": list(devices), **extra}
 
 
-def _pause(room, temp, *, outdoor, targets=BAND, mode=MODE_IDLE, acs_heat=False):
-    return outdoor_pause(room, temp, targets, mode, outdoor, 16.0, 22.0, acs_heat)
+def _pause(room, temp, *, outdoor, targets=BAND, mode=MODE_IDLE, acs_heat=False, shown=None):
+    return outdoor_pause(room, temp, targets, mode, outdoor, 16.0, 22.0, acs_heat, shown)
 
 
 def test_heating_held_back_by_a_warm_day():
@@ -73,3 +73,17 @@ def test_a_side_without_devices_is_no_pause():
 def test_a_missing_target_side_is_no_pause():
     assert _pause(_room(), 18.0, outdoor=23.0, targets=TargetTemps(heat=None, cool=24.0)) is None
     assert _pause(_room(), 26.0, outdoor=12.0, targets=TargetTemps(heat=21.0, cool=None)) is None
+
+
+def test_once_shown_the_hint_stays_until_the_target():
+    """No flicker at the edge: it appears past the start hysteresis and stays until the room is at its target."""
+    assert _pause(_room(), 20.85, outdoor=23.0) is not None
+    assert _pause(_room(), 20.95, outdoor=23.0) is None
+    assert _pause(_room(), 20.95, outdoor=23.0, shown=MODE_HEATING) is not None
+    assert _pause(_room(), 21.0, outdoor=23.0, shown=MODE_HEATING) is None
+    assert _pause(_room(), 24.15, outdoor=12.0) is not None
+    assert _pause(_room(), 24.05, outdoor=12.0) is None
+    assert _pause(_room(), 24.05, outdoor=12.0, shown=MODE_COOLING) is not None
+    assert _pause(_room(), 24.0, outdoor=12.0, shown=MODE_COOLING) is None
+    # the other side's earlier hint does not widen this one
+    assert _pause(_room(), 20.95, outdoor=23.0, shown=MODE_COOLING) is None

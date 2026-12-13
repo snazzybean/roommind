@@ -74,6 +74,17 @@ def test_homematic_duty_cycle_317():
     assert d.call("set_temperature", {"temperature": 19}, w.now + 3700).ok
 
 
+def test_duty_cycle_refused_frames_cost_airtime_626():
+    quirks = [{"type": "duty_cycle", "budget_per_hour": 2, "charge_rejected": True}]
+    w, d = _one("generic_trv", quirks=quirks)
+    assert d.call("set_hvac_mode", {"hvac_mode": "off"}, w.now).ok
+    assert d.call("set_hvac_mode", {"hvac_mode": "heat"}, w.now + 10).ok
+    assert not d.call("set_hvac_mode", {"hvac_mode": "off"}, w.now + 3000).ok
+    # the first frame aged out, the refused one at +3000 still counts
+    assert not d.call("set_hvac_mode", {"hvac_mode": "off"}, w.now + 3605).ok
+    assert d.call("set_hvac_mode", {"hvac_mode": "off"}, w.now + 6700).ok
+
+
 def test_state_lag_shows_old_state():
     w, d = _one("daikin_ac")
     d.call("set_hvac_mode", {"hvac_mode": "cool"}, w.now)

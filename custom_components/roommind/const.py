@@ -8,7 +8,7 @@ from homeassistant.const import Platform
 from homeassistant.core import Context, HomeAssistant
 
 DOMAIN = "roommind"
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 
 # Platforms
 PLATFORMS = [Platform.SENSOR, Platform.SWITCH, Platform.BINARY_SENSOR, Platform.CLIMATE]
@@ -24,6 +24,9 @@ OVERRIDE_BOOST = "boost"
 OVERRIDE_ECO = "eco"
 OVERRIDE_CUSTOM = "custom"
 OVERRIDE_TYPES = [OVERRIDE_BOOST, OVERRIDE_ECO, OVERRIDE_CUSTOM]
+# Devices switched off on the device itself (#637): no targets, the room is off. Only RoomMind sets it,
+# so it is not one of OVERRIDE_TYPES (roommind/override/set)
+OVERRIDE_OFF = "off"
 # How long a target set on the room climate entity or a thermostat holds (per room)
 OVERRIDE_DURATION_SCHEDULE = "schedule"
 OVERRIDE_DURATION_MINUTES = "minutes"
@@ -68,6 +71,7 @@ DEFAULT_ECO_HEAT = 17.0
 TARGET_REASON_OVERRIDE = "override"
 TARGET_REASON_VACATION = "vacation"
 TARGET_REASON_AWAY = "away"
+TARGET_REASON_AWAY_SCHEDULE = "away_schedule"
 TARGET_REASON_VACANT = "vacant"
 
 # Per room: how far the schedule target may move with the electricity price (0 = off)
@@ -212,6 +216,13 @@ PROPORTIONAL_SETPOINT_REPORT_TOLERANCE = (
 OFF_CONFIRM_SECONDS = 300  # Time a device may keep reporting the run after the off before it is sent again
 OFF_RESEND_INTERVAL_SECONDS = 600  # Minimum time between two sends of the same lost off
 OFF_RESEND_MAX = 3  # Sends per off before RoomMind gives up and leaves a warning
+# A climate command that failed goes out again after this wait, doubled with each further failure up to the
+# maximum, and is then retried at that pace (#626: a refused off sent every cycle kept a radio over its duty cycle)
+COMMAND_BACKOFF_FIRST_SECONDS = 60
+COMMAND_BACKOFF_MAX_SECONDS = 1800
+# Another command of a service that keeps failing (a setpoint drifting while the radio is down) waits as well,
+# at most this long, so a value the device refuses does not hold up the next one for long (#628, #624)
+COMMAND_BACKOFF_SERVICE_MAX_SECONDS = 120
 BOOST_CAP_FALLBACK_STEP = 0.5  # Distance kept below a device's max_temp for proportional heating setpoints when it reports no target_temp_step (#396)
 # Direct valve control (#413): TRVs whose valve opening RoomMind sets through number entities
 VALVE_DWELL_SECONDS = 600  # Minimum time a valve position stays before a small correction moves the motor again
@@ -219,6 +230,12 @@ VALVE_DEADBAND_PCT = 5  # Smaller position changes are not sent
 # A TRV with a single valve position entity takes the valve back some time after a write (Bosch
 # BTH-RA: 15 min), so a held position is sent again before that (#537)
 VALVE_SINGLE_RESEND_SECONDS = 600
+# A held position the entities do not show goes out again after the dwell, then ever more rarely
+# up to this: Zigbee2MQTT reports a write as done when it is published, not when it reached the TRV (#640)
+VALVE_RESEND_MAX_SECONDS = 1800
+# A release of a valve RoomMind no longer controls (room deleted, entities removed) goes out again at most this
+# often: a degree that never shows written values would otherwise get it every 30 min for good
+VALVE_RELEASE_UNCONFIGURED_RESENDS = 3
 VALVE_OVERSHOOT_STOP_K = 0.5  # A modulating valve closes this far above the target whatever the model says
 VALVE_PROPORTIONAL_BAND_K = 1.0  # A modulating valve opens 100 % further per this many K below the target
 # AC sensor offset (device reading - room sensor while the compressor runs), see HeadOffsetTracker
@@ -496,9 +513,23 @@ MASTER_OPTION_DEFAULTS: dict[str, object] = {
 VACATION_SENTINEL_UNTIL = 32503680000.0
 
 
+def has_override(room: dict) -> bool:
+    """Return True when the room holds an override, running or expired."""
+    return (
+        room.get("override_heat") is not None
+        or room.get("override_cool") is not None
+        or room.get("override_type") == OVERRIDE_OFF
+    )
+
+
+def is_override_off(room: dict) -> bool:
+    """Return True for an override that holds the room off (switched off on a device, #637)."""
+    return room.get("override_type") == OVERRIDE_OFF
+
+
 def is_override_active(room: dict) -> bool:
     """Return True when a manual override is currently active."""
-    if room.get("override_heat") is None and room.get("override_cool") is None:
+    if not has_override(room):
         return False
     override_until = room.get("override_until")
     return override_until is None or time.time() < override_until

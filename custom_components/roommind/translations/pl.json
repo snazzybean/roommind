@@ -1,0 +1,93 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "RoomMind",
+        "description": "Skonfiguruj RoomMind do sterowania klimatem w pomieszczeniach. Pomieszczenia konfigurujesz potem w panelu RoomMind na pasku bocznym."
+      }
+    },
+    "abort": {
+      "already_configured": "RoomMind jest już skonfigurowany."
+    }
+  },
+  "issues": {
+    "restart_required": {
+      "title": "Wymagane ponowne uruchomienie",
+      "fix_flow": {
+        "step": {
+          "confirm_restart": {
+            "title": "Uruchomić ponownie Home Assistanta?",
+            "description": "RoomMind {version} jest zainstalowany, ale Home Assistant nadal działa ze starą wersją. Aktualizacja zakończy się po ponownym uruchomieniu."
+          }
+        }
+      }
+    },
+    "deprecated_entities": {
+      "title": "Encje RoomMind do zastąpienia",
+      "description": "Każde pomieszczenie ma teraz jedną encję klimatu (`climate.roommind_` plus identyfikator pomieszczenia), która pokazuje i steruje pomieszczeniem: temperaturę docelową, presety komfort/eco, tryb i to, co RoomMind robi w danej chwili. Stare encje pomieszczeń na razie działają, ale zostaną usunięte w przyszłym wydaniu. Te są nadal bezpośrednio używane w automatyzacjach lub skryptach:\n\n{entities}\n\nCo użyć zamiast nich:\n- sensor temperatury docelowej → temperatura docelowa encji klimatu\n- sensor trybu → jej `hvac_action`\n- encja nadpisania → `climate.set_temperature` lub preset encji klimatu (obowiązuje tak, jak ustawiono dla pomieszczenia w sekcji Zmiany ręczne, domyślnie do następnej zmiany harmonogramu; preset Harmonogram (`none`) wraca do harmonogramu)\n\nTo powiadomienie zniknie, gdy nic ich już nie używa (sprawdzane przy starcie Home Assistanta)."
+    }
+  },
+  "entity": {
+    "climate": {
+      "room": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "none": "Harmonogram",
+              "manual": "Ręcznie"
+            }
+          }
+        }
+      }
+    },
+    "binary_sensor": {
+      "air_quality": {
+        "name": "{room}: zła jakość powietrza"
+      }
+    }
+  },
+  "services": {
+    "set_override": {
+      "name": "Ustaw nadpisanie",
+      "description": "Utrzymuje temperaturę lub preset w pomieszczeniu RoomMind do wybranego końca. Bez wartości docelowych utrzymuje obowiązujący zakres, więc może też wydłużyć lub skrócić trwające nadpisanie.",
+      "fields": {
+        "preset": {
+          "name": "Preset",
+          "description": "Temperatury komfort lub eco pomieszczenia. Zostaw puste, aby ustawić temperatury albo utrzymać obowiązujące."
+        },
+        "temperature": {
+          "name": "Temperatura",
+          "description": "Wartość docelowa w trybie Tylko ogrzewanie lub Tylko chłodzenie. W trybie Auto ustawia stronę ogrzewania."
+        },
+        "target_temp_low": {
+          "name": "Grzej do",
+          "description": "Temperatura docelowa ogrzewania w zakresie (Auto)."
+        },
+        "target_temp_high": {
+          "name": "Chłodź powyżej",
+          "description": "Temperatura docelowa chłodzenia w zakresie (Auto)."
+        },
+        "duration": {
+          "name": "Czas trwania",
+          "description": "Jak długo obowiązuje nadpisanie."
+        },
+        "until": {
+          "name": "Do",
+          "description": "Kiedy nadpisanie się kończy."
+        },
+        "until_next_change": {
+          "name": "Do następnej zmiany harmonogramu",
+          "description": "Obowiązuje do następnej zmiany aktywnego harmonogramu. Bez harmonogramu obowiązuje do zmiany, a harmonogram, którego nie można odczytać, kończy je po 6 godzinach."
+        }
+      }
+    }
+  },
+  "selector": {
+    "override_preset": {
+      "options": {
+        "comfort": "Komfort",
+        "eco": "Eco"
+      }
+    }
+  }
+}

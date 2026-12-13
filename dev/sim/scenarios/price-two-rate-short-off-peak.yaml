@@ -1,0 +1,37 @@
+name: price-two-rate-short-off-peak
+description: >
+  Fixed peak/off-peak contract (French HP/HC) as a price sensor with raw_today/raw_tomorrow:
+  0.1511 off-peak 02:15-06:55 and 12:35-15:25, 0.196 otherwise. The off-peak hours are less
+  than a third of the day, so both thirds of the price list sit on the peak price; up to
+  v2.2.0 the tariff counted as flat, the level stayed normal and the price shift never acted.
+  The bedroom (radiator, constant 19 °C, shift 1 K) has to charge off-peak and coast in peak.
+refs: [553]
+tags: [price]
+extends: price-shift-radiator
+helpers:
+  template:
+    - sensor:
+        - name: Strompreis
+          unique_id: sim_strompreis
+          unit_of_measurement: EUR/kWh
+          state: >-
+            {% set m = now().hour * 60 + now().minute %}
+            {{ 0.1511 if (135 <= m < 415) or (755 <= m < 925) else 0.196 }}
+          attributes:
+            raw_today: >-
+              {% set ns = namespace(out=[]) %}
+              {% for d in range(2) %}
+              {% for a, b, p in [(0, 135, 0.196), (135, 415, 0.1511), (415, 755, 0.196), (755, 925, 0.1511), (925, 1440, 0.196)] %}
+              {% set s = today_at('00:00') + timedelta(days=d, minutes=a) %}
+              {% set ns.out = ns.out + [{'start': s.isoformat(), 'end': (s + timedelta(minutes=b - a)).isoformat(), 'value': p}] %}
+              {% endfor %}{% endfor %}{{ ns.out }}
+expect:
+  - {invariant: target_never_empty}
+  - {invariant: no_rejected_commands}
+  - {check: "room.schlafzimmer.price_level == 'cheap' and room.schlafzimmer.heat_target == 20.0", at: "+1d03h30m", label: charges off-peak before the morning peak}
+  - {check: "room.schlafzimmer.price_level == 'cheap' and room.schlafzimmer.heat_target == 20.0", at: "+1d13h30m", label: charges in the midday off-peak}
+  - {check: "room.schlafzimmer.price_level == 'expensive' and room.schlafzimmer.heat_target == 18.0", at: "+1d18h30m", label: coasts in peak}
+  - {check: "room.bad.price_shift_heat == 0 and room.bad.heat_target == 22.0", at: "+1d18h30m", label: rooms without the option are untouched}
+  - {metric: room.price_shift_h, room: schlafzimmer, min: 60, label: the price shift acts}
+  - {metric: device.commands_per_hour, entity_id: climate.schlafzimmer_trv, max: 5}
+  - {metric: room.heating_without_source_h, room: wohnzimmer, max: 0.1}

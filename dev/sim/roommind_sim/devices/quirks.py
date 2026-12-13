@@ -85,7 +85,9 @@ class RejectValues(Quirk):
 
 @register("duty_cycle")
 class DutyCycle(Quirk):
-    """Radio duty-cycle budget (#317 Homematic): too many frames per hour get rejected."""
+    """Radio duty-cycle budget (#317 Homematic): too many frames per hour get rejected.
+    ``charge_rejected``: a refused command still costs airtime (the CCU retries it, #626), so a
+    sender that repeats it keeps the budget exhausted."""
 
     def __init__(self, params: dict[str, Any]) -> None:
         super().__init__(params)
@@ -95,6 +97,8 @@ class DutyCycle(Quirk):
         while self.sent and now - self.sent[0] > 3600:
             self.sent.popleft()
         if len(self.sent) >= int(self.p.get("budget_per_hour", 30)):
+            if self.p.get("charge_rejected"):
+                self.sent.append(now)
             return CommandResult(False, self.p.get("reject_message", "duty cycle exhausted"))
         self.sent.append(now)
         return None
@@ -422,3 +426,21 @@ class WriteCache(Quirk):
     def restore(self, data):  # noqa: ANN001, ANN201
         self.shown, self.held = data.get("shown"), data.get("held")
         self.until = data.get("until", 0.0)
+
+
+@register("lost_valve_writes")
+class LostValveWrites(Quirk):
+    """Valve degree writes from ``after_s`` to ``after_s + for_s`` after HA start never reach the
+    TRV, while the call returns without error and the number entities keep the old degrees
+    (Zigbee2MQTT publishes the write, the Zigbee delivery fails behind a dead router; #640).
+    ``error``: the call fails with this message instead (ZHA waits for the answer, #626)."""
+
+    def before_command(self, dev, service, data, now):  # noqa: ANN001, ANN201
+        if not service.startswith("set_valve_"):
+            return None
+        since_start = now - dev.boot_time
+        after = float(self.p.get("after_s", 0))
+        if after <= since_start < after + float(self.p.get("for_s", 0)):
+            error = self.p.get("error")
+            return CommandResult(False, error) if error else CommandResult(True)
+        return None

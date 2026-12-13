@@ -2225,3 +2225,14 @@ def test_last_update_time_is_kept_and_survives_a_save(monkeypatch):
     del data["last_update_at"]
     assert ThermalEKF.from_dict(data)._last_update_at is None
     assert ThermalEKF.from_dict({**data, "last_update_at": "bad"})._last_update_at is None
+
+
+def test_is_solar_learned_follows_solar_variance():
+    mgr = RoomModelManager()
+    assert mgr.is_solar_learned("room") is False
+    est = mgr.get_estimator("room")
+    assert mgr.is_solar_learned("room") is False
+    est._P[4][4] = 0.24 * est._p_init_diag()[4]
+    assert mgr.is_solar_learned("room") is True
+    est._P[4][4] = 0.26 * est._p_init_diag()[4]
+    assert mgr.is_solar_learned("room") is False

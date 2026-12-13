@@ -121,6 +121,8 @@ export class RsSensorSection extends LitElement {
   @property({ type: Boolean }) public acDryEnabled = true;
   /** The room has an AC that can dry (see rs-room-detail `_acDryChoice`): the switch is offered. */
   @property({ type: Boolean }) public acDryChoice = false;
+  /** Heat Only room with an AC: its dry mode never starts there, so the upper limit needs another device. */
+  @property({ type: Boolean }) public acDryHeatOnly = false;
   /** Live state of the room: air quality judgement and whether RoomMind runs the ventilation. */
   @property({ attribute: false }) public live?: RoomLiveData;
   @property({ type: String }) public heatingSystemType = "";
@@ -1158,6 +1160,11 @@ export class RsSensorSection extends LitElement {
                 @value-changed=${(e: CustomEvent<{ value: number }>) =>
                   this._fireSensorChanged("humidity_max", e.detail.value)}
               ></rs-number-field>`
+            : nothing
+        }
+        ${
+          high && this.acDryHeatOnly && !this.dehumidifierEntity
+            ? html`<p class="note">${localize("sensors.ac_dry_heat_only_note", l)}</p>`
             : nothing
         }
         ${

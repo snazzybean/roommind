@@ -14,6 +14,7 @@ from homeassistant.components.notify.const import NOTIFY_SERVICE_SCHEMA
 
 from custom_components.roommind.utils.notification_utils import (
     NotificationThrottler,
+    async_clear_mold_notification,
     async_send_mold_notification,
     dismiss_mold_notification,
 )
@@ -600,3 +601,53 @@ async def test_send_notification_service_exception_triggers_fallback():
         )
 
     mock_create.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_clear_takes_the_tagged_push_off_the_companion_phone():
+    hass = _notify_hass(entities=frozenset({"notify.pixel_8"}), legacy=frozenset({"mobile_app_pixel_8"}))
+    targets = [{"entity_id": "notify.pixel_8", "person_entity": "p", "notify_when": "home_only"}]
+
+    with _companion(hass):
+        await async_clear_mold_notification(hass, "bathroom", targets, "risk")
+
+    hass.services.async_call.assert_awaited_once_with(
+        "notify",
+        "mobile_app_pixel_8",
+        {"message": "clear_notification", "data": {"tag": "roommind_mold_bathroom_risk"}},
+        blocking=True,
+    )
+
+
+@pytest.mark.asyncio
+async def test_clear_reaches_a_legacy_app_service_and_skips_other_targets():
+    hass = _notify_hass(
+        entities=frozenset({"notify.telegram"}), legacy=frozenset({"mobile_app_phone_a", "telegram_bot", "x"})
+    )
+    targets = [
+        {"entity_id": "notify.mobile_app_phone_a"},
+        {"entity_id": "notify.telegram"},
+        {"entity_id": "notify.x"},
+        {"entity_id": "notify.unknown"},
+        {"entity_id": ""},
+    ]
+
+    await async_clear_mold_notification(hass, "bedroom", targets, "prevention")
+
+    hass.services.async_call.assert_awaited_once_with(
+        "notify",
+        "mobile_app_phone_a",
+        {"message": "clear_notification", "data": {"tag": "roommind_mold_bedroom_prevention"}},
+        blocking=True,
+    )
+
+
+@pytest.mark.asyncio
+async def test_clear_failing_on_one_phone_does_not_stop_the_next():
+    hass = _notify_hass(legacy=frozenset({"mobile_app_a", "mobile_app_b"}))
+    hass.services.async_call = AsyncMock(side_effect=[RuntimeError("offline"), None])
+    targets = [{"entity_id": "notify.mobile_app_a"}, {"entity_id": "notify.mobile_app_b"}]
+
+    await async_clear_mold_notification(hass, "bath", targets)
+
+    assert hass.services.async_call.await_count == 2

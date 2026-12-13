@@ -27,6 +27,7 @@ import { moldDeltaText } from "../utils/mold";
 import { formatTempLocale, tempUnit } from "../utils/temperature";
 import { describePriceStatus } from "../utils/price-status";
 import { fanModeLabel, type FanModeOption } from "../utils/device-utils";
+import { formatTimeOfDay, timeLocale } from "../utils/time-format";
 import { tokens, alertStyles } from "../styles/tokens";
 import {
   SETTINGS_GROUPS,
@@ -636,13 +637,11 @@ export class RsSettings extends LitElement {
             until && !isNaN(until.getTime())
               ? localize("settings.summary.vacation_until", l, {
                   temp,
-                  date: new Intl.DateTimeFormat(l, {
+                  date: formatTimeOfDay(until, timeLocale(this.hass), {
                     weekday: "short",
                     day: "numeric",
                     month: "short",
-                    hour: "numeric",
-                    minute: "2-digit",
-                  }).format(until),
+                  }),
                 })
               : localize("settings.summary.vacation_open", l, { temp }),
           on: true,

@@ -256,6 +256,7 @@ async def test_trv_left_in_auto_gets_the_mode_once(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_trv_refusing_its_setback_is_turned_off_without_learning_a_limit(monkeypatch):
+    mpc_controller._active_targets["climate.dev"] = (21.0, None)
     hass, state = _hass(setpoint=29.0)
     clock, read = _clocked(monkeypatch, state)
     hass.states.get = MagicMock(side_effect=read)
@@ -269,6 +270,7 @@ async def test_a_trv_refusing_its_setback_is_turned_off_without_learning_a_limit
 
 @pytest.mark.asyncio
 async def test_a_device_keeping_its_boost_instead_of_a_setback_at_the_target_is_turned_off(monkeypatch):
+    mpc_controller._active_targets["climate.dev"] = (21.0, None)
     hass, state = _hass(setpoint=29.0)
     clock, read = _clocked(monkeypatch, state)
     hass.states.get = MagicMock(side_effect=read)
@@ -489,3 +491,20 @@ async def test_a_boost_kept_after_an_earlier_taken_setback_still_turns_off(monke
     clock[0] += C + 1
     assert not await async_idle_device(hass, "climate.dev", [dev], targets=COMFORT)
     assert _sent(hass, "set_hvac_mode")[-1]["hvac_mode"] == "off"
+
+
+@pytest.mark.asyncio
+async def test_after_a_restart_a_slow_head_at_the_first_setback_is_not_turned_off(monkeypatch):
+    """_active_targets and _setback_shown are empty: a head still on the old target is no boost."""
+    assert "climate.dev" not in mpc_controller._active_targets
+    hass, state = _hass(setpoint=21.0)
+    clock, read = _clocked(monkeypatch, state)
+    hass.states.get = MagicMock(side_effect=read)
+    dev = _device(kind="trv", setpoint_mode="direct")
+    eco = TargetTemps(heat=18.0, cool=None)
+    assert await async_idle_device(hass, "climate.dev", [dev], targets=eco)
+    clock[0] += C + 1
+    assert await async_idle_device(hass, "climate.dev", [dev], targets=eco)
+    clock[0] += R
+    assert await async_idle_device(hass, "climate.dev", [dev], targets=eco)
+    assert _sent(hass, "set_hvac_mode") == []
