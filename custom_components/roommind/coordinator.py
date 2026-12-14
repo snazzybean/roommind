@@ -4689,7 +4689,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             elif master_state.attributes.get("hvac_action") != "idle":
                 return
 
-            target = current + group.master_demand_offset
+            target = max(current + group.master_demand_offset, group.master_on_min_temperature)
             if abs(current - target) <= MASTER_TEMPERATURE_TOLERANCE:
                 return
             if await self._async_master_call(
@@ -4717,8 +4717,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return
 
         idle_target = state.setpoint_assist_idle_temperature
-        if idle_target is None:
-            idle_target = current - group.master_demand_offset
+        if idle_target is None or abs(current - idle_target) <= MASTER_TEMPERATURE_TOLERANCE:
+            idle_target = max(group.master_off_max_temperature, current - group.master_demand_offset)
             state.setpoint_assist_idle_temperature = idle_target
         if abs(current - idle_target) <= MASTER_TEMPERATURE_TOLERANCE:
             return
