@@ -208,7 +208,7 @@ class TestMasterDeviceControl:
         """Setpoint assist raises the master target only while its own TPI is idle."""
         room = _room_with_device("living_room_abc12345", "climate.living_trv")
         master_state = _make_master_state("heat")
-        master_state.attributes.update({"temperature": 18.0, "hvac_action": "idle"})
+        master_state.attributes.update({"temperature": 18.0, "current_temperature": 18.0, "hvac_action": "idle"})
         hass.states.get = MagicMock(return_value=master_state)
         hass.services.async_call = AsyncMock()
         hass.data = {"roommind": {"store": _make_store_mock({})}}
@@ -249,7 +249,7 @@ class TestMasterDeviceControl:
         """Setpoint assist returns the master to its pre-boost target after demand ends."""
         room = _room_with_device("living_room_abc12345", "climate.living_trv")
         master_state = _make_master_state("heat")
-        master_state.attributes.update({"temperature": 18.0, "hvac_action": "idle"})
+        master_state.attributes.update({"temperature": 18.0, "current_temperature": 18.0, "hvac_action": "idle"})
         hass.states.get = MagicMock(return_value=master_state)
         hass.services.async_call = AsyncMock()
         hass.data = {"roommind": {"store": _make_store_mock({})}}
@@ -291,14 +291,14 @@ class TestMasterDeviceControl:
             and c.args[2].get("entity_id") == "climate.boiler"
         ]
         assert len(calls) == 1
-        assert calls[0].args[2]["temperature"] == 18.0
+        assert calls[0].args[2]["temperature"] == 15.0
 
     @pytest.mark.asyncio
     async def test_setpoint_assist_lowers_target_without_room_demand(self, hass, mock_config_entry):
         """Setpoint assist lowers an on-state target by the demand delta when idle."""
         room = _room_with_device("living_room_abc12345", "climate.living_trv")
         master_state = _make_master_state("heat")
-        master_state.attributes.update({"temperature": 18.0, "hvac_action": "heating"})
+        master_state.attributes.update({"temperature": 18.0, "current_temperature": 18.0, "hvac_action": "heating"})
         hass.states.get = MagicMock(return_value=master_state)
         hass.services.async_call = AsyncMock()
         hass.data = {"roommind": {"store": _make_store_mock({})}}
@@ -339,7 +339,7 @@ class TestMasterDeviceControl:
         """Setpoint assist continues lowering its own idle target by one delta step."""
         room = _room_with_device("living_room_abc12345", "climate.living_trv")
         master_state = _make_master_state("heat")
-        master_state.attributes.update({"temperature": 18.5, "hvac_action": "heating"})
+        master_state.attributes.update({"temperature": 18.5, "current_temperature": 18.5, "hvac_action": "heating"})
         hass.states.get = MagicMock(return_value=master_state)
         hass.services.async_call = AsyncMock()
         hass.data = {"roommind": {"store": _make_store_mock({})}}
@@ -379,11 +379,95 @@ class TestMasterDeviceControl:
         assert calls[0].args[2]["temperature"] == 17.5
 
     @pytest.mark.asyncio
+    async def test_setpoint_assist_uses_current_temperature_not_master_target(self, hass, mock_config_entry):
+        """Setpoint assist uses the hallway reading, even when the master target differs."""
+        room = _room_with_device("living_room_abc12345", "climate.living_trv")
+        master_state = _make_master_state("heat")
+        master_state.attributes.update({"temperature": 19.5, "current_temperature": 18.5, "hvac_action": "heating"})
+        hass.states.get = MagicMock(return_value=master_state)
+        hass.services.async_call = AsyncMock()
+        hass.data = {"roommind": {"store": _make_store_mock({})}}
+
+        coordinator = _create_coordinator(hass, mock_config_entry)
+        coordinator._compressor_manager.load_groups(
+            [
+                {
+                    "id": "g1",
+                    "name": "G1",
+                    "members": ["climate.living_trv"],
+                    "master_entity": "climate.boiler",
+                    "master_control_mode": "setpoint_assist",
+                    "master_demand_offset": 1.0,
+                }
+            ]
+        )
+
+        await coordinator._async_control_master_devices(
+            {"living_room_abc12345": {"commanded_mode": "idle"}},
+            {"living_room_abc12345": room},
+            {"climate_control_active": True},
+        )
+
+        calls = [
+            c
+            for c in hass.services.async_call.call_args_list
+            if len(c.args) >= 3
+            and c.args[0] == "climate"
+            and c.args[1] == "set_temperature"
+            and c.args[2].get("entity_id") == "climate.boiler"
+        ]
+        assert len(calls) == 1
+        assert calls[0].args[2]["temperature"] == 17.5
+
+    @pytest.mark.asyncio
+    async def test_setpoint_assist_boosts_above_current_temperature_for_heat_demand(
+        self, hass, mock_config_entry
+    ):
+        """Setpoint assist raises the target above the current temperature to call for heat."""
+        room = _room_with_device("living_room_abc12345", "climate.living_trv")
+        master_state = _make_master_state("heat")
+        master_state.attributes.update({"temperature": 18.0, "current_temperature": 20.0, "hvac_action": "idle"})
+        hass.states.get = MagicMock(return_value=master_state)
+        hass.services.async_call = AsyncMock()
+        hass.data = {"roommind": {"store": _make_store_mock({})}}
+
+        coordinator = _create_coordinator(hass, mock_config_entry)
+        coordinator._compressor_manager.load_groups(
+            [
+                {
+                    "id": "g1",
+                    "name": "G1",
+                    "members": ["climate.living_trv"],
+                    "master_entity": "climate.boiler",
+                    "master_control_mode": "setpoint_assist",
+                    "master_demand_offset": 1.0,
+                }
+            ]
+        )
+
+        await coordinator._async_control_master_devices(
+            {"living_room_abc12345": {"commanded_mode": "heating"}},
+            {"living_room_abc12345": room},
+            {"climate_control_active": True},
+        )
+
+        calls = [
+            c
+            for c in hass.services.async_call.call_args_list
+            if len(c.args) >= 3
+            and c.args[0] == "climate"
+            and c.args[1] == "set_temperature"
+            and c.args[2].get("entity_id") == "climate.boiler"
+        ]
+        assert len(calls) == 1
+        assert calls[0].args[2]["temperature"] == 21.0
+
+    @pytest.mark.asyncio
     async def test_setpoint_assist_can_raise_its_own_idle_target(self, hass, mock_config_entry):
         """A low target set by Setpoint assist can be raised; an external one remains locked out."""
         room = _room_with_device("living_room_abc12345", "climate.living_trv")
         master_state = _make_master_state("heat")
-        master_state.attributes.update({"temperature": 15.0, "hvac_action": "idle"})
+        master_state.attributes.update({"temperature": 15.0, "current_temperature": 18.0, "hvac_action": "idle"})
         hass.states.get = MagicMock(return_value=master_state)
         hass.services.async_call = AsyncMock()
         hass.data = {"roommind": {"store": _make_store_mock({})}}
@@ -420,14 +504,14 @@ class TestMasterDeviceControl:
             and c.args[2].get("entity_id") == "climate.boiler"
         ]
         assert len(calls) == 1
-        assert calls[0].args[2]["temperature"] == 18.0
+        assert calls[0].args[2]["temperature"] == 21.0
 
     @pytest.mark.asyncio
     async def test_setpoint_assist_does_not_change_target_while_tpi_is_heating(self, hass, mock_config_entry):
         """Setpoint assist leaves the boiler's target alone once its own TPI is heating."""
         room = _room_with_device("living_room_abc12345", "climate.living_trv")
         master_state = _make_master_state("heat")
-        master_state.attributes.update({"temperature": 18.0, "hvac_action": "heating"})
+        master_state.attributes.update({"temperature": 18.0, "current_temperature": 18.0, "hvac_action": "heating"})
         hass.states.get = MagicMock(return_value=master_state)
         hass.services.async_call = AsyncMock()
         hass.data = {"roommind": {"store": _make_store_mock({})}}

@@ -4650,6 +4650,14 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 continue
         return None
 
+    def _master_current_temperature_celsius(self, state: Any) -> float | None:
+        """Read a climate master's current measured temperature in Celsius."""
+        try:
+            value = state.attributes.get("current_temperature")
+            return ha_temp_to_celsius(self.hass, float(value)) if value is not None else None
+        except (TypeError, ValueError):
+            return None
+
     async def _async_setpoint_assist_master(
         self, group: CompressorGroupConfig, master_state: Any, requested_action: str
     ) -> None:
@@ -4663,7 +4671,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return
 
         current = self._master_setpoint_celsius(master_state)
-        if current is None:
+        current_temperature = self._master_current_temperature_celsius(master_state)
+        if current is None or current_temperature is None:
             state.setpoint_assist_idle_temperature = None
             return
 
@@ -4689,7 +4698,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             elif master_state.attributes.get("hvac_action") != "idle":
                 return
 
-            target = max(current + group.master_demand_offset, group.master_on_min_temperature)
+            target = current_temperature + group.master_demand_offset
             if abs(current - target) <= MASTER_TEMPERATURE_TOLERANCE:
                 return
             if await self._async_master_call(
@@ -4718,7 +4727,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         idle_target = state.setpoint_assist_idle_temperature
         if idle_target is None or abs(current - idle_target) <= MASTER_TEMPERATURE_TOLERANCE:
-            idle_target = max(group.master_off_max_temperature, current - group.master_demand_offset)
+            idle_target = max(group.master_off_max_temperature, current_temperature - group.master_demand_offset)
             state.setpoint_assist_idle_temperature = idle_target
         if abs(current - idle_target) <= MASTER_TEMPERATURE_TOLERANCE:
             return
