@@ -120,9 +120,10 @@ class SetbackLimits:
         last = probe.sent[-1]
         waited = now - probe.at >= SETBACK_CONFIRM_SECONDS
         fresh = reported_at is None or reported_at >= probe.at + SETBACK_CONFIRM_SECONDS
-        if not (waited and fresh):
+        if not (waited and (fresh or not probe.ok)):
             # An echo right after the send proves nothing: clamping integrations show the sent value first.
             # After the longer window a device that reported since the send is judged by what it shows.
+            # A failed call (ok=False) was rejected before reaching the device and may never trigger a report.
             if now - probe.at < SETBACK_PROBE_RESEND_SECONDS:
                 return WAIT, last
             if reported_at is not None and reported_at <= probe.at:

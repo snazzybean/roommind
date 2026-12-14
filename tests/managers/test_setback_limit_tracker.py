@@ -276,3 +276,18 @@ def test_a_series_with_an_error_learns_only_once_a_second_series_agrees():
     assert limits.limit(EID, "heat") == 17.0
     limits.prune(set())
     assert limits.get_state() == {}
+
+
+def test_a_failed_send_without_state_report_still_retries_and_steps():
+    """#628: a validation error leaves state.last_reported unchanged; must retry once and step, not loop."""
+    limits = SetbackLimits()
+    _send(limits, 16.0, 100.0, ok=False)
+    # No state report after the failed call: reported_at stays <= probe.at
+    assert _decide(limits, 16.0, 29.0, 100.0 + C - 1, reported_at=50.0) == (WAIT, 16.0)
+    assert _decide(limits, 16.0, 29.0, 100.0 + C, reported_at=50.0) == (SEND, 16.0)
+    _fail(limits, 16.0, 16.0, 100.0 + C)
+    assert _decide(limits, 16.0, 29.0, 100.0 + 2 * C, reported_at=50.0) == (SEND, 17.0)
+    _fail(limits, 16.0, 17.0, 100.0 + 2 * C)
+    assert _decide(limits, 16.0, 29.0, 100.0 + 3 * C, reported_at=50.0) == (SEND, 17.0)
+    _fail(limits, 16.0, 17.0, 100.0 + 3 * C)
+    assert _decide(limits, 16.0, 29.0, 100.0 + 4 * C, reported_at=50.0) == (OFF, 18.0)
