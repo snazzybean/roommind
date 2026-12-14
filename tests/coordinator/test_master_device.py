@@ -274,6 +274,7 @@ class TestMasterDeviceControl:
             {"climate_control_active": True},
         )
         master_state.attributes["temperature"] = 21.0
+        master_state.attributes["hvac_action"] = "heating"
         hass.services.async_call.reset_mock()
 
         await coordinator._async_control_master_devices(
@@ -373,6 +374,44 @@ class TestMasterDeviceControl:
         ]
         assert len(calls) == 1
         assert calls[0].args[2]["temperature"] == 17.5
+
+    @pytest.mark.asyncio
+    async def test_setpoint_assist_leaves_an_idle_master_unchanged_without_demand(
+        self, hass, mock_config_entry
+    ):
+        """Setpoint assist does not write an idle master target when no room needs heat."""
+        room = _room_with_device("living_room_abc12345", "climate.living_trv")
+        master_state = _make_master_state("heat")
+        master_state.attributes.update({"temperature": 18.5, "current_temperature": 18.5, "hvac_action": "idle"})
+        hass.states.get = MagicMock(return_value=master_state)
+        hass.services.async_call = AsyncMock()
+        hass.data = {"roommind": {"store": _make_store_mock({})}}
+
+        coordinator = _create_coordinator(hass, mock_config_entry)
+        coordinator._compressor_manager.load_groups(
+            [
+                {
+                    "id": "g1",
+                    "name": "G1",
+                    "members": ["climate.living_trv"],
+                    "master_entity": "climate.boiler",
+                    "master_control_mode": "setpoint_assist",
+                    "master_demand_offset": 1.0,
+                }
+            ]
+        )
+
+        await coordinator._async_control_master_devices(
+            {"living_room_abc12345": {"commanded_mode": "idle"}},
+            {"living_room_abc12345": room},
+            {"climate_control_active": True},
+        )
+
+        assert [
+            c
+            for c in hass.services.async_call.call_args_list
+            if len(c.args) >= 3 and c.args[2].get("entity_id") == "climate.boiler"
+        ] == []
 
     @pytest.mark.asyncio
     async def test_setpoint_assist_uses_current_temperature_not_master_target(self, hass, mock_config_entry):
