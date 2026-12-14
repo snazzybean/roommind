@@ -3,6 +3,7 @@
  * times as minutes of the day (0-1440), one sorted block list per weekday, block `data` kept
  * as it came from Home Assistant so keys RoomMind does not know survive every edit.
  */
+import { formatMinuteOfDay, type TimeLocale } from "./time-format";
 
 /** Same order and names as Home Assistant's schedule config (and `_WEEKDAYS` in the backend). */
 export const WEEKDAYS = [
@@ -66,16 +67,21 @@ export function formatTime(minutes: number): string {
   return `${hm(minutes)}:00`;
 }
 
-/** Minutes to "HH:MM" (1440 = "24:00"). */
-export function hm(minutes: number): string {
+/** Minutes to "HH:MM" (1440 = "24:00") for Home Assistant; on screen `formatMinuteOfDay`. */
+function hm(minutes: number): string {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
 /** A day's blocks as text, "06:00–08:00, 16:30–22:30" ("" without blocks). */
-export function dayTimes(day: ScheduleBlock[]): string {
-  return day.map((b) => `${hm(b.start)}–${hm(b.end)}`).join(", ");
+export function dayTimes(day: ScheduleBlock[], locale: TimeLocale): string {
+  return day.map((b) => timeRange(b.start, b.end, locale)).join(", ");
+}
+
+/** "06:00–08:00" or "6:00 AM–8:00 AM". */
+export function timeRange(start: number, end: number, locale: TimeLocale): string {
+  return `${formatMinuteOfDay(start, locale)}–${formatMinuteOfDay(end, locale)}`;
 }
 
 function sortDay(day: ScheduleBlock[]): ScheduleBlock[] {
@@ -123,6 +129,35 @@ export function dayIsValid(day: ScheduleBlock[]): boolean {
     if (i > 0 && sorted[i - 1].end > b.start) return false;
   }
   return true;
+}
+
+function dayKey(day: ScheduleBlock[]): string {
+  return JSON.stringify(
+    sortDay(day).map((b) => [
+      b.start,
+      b.end,
+      Object.entries(b.data ?? {}).sort(([a], [c]) => (a < c ? -1 : 1)),
+    ]),
+  );
+}
+
+/**
+ * Takes a week changed elsewhere (`remote`) over a week edited here (`local`) that grew from
+ * `base`, day by day: a day only one side changed keeps that change; a day both sides changed
+ * shows the remote version (`lost`: the local change to it is dropped).
+ */
+export function mergeWeeks(base: Week, local: Week, remote: Week): { week: Week; lost: boolean } {
+  let lost = false;
+  const week = WEEKDAYS.map((_, d) => {
+    const l = dayKey(local[d] ?? []);
+    const b = dayKey(base[d] ?? []);
+    const r = dayKey(remote[d] ?? []);
+    if (l === b || l === r) return remote[d] ?? [];
+    if (r === b) return local[d] ?? [];
+    lost = true;
+    return remote[d] ?? [];
+  });
+  return { week, lost };
 }
 
 export function weekIsValid(week: Week): boolean {
@@ -387,6 +422,53 @@ export function roundToStep(value: number, step: number): number {
   return Number(rounded.toFixed(2));
 }
 
+// ─── Pre-heating per block ───────────────────────────────────────────
+
+/** Block data key that switches or limits pre-heating before the block (backend `PREHEAT_BLOCK_KEY`). */
+export const PREHEAT_KEY = "preheat";
+export const DEFAULT_PREHEAT_MINUTES = 60;
+export const MAX_PREHEAT_MINUTES = 720;
+/** One plan block: a shorter lead would round down to none. */
+export const MIN_PREHEAT_MINUTES = 5;
+
+/** "room": no key, the room's switch applies; a number limits the lead to that many minutes. */
+export type BlockPreheat = "room" | "on" | "off" | number;
+
+const PREHEAT_TRUE = ["true", "on", "yes"];
+const PREHEAT_FALSE = ["false", "off", "no"];
+
+/** How the block sets pre-heating, read like the backend's `parse_block_preheat`. */
+export function blockPreheat(block: ScheduleBlock): BlockPreheat {
+  const raw = block.data?.[PREHEAT_KEY];
+  if (raw === undefined || raw === null) return "room";
+  if (typeof raw === "boolean") return raw ? "on" : "off";
+  if (typeof raw === "string") {
+    const word = raw.trim().toLowerCase();
+    if (PREHEAT_TRUE.includes(word)) return "on";
+    if (PREHEAT_FALSE.includes(word)) return "off";
+  }
+  const minutes = num(raw);
+  if (minutes === undefined) return "room";
+  return minutes <= 0 ? "off" : minutes;
+}
+
+/** Block data with a new pre-heat setting; "room" removes the key, other keys stay. */
+export function withPreheat(
+  data: BlockData | undefined,
+  preheat: BlockPreheat,
+): BlockData | undefined {
+  const next: BlockData = { ...(data ?? {}) };
+  if (preheat === "room") delete next[PREHEAT_KEY];
+  else if (preheat === "on") next[PREHEAT_KEY] = true;
+  else if (preheat === "off") next[PREHEAT_KEY] = false;
+  else
+    next[PREHEAT_KEY] = Math.max(
+      MIN_PREHEAT_MINUTES,
+      Math.min(MAX_PREHEAT_MINUTES, Math.round(preheat)),
+    );
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
 // ─── Cover position ──────────────────────────────────────────────────
 
 /** HA cover position: 0 = closed, 100 = open. */
@@ -460,6 +542,26 @@ export const TEMPLATES: WeekTemplate[] = [
     ],
   },
 ];
+
+/**
+ * The time ranges a template's subtitle names, `{r1}`, `{r2}` …: Monday's blocks, then
+ * Saturday's when the weekend differs. A night block split at midnight reads as one range.
+ */
+export function templateRanges(template: WeekTemplate, locale: TimeLocale): string[] {
+  const week = template.make();
+  const blocks = (d: ScheduleBlock[]) => {
+    const first = d[0];
+    const last = d[d.length - 1];
+    if (d.length > 1 && first.start === 0 && last.end === DAY_MINUTES) {
+      return [{ start: last.start, end: first.end }, ...d.slice(1, -1)];
+    }
+    return d;
+  };
+  const sameWeekend = JSON.stringify(week[0]) === JSON.stringify(week[5]);
+  return [...blocks(week[0]), ...(sameWeekend ? [] : blocks(week[5]))].map((b) =>
+    timeRange(b.start, b.end, locale),
+  );
+}
 
 /** Starting points for a new cover schedule: closed through the night. */
 export const COVER_TEMPLATES: WeekTemplate[] = [

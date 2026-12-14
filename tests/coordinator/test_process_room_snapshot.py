@@ -56,6 +56,7 @@ NORMAL_ROOM_KEYS = {
     "mpc_active",
     "preheat",
     "setback",
+    "outdoor_pause",
     "presence_away",
     "occupancy_vacant",
     "force_off",
@@ -100,6 +101,13 @@ NORMAL_ROOM_KEYS = {
     "humidifier_active",
     "ac_dry_active",
     "ac_dry_entities",
+    "shared_system_id",
+    "shared_system_schedule_active",
+    "shared_system_demand_blocked",
+    "shared_system_block_reason",
+    "shared_system_zone_action",
+    "shared_system_master_action",
+    "shared_system_master_setpoint",
 }
 
 OUTDOOR_ROOM_KEYS = {
@@ -162,6 +170,13 @@ OUTDOOR_ROOM_KEYS = {
     "humidifier_active",
     "ac_dry_active",
     "ac_dry_entities",
+    "shared_system_id",
+    "shared_system_schedule_active",
+    "shared_system_demand_blocked",
+    "shared_system_block_reason",
+    "shared_system_zone_action",
+    "shared_system_master_action",
+    "shared_system_master_setpoint",
 }
 
 

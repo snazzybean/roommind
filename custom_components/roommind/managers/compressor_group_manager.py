@@ -15,6 +15,8 @@ from ..const import (
     DEFAULT_COMPRESSOR_MIN_OFF_MINUTES,
     DEFAULT_COMPRESSOR_MIN_RUN_MINUTES,
     DEFAULT_CONFLICT_RESOLUTION,
+    DEFAULT_MASTER_OFF_MAX_TEMPERATURE,
+    DEFAULT_MASTER_ON_MIN_TEMPERATURE,
     MASTER_OFF_MODE_OFF,
     UNIFORM_SWITCH_MAX_WAIT_S,
 )
@@ -44,6 +46,8 @@ class CompressorGroupConfig:
     master_comfort_temperature: float = 19.0
     master_eco_temperature: float = 5.0
     master_demand_offset: float = 0.0
+    master_off_max_temperature: float = DEFAULT_MASTER_OFF_MAX_TEMPERATURE
+    master_on_min_temperature: float = DEFAULT_MASTER_ON_MIN_TEMPERATURE
     conflict_resolution: str = "heating_priority"
     action_script: str = ""
     enforce_uniform_mode: bool = False
@@ -88,6 +92,8 @@ class CompressorGroupState:
     member_started_at: dict[str, float] = field(default_factory=dict)
     # The last heat or cool the master was really sent (in memory, None after a restart)
     master_last_active: str | None = None
+    # Setpoint-assist idle target set by RoomMind; an external low target is not raised.
+    setpoint_assist_idle_temperature: float | None = None
     # Start delay / run-on: the action the rooms want, and since when (monotonic)
     delay_wanted: str | None = None
     delay_wanted_since: float | None = None
@@ -122,6 +128,14 @@ class CompressorGroupManager:
                     g.get("master_idle_temperature", 5.0),
                 ),
                 master_demand_offset=g.get("master_demand_offset", 0.0),
+                master_off_max_temperature=g.get(
+                    "master_off_max_temperature",
+                    DEFAULT_MASTER_OFF_MAX_TEMPERATURE,
+                ),
+                master_on_min_temperature=g.get(
+                    "master_on_min_temperature",
+                    DEFAULT_MASTER_ON_MIN_TEMPERATURE,
+                ),
                 conflict_resolution=g.get("conflict_resolution", DEFAULT_CONFLICT_RESOLUTION),
                 action_script=g.get("action_script", ""),
                 enforce_uniform_mode=g.get("enforce_uniform_mode", False),

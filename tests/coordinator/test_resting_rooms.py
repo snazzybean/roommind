@@ -74,6 +74,13 @@ async def test_a_room_starting_to_rest_switches_its_own_devices_off_once(hass, m
         [{"entity_id": "climate.old_trv", "type": "trv", "role": "auto", "heating_system_type": ""}],
         TargetTemps(heat=21.0, cool=24.0),
     )
+    # Sent once: it must not wait for an earlier failed valve write (#626)
+    coordinator._async_release_valves.assert_awaited_once_with(
+        "old_room",
+        [{"entity_id": "climate.old_trv", "type": "trv", "role": "auto", "heating_system_type": ""}],
+        hand_back=False,
+        once=True,
+    )
     store.async_update_room.assert_any_await("old_room", {REST_SWITCHED_OFF: True})
 
 
@@ -163,7 +170,7 @@ async def test_a_deleted_room_switches_its_own_devices_off_in_the_next_cycle(has
 
     own = [{"entity_id": "climate.old_trv", "type": "trv", "role": "auto", "heating_system_type": ""}]
     coordinator._async_switch_devices_off.assert_awaited_once_with("old_room", own, TargetTemps(heat=21.0, cool=24.0))
-    coordinator._async_release_valves.assert_awaited_once_with("old_room", own, hand_back=False)
+    coordinator._async_release_valves.assert_awaited_once_with("old_room", own, hand_back=False, once=True)
 
 
 @pytest.mark.parametrize(

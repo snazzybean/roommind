@@ -1,13 +1,14 @@
 """Constants for the RoomMind integration."""
 
+import asyncio
 import time
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from homeassistant.const import Platform
-from homeassistant.core import Context
+from homeassistant.core import Context, HomeAssistant
 
 DOMAIN = "roommind"
-VERSION = "2.0.1"
+VERSION = "2.2.0"
 
 # Platforms
 PLATFORMS = [Platform.SENSOR, Platform.SWITCH, Platform.BINARY_SENSOR, Platform.CLIMATE]
@@ -23,9 +24,22 @@ OVERRIDE_BOOST = "boost"
 OVERRIDE_ECO = "eco"
 OVERRIDE_CUSTOM = "custom"
 OVERRIDE_TYPES = [OVERRIDE_BOOST, OVERRIDE_ECO, OVERRIDE_CUSTOM]
+# Devices switched off on the device itself (#637): no targets, the room is off. Only RoomMind sets it,
+# so it is not one of OVERRIDE_TYPES (roommind/override/set)
+OVERRIDE_OFF = "off"
+# How long a target set on the room climate entity or a thermostat holds (per room)
+OVERRIDE_DURATION_SCHEDULE = "schedule"
+OVERRIDE_DURATION_MINUTES = "minutes"
+OVERRIDE_DURATION_PERMANENT = "permanent"
+OVERRIDE_DURATION_MODES = [OVERRIDE_DURATION_SCHEDULE, OVERRIDE_DURATION_MINUTES, OVERRIDE_DURATION_PERMANENT]
+DEFAULT_OVERRIDE_DURATION_MINUTES = 120
+MIN_OVERRIDE_DURATION_MINUTES = 5
+MAX_OVERRIDE_DURATION_MINUTES = 1440
 # Grace period after the override entity is switched on before the seeded
 # override is evaluated; the caller's real targets normally arrive within it (#447).
 OVERRIDE_TURN_ON_REFRESH_DELAY_S = 3.0
+# "End" in presence_ends_override: the house must stay empty this long, a GPS flap does not end it
+PRESENCE_OVERRIDE_END_DELAY_S = 600
 # A hold "until the schedule changes" while the schedule cannot be read ends after this
 # (h, same as the dashboard card's fallback without a schedule) instead of never
 SCHEDULE_UNREADABLE_HOLD_HOURS = 6
@@ -57,6 +71,7 @@ DEFAULT_ECO_HEAT = 17.0
 TARGET_REASON_OVERRIDE = "override"
 TARGET_REASON_VACATION = "vacation"
 TARGET_REASON_AWAY = "away"
+TARGET_REASON_AWAY_SCHEDULE = "away_schedule"
 TARGET_REASON_VACANT = "vacant"
 
 # Per room: how far the schedule target may move with the electricity price (0 = off)
@@ -142,6 +157,23 @@ def make_roommind_context() -> Context:
     return Context(parent_id=ROOMMIND_CONTEXT_ID)
 
 
+# A device that never answers (a Shelly BLU TRV while its gateway reconnects, #567) must not
+# hold up the cycle of every room, nor Home Assistant's startup on the first refresh
+DEVICE_CALL_TIMEOUT_S = 30
+
+
+async def async_device_call(hass: HomeAssistant, domain: str, service: str, data: dict[str, Any]) -> None:
+    """Call a device service as RoomMind and wait for it, at most ``DEVICE_CALL_TIMEOUT_S``."""
+    timeout = asyncio.timeout(DEVICE_CALL_TIMEOUT_S)
+    try:
+        async with timeout:
+            await hass.services.async_call(domain, service, data, blocking=True, context=make_roommind_context())
+    except TimeoutError:
+        if not timeout.expired():
+            raise
+        raise TimeoutError(f"no answer from the device within {DEVICE_CALL_TIMEOUT_S} s") from None
+
+
 class TargetTemps(NamedTuple):
     """Dual-target temperatures for heating and cooling."""
 
@@ -184,10 +216,26 @@ PROPORTIONAL_SETPOINT_REPORT_TOLERANCE = (
 OFF_CONFIRM_SECONDS = 300  # Time a device may keep reporting the run after the off before it is sent again
 OFF_RESEND_INTERVAL_SECONDS = 600  # Minimum time between two sends of the same lost off
 OFF_RESEND_MAX = 3  # Sends per off before RoomMind gives up and leaves a warning
+# A climate command that failed goes out again after this wait, doubled with each further failure up to the
+# maximum, and is then retried at that pace (#626: a refused off sent every cycle kept a radio over its duty cycle)
+COMMAND_BACKOFF_FIRST_SECONDS = 60
+COMMAND_BACKOFF_MAX_SECONDS = 1800
+# Another command of a service that keeps failing (a setpoint drifting while the radio is down) waits as well,
+# at most this long, so a value the device refuses does not hold up the next one for long (#628, #624)
+COMMAND_BACKOFF_SERVICE_MAX_SECONDS = 120
 BOOST_CAP_FALLBACK_STEP = 0.5  # Distance kept below a device's max_temp for proportional heating setpoints when it reports no target_temp_step (#396)
 # Direct valve control (#413): TRVs whose valve opening RoomMind sets through number entities
 VALVE_DWELL_SECONDS = 600  # Minimum time a valve position stays before a small correction moves the motor again
 VALVE_DEADBAND_PCT = 5  # Smaller position changes are not sent
+# A TRV with a single valve position entity takes the valve back some time after a write (Bosch
+# BTH-RA: 15 min), so a held position is sent again before that (#537)
+VALVE_SINGLE_RESEND_SECONDS = 600
+# A held position the entities do not show goes out again after the dwell, then ever more rarely
+# up to this: Zigbee2MQTT reports a write as done when it is published, not when it reached the TRV (#640)
+VALVE_RESEND_MAX_SECONDS = 1800
+# A release of a valve RoomMind no longer controls (room deleted, entities removed) goes out again at most this
+# often: a degree that never shows written values would otherwise get it every 30 min for good
+VALVE_RELEASE_UNCONFIGURED_RESENDS = 3
 VALVE_OVERSHOOT_STOP_K = 0.5  # A modulating valve closes this far above the target whatever the model says
 VALVE_PROPORTIONAL_BAND_K = 1.0  # A modulating valve opens 100 % further per this many K below the target
 # AC sensor offset (device reading - room sensor while the compressor runs), see HeadOffsetTracker
@@ -238,12 +286,24 @@ MOLD_SURFACE_RH_WARNING = 70.0  # estimated surface RH % — warning threshold
 MOLD_SURFACE_RH_CRITICAL = 80.0  # estimated surface RH % — critical threshold
 DEFAULT_MOLD_HUMIDITY_THRESHOLD = 70.0  # room air RH % — notification trigger
 DEFAULT_MOLD_SUSTAINED_MINUTES = 30  # minutes risk must persist before notification
-DEFAULT_MOLD_COOLDOWN_MINUTES = 60  # minutes between repeated notifications per room
+DEFAULT_MOLD_COOLDOWN_MINUTES = 60  # minimum minutes between two notifications per room
+MOLD_NOTIFY_REMIND_HOURS = 24  # a lasting risk is reported again after this (or the cooldown if longer)
 MOLD_PREVENTION_DELTAS = {"light": 1.0, "medium": 2.0, "strong": 3.0}
 MOLD_HYSTERESIS = 5.0  # surface RH must drop this much below warning to clear
 # ...and stay there this long: the estimate follows the air, which a heater warms in minutes
 MOLD_PREVENTION_RELEASE_MINUTES = 30
 DEFAULT_MOLD_F_RSI = 0.80  # DIN 4108-2 temperature factor; realistic for standard existing buildings
+
+# Device batteries (#229): read from the device's battery entities, no options
+BATTERY_LOW_PCT = 15  # low at or below
+BATTERY_EMPTY_PCT = 5  # empty at or below
+BATTERY_RECOVERED_PCT = 25  # a low battery counts as fine again from here (readings jitter around 15)
+# Unavailable this long counts as empty for a device with a battery: Z2M/ZHA mark a quiet battery
+# device unavailable only after hours anyway, shorter gaps are reconnects and restarts
+BATTERY_UNAVAILABLE_MINUTES = 60
+BATTERY_NOTIFY_COOLDOWN_MINUTES = 60  # between two messages for one device (low, then empty)
+BATTERY_NOTIFY_REMIND_LOW_HOURS = 168  # a low battery lasts weeks, a daily push would only annoy
+BATTERY_NOTIFY_REMIND_EMPTY_HOURS = 24  # an empty one no longer takes commands
 
 # Heating system profiles — residual heat modeling per system type
 # tau_minutes: exponential decay time constant of residual heat after heating stops
@@ -385,8 +445,16 @@ DEVICE_SETPOINT_SETTLE_SECONDS = 300
 DEVICE_SETPOINT_MODE_REPORT_SECONDS = 60
 # A setpoint RoomMind sent this recently is its own echo when the device reports it late (sleepy TRVs).
 DEVICE_SETPOINT_ECHO_SECONDS = 900
+# A value between the device's last one and a setpoint RoomMind sent this recently is the device holding the
+# send short of its own limit (#620, #617), not a turn: integrations read back at once or with their next poll.
+DEVICE_SETPOINT_CLAMP_SECONDS = 180
 # A device reading older than this (room resting, processing skipped) says nothing about a change since.
 DEVICE_SETPOINT_GAP_SECONDS = 300
+# A setback the device reports this long after the send was taken or refused; integrations that clamp
+# show the sent value first, cloud integrations report late (#619; same window as #620).
+SETBACK_CONFIRM_SECONDS = 180
+# A setback send without any device report since is sent again after this long.
+SETBACK_PROBE_RESEND_SECONDS = 600
 # A resolved target that moved by more than this since the last active command is a deliberate change (°C)
 COMPRESSOR_HOLD_RETARGET_TOLERANCE = 0.05
 # Compressor hold: a heating unit keeps its boost until the room is this far above the heating target
@@ -420,6 +488,9 @@ MAX_MASTER_DELAY_S = 3600
 # Setpoints sent to a climate master (its own unit, e.g. a boiler's flow temperature)
 MIN_MASTER_TEMPERATURE = 5.0
 MAX_MASTER_TEMPERATURE = 90.0
+# Setpoint-assist state thresholds for thermostat masters.
+DEFAULT_MASTER_OFF_MAX_TEMPERATURE = 15.0
+DEFAULT_MASTER_ON_MIN_TEMPERATURE = 18.0
 # Setpoints closer than this count as already set
 MASTER_TEMPERATURE_TOLERANCE = 0.05
 # Master options at these values are not stored: groups without them stay readable for older releases
@@ -430,6 +501,8 @@ MASTER_OPTION_DEFAULTS: dict[str, object] = {
     "on_temperature": None,
     "off_temperature": None,
     "off_mode": MASTER_OFF_MODE_OFF,
+    "master_off_max_temperature": DEFAULT_MASTER_OFF_MAX_TEMPERATURE,
+    "master_on_min_temperature": DEFAULT_MASTER_ON_MIN_TEMPERATURE,
 }
 
 
@@ -437,12 +510,44 @@ MASTER_OPTION_DEFAULTS: dict[str, object] = {
 VACATION_SENTINEL_UNTIL = 32503680000.0
 
 
+def has_override(room: dict) -> bool:
+    """Return True when the room holds an override, running or expired."""
+    return (
+        room.get("override_heat") is not None
+        or room.get("override_cool") is not None
+        or room.get("override_type") == OVERRIDE_OFF
+    )
+
+
+def is_override_off(room: dict) -> bool:
+    """Return True for an override that holds the room off (switched off on a device, #637)."""
+    return room.get("override_type") == OVERRIDE_OFF
+
+
 def is_override_active(room: dict) -> bool:
     """Return True when a manual override is currently active."""
-    if room.get("override_heat") is None and room.get("override_cool") is None:
+    if not has_override(room):
         return False
     override_until = room.get("override_until")
     return override_until is None or time.time() < override_until
+
+
+PRESENCE_OVERRIDE_KEEP = "keep"
+PRESENCE_OVERRIDE_PAUSE = "pause"
+PRESENCE_OVERRIDE_END = "end"
+
+
+def presence_override_mode(settings: dict) -> str:
+    """What an override does when everyone leaves: keep (default), pause or end.
+
+    ``presence_clears_override`` (pause) stays as it was stored before, ``presence_ends_override``
+    only adds "end" and wins when both are set.
+    """
+    if settings.get("presence_ends_override", False):
+        return PRESENCE_OVERRIDE_END
+    if settings.get("presence_clears_override", False):
+        return PRESENCE_OVERRIDE_PAUSE
+    return PRESENCE_OVERRIDE_KEEP
 
 
 def is_override_suppressed(room: dict, settings: dict, presence_away: bool) -> bool:
@@ -451,7 +556,7 @@ def is_override_suppressed(room: dict, settings: dict, presence_away: bool) -> b
         return False
     if room.get("ignore_presence", False):
         return False
-    return bool(settings.get("presence_clears_override", False))
+    return presence_override_mode(settings) == PRESENCE_OVERRIDE_PAUSE
 
 
 def build_override_live(room: dict, suppressed: bool = False) -> dict:

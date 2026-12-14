@@ -27,6 +27,7 @@ const COLUMNS = [
   "shared_system_zone_action",
   "shared_system_master_action",
   "shared_system_master_setpoint",
+  "flow_temp",
 ] as const;
 
 /** A CSV field: empty for null, quoted when it holds a comma, quote or line break. */

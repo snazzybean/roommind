@@ -22,7 +22,10 @@ from ..const import (
     HEATING_SYSTEM_RADIATOR,
     MODE_HEATING,
     MODE_IDLE,
+    PRESENCE_OVERRIDE_PAUSE,
     is_override_active,
+    is_override_off,
+    presence_override_mode,
 )
 from ..control.mpc_controller import (
     DEFAULT_OUTDOOR_TEMP_FALLBACK,
@@ -32,7 +35,7 @@ from ..control.mpc_controller import (
 )
 from ..control.residual_heat import afterglow_rise_k, get_min_run_blocks, residual_tau
 from ..control.solar import compute_q_solar_norm
-from ..control.thermal_model import ThermalEKF
+from ..control.thermal_model import OCCUPANCY_STATE, SOLAR_STATE, p_gain_observed
 from ..utils.history_store import MODEL_INPUT_FIELDS
 from ..utils.price_utils import PriceSignal
 from .analytics_stats import compute_period_stats, compute_rhythm, rhythm_window
@@ -98,7 +101,7 @@ def _prediction_heat_available(coordinator: Any, area_id: str) -> bool:
     group = manager.get_groups().get(group_id)
     if group is None or group.master_control_mode != "monitor":
         return True
-    return master_action == MODE_HEATING
+    return bool(master_action == MODE_HEATING)
 
 
 def _shared_system_name(coordinator: Any, group_id: str | None) -> str | None:
@@ -123,15 +126,8 @@ LEARNED_VARIANCE_SHARE = 0.25
 
 
 def _observed(est: Any, state: int) -> bool:
-    """Whether the estimator has seen this gain in its data, not just its start value.
-
-    With gain gating a state that was never excited (no sun, no occupancy) gets no Kalman gain
-    and no drift noise, so its variance stays exactly at the start value until it is observed.
-    """
-    P = est._P
-    if len(P) <= state:
-        return False
-    return bool(P[state][state] < LEARNED_VARIANCE_SHARE * ThermalEKF._p_init_diag()[state])
+    """Whether the estimator has seen this gain in its data, not just its start value."""
+    return p_gain_observed(est._P, state)
 
 
 def _safe_float(value: str) -> float | None:
@@ -200,6 +196,7 @@ def _csv_to_points(rows: list[dict]) -> list[dict]:
                 "room_temp_min": _safe_float(row.get("room_temp_min", "")),
                 "co2": _safe_float(row.get("co2", "")),
                 **{f: _safe_float(row.get(f, "")) for f in MODEL_INPUT_FIELDS},
+                "flow_temp": _safe_float(row.get("flow_temp", "")),
             }
         )
     return result
@@ -223,8 +220,10 @@ async def _compute_target_forecast(
     """
     from ..utils.presence_utils import is_presence_away
     from ..utils.schedule_utils import (
+        at_home_price_shift,
         cap_cool_only_heat,
         get_active_schedule_entity,
+        make_preheat_lead_resolver,
         price_shifted,
         read_schedule_blocks,
         resolve_targets_at_time,
@@ -249,6 +248,7 @@ async def _compute_target_forecast(
 
     _hass = hass
     converter = lambda v: ha_temp_to_celsius(_hass, v)  # noqa: E731
+    preheat_lead = make_preheat_lead_resolver(schedule_blocks, room)
 
     # Generate forecast points
     now = time.time()
@@ -272,10 +272,12 @@ async def _compute_target_forecast(
             block_temp_converter=converter,
             presence_away_action=settings.get("presence_away_action", "eco"),
             schedule_off_action=settings.get("schedule_off_action", "eco"),
-            presence_clears_override=bool(settings.get("presence_clears_override", False)),
+            presence_clears_override=presence_override_mode(settings) == PRESENCE_OVERRIDE_PAUSE,
             room_vacant=room_vacant,
             away_heat=room.get("away_heat"),
             away_cool=room.get("away_cool"),
+            override_off=is_override_off(room),
+            shift_at_home=at_home_price_shift(ts, room, settings, price_signal),
         )
         targets, (shift_heat, shift_cool) = price_shifted(
             targets, ts, room, settings, price_signal, presence_away=presence_away, room_vacant=room_vacant
@@ -299,17 +301,19 @@ async def _compute_target_forecast(
             # Auto mode: show heat target (primary for chart line)
             target = heat_target
 
-        result.append(
-            {
-                "ts": round(ts, 1),
-                "target_temp": target,
-                "heat_target": heat_target,
-                "cool_target": cool_target,
-                # For the prediction's pre-heat deadline, which ignores the price shift
-                "price_shift_heat": shift_heat,
-                "price_shift_cool": shift_cool,
-            }
-        )
+        point = {
+            "ts": round(ts, 1),
+            "target_temp": target,
+            "heat_target": heat_target,
+            "cool_target": cool_target,
+            # For the prediction's pre-heat deadline, which ignores the price shift
+            "price_shift_heat": shift_heat,
+            "price_shift_cool": shift_cool,
+        }
+        if preheat_lead is not None:
+            # How far ahead the simulated controller may pre-heat for this target (s, None: unlimited)
+            point["preheat_lead"] = preheat_lead(ts)
+        result.append(point)
         ts += interval_minutes * 60
     return result
 
@@ -375,9 +379,7 @@ async def build_analytics_data(
             point["predicted_temp"] = None
     if coordinator:
         for point in history + detail:
-            point["shared_system_name"] = _shared_system_name(
-                coordinator, point.get("shared_system_id") or None
-            )
+            point["shared_system_name"] = _shared_system_name(coordinator, point.get("shared_system_id") or None)
     # Only the figures need the run starts, bucket extremes and model inputs; 90 days of points would carry them
     for point in history + detail:
         del point["heat_starts"], point["cool_starts"], point["room_temp_max"], point["room_temp_min"]
@@ -413,7 +415,11 @@ async def build_analytics_data(
             pred_std_heat = est.prediction_std(rc.Q_heat, 20.0, 10.0, 5.0)
             has_ext_sensor = bool(room_config.get("temperature_sensor"))
             if has_ext_sensor:
-                acs_heat = check_acs_can_heat(hass, room_config)
+                acs_heat = check_acs_can_heat(
+                    hass,
+                    room_config,
+                    outdoor_heating_max=settings.get("outdoor_heating_max", DEFAULT_OUTDOOR_HEATING_MAX),
+                )
                 can_heat, can_cool = get_can_heat_cool(
                     room_config,
                     coordinator.outdoor_temp_effective,
@@ -469,15 +475,24 @@ async def build_analytics_data(
                 "prediction_std_idle": round(pred_std_idle, 4),
                 "prediction_std_heating": round(pred_std_heat, 4),
                 "has_occupancy_sensors": has_occupancy_sensors,
-                "solar_learned": _observed(est, _SOLAR_STATE),
-                "occupancy_learned": _observed(est, _OCCUPANCY_STATE),
+                "solar_learned": _observed(est, SOLAR_STATE),
+                "occupancy_learned": _observed(est, OCCUPANCY_STATE),
                 # Q_solar is the gain at full sun (1000 W/m²); these are what it means now and today
                 "solar_gain_now": round(_solar_gain_now(coordinator, area_id, rc.Q_solar), 3),
                 "solar_gain_today_max": round(
                     rc.Q_solar * clear_sky_peak_today(hass.config.latitude, hass.config.longitude, time.time()),
                     3,
                 ),
-                **_afterglow_figures(room_config, est, rc.Q_heat, check_acs_can_heat(hass, room_config)),
+                **_afterglow_figures(
+                    room_config,
+                    est,
+                    rc.Q_heat,
+                    check_acs_can_heat(
+                        hass,
+                        room_config,
+                        outdoor_heating_max=settings.get("outdoor_heating_max", DEFAULT_OUTDOOR_HEATING_MAX),
+                    ),
+                ),
                 "backtest": backtest_figures,
             }
 
@@ -592,7 +607,11 @@ async def build_analytics_data(
                         settings=settings,
                         all_points=all_points,
                         solar_series=solar_series,
-                        acs_can_heat=check_acs_can_heat(hass, room_config),
+                        acs_can_heat=check_acs_can_heat(
+                            hass,
+                            room_config,
+                            outdoor_heating_max=settings.get("outdoor_heating_max", DEFAULT_OUTDOOR_HEATING_MAX),
+                        ),
                         q_residual=sim_q_residual,
                         heating_system_type=system_type,
                         heating_duration_minutes=sim_heat_dur,

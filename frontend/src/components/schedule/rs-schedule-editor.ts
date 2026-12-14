@@ -22,7 +22,6 @@ import {
   copyDay,
   createBlock,
   emptyWeek,
-  hm,
   nowInZone,
   parseWeek,
   removeBlock,
@@ -33,12 +32,17 @@ import {
   suggestBlock,
   usesComfort,
   hasPositions,
+  mergeWeeks,
   withPosition,
   withPositions,
+  withPreheat,
   withTemps,
+  type BlockPreheat,
   type ScheduleBlock,
+  timeRange,
   type Week,
 } from "../../utils/schedule-week";
+import { timeLocale } from "../../utils/time-format";
 import {
   deleteSchedule,
   fetchScheduleItem,
@@ -46,6 +50,7 @@ import {
   itemSnapshot,
   loadSchedule,
   saveSchedule,
+  subscribeScheduleItem,
   type LoadedSchedule,
   type StorageScheduleItem,
 } from "../../utils/schedule-api";
@@ -61,6 +66,7 @@ import "../shared/rs-menu";
 import "../shared/rs-pill";
 import "../shared/rs-icon-button";
 import "../shared/rs-edit-dialog";
+import { joinPreheatSides, roomPreheatSides } from "../../utils/preheat-sides";
 
 /** Debounce of the auto-save; a drag or a few stepper taps end up in one update. */
 const SAVE_DELAY_MS = 800;
@@ -107,6 +113,10 @@ export class RsScheduleEditor extends LitElement {
   /** "cover" for a cover schedule, "climate" for a room temperature one, "" = from its use. */
   @property({ type: String }) public kind: "" | "climate" | "cover" = "";
   @property({ type: String }) public scheduleOffAction: "eco" | "off" = "eco";
+  /** Global control mode: only MPC rooms pre-heat (block `preheat`). */
+  @property({ type: String }) public controlMode: "mpc" | "bangbang" = "mpc";
+  /** Global "No heating above" in °C. */
+  @property({ type: Number }) public outdoorHeatingMax = 22;
 
   @state() private _loaded: LoadedSchedule | null = null;
   @state() private _loadError = "";
@@ -140,6 +150,11 @@ export class RsScheduleEditor extends LitElement {
   /** Where save status and toasts go once the panel has unmounted this editor. */
   private _host: HTMLElement | null = null;
   private _loadToken = 0;
+  private _unsubscribe?: () => void;
+  /** Bumped to drop a subscription that is still being set up. */
+  private _subToken = 0;
+  /** A change from the subscription that arrived while a save was running. */
+  private _deferredRemote: { item: StorageScheduleItem | null } | null = null;
   private _openSeq = 0;
   private _clock?: ReturnType<typeof setInterval>;
   private _resize?: ResizeObserver;
@@ -491,6 +506,7 @@ export class RsScheduleEditor extends LitElement {
       if (width > 0) this._mobile = width <= MOBILE_MAX;
     });
     this._resize.observe(this);
+    if (this._loaded) this._subscribeRemote(this._loaded);
   }
 
   disconnectedCallback(): void {
@@ -498,6 +514,7 @@ export class RsScheduleEditor extends LitElement {
     if (this._clock) clearInterval(this._clock);
     this._resize?.disconnect();
     this._removePopListeners();
+    this._stopSubscription();
     // Left without flush() (browser back, sidebar): send the change instead of dropping it.
     if (this._timer || this._saving) {
       void this._flush().then((message) => {
@@ -539,6 +556,8 @@ export class RsScheduleEditor extends LitElement {
 
   private async _load() {
     const token = ++this._loadToken;
+    this._stopSubscription();
+    this._deferredRemote = null;
     this._loaded = null;
     this._loadError = "";
     this._open = null;
@@ -555,6 +574,7 @@ export class RsScheduleEditor extends LitElement {
       this._savedName = data.name;
       this._savedJson = this._payloadJson();
       this._remoteSnapshot = data.snapshot;
+      this._subscribeRemote(data);
     } catch (err) {
       if (token !== this._loadToken) return;
       this._loadError = errorText(
@@ -563,6 +583,71 @@ export class RsScheduleEditor extends LitElement {
         this.hass.language,
       );
     }
+  }
+
+  private _stopSubscription() {
+    this._subToken++;
+    this._unsubscribe?.();
+    this._unsubscribe = undefined;
+  }
+
+  /** Follows the storage item, so a change from outside shows up live; without it the read before each update still guards. */
+  private _subscribeRemote(loaded: LoadedSchedule) {
+    if (!loaded.itemId || !isAdmin(this.hass) || this._unsubscribe) return;
+    const token = ++this._subToken;
+    subscribeScheduleItem(this.hass, loaded.itemId, (item) => this._onRemote(item)).then(
+      (unsubscribe) => {
+        if (token === this._subToken) this._unsubscribe = unsubscribe;
+        else unsubscribe();
+      },
+      () => undefined,
+    );
+  }
+
+  private _onRemote(item: StorageScheduleItem | null) {
+    const loaded = this._loaded;
+    if (!loaded || this._deleting) return;
+    if (this._saving) {
+      this._deferredRemote = { item };
+      return;
+    }
+    if (!item) {
+      if (this._timer) clearTimeout(this._timer);
+      this._timer = undefined;
+      this._missing = true;
+      return;
+    }
+    if (itemSnapshot(item) !== this._remoteSnapshot) this._integrateRemote(loaded, item);
+  }
+
+  /**
+   * Takes over a version of the helper made elsewhere. Unsaved edits to days the other side did
+   * not touch stay and are saved on top; days changed on both sides show the other version.
+   * Returns whether an unsaved edit was dropped.
+   */
+  private _integrateRemote(loaded: LoadedSchedule, item: StorageScheduleItem): boolean {
+    const wasDirty = this._payloadJson() !== this._savedJson;
+    const remoteWeek = parseWeek(item as unknown as Record<string, unknown>);
+    let week = remoteWeek;
+    let lost = false;
+    let name = item.name;
+    if (wasDirty) {
+      const base = parseWeek(JSON.parse(this._savedJson).week);
+      ({ week, lost } = mergeWeeks(base, this._week, remoteWeek));
+      const nameEdited = this._effectiveName !== this._savedName;
+      if (nameEdited && item.name === this._savedName) name = this._effectiveName;
+      else if (nameEdited && item.name !== this._savedName) lost = true;
+    }
+    if (this._open) this._closeBlock(false);
+    this._loaded = { ...loaded, name: item.name, icon: item.icon };
+    this._savedName = item.name;
+    this._savedJson = JSON.stringify({ name: item.name, week: serializeWeek(remoteWeek) });
+    this._remoteSnapshot = itemSnapshot(item);
+    this._week = week;
+    this._name = name;
+    if (lost) this._conflict = true;
+    if (this._payloadJson() !== this._savedJson) this._scheduleSave();
+    return lost;
   }
 
   private get _canEdit(): boolean {
@@ -605,6 +690,9 @@ export class RsScheduleEditor extends LitElement {
       if (json === this._savedJson) return "";
       this._saving = this._save(loaded, json).finally(() => {
         this._saving = null;
+        const deferred = this._deferredRemote;
+        this._deferredRemote = null;
+        if (deferred) this._onRemote(deferred.item);
       });
     }
   }
@@ -623,8 +711,7 @@ export class RsScheduleEditor extends LitElement {
         return localize("schedule_editor.not_found", l, { entity: this.entityId });
       }
       if (itemSnapshot(remote) !== this._remoteSnapshot) {
-        this._applyRemote(loaded, remote);
-        this._conflict = true;
+        if (!this._integrateRemote(loaded, remote)) return "";
         this._status("error");
         return localize("schedule_editor.conflict", l);
       }
@@ -641,17 +728,6 @@ export class RsScheduleEditor extends LitElement {
       this._status("error");
       return localize("schedule_editor.save_error", l, { error: this._saveError });
     }
-  }
-
-  /** Shows the helper as Home Assistant has it now; the unsaved change is dropped. */
-  private _applyRemote(loaded: LoadedSchedule, item: StorageScheduleItem) {
-    if (this._open) this._closeBlock(false);
-    this._loaded = { ...loaded, name: item.name, icon: item.icon };
-    this._week = parseWeek(item as unknown as Record<string, unknown>);
-    this._name = item.name;
-    this._savedName = item.name;
-    this._savedJson = this._payloadJson();
-    this._remoteSnapshot = itemSnapshot(item);
   }
 
   private _status(status: "saving" | "saved" | "error") {
@@ -763,6 +839,10 @@ export class RsScheduleEditor extends LitElement {
   }
 
   /** Text of a block's temperature: "Komfort", "21–24 °C" (long) or "21–24°" (short). */
+  private _range(block: ScheduleBlock): string {
+    return timeRange(block.start, block.end, timeLocale(this.hass));
+  }
+
   private _tempText(block: ScheduleBlock, long: boolean): string {
     const l = this.hass.language;
     if (usesComfort(block)) return localize("override.comfort", l);
@@ -793,7 +873,7 @@ export class RsScheduleEditor extends LitElement {
       return {
         label: text,
         short: text,
-        description: `${days[day]} ${hm(block.start)}–${hm(block.end)}, ${text}`,
+        description: `${days[day]} ${this._range(block)}, ${text}`,
         color: "var(--primary-color)",
         tint: Math.round(14 + ((COVER_OPEN - pos) / COVER_OPEN) * 30),
       };
@@ -826,7 +906,7 @@ export class RsScheduleEditor extends LitElement {
       return {
         label: this._tempText(block, false),
         short: comfort ? "" : this._tempText(block, false),
-        description: `${days[day]} ${hm(block.start)}–${hm(block.end)}, ${this._tempText(block, true)}`,
+        description: `${days[day]} ${this._range(block)}, ${this._tempText(block, true)}`,
         color,
         tint: Math.round(Math.max(10, Math.min(45, tint))),
       };
@@ -1186,7 +1266,7 @@ export class RsScheduleEditor extends LitElement {
           ?chevron=${editable}
           icon=${this._cover ? "mdi:blinds" : usesComfort(b) ? "mdi:sofa" : "mdi:thermometer"}
           icon-color=${lk.color}
-          .heading=${`${hm(b.start)}–${hm(b.end)}`}
+          .heading=${this._range(b)}
           .value=${this._cover ? this._positionText(b) : this._tempText(b, true)}
           data-day=${day}
           data-index=${index}
@@ -1250,6 +1330,12 @@ export class RsScheduleEditor extends LitElement {
       cool: roundToStep(toDisplay(ref?.comfort_cool ?? 24, this.hass), step),
     };
     const comfortText = modeRooms.length ? this._bandList(modeRooms, "comfort") : "";
+    // Without a room to go by, the block's pre-heat choice stays available as in a heating room
+    const preheatSides = modeRooms.length
+      ? joinPreheatSides(
+          modeRooms.map((r) => roomPreheatSides(r, this.controlMode, this.outdoorHeatingMax)),
+        )
+      : "heat";
     const form = html`<rs-block-form
       .hass=${this.hass}
       .block=${block}
@@ -1260,15 +1346,17 @@ export class RsScheduleEditor extends LitElement {
       .nextDayName=${names[(open.day + 1) % 7]}
       .blockKey=${open.key}
       .cover=${this._cover}
+      .preheatSides=${preheatSides}
       .gateOnly=${this._cover && users.length > 0 && users.every((u) => u.coverMode === "gate")}
       @block-position=${this._onFormPosition}
+      @block-preheat=${this._onFormPreheat}
       @block-times=${this._onFormTimes}
       @block-split=${this._onFormSplit}
       @block-temps=${this._onFormTemps}
       @block-delete=${() => this._deleteBlock(open.day, open.index)}
       @block-done=${() => this._closeBlock()}
     ></rs-block-form>`;
-    const range = `${hm(block.start)}–${hm(block.end)}`;
+    const range = this._range(block);
     if (this._mobile) {
       return html`<rs-edit-dialog
         open
@@ -1465,6 +1553,21 @@ export class RsScheduleEditor extends LitElement {
     );
   }
 
+  private _onFormPreheat(e: CustomEvent<{ preheat: BlockPreheat }>) {
+    const open = this._open;
+    if (!open) return;
+    const block = this._week[open.day][open.index];
+    if (!block) return;
+    const data = withPreheat(block.data, e.detail.preheat);
+    const nextBlock: ScheduleBlock = { start: block.start, end: block.end };
+    if (data) nextBlock.data = data;
+    this._change(
+      this._week.map((day, d) =>
+        d === open.day ? day.map((b, i) => (i === open.index ? nextBlock : b)) : day,
+      ),
+    );
+  }
+
   private _onFormTemps(e: CustomEvent<{ temps: BlockTempChange | null }>) {
     const open = this._open;
     if (!open) return;
@@ -1491,7 +1594,7 @@ export class RsScheduleEditor extends LitElement {
     this._withUndo(
       localize("schedule_editor.block_deleted", l, {
         day: names[day],
-        range: `${hm(block.start)}–${hm(block.end)}`,
+        range: this._range(block),
       }),
       removeBlock(this._week, day, index),
       [day],

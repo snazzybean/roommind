@@ -102,6 +102,25 @@ def test_hvac_mode_heat_cool_when_permanent_override(mock_coordinator):
     assert entity.hvac_mode == HVACMode.HEAT_COOL
 
 
+def test_deprecated_override_entity_is_off_in_an_off_override(mock_coordinator):
+    coordinator, store = mock_coordinator
+    store.get_room.return_value = _active_auto_room(override_heat=None, override_cool=None, override_type="off")
+    entity = RoomMindOverrideClimate(coordinator, "living_room")
+    assert entity.hvac_mode == HVACMode.OFF
+
+
+@pytest.mark.asyncio
+async def test_deprecated_override_entity_switched_on_ends_an_off_override(mock_coordinator):
+    coordinator, store = mock_coordinator
+    store.get_room.return_value = _active_auto_room(override_heat=None, override_cool=None, override_type="off")
+    store.async_update_room = AsyncMock()
+    entity = RoomMindOverrideClimate(coordinator, "living_room")
+    await entity.async_set_hvac_mode(HVACMode.HEAT_COOL)
+    changes = store.async_update_room.await_args.args[1]
+    assert changes["override_type"] != "off"
+    assert changes["override_heat"] is not None
+
+
 def test_hvac_mode_heat_cool_when_timed_override_active(mock_coordinator):
     """hvac_mode returns HEAT_COOL when timed override is still active."""
     coordinator, store = mock_coordinator
@@ -484,7 +503,9 @@ async def test_async_setup_entry_creates_entities_for_all_rooms():
 
     async_add_entities = MagicMock()
 
-    await async_setup_entry(hass, entry, async_add_entities)
+    with patch("custom_components.roommind.climate.entity_platform.async_get_current_platform") as platform:
+        await async_setup_entry(hass, entry, async_add_entities)
+    platform.return_value.async_register_entity_service.assert_called_once()
 
     assert coordinator.async_add_climate_entities is async_add_entities
     async_add_entities.assert_called_once()
@@ -512,7 +533,9 @@ async def test_async_setup_entry_no_rooms():
 
     async_add_entities = MagicMock()
 
-    await async_setup_entry(hass, entry, async_add_entities)
+    with patch("custom_components.roommind.climate.entity_platform.async_get_current_platform") as platform:
+        await async_setup_entry(hass, entry, async_add_entities)
+    platform.return_value.async_register_entity_service.assert_called_once()
 
     async_add_entities.assert_not_called()
 

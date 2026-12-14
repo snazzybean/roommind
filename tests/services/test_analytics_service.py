@@ -187,6 +187,29 @@ class TestComputeTargetForecast:
             assert args[4] == 23.5
 
     @pytest.mark.asyncio
+    async def test_off_override_forecasts_no_target(self):
+        """An off held since a device was switched off (#637) keeps the forecast without targets."""
+        hass = MagicMock()
+        hass.config.units.temperature_unit = "°C"
+        room = {
+            "comfort_heat": 21.0,
+            "comfort_cool": 24.0,
+            "eco_heat": 17.0,
+            "eco_cool": 27.0,
+            "climate_mode": "auto",
+            "override_heat": None,
+            "override_cool": None,
+            "override_until": None,
+            "override_type": "off",
+        }
+        with (
+            patch("custom_components.roommind.utils.presence_utils.is_presence_away", return_value=False),
+            patch("custom_components.roommind.utils.schedule_utils.get_active_schedule_entity", return_value=None),
+        ):
+            result = await _compute_target_forecast(hass, room, {}, hours=0.0, interval_minutes=5)
+        assert result[0]["heat_target"] is None and result[0]["cool_target"] is None
+
+    @pytest.mark.asyncio
     async def test_cache_keeps_forecast_when_service_fails(self):
         """#308: when schedule.get_schedule raises but a cache entry exists,
         the forecast must use the cached block temperature instead of

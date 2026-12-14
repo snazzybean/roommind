@@ -22,6 +22,27 @@ export function resolveHeatingSystemType(devices: DeviceConfig[]): string {
   return best;
 }
 
+/**
+ * The room's ACs never heat although orchestration is on: the AC limit is at or above the
+ * outdoor heating limit, so above it nothing heats and the AC could only cool. Mirrors
+ * `ac_heating_excluded` (mpc_controller.py) for orchestrated rooms; the heat-only rule
+ * without orchestration never hides anything here (thermostats keep the heat side).
+ */
+export function acHeatingLocked(room: {
+  devices: DeviceConfig[];
+  heatSourceOrchestration: boolean;
+  tempSensor: string;
+  acMinOutdoor: number;
+  outdoorHeatingMax: number;
+}): boolean {
+  return (
+    room.heatSourceOrchestration &&
+    !!room.tempSensor &&
+    room.devices.some((d) => d.type === "trv") &&
+    room.acMinOutdoor >= room.outdoorHeatingMax
+  );
+}
+
 const ACTIVE_HVAC_MODES = ["heat", "cool", "heat_cool", "auto"];
 
 export interface DeviceAbilities {
@@ -75,4 +96,16 @@ export interface FanModeOption {
 export function fanModeLabel(hass: HomeAssistant, mode: string, stateObj?: HassEntity): string {
   const st = stateObj ?? { entity_id: "climate.roommind_fan_mode", state: "", attributes: {} };
   return hass.formatEntityAttributeValue?.(st, "fan_mode", mode) || mode;
+}
+
+/**
+ * A TRV with direct valve control: both valve entities, or the opening entity alone when the
+ * TRV has a single valve position entity (`valve_closing_mode: "single"`).
+ */
+export function hasDirectValve(device: DeviceConfig): boolean {
+  return (
+    device.type === "trv" &&
+    !!device.valve_opening_entity &&
+    (!!device.valve_closing_entity || device.valve_closing_mode === "single")
+  );
 }

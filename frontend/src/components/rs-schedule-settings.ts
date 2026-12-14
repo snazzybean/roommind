@@ -1,6 +1,12 @@
 import { html, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { ScheduleEntry, ClimateMode, ScheduleTempWarning, PresenceAwayAction } from "../types";
+import type {
+  ScheduleEntry,
+  ClimateMode,
+  OverrideDurationMode,
+  ScheduleTempWarning,
+  PresenceAwayAction,
+} from "../types";
 import { localize } from "../utils/localize";
 import {
   formatTempLocale,
@@ -10,12 +16,13 @@ import {
   MAX_TARGET_TEMP_C,
   tempRange,
 } from "../utils/temperature";
-import { formatNumber } from "../utils/format";
+import { formatMinutes, formatNumber } from "../utils/format";
 import { RsScheduleBase } from "./shared/rs-schedule-base";
 import { inputStyles } from "../styles/input-styles";
 import { priceShiftLabel } from "./room-detail/rs-price-shift";
 import { isAdmin, isEditableSchedule, readWeek } from "../utils/schedule-api";
-import { dayTimes, nowInZone, type Week } from "../utils/schedule-week";
+import { dayTimes, nowInZone, parseTime, type Week } from "../utils/schedule-week";
+import { formatMinuteOfDay, timeLocale } from "../utils/time-format";
 import "./shared/rs-list-row";
 import "./shared/rs-info-icon";
 import "./schedule/rs-schedule-create";
@@ -44,7 +51,7 @@ const PREHEAT_KEYS = {
 } as const;
 
 /** Which dialog a row of the card opens (`edit-click` detail `{ part }`). */
-export type ScheduleCardPart = "schedule" | "temperatures" | "price";
+export type ScheduleCardPart = "schedule" | "temperatures" | "price" | "manual";
 
 /**
  * The room's "Schedule & temperatures" card. View mode: one row per schedule, comfort, eco,
@@ -79,6 +86,9 @@ export class RsScheduleSettings extends RsScheduleBase {
   /** Which lead the pre-heat switch controls here ("" hides it). */
   @property({ type: String }) public preheatSides: "" | "heat" | "cool" | "both" = "";
   @property({ type: Boolean }) public followDeviceSetpoint = false;
+  /** How long a target set on the room climate entity holds (per room). */
+  @property({ type: String }) public overrideDurationMode: OverrideDurationMode = "schedule";
+  @property({ type: Number }) public overrideDurationMinutes = 120;
   /** K the schedule target may move with the electricity price (0 = off). */
   @property({ type: Number }) public priceShift = 0;
   /** A price source is set in the settings; without one the option is hidden. */
@@ -117,6 +127,7 @@ export class RsScheduleSettings extends RsScheduleBase {
   }
 
   private _tick() {
+    // Schedule helpers run in HA's zone whatever the profile shows
     this._now = nowInZone(this.hass?.config?.time_zone);
   }
 
@@ -313,12 +324,7 @@ export class RsScheduleSettings extends RsScheduleBase {
         wrap
         icon="mdi:gesture-tap"
         .heading=${localize("schedule.follow_device_setpoint_label", l)}
-        .secondary=${localize(
-          this.schedules.length
-            ? "detail.schedule.follow_sub"
-            : "detail.schedule.follow_sub_no_schedule",
-          l,
-        )}
+        .secondary=${this._followSubText(l)}
         .checked=${this.followDeviceSetpoint}
         @toggle-changed=${(e: CustomEvent<boolean>) =>
           this._fireValue("follow-device-setpoint-changed", e.detail)}
@@ -328,6 +334,15 @@ export class RsScheduleSettings extends RsScheduleBase {
           .text=${localize("schedule.follow_device_setpoint_hint", l)}
         ></rs-info-icon>
       </rs-list-row>
+      <rs-list-row
+        clickable
+        chevron
+        icon="mdi:hand-back-right-outline"
+        .heading=${localize("schedule.manual_title", l)}
+        .secondary=${localize("schedule.manual_duration_label", l)}
+        .value=${this._manualDurationText(l)}
+        @row-click=${open("manual")}
+      ></rs-list-row>
       ${
         this.priceConfigured
           ? html`<rs-list-row
@@ -353,10 +368,12 @@ export class RsScheduleSettings extends RsScheduleBase {
     if (!this._week) return nothing;
     const l = this.hass.language;
     const blocks = this._week[this._now.day] ?? [];
-    const times = dayTimes(blocks);
+    const clock = timeLocale(this.hass);
+    const times = dayTimes(blocks, clock);
     return html`<rs-day-timeline
       slot="secondary"
       .blocks=${blocks}
+      .timeLocale=${clock}
       .nowMinute=${this._now.minute}
       .color=${this.climateMode === "cool_only" ? "var(--rs-cool)" : "var(--rs-heat)"}
       .label=${
@@ -394,6 +411,30 @@ export class RsScheduleSettings extends RsScheduleBase {
     if (!when.length) return localize("detail.schedule.eco_sub_manual", l);
     const list = new Intl.ListFormat(l, { type: "disjunction" }).format(when);
     return localize("detail.schedule.eco_sub", l, { when: list });
+  }
+
+  private _followSubText(l: string): string {
+    if (this.overrideDurationMode === "minutes") {
+      return localize("detail.schedule.follow_sub_minutes", l, {
+        time: formatMinutes(this.overrideDurationMinutes, l),
+      });
+    }
+    return localize(
+      this.overrideDurationMode === "permanent" || this.schedules.length === 0
+        ? "detail.schedule.follow_sub_no_schedule"
+        : "detail.schedule.follow_sub",
+      l,
+    );
+  }
+
+  private _manualDurationText(l: string): string {
+    if (this.overrideDurationMode === "minutes") {
+      return formatMinutes(this.overrideDurationMinutes, l);
+    }
+    if (this.overrideDurationMode === "permanent" || this.schedules.length === 0) {
+      return localize("schedule.manual_duration_permanent", l);
+    }
+    return localize("schedule.manual_duration_schedule", l);
   }
 
   private _onEditClick(e: Event, part: ScheduleCardPart) {
@@ -559,7 +600,7 @@ export class RsScheduleSettings extends RsScheduleBase {
   /** "110 (Mon 00:00)" — weekday localised via Intl, so no extra locale keys. */
   private _formatWarning(w: ScheduleTempWarning): string {
     const index = WEEKDAYS.indexOf(w.day);
-    let when = w.from.slice(0, 5);
+    let when = formatMinuteOfDay(parseTime(w.from), timeLocale(this.hass));
     if (index >= 0) {
       // 2024-01-01 was a Monday, so +index lands on the right weekday.
       const date = new Date(Date.UTC(2024, 0, 1 + index));

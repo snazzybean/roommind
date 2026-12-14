@@ -1,0 +1,7 @@
+description: >
+  Ecobee through HomeKit Controller (#544): the integration works in °C with 7.2..33.3 and
+  reports no target_temp_step; while off it falls back to HA's 7..35. In a °F house HA shows
+  45..92 (off 45..95), and 92 converts back to 33.33.
+extends: ecobee
+capabilities: {min_temp: 7.2, max_temp: 33.3, off_limits: [7, 35], target_temp_step: null, unit: C}
+quirks: []

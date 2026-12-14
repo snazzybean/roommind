@@ -15,13 +15,20 @@ import {
   COVER_CLOSED,
   COVER_OPEN,
   DAY_MINUTES,
+  DEFAULT_PREHEAT_MINUTES,
+  MAX_PREHEAT_MINUTES,
+  MIN_PREHEAT_MINUTES,
   SNAP_MINUTES,
   blockPosition,
+  blockPreheat,
   blockTemps,
-  hm,
+  timeRange,
   usesComfort,
+  type BlockPreheat,
   type ScheduleBlock,
 } from "../../utils/schedule-week";
+import type { PreheatSides } from "../../utils/preheat-sides";
+import { formatMinuteOfDay, timeLocale } from "../../utils/time-format";
 import "../shared/rs-segmented";
 import "../shared/rs-stepper";
 import "../shared/rs-number-field";
@@ -37,9 +44,16 @@ export interface BlockTempChange {
  * `block-times` `{ start, end }`, `block-split` `{ start, endNextDay }` for a range past
  * midnight, `block-temps` `{ temps }` (null = comfort, else only the sides that changed),
  * `block-delete`, `block-done`. A cover schedule's block (`cover`) has a position instead of a
- * temperature: `block-position` `{ position }`.
+ * temperature: `block-position` `{ position }`. A climate block also sets pre-heating before it:
+ * `block-preheat` `{ preheat }` ("room", "on", "off" or a lead limit in minutes).
  * Events bubble but are not composed: the editor listens on the form itself.
  */
+const PREHEAT_TITLES = {
+  heat: "schedule_editor.preheat",
+  cool: "schedule_editor.precool",
+  both: "schedule_editor.preheat_precool",
+} as const;
+
 @customElement("rs-block-form")
 export class RsBlockForm extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
@@ -59,6 +73,8 @@ export class RsBlockForm extends LitElement {
   @property({ type: Boolean }) public cover = false;
   /** Every room uses the cover schedule only to allow shading: the position does not count. */
   @property({ type: Boolean }) public gateOnly = false;
+  /** What the block's pre-heat choice controls in the rooms using it; "" hides it (no room starts early). */
+  @property({ type: String }) public preheatSides: PreheatSides = "heat";
 
   @state() private _start = 0;
   @state() private _end = 60;
@@ -66,6 +82,9 @@ export class RsBlockForm extends LitElement {
   @state() private _heat = 21;
   @state() private _cool = 24;
   @state() private _position: number = COVER_CLOSED;
+  @state() private _preheat: BlockPreheat = "room";
+  /** Lead limit shown for "limit", kept while switching between the choices. */
+  @state() private _preheatMinutes = DEFAULT_PREHEAT_MINUTES;
 
   static styles = [
     tokens,
@@ -175,6 +194,9 @@ export class RsBlockForm extends LitElement {
     this._heat = t.heat ?? t.single ?? this.defaults.heat;
     this._cool = t.cool ?? t.single ?? this.defaults.cool;
     this._position = blockPosition(this.block) ?? COVER_CLOSED;
+    this._preheat = blockPreheat(this.block);
+    this._preheatMinutes =
+      typeof this._preheat === "number" ? this._preheat : DEFAULT_PREHEAT_MINUTES;
   }
 
   render() {
@@ -219,7 +241,11 @@ export class RsBlockForm extends LitElement {
             </div>`
           : nothing
       }
-      ${this.cover ? this._renderPosition() : this._renderTemperature()}
+      ${
+        this.cover
+          ? this._renderPosition()
+          : html`${this._renderTemperature()}${this.preheatSides ? this._renderPreheat() : nothing}`
+      }
       <div class="footer">
         <ha-button variant="danger" appearance="plain" @click=${this._onDelete}>
           <ha-icon slot="start" icon="mdi:delete-outline"></ha-icon>
@@ -244,6 +270,42 @@ export class RsBlockForm extends LitElement {
         @value-changed=${this._onKind}
       ></rs-segmented>
       ${this._own ? this._renderOwn() : html`<p class="hint">${this._comfortHint()}</p>`}
+    </div>`;
+  }
+
+  private _renderPreheat() {
+    const l = this.hass.language;
+    const kind = typeof this._preheat === "number" ? "limit" : this._preheat;
+    const title = localize(PREHEAT_TITLES[this.preheatSides || "heat"], l);
+    return html`<div class="section">
+      <p class="section-title">${title}</p>
+      <rs-segmented
+        wrap
+        .label=${title}
+        .options=${[
+          { value: "room", label: localize("schedule_editor.preheat_room", l) },
+          { value: "on", label: localize("schedule_editor.preheat_on", l) },
+          { value: "limit", label: localize("schedule_editor.preheat_limit", l) },
+          { value: "off", label: localize("schedule_editor.preheat_off", l) },
+        ]}
+        .value=${kind}
+        @value-changed=${this._onPreheatKind}
+      ></rs-segmented>
+      ${
+        kind === "limit"
+          ? html`<rs-number-field
+              style="margin-top: var(--rs-space-3)"
+              .label=${localize("schedule_editor.preheat_minutes", l)}
+              suffix="min"
+              .min=${MIN_PREHEAT_MINUTES}
+              .max=${MAX_PREHEAT_MINUTES}
+              .step=${5}
+              .value=${this._preheatMinutes}
+              @value-changed=${this._onPreheatMinutes}
+            ></rs-number-field>`
+          : nothing
+      }
+      <p class="hint">${localize(`schedule_editor.preheat_hint_${kind}`, l)}</p>
     </div>`;
   }
 
@@ -339,15 +401,22 @@ export class RsBlockForm extends LitElement {
     for (let m = from; m <= to; m += SNAP_MINUTES) values.push(m);
     if (!values.includes(current)) values.push(current);
     values.sort((a, b) => a - b);
+    const clock = timeLocale(this.hass);
     return values.map(
-      (m) => html`<option value=${String(m)} ?selected=${m === current}>${hm(m)}</option>`,
+      (m) =>
+        html`<option value=${String(m)} ?selected=${m === current}>
+          ${formatMinuteOfDay(m, clock)}
+        </option>`,
     );
   }
 
   private _timeError(): string {
     const l = this.hass.language;
     if (this._end < this._start) {
+      const clock = timeLocale(this.hass);
       return localize("schedule_editor.error_before_start_midnight", l, {
+        end: formatMinuteOfDay(DAY_MINUTES, clock),
+        start: formatMinuteOfDay(0, clock),
         day: this.nextDayName,
       });
     }
@@ -355,7 +424,7 @@ export class RsBlockForm extends LitElement {
     const clash = this.others.find((b) => b.start < this._end && this._start < b.end);
     if (clash) {
       return localize("schedule_editor.error_overlap", l, {
-        range: `${hm(clash.start)}–${hm(clash.end)}`,
+        range: timeRange(clash.start, clash.end, timeLocale(this.hass)),
       });
     }
     return "";
@@ -397,6 +466,22 @@ export class RsBlockForm extends LitElement {
     }
     // Only the sides that moved: the other keeps its stored value or keeps following comfort.
     this._fire("block-temps", { temps });
+  }
+
+  private _onPreheatKind(e: CustomEvent<{ value: string }>) {
+    const kind = e.detail.value;
+    this._preheat = kind === "limit" ? this._preheatMinutes : (kind as BlockPreheat);
+    this._fire("block-preheat", { preheat: this._preheat });
+  }
+
+  private _onPreheatMinutes(e: CustomEvent<{ value: number | null }>) {
+    if (e.detail.value == null || e.detail.value <= 0) return;
+    this._preheatMinutes = Math.max(
+      MIN_PREHEAT_MINUTES,
+      Math.min(MAX_PREHEAT_MINUTES, Math.round(e.detail.value)),
+    );
+    this._preheat = this._preheatMinutes;
+    this._fire("block-preheat", { preheat: this._preheat });
   }
 
   private _onPosition(e: CustomEvent<{ value: number | null }>) {

@@ -8,6 +8,7 @@ import pytest
 
 from custom_components.roommind.utils.schedule_utils import (
     TargetTemps,
+    away_capped,
     away_target_temps,
     make_target_resolver,
     resolve_targets_at_time,
@@ -132,3 +133,42 @@ def test_resolve_targets_caps_away_at_the_schedule_block():
         time.time(), **off, presence_away=True, presence_away_action="away", schedule_off_action="off", away_heat=16.0
     )
     assert result == TargetTemps(heat=None, cool=None)
+
+
+def test_away_is_capped_by_the_price_shifted_home_target():
+    """#530: home 21 coasts to 20 in an expensive hour; away 20.5 must not stay above it."""
+    from custom_components.roommind.utils.price_utils import LEVEL_EXPENSIVE, PriceSignal
+
+    room = {"comfort_heat": 21.0, "eco_heat": 17.0, "away_heat": 20.5, "price_shift": 1.0, "climate_mode": "heat_only"}
+    settings = {"presence_away_action": "away"}
+    now = time.time()
+    signal = PriceSignal(current_level=LEVEL_EXPENSIVE, now=now)
+    away = make_target_resolver(None, room, settings, presence_away=True, price_signal=signal)(now)
+    home = make_target_resolver(None, room, settings, price_signal=signal)(now)
+    assert home.heat == 20.0
+    assert away.heat == 20.0
+    plain = make_target_resolver(None, {**room, "price_shift": 0}, settings, presence_away=True, price_signal=signal)
+    assert plain(now).heat == 20.5
+    # an empty room stays at eco and never takes the shift
+    vacant = make_target_resolver(None, room, settings, presence_away=True, room_vacant=True, price_signal=signal)(now)
+    assert vacant.heat == 17.0
+
+
+def test_a_cheap_hour_does_not_lift_the_away_level():
+    """An empty house is not charged: a cheap hour leaves away at its schedule-capped level."""
+    from custom_components.roommind.utils.price_utils import LEVEL_CHEAP, PriceSignal
+
+    room = {"comfort_heat": 18.0, "eco_heat": 17.0, "away_heat": 21.0, "price_shift": 2.0, "climate_mode": "heat_only"}
+    settings = {"presence_away_action": "away"}
+    now = time.time()
+    signal = PriceSignal(current_level=LEVEL_CHEAP, now=now)
+    away = make_target_resolver(None, room, settings, presence_away=True, price_signal=signal)(now)
+    assert away.heat == 18.0
+
+
+def test_away_capped_only_when_the_schedule_lowers_a_set_side():
+    assert not away_capped(TargetTemps(heat=16.0, cool=27.0), 16.0, None, 18.0, 27.0)
+    assert not away_capped(TargetTemps(heat=18.0, cool=27.0), None, None, 18.0, 27.0)
+    assert away_capped(TargetTemps(heat=18.0, cool=27.0), 19.0, None, 17.0, 27.0)
+    assert away_capped(TargetTemps(heat=None, cool=None), 19.0, None, 17.0, 27.0)
+    assert away_capped(TargetTemps(heat=16.0, cool=26.0), None, 28.0, 16.0, 27.0)

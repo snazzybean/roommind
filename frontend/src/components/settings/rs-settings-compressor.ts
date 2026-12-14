@@ -254,16 +254,24 @@ export class RsSettingsCompressor extends RsSettingsBase {
                   ${localize("compressor.master_control_mode_monitor", l)}
                 </rs-field>`
               : html`
-                  <span class="field-label">${localize("compressor.master_schedule_entity", l)}</span>
+                  <span class="field-label"
+                    >${localize("compressor.master_schedule_entity", l)}</span
+                  >
                   <ha-entity-picker
                     .hass=${this.hass}
                     .value=${group.master_schedule_entity || ""}
                     .includeDomains=${["schedule"]}
                     @value-changed=${(e: CustomEvent) => {
-                      this._updateGroup(idx, "master_schedule_entity", (e.detail?.value as string) ?? "");
+                      this._updateGroup(
+                        idx,
+                        "master_schedule_entity",
+                        (e.detail?.value as string) ?? "",
+                      );
                     }}
                   ></ha-entity-picker>
-                  <span class="field-hint">${localize("compressor.master_schedule_entity_hint", l)}</span>
+                  <span class="field-hint"
+                    >${localize("compressor.master_schedule_entity_hint", l)}</span
+                  >
                 `
           }
           ${
@@ -287,6 +295,10 @@ export class RsSettingsCompressor extends RsSettingsBase {
                       {
                         value: "target_temperature",
                         label: localize("compressor.master_control_mode_target", l),
+                      },
+                      {
+                        value: "setpoint_assist",
+                        label: localize("compressor.master_control_mode_setpoint_assist", l),
                       },
                       {
                         value: "monitor",
@@ -500,7 +512,42 @@ export class RsSettingsCompressor extends RsSettingsBase {
                   })}
                 </div>
               `
-            : nothing
+            : group.master_control_mode === "setpoint_assist"
+              ? html`
+                  <div class="threshold-grid">
+                    ${numberRow({
+                      hass: this.hass,
+                      kind: "temperature",
+                      label: localize("compressor.master_off_max_temperature", l),
+                      info: localize("compressor.master_off_max_temperature_hint", l),
+                      min: 0,
+                      max: 30,
+                      value: group.master_off_max_temperature ?? 15,
+                      onChange: (v) => this._updateGroup(idx, "master_off_max_temperature", v),
+                    })}
+                    ${numberRow({
+                      hass: this.hass,
+                      kind: "temperature",
+                      label: localize("compressor.master_on_min_temperature", l),
+                      info: localize("compressor.master_on_min_temperature_hint", l),
+                      min: 0,
+                      max: 30,
+                      value: group.master_on_min_temperature ?? 18,
+                      onChange: (v) => this._updateGroup(idx, "master_on_min_temperature", v),
+                    })}
+                    ${numberRow({
+                      hass: this.hass,
+                      kind: "temperature",
+                      label: localize("compressor.master_demand_offset", l),
+                      info: localize("compressor.master_demand_offset_hint", l),
+                      min: 0,
+                      max: 10,
+                      value: group.master_demand_offset ?? 0,
+                      onChange: (v) => this._updateGroup(idx, "master_demand_offset", v),
+                    })}
+                  </div>
+                `
+              : nothing
         }
       </div>
       ${
@@ -591,7 +638,11 @@ export class RsSettingsCompressor extends RsSettingsBase {
 
   private _memberFilter = (entity: { entity_id: string }): boolean => {
     const id = entity.entity_id;
-    if (id.substring(id.indexOf(".") + 1).startsWith("roommind_")) return false;
+    const platform = this.hass.entities?.[id]?.platform;
+    if (
+      platform ? platform === "roommind" : id.substring(id.indexOf(".") + 1).startsWith("roommind_")
+    )
+      return false;
     for (const g of this.compressorGroups) {
       if (g.members.includes(id)) return false;
       if (g.master_entity === id) return false;
@@ -601,7 +652,11 @@ export class RsSettingsCompressor extends RsSettingsBase {
 
   private _masterFilter = (entity: { entity_id: string }): boolean => {
     const id = entity.entity_id;
-    if (id.substring(id.indexOf(".") + 1).startsWith("roommind_")) return false;
+    const platform = this.hass.entities?.[id]?.platform;
+    if (
+      platform ? platform === "roommind" : id.substring(id.indexOf(".") + 1).startsWith("roommind_")
+    )
+      return false;
     for (const g of this.compressorGroups) {
       if (g.members.includes(id)) return false;
       if (g.master_entity === id) return false;
@@ -620,7 +675,13 @@ export class RsSettingsCompressor extends RsSettingsBase {
   }
 
   private _updateMasterControlMode(idx: number, value: string) {
-    if (value !== "hvac_mode" && value !== "target_temperature" && value !== "monitor") return;
+    if (
+      value !== "hvac_mode" &&
+      value !== "target_temperature" &&
+      value !== "setpoint_assist" &&
+      value !== "monitor"
+    )
+      return;
     const updated = [...this.compressorGroups];
     updated[idx] = {
       ...updated[idx],
@@ -649,6 +710,8 @@ export class RsSettingsCompressor extends RsSettingsBase {
         master_eco_temperature: 5,
         master_idle_temperature: 5,
         master_demand_offset: 0,
+        master_off_max_temperature: 15,
+        master_on_min_temperature: 18,
         conflict_resolution: "heating_priority" as ConflictResolution,
         action_script: "",
         enforce_uniform_mode: false,

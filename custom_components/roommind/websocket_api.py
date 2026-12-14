@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 
 from .const import (
     CLIMATE_MODES,
@@ -19,6 +20,9 @@ from .const import (
     DEFAULT_COMPRESSOR_MIN_RUN_MINUTES,
     DEFAULT_CONFLICT_RESOLUTION,
     DEFAULT_CONTROL_MODE,
+    DEFAULT_MASTER_OFF_MAX_TEMPERATURE,
+    DEFAULT_MASTER_ON_MIN_TEMPERATURE,
+    DEFAULT_OUTDOOR_HEATING_MAX,
     DOMAIN,
     HUMIDITY_DEVICE_DOMAINS,
     HUMIDITY_LIMIT_GAP,
@@ -31,6 +35,7 @@ from .const import (
     MAX_HUMIDITY_MIN,
     MAX_MASTER_DELAY_S,
     MAX_MASTER_TEMPERATURE,
+    MAX_OVERRIDE_DURATION_MINUTES,
     MAX_PRICE_SHIFT_K,
     MAX_TARGET_TEMP,
     MIN_CO2_THRESHOLD,
@@ -38,8 +43,10 @@ from .const import (
     MIN_HUMIDITY_MIN,
     MIN_MASTER_TEMPERATURE,
     MIN_OCCUPANCY_ECO_DELAY_MINUTES,
+    MIN_OVERRIDE_DURATION_MINUTES,
     MIN_TARGET_TEMP,
     OVERRIDE_CUSTOM,
+    OVERRIDE_DURATION_MODES,
     OVERRIDE_TYPES,
     ROOM_FAN_MODES,
     VENTILATION_DOMAINS,
@@ -64,6 +71,10 @@ from .utils.device_utils import (
     DEFAULT_COIL_DRY_FAN_MODE,
     DEFAULT_COIL_DRY_MIN_COOLING_MINUTES,
     DEFAULT_COIL_DRY_MINUTES,
+    MAX_BOOST_MAX,
+    MAX_BOOST_MIN,
+    SETBACK_OFFSET_MAX,
+    SETBACK_OFFSET_MIN,
     SETPOINT_OFFSET_MAX,
     SETPOINT_OFFSET_MIN,
     VALVE_CLOSING_MODES,
@@ -108,7 +119,11 @@ def _number_entity_or_empty(value: object) -> str:
 
 
 def _validate_device_valve(device: dict) -> dict:
-    """Direct valve control (#413) is for TRVs; it takes effect once both degree entities are set."""
+    """Direct valve control (#413) is for TRVs.
+
+    It takes effect once both degree entities are set, or the opening entity alone with
+    ``valve_closing_mode`` ``single`` (#537).
+    """
     opening, closing = device.get("valve_opening_entity"), device.get("valve_closing_entity")
     if (opening or closing) and device.get("type") != "trv":
         raise vol.Invalid("direct valve control is only supported for TRVs (type='trv')")
@@ -197,6 +212,10 @@ _ROOM_SAVE_FIELDS = (
     "room_fan_entity",
     "room_fan_mode",
     "ac_dry_enabled",
+    "override_duration_mode",
+    "override_duration_minutes",
+    "mold_enabled",
+    "mold_prevention_intensity",
 )
 
 # Same limits as the room climate entity; also turns away nan/inf
@@ -218,6 +237,7 @@ _USER_ROOM_FIELDS = frozenset(
 
 _SETTINGS_SAVE_FIELDS = (
     "outdoor_temp_sensor",
+    "flow_temp_sensor",
     "price_entity",
     "outdoor_humidity_sensor",
     "outdoor_cooling_min",
@@ -237,6 +257,7 @@ _SETTINGS_SAVE_FIELDS = (
     "presence_persons",
     "presence_away_action",
     "presence_clears_override",
+    "presence_ends_override",
     "schedule_off_action",
     "valve_protection_enabled",
     "valve_protection_interval_days",
@@ -252,6 +273,7 @@ _SETTINGS_SAVE_FIELDS = (
     "mold_sustained_minutes",
     "mold_notification_cooldown",
     "mold_notifications_enabled",
+    "battery_notify_enabled",
     "mold_notification_targets",
     "mold_prevention_enabled",
     "mold_prevention_intensity",
@@ -421,12 +443,15 @@ async def websocket_list_rooms(
             "mpc_active": live.get("mpc_active", False),
             "presence_away": live.get("presence_away", False),
             "occupancy_vacant": live.get("occupancy_vacant", False),
+            "target_reason": live.get("target_reason", ""),
             "co2": live.get("co2"),
             "voc": live.get("voc"),
             "air_quality_bad": live.get("air_quality_bad", False),
             "air_quality_reason": live.get("air_quality_reason"),
             "ventilation_active": live.get("ventilation_active", False),
             "room_fan_active": live.get("room_fan_active", False),
+            # Devices with a low or empty battery (#229), worst first
+            "battery": live.get("battery", []),
             "humidity_high": live.get("humidity_high", False),
             "humidity_low": live.get("humidity_low", False),
             "humidity_ventilate": live.get("humidity_ventilate", False),
@@ -471,6 +496,7 @@ async def websocket_list_rooms(
             "price_level": live.get("price_level"),
             "preheat": live.get("preheat"),
             "setback": live.get("setback"),
+            "outdoor_pause": live.get("outdoor_pause"),
             "price_shift_heat": live.get("price_shift_heat", 0.0),
             "price_shift_cool": live.get("price_shift_cool", 0.0),
             "recent_temps": coordinator.recent_temps.get(area_id) if coordinator else [],
@@ -507,9 +533,11 @@ async def websocket_list_rooms(
             "presence_enabled": settings.get("presence_enabled", False),
             "price_entity": settings.get("price_entity", ""),
             "price_status": coordinator.price_status() if coordinator else None,
+            "outdoor_heating_max": settings.get("outdoor_heating_max", DEFAULT_OUTDOOR_HEATING_MAX),
             "presence_persons": settings.get("presence_persons", []),
             "presence_away_action": settings.get("presence_away_action", "eco"),
             "presence_clears_override": settings.get("presence_clears_override", False),
+            "presence_ends_override": settings.get("presence_ends_override", False),
             "schedule_off_action": settings.get("schedule_off_action", "eco"),
             "anyone_home": _compute_anyone_home(hass, settings),
             "valve_protection_enabled": settings.get("valve_protection_enabled", False),
@@ -522,6 +550,9 @@ async def websocket_list_rooms(
             ),
             "coil_dry_drain_minutes": settings.get("coil_dry_drain_minutes", DEFAULT_COIL_DRY_DRAIN_MINUTES),
             "compressor_groups": settings.get("compressor_groups", []),
+            "mold_detection_enabled": settings.get("mold_detection_enabled", False),
+            "mold_prevention_enabled": settings.get("mold_prevention_enabled", False),
+            "mold_prevention_intensity": settings.get("mold_prevention_intensity", "medium"),
         },
     )
 
@@ -548,9 +579,17 @@ async def websocket_list_rooms(
                     vol.Optional("idle_fan_mode", default="low"): str,
                     # No default: devices without it keep their stored form (#255)
                     vol.Optional("setback_auto_off"): bool,
+                    # No default: missing or None = 2 K, 0 K for a direct TRV with room sensor
+                    vol.Optional("setback_offset"): vol.Any(
+                        None, vol.All(vol.Coerce(float), vol.Range(min=SETBACK_OFFSET_MIN, max=SETBACK_OFFSET_MAX))
+                    ),
                     vol.Optional("setpoint_mode", default="proportional"): vol.In(["proportional", "direct"]),
                     vol.Optional("setpoint_offset", default=0.0): vol.All(
                         vol.Coerce(float), vol.Range(min=SETPOINT_OFFSET_MIN, max=SETPOINT_OFFSET_MAX)
+                    ),
+                    # No default: missing or None = no own limit (#601)
+                    vol.Optional("max_boost"): vol.Any(
+                        None, vol.All(vol.Coerce(float), vol.Range(min=MAX_BOOST_MIN, max=MAX_BOOST_MAX))
                     ),
                     vol.Optional("coil_dry", default=COIL_DRY_INHERIT): vol.In(COIL_DRY_OVERRIDES),
                     vol.Optional("coil_dry_minutes", default=0): vol.All(vol.Coerce(int), vol.Range(min=0, max=60)),
@@ -560,6 +599,8 @@ async def websocket_list_rooms(
                     vol.Optional("valve_closing_entity"): _number_entity_or_empty,
                     # No default: devices without it keep their stored form (#482)
                     vol.Optional("valve_closing_mode"): vol.In(VALVE_CLOSING_MODES),
+                    # The TRV stays off while its valve is held (#537); no default, as above
+                    vol.Optional("valve_thermostat_off"): bool,
                 },
                 _validate_device_idle_action,
                 _validate_device_coil_dry,
@@ -621,7 +662,7 @@ async def websocket_list_rooms(
         vol.Optional("heat_source_orchestration"): bool,
         vol.Optional("heat_source_primary_delta"): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=5.0)),
         vol.Optional("heat_source_outdoor_threshold"): vol.All(vol.Coerce(float), vol.Range(min=-20, max=25)),
-        vol.Optional("heat_source_ac_min_outdoor"): vol.All(vol.Coerce(float), vol.Range(min=-30, max=5)),
+        vol.Optional("heat_source_ac_min_outdoor"): vol.All(vol.Coerce(float), vol.Range(min=-30, max=40)),
         vol.Optional("heat_source_price_aware"): bool,
         vol.Optional("climate_control_enabled"): bool,
         vol.Optional("co2_sensor"): str,
@@ -652,6 +693,12 @@ async def websocket_list_rooms(
         ),
         vol.Optional("room_fan_mode"): vol.In(ROOM_FAN_MODES),
         vol.Optional("ac_dry_enabled"): bool,
+        vol.Optional("override_duration_mode"): vol.In(OVERRIDE_DURATION_MODES),
+        vol.Optional("override_duration_minutes"): vol.All(
+            vol.Coerce(int), vol.Range(min=MIN_OVERRIDE_DURATION_MINUTES, max=MAX_OVERRIDE_DURATION_MINUTES)
+        ),
+        vol.Optional("mold_enabled"): bool,
+        vol.Optional("mold_prevention_intensity"): vol.In(["", "light", "medium", "strong"]),
     }
 )
 @websocket_api.async_response
@@ -742,6 +789,7 @@ async def _async_release_dropped_valves(
                 area_id=area_id,
                 hand_back=hand_back,
                 idle_opening=valve.idle_opening,
+                once=True,
             )
         except Exception:  # noqa: BLE001
             _LOGGER.warning("Room '%s': releasing the valve of '%s' failed", area_id, climate_eid, exc_info=True)
@@ -976,11 +1024,20 @@ async def websocket_get_settings(
 # ---------------------------------------------------------------------------
 
 
+def _is_roommind_entity(hass: HomeAssistant, entity_id: str) -> bool:
+    """Whether RoomMind registered the entity; by name prefix only when the registry does not know it."""
+    entry = er.async_get(hass).async_get(entity_id)
+    if entry is not None:
+        return bool(entry.platform == DOMAIN)
+    return entity_id.partition(".")[2].startswith("roommind_")
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "roommind/settings/save",
         vol.Optional("outdoor_temp_sensor"): str,
+        vol.Optional("flow_temp_sensor"): str,
         vol.Optional("price_entity"): str,
         vol.Optional("outdoor_humidity_sensor"): str,
         vol.Optional("outdoor_cooling_min"): vol.Coerce(float),
@@ -1000,6 +1057,7 @@ async def websocket_get_settings(
         vol.Optional("presence_persons"): [str],
         vol.Optional("presence_away_action"): vol.In(["eco", "off", "away"]),
         vol.Optional("presence_clears_override"): bool,
+        vol.Optional("presence_ends_override"): bool,
         vol.Optional("schedule_off_action"): vol.In(["eco", "off"]),
         vol.Optional("valve_protection_enabled"): bool,
         vol.Optional("valve_protection_interval_days"): vol.All(vol.Coerce(int), vol.Range(min=1, max=90)),
@@ -1015,6 +1073,7 @@ async def websocket_get_settings(
         vol.Optional("mold_sustained_minutes"): vol.All(vol.Coerce(int), vol.Range(min=5, max=120)),
         vol.Optional("mold_notification_cooldown"): vol.All(vol.Coerce(int), vol.Range(min=10, max=1440)),
         vol.Optional("mold_notifications_enabled"): bool,
+        vol.Optional("battery_notify_enabled"): bool,
         vol.Optional("mold_notification_targets"): [
             {
                 vol.Required("entity_id"): str,
@@ -1049,7 +1108,7 @@ async def websocket_get_settings(
                 vol.Optional("master_entity", default=""): str,
                 vol.Optional("master_schedule_entity", default=""): str,
                 vol.Optional("master_control_mode", default="hvac_mode"): vol.In(
-                    ["hvac_mode", "target_temperature", "monitor"]
+                    ["hvac_mode", "target_temperature", "setpoint_assist", "monitor"]
                 ),
                 vol.Optional("master_comfort_temperature", default=19.0): vol.All(
                     vol.Coerce(float), vol.Range(min=0, max=30)
@@ -1062,6 +1121,12 @@ async def websocket_get_settings(
                     vol.Coerce(float), vol.Range(min=0, max=30)
                 ),
                 vol.Optional("master_demand_offset", default=0.0): vol.All(vol.Coerce(float), vol.Range(min=0, max=10)),
+                vol.Optional("master_off_max_temperature", default=DEFAULT_MASTER_OFF_MAX_TEMPERATURE): vol.All(
+                    vol.Coerce(float), vol.Range(min=0, max=30)
+                ),
+                vol.Optional("master_on_min_temperature", default=DEFAULT_MASTER_ON_MIN_TEMPERATURE): vol.All(
+                    vol.Coerce(float), vol.Range(min=0, max=30)
+                ),
                 vol.Optional("conflict_resolution", default=DEFAULT_CONFLICT_RESOLUTION): vol.In(CONFLICT_RESOLUTIONS),
                 vol.Optional("action_script", default=""): str,
                 vol.Optional("enforce_uniform_mode", default=False): bool,
@@ -1133,6 +1198,15 @@ async def websocket_save_settings(
         for g in groups:
             master = g.get("master_entity", "")
             master_schedule = g.get("master_schedule_entity", "")
+            off_max = float(g.get("master_off_max_temperature", DEFAULT_MASTER_OFF_MAX_TEMPERATURE))
+            on_min = float(g.get("master_on_min_temperature", DEFAULT_MASTER_ON_MIN_TEMPERATURE))
+            if off_max >= on_min:
+                connection.send_error(
+                    msg["id"],
+                    "invalid_master_temperature_thresholds",
+                    "The boiler off maximum must be below the boiler on minimum",
+                )
+                return
             if master_schedule and not master_schedule.startswith("schedule."):
                 connection.send_error(
                     msg["id"],
@@ -1148,9 +1222,9 @@ async def websocket_save_settings(
                 )
                 return
             if master:
-                domain, _, object_id = master.partition(".")
+                domain = master.partition(".")[0]
                 # RoomMind's own entities (e.g. its climate control switch) would switch RoomMind itself
-                if domain not in MASTER_ENTITY_DOMAINS or object_id.startswith("roommind_"):
+                if domain not in MASTER_ENTITY_DOMAINS or _is_roommind_entity(hass, master):
                     connection.send_error(
                         msg["id"],
                         "invalid_master_entity",

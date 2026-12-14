@@ -71,6 +71,7 @@ def import_diagnostics(
     data = raw.get("data", raw)
     if "rooms" not in data or "settings" not in data:
         raise ImportError_("not a RoomMind diagnostics export (no rooms/settings)")
+    _person_entities(data)
     name = name or f"import-{diag_path.stem}"
     out = (out_root or sim_home() / "imports") / name
     out.mkdir(parents=True, exist_ok=True)
@@ -83,6 +84,20 @@ def import_diagnostics(
     )
     path.write_text(header + yaml.safe_dump(scenario, sort_keys=False, allow_unicode=True, width=120))
     return path
+
+
+def _person_entities(data: dict[str, Any]) -> None:
+    """Newer exports name persons person_1, person_2, ... instead of their entity ids; the sim needs ids."""
+
+    def eid(person: str) -> str:
+        return person if "." in person else f"person.{person}"
+
+    for holder in [data.get("settings") or {}, *((r.get("config") or {}) for r in (data.get("rooms") or {}).values())]:
+        if holder.get("presence_persons"):
+            holder["presence_persons"] = [eid(p) for p in holder["presence_persons"]]
+    presence = data.get("presence") or {}
+    if presence.get("person_states"):
+        presence["person_states"] = {eid(p): s for p, s in presence["person_states"].items()}
 
 
 class _Importer:

@@ -1,0 +1,72 @@
+name: preheat-off-lookahead
+description: >
+  Two identical rooms with radiators that have reserve (design_factor 2.0), eco 17 °C at
+  night and comfort 21 °C from 07:00. Schlafzimmer has pre-heating switched off, Wohnzimmer
+  keeps it on. Switched off, the room must not heat for the comfort block before 07:00, also
+  not in the last 30 minutes the greedy lookahead saw the block in (#565); it only holds eco.
+refs: [565, 478]
+tags: [trv, mpc, preheat]
+start: 2026-01-12T00:00
+duration: 3d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: temperate}
+house:
+  building: bestand_teilsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    schlafzimmer:
+      floor_area_m2: 16
+      exterior_wall_m2: 11
+      initial: {temperature: 19.0}
+      windows: [{orientation: N, area_m2: 1.8}]
+      devices: [{entity_id: climate.sz_trv, profile: generic_trv, design_factor: 2.0}]
+      sensors: {temperature: {entity_id: sensor.sz_temp}}
+    wohnzimmer:
+      floor_area_m2: 16
+      exterior_wall_m2: 11
+      initial: {temperature: 19.0}
+      windows: [{orientation: N, area_m2: 1.8}]
+      devices: [{entity_id: climate.wz_trv, profile: generic_trv, design_factor: 2.0}]
+      sensors: {temperature: {entity_id: sensor.wz_temp}}
+helpers:
+  schedule:
+    plan: {daily: ["07:00-22:00"]}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+    weather_entity: weather.simhome
+    control_mode: mpc
+  rooms:
+    schlafzimmer:
+      devices: [{entity_id: climate.sz_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.sz_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan}]
+      comfort_temp: 21.0
+      eco_temp: 17.0
+      preheat_enabled: false
+    wohnzimmer:
+      devices: [{entity_id: climate.wz_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.wz_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan}]
+      comfort_temp: 21.0
+      eco_temp: 17.0
+expect:
+  - {invariant: no_rejected_commands}
+  - {invariant: target_never_empty}
+  # Heating near eco 17 holds eco and is no pre-heat. The room cools slowly and is still
+  # ~18.5 °C at 07:00; v2.1.0 heated from 06:35 and read 19.2 °C at 07:00.
+  - {check: "room.schlafzimmer.commanded_mode != 'heating' or room.schlafzimmer.current_temp < 17.2", at: "+1d06h35m", label: no heating 25 min before the block (day 2)}
+  - {check: "room.schlafzimmer.commanded_mode != 'heating' or room.schlafzimmer.current_temp < 17.2", at: "+1d06h45m", label: no heating 15 min before the block (day 2)}
+  - {check: "room.schlafzimmer.commanded_mode != 'heating' or room.schlafzimmer.current_temp < 17.2", at: "+1d06h55m", label: no heating 5 min before the block (day 2)}
+  - {check: "true_temp('schlafzimmer') < 18.9", at: "+1d07h00m", label: not warmed up when the block starts (day 2)}
+  - {check: "room.schlafzimmer.commanded_mode == 'heating'", at: "+1d07h05m", label: heats once the block has started (day 2)}
+  - {check: "room.schlafzimmer.commanded_mode != 'heating' or room.schlafzimmer.current_temp < 17.2", at: "+2d06h35m", label: no heating 25 min before the block (day 3)}
+  - {check: "room.schlafzimmer.commanded_mode != 'heating' or room.schlafzimmer.current_temp < 17.2", at: "+2d06h45m", label: no heating 15 min before the block (day 3)}
+  - {check: "room.schlafzimmer.commanded_mode != 'heating' or room.schlafzimmer.current_temp < 17.2", at: "+2d06h55m", label: no heating 5 min before the block (day 3)}
+  - {check: "true_temp('schlafzimmer') < 18.9", at: "+2d07h00m", label: not warmed up when the block starts (day 3)}
+  - {check: "room.schlafzimmer.commanded_mode == 'heating'", at: "+2d07h05m", label: heats once the block has started (day 3)}
+  # The twin with pre-heating on still pre-heats
+  - {check: "room.wohnzimmer.current_temp >= 19.0", at: "+1d07h00m", label: pre-heats with the switch on (day 2)}
+  - {check: "room.wohnzimmer.current_temp >= 19.0", at: "+2d07h00m", label: pre-heats with the switch on (day 3)}

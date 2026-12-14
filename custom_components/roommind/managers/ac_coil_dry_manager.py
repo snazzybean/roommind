@@ -22,8 +22,8 @@ from dataclasses import dataclass, field
 
 from homeassistant.core import HomeAssistant
 
-from ..const import MODE_COOLING, MODE_HEATING, TargetTemps, make_roommind_context
-from ..control.mpc_controller import async_idle_device, match_fan_mode
+from ..const import MODE_COOLING, MODE_HEATING, TargetTemps
+from ..control.mpc_controller import async_climate_command, async_idle_device, match_fan_mode
 from ..utils.device_utils import (
     COIL_DRY_MODE_DRY,
     COIL_DRY_PHASE_BLOW,
@@ -434,16 +434,8 @@ class AcCoilDryManager:
         self._dirty = True
 
     async def _call(self, eid: str, service: str, data: dict, area_id: str) -> None:
-        try:
-            await self.hass.services.async_call(
-                "climate",
-                service,
-                {"entity_id": eid, **data},
-                blocking=True,
-                context=make_roommind_context(),
-            )
-        except Exception:  # noqa: BLE001
-            _LOGGER.warning("Area '%s': coil dry climate.%s failed on '%s'", area_id, service, eid, exc_info=True)
+        # Like the room's own commands: not again while an earlier one failed (#626)
+        await async_climate_command(self.hass, eid, service, data, area_id=area_id)
 
     # --- persistence -------------------------------------------------------
 

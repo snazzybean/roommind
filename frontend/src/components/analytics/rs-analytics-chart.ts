@@ -255,8 +255,7 @@ export class RsAnalyticsChart extends LitElement {
                       </div>`,
                   )}
                 </div>
-                ${this._renderBoilerCallTimeline(points)}
-                ${this._renderSeriesLegend(allSeries)}
+                ${this._renderBoilerCallTimeline(points)} ${this._renderSeriesLegend(allSeries)}
                 <div class="zoom-hint">
                   ${localize(this._touch ? "analytics.zoom_hint_touch" : "analytics.zoom_hint", l)}
                 </div>

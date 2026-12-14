@@ -10,6 +10,7 @@ import pytest
 from homeassistant.util import dt as dt_util
 
 from custom_components.roommind.const import OFF_CONFIRM_SECONDS, OFF_RESEND_INTERVAL_SECONDS, OFF_RESEND_MAX
+from custom_components.roommind.control import direct_valve
 from custom_components.roommind.control.mpc_controller import (
     _off_sent,
     _remember_command,
@@ -276,3 +277,36 @@ async def test_unit_that_can_cool_gets_no_min_temp_while_heating(clock):
     clock["now"] += OFF_CONFIRM_SECONDS
     await async_turn_off_climate(hass, EID)
     assert _sends(hass) == [("set_hvac_mode", {"entity_id": EID, "hvac_mode": "off"})]
+
+
+@pytest.mark.asyncio
+async def test_a_valve_held_open_behind_the_off_is_no_lost_off(clock):
+    """A TRV kept off while RoomMind holds its valve (#537) reports the valve's heating: no resend."""
+    hass = build_hass()
+    dev = Device(hass)
+    await _learn_reports_stop(hass, dev, clock)
+    await _switch_off(hass, dev, clock)
+    direct_valve._valve_sent[EID] = direct_valve._Held(0.0, 40, 21.0, "number.vp", "", False, True)
+    hass.services.async_call.reset_mock()
+    dev.set("off", "heating", 5.0)
+    for _ in range(OFF_RESEND_MAX + 2):
+        clock["now"] += OFF_CONFIRM_SECONDS + OFF_RESEND_INTERVAL_SECONDS
+        await async_turn_off_climate(hass, EID)
+    assert _sends(hass) == []
+
+
+@pytest.mark.asyncio
+async def test_the_watch_does_not_outlast_a_held_valve(clock):
+    """Released after a long hold, the TRV's last valve report is no lost off either."""
+    hass = build_hass()
+    dev = Device(hass)
+    await _learn_reports_stop(hass, dev, clock)
+    await _switch_off(hass, dev, clock)
+    direct_valve._valve_sent[EID] = direct_valve._Held(0.0, 40, 21.0, "number.vp", "", False, True)
+    dev.set("off", "heating", 5.0)
+    await async_turn_off_climate(hass, EID)
+    clock["now"] += 2 * OFF_CONFIRM_SECONDS
+    direct_valve._valve_sent.pop(EID)
+    hass.services.async_call.reset_mock()
+    await async_turn_off_climate(hass, EID)
+    assert _sends(hass) == []

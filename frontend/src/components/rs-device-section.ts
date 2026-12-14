@@ -5,7 +5,7 @@ import { getEntitiesForArea } from "../utils/room-state";
 import { localize } from "../utils/localize";
 import { getSelectValue, openEntityInfo } from "../utils/events";
 import { tempUnit, toDisplayDelta } from "../utils/temperature";
-import { fanModeLabel, resolveHeatingSystemType } from "../utils/device-utils";
+import { fanModeLabel, hasDirectValve, resolveHeatingSystemType } from "../utils/device-utils";
 import { formatMinutes, formatNumber } from "../utils/format";
 import { tokens } from "../styles/tokens";
 import { inputStyles } from "../styles/input-styles";
@@ -20,6 +20,14 @@ import "./shared/rs-segmented";
 
 // Mirrors DEFAULT_IDLE_SETBACK_OFFSET in utils/device_utils.py.
 const IDLE_SETBACK_OFFSET_C = 2;
+/** Range of the per-device setback distance, °C (websocket_api schema). */
+const SETBACK_OFFSET_MIN = 0;
+const SETBACK_OFFSET_MAX = 10;
+// Mirrors MAX_BOOST_MIN/MAX in utils/device_utils.py (#601)
+const MAX_BOOST_MIN = 2;
+const MAX_BOOST_MAX = 15;
+// Below this the info text warns that the unit may stop early (sim, #601)
+const MAX_BOOST_ADVISED_C = 3;
 
 /**
  * UI-only sentinel for "inherit the global setting".  ha-select cannot render an
@@ -304,8 +312,7 @@ export class RsDeviceSection extends LitElement {
     } else if (device.idle_action === "setback") {
       parts.push(localize("devices.idle_action_setback", l));
     }
-    const hasValve =
-      device.type === "trv" && !!device.valve_opening_entity && !!device.valve_closing_entity;
+    const hasValve = hasDirectValve(device);
     if (device.setpoint_mode === "direct" && this.selectedTempSensor && !hasValve) {
       parts.push(localize("devices.setpoint_mode_direct", l));
     }
@@ -565,7 +572,7 @@ export class RsDeviceSection extends LitElement {
     const status = this._liveStatus(id, true);
     const external = !this._areaClimateIds().includes(id);
     const hasSensor = !!this.selectedTempSensor;
-    const hasValve = isTrv && !!device.valve_opening_entity && !!device.valve_closing_entity;
+    const hasValve = hasDirectValve(device);
     const showValve = this._showValveFields(device);
 
     return html`
@@ -606,7 +613,7 @@ export class RsDeviceSection extends LitElement {
       </div>
 
       ${hasSensor && !hasValve ? this._renderControlGroup(device) : nothing}
-      ${this._renderIdleGroup(device)}
+      ${hasValve && device.valve_thermostat_off ? nothing : this._renderIdleGroup(device)}
       ${isTrv && (showValve || this.valveProtectionEnabled) ? this._renderValveGroup(device) : nothing}
       ${device.type === "ac" ? this._renderCoilDryGroup(device) : nothing}
       <div class="group">${this._renderRemove(device)}</div>
@@ -643,7 +650,22 @@ export class RsDeviceSection extends LitElement {
               @value-changed=${(e: CustomEvent<{ value: number }>) =>
                 this._onSetpointOffsetChange(id, e.detail.value)}
             ></rs-number-field>`
-          : nothing
+          : device.type === "ac"
+            ? html`<rs-number-field
+                .hass=${this.hass}
+                kind="temperature-delta"
+                allow-empty
+                .label=${localize("devices.max_boost", l)}
+                .info=${localize("devices.max_boost_info", l, {
+                  delta: `${formatNumber(toDisplayDelta(MAX_BOOST_ADVISED_C, this.hass), this.hass)}\u00a0${tempUnit(this.hass)}`,
+                })}
+                .value=${device.max_boost ?? null}
+                .min=${MAX_BOOST_MIN}
+                .max=${MAX_BOOST_MAX}
+                @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
+                  this._onMaxBoostChange(id, e.detail.value)}
+              ></rs-number-field>`
+            : nothing
       }
     </div>`;
   }
@@ -661,7 +683,7 @@ export class RsDeviceSection extends LitElement {
       label: localize(`devices.idle_action_${value}`, l),
     });
     const options = isTrv
-      ? [option("off"), option("low")]
+      ? [option("off"), option("low"), option("setback")]
       : [
           option("off"),
           ...(hvacModes.includes("fan_only") ? [option("fan_only")] : []),
@@ -672,11 +694,7 @@ export class RsDeviceSection extends LitElement {
         ${localize("devices.idle_action", l)}
         <rs-info-icon
           .text=${
-            isTrv
-              ? localize("devices.idle_info_trv", l)
-              : localize("devices.idle_info_ac", l, {
-                  delta: `${formatNumber(toDisplayDelta(IDLE_SETBACK_OFFSET_C, this.hass), this.hass)}\u00a0${tempUnit(this.hass)}`,
-                })
+            isTrv ? localize("devices.idle_info_trv", l) : localize("devices.idle_info_ac", l)
           }
         ></rs-info-icon>
       </h4>
@@ -716,6 +734,24 @@ export class RsDeviceSection extends LitElement {
           : nothing
       }
       ${
+        idle === "setback"
+          ? html`<rs-number-field
+              .hass=${this.hass}
+              kind="temperature-delta"
+              allow-empty
+              .label=${localize("devices.setback_offset", l)}
+              .info=${localize("devices.setback_offset_info", l, {
+                delta: `${formatNumber(toDisplayDelta(this._autoSetbackOffset(device), this.hass), this.hass)}\u00a0${tempUnit(this.hass)}`,
+              })}
+              .value=${device.setback_offset ?? null}
+              .min=${SETBACK_OFFSET_MIN}
+              .max=${SETBACK_OFFSET_MAX}
+              @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
+                this._onSetbackOffsetChange(id, e.detail.value)}
+            ></rs-number-field>`
+          : nothing
+      }
+      ${
         !isTrv && idle === "setback" && this.selectedTempSensor
           ? html`<rs-list-row
               switch
@@ -738,21 +774,23 @@ export class RsDeviceSection extends LitElement {
   /** Direct valve control needs the room sensor; offered when the TRV has number entities. */
   private _showValveFields(device: DeviceConfig): boolean {
     if (device.type !== "trv" || !this.selectedTempSensor) return false;
-    const hasValve = !!device.valve_opening_entity && !!device.valve_closing_entity;
-    return hasValve || this._deviceNumberEntities(device.entity_id).length > 0;
+    return hasDirectValve(device) || this._deviceNumberEntities(device.entity_id).length > 0;
   }
 
   private _renderValveGroup(device: DeviceConfig) {
     const l = this.hass.language;
     const id = device.entity_id;
     const numbers = this._deviceNumberEntities(id);
-    const hasValve = !!device.valve_opening_entity && !!device.valve_closing_entity;
+    const hasValve = hasDirectValve(device);
     // A recognised pair needs no entity picking: one switch, the pickers stay for anything else
     const pair = this._detectValvePair(numbers);
     const idleOpening = device.valve_closing_mode === "idle_opening";
+    // The TRV has one valve position entity and no second value (Bosch BTH-RA pi_heating_demand)
+    const single = device.valve_closing_mode === "single";
     const asToggle =
       !!pair &&
       !idleOpening &&
+      !single &&
       (!device.valve_opening_entity ||
         (device.valve_opening_entity === pair[0] && device.valve_closing_entity === pair[1]));
     const show = this._showValveFields(device);
@@ -787,30 +825,41 @@ export class RsDeviceSection extends LitElement {
       }
       ${
         show && !asToggle
-          ? html`<rs-field .info=${localize("devices.valve_opening_info", l)}>
+          ? html`<rs-field
+                .info=${localize(single ? "devices.valve_single_info" : "devices.valve_opening_info", l)}
+              >
                 ${picker(
                   device.valve_opening_entity ?? "",
-                  localize("devices.valve_opening_entity", l),
+                  localize(
+                    single ? "devices.valve_single_entity" : "devices.valve_opening_entity",
+                    l,
+                  ),
                   (v) => this._onValveOpeningChange(id, v, numbers),
                 )}
               </rs-field>
-              <rs-field
-                .info=${localize(
-                  idleOpening ? "devices.valve_idle_opening_info" : "devices.valve_closing_info",
-                  l,
-                )}
-              >
-                ${picker(
-                  device.valve_closing_entity ?? "",
-                  localize(
-                    idleOpening
-                      ? "devices.valve_idle_opening_entity"
-                      : "devices.valve_closing_entity",
-                    l,
-                  ),
-                  (v) => this._onValveClosingChange(id, v),
-                )}
-              </rs-field>
+              ${
+                single
+                  ? nothing
+                  : html`<rs-field
+                      .info=${localize(
+                        idleOpening
+                          ? "devices.valve_idle_opening_info"
+                          : "devices.valve_closing_info",
+                        l,
+                      )}
+                    >
+                      ${picker(
+                        device.valve_closing_entity ?? "",
+                        localize(
+                          idleOpening
+                            ? "devices.valve_idle_opening_entity"
+                            : "devices.valve_closing_entity",
+                          l,
+                        ),
+                        (v) => this._onValveClosingChange(id, v),
+                      )}
+                    </rs-field>`
+              }
               <rs-field
                 .label=${localize("devices.valve_closing_mode", l)}
                 .info=${localize("devices.valve_closing_mode_info", l)}
@@ -826,11 +875,32 @@ export class RsDeviceSection extends LitElement {
                       value: "idle_opening",
                       label: localize("devices.valve_closing_mode_idle_opening", l),
                     },
+                    {
+                      value: "single",
+                      label: localize("devices.valve_closing_mode_single", l),
+                    },
                   ],
-                  idleOpening ? "idle_opening" : "closing_degree",
+                  single ? "single" : idleOpening ? "idle_opening" : "closing_degree",
                   (v) => this._onValveClosingModeChange(id, v),
                 )}
               </rs-field>`
+          : nothing
+      }
+      ${
+        show && hasValve && single
+          ? html`<rs-list-row
+              switch
+              wrap
+              .heading=${localize("devices.valve_thermostat_off", l)}
+              .checked=${device.valve_thermostat_off ?? false}
+              @toggle-changed=${(e: CustomEvent<boolean>) =>
+                this._onValveThermostatOffChange(id, e.detail)}
+            >
+              <rs-info-icon
+                slot="end"
+                .text=${localize("devices.valve_thermostat_off_info", l)}
+              ></rs-info-icon>
+            </rs-list-row>`
           : nothing
       }
       ${
@@ -1076,6 +1146,7 @@ export class RsDeviceSection extends LitElement {
         delete updated.valve_opening_entity;
         delete updated.valve_closing_entity;
         delete updated.valve_closing_mode;
+        delete updated.valve_thermostat_off;
       }
       return updated;
     });
@@ -1102,6 +1173,31 @@ export class RsDeviceSection extends LitElement {
       return updated;
     });
     this._fireDeviceChanged(newDevices);
+  }
+
+  /** Setback distance without an own value, as the backend picks it (device_utils.get_setback_offset). */
+  private _autoSetbackOffset(device: DeviceConfig): number {
+    const direct = device.setpoint_mode === "direct" && !hasDirectValve(device);
+    return device.type === "trv" && direct && this.selectedTempSensor ? 0 : IDLE_SETBACK_OFFSET_C;
+  }
+
+  private _onSetbackOffsetChange(entityId: string, value: number | null): void {
+    this._fireDeviceChanged(
+      this.devices.map((d) => {
+        if (d.entity_id !== entityId) return d;
+        // Emptied: drop the key, so an older release still accepts the device on save
+        const next: DeviceConfig = { ...d };
+        delete next.setback_offset;
+        if (value === null) return next;
+        return {
+          ...next,
+          setback_offset: Math.max(
+            SETBACK_OFFSET_MIN,
+            Math.min(SETBACK_OFFSET_MAX, Math.round(value * 100) / 100),
+          ),
+        };
+      }),
+    );
   }
 
   private _onSetbackAutoOffChange(entityId: string, enabled: boolean): void {
@@ -1133,6 +1229,25 @@ export class RsDeviceSection extends LitElement {
     const celsius = Math.max(-10, Math.min(10, Math.round(value * 100) / 100));
     this._fireDeviceChanged(
       this.devices.map((d) => (d.entity_id === entityId ? { ...d, setpoint_offset: celsius } : d)),
+    );
+  }
+
+  private _onMaxBoostChange(entityId: string, value: number | null): void {
+    this._fireDeviceChanged(
+      this.devices.map((d) => {
+        if (d.entity_id !== entityId) return d;
+        // Emptied: drop the key, so an older release still accepts the device on save
+        const next: DeviceConfig = { ...d };
+        delete next.max_boost;
+        if (value === null) return next;
+        return {
+          ...next,
+          max_boost: Math.max(
+            MAX_BOOST_MIN,
+            Math.min(MAX_BOOST_MAX, Math.round(value * 100) / 100),
+          ),
+        };
+      }),
     );
   }
 
@@ -1180,7 +1295,9 @@ export class RsDeviceSection extends LitElement {
       .map((e) => e.entity_id);
     // Not every number of a TRV is a valve degree (calibration, external temperature input);
     // renamed or translated entity ids fall back to all numbers of the device
-    const valve = numbers.filter((eid) => /valve|opening|closing|ventil|vanne/.test(eid));
+    const valve = numbers.filter((eid) =>
+      /valve|opening|closing|heating_demand|ventil|vanne/.test(eid),
+    );
     return valve.length ? valve : numbers;
   }
 
@@ -1202,6 +1319,7 @@ export class RsDeviceSection extends LitElement {
         delete updated.valve_opening_entity;
         delete updated.valve_closing_entity;
         delete updated.valve_closing_mode;
+        delete updated.valve_thermostat_off;
         if (pair) [updated.valve_opening_entity, updated.valve_closing_entity] = pair;
         return updated;
       }),
@@ -1220,9 +1338,11 @@ export class RsDeviceSection extends LitElement {
           delete updated.valve_opening_entity;
           delete updated.valve_closing_entity;
           delete updated.valve_closing_mode;
+          delete updated.valve_thermostat_off;
           return updated;
         }
         updated.valve_opening_entity = value;
+        if (updated.valve_closing_mode === "single") return updated;
         if (!updated.valve_closing_entity && closing) updated.valve_closing_entity = closing;
         return updated;
       }),
@@ -1241,17 +1361,33 @@ export class RsDeviceSection extends LitElement {
     );
   }
 
+  private _onValveThermostatOffChange(entityId: string, enabled: boolean): void {
+    this._fireDeviceChanged(
+      this.devices.map((d) => {
+        if (d.entity_id !== entityId) return d;
+        const updated = { ...d };
+        // The default stays unstored, so devices of everyone else keep their saved form
+        if (enabled) updated.valve_thermostat_off = true;
+        else delete updated.valve_thermostat_off;
+        return updated;
+      }),
+    );
+  }
+
   private _onValveClosingModeChange(entityId: string, value: string): void {
     const current = this.devices.find((d) => d.entity_id === entityId)?.valve_closing_mode;
-    if (value !== "closing_degree" && value !== "idle_opening") return;
+    if (value !== "closing_degree" && value !== "idle_opening" && value !== "single") return;
     if (value === (current ?? "closing_degree")) return;
     this._fireDeviceChanged(
       this.devices.map((d) => {
         if (d.entity_id !== entityId) return d;
         const updated = { ...d };
         // The default stays unstored, so devices of everyone else keep their saved form
-        if (value === "idle_opening") updated.valve_closing_mode = "idle_opening";
-        else delete updated.valve_closing_mode;
+        if (value === "closing_degree") delete updated.valve_closing_mode;
+        else updated.valve_closing_mode = value;
+        // A single valve position entity has no second value; only it offers "Thermostat stays off"
+        if (value === "single") delete updated.valve_closing_entity;
+        else delete updated.valve_thermostat_off;
         return updated;
       }),
     );

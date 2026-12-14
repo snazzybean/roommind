@@ -152,6 +152,17 @@ class TestReadPositions:
 
         assert result.shading_factor == 1.0
         assert result.positions == []
+        assert result.unreadable is False
+
+    def test_covers_without_any_position_are_unreadable(self):
+        hass = _make_hass()
+        orch = CoverOrchestrator(hass, _make_cover_manager(), _make_model_manager())
+        hass.states.get = MagicMock(return_value=None)
+
+        result = orch.read_positions("living_room", _make_room(covers=["cover.blind1"]))
+
+        assert result.positions == []
+        assert result.unreadable is True
 
     def test_unavailable_cover_skipped(self):
         hass = _make_hass()
@@ -166,6 +177,7 @@ class TestReadPositions:
         result = orch.read_positions("living_room", room)
 
         assert result.positions == [80]
+        assert result.unreadable is False
         cm.update_position.assert_called_once_with("living_room", 80, override_minutes=60)
 
     def test_closed_state_fallback(self):

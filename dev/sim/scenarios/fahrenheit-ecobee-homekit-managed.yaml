@@ -1,0 +1,18 @@
+name: fahrenheit-ecobee-homekit-managed
+extends: fahrenheit-ecobee-homekit
+description: >
+  The HomeKit Ecobees of fahrenheit-ecobee-homekit without room sensors (Managed Mode). The
+  range device upstairs gets 21.0/24.5 °C as 69.8/76.1 °F and shows them as 70/76; v2.2.0
+  compared exactly and sent the same range every cycle (5759 no-ops in 2 days, 120/h). A
+  value the device keeps rounded now counts as set, as for single setpoints since #589 (#544).
+refs: [544, 589]
+tags: [fahrenheit, setpoint, managed]
+roommind:
+  rooms:
+    main_floor:
+      temperature_sensor: ""
+    upstairs:
+      temperature_sensor: ""
+expect+:
+  - {metric: device.redundant_commands, entity_id: climate.upstairs, max: 20, label: a range kept rounded is not resent}
+  - {metric: device.redundant_commands, entity_id: climate.main_floor, max: 20, label: a single setpoint kept rounded is not resent}

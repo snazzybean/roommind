@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -341,3 +341,37 @@ async def test_room_switch_off_ends_a_running_dry_and_gives_the_setback_back(has
     assert room["ac_dry_active"] is False
     assert _ac_calls(calls) == [("set_temperature", {"hvac_mode": "cool", "temperature": 27.0})]
     assert devices[AC].state == "cool"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("control_active", "sent"), [(True, True), (False, False)])
+async def test_unit_removed_from_the_config_is_given_back_once(hass, mock_config_entry, control_active, sent):
+    ghost = "climate.removed_ac"
+    settings = {
+        "ac_dry_state": {ghost: {"area_id": AREA, "since": 1.0}},
+        "climate_control_active": control_active,
+    }
+    coordinator, store, _, _, calls = _setup(hass, mock_config_entry, AC_ROOM, settings=settings, **{ghost: _ac("dry")})
+    await _cycle(coordinator)
+    assert any(eid == ghost for _, eid, _ in calls) is sent
+    assert not coordinator._ac_dry.is_running(ghost)
+    assert _saved(store, "ac_dry_state")[-1].get(ghost) is None
+
+
+@pytest.mark.asyncio
+async def test_unit_of_a_deleted_room_leaves_dry(hass, mock_config_entry):
+    coordinator, store, devices, _, calls = _setup(hass, mock_config_entry, AC_ROOM)
+    assert (await _cycle(coordinator))["ac_dry_active"] is True
+    assert devices[AC].state == "dry"
+    calls.clear()
+
+    store.get_room.return_value = None
+    assert coordinator.note_room_deleted(AREA, AC_ROOM)
+    store.get_rooms.return_value = {}
+    with patch("homeassistant.helpers.entity_registry.async_get", return_value=MagicMock(entities={})):
+        coordinator._forget_room(AREA)
+    await coordinator._async_update_data()
+
+    assert devices[AC].state == "off"
+    assert not coordinator._ac_dry.is_running(AC)
+    assert _saved(store, "ac_dry_state")[-1].get(AC) is None

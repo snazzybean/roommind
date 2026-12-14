@@ -115,6 +115,43 @@ export async function fetchScheduleItem(
   return items.find((item) => item.id === itemId) ?? null;
 }
 
+export interface ScheduleChange {
+  change_type: "added" | "updated" | "removed";
+  item: StorageScheduleItem;
+}
+
+/** What the last change in a `schedule/subscribe` event says about one item: its new state, null when removed. */
+export function itemFromChanges(
+  changes: ScheduleChange[],
+  itemId: string,
+): { item: StorageScheduleItem | null } | undefined {
+  const mine = changes.filter((c) => c.item?.id === itemId);
+  const last = mine[mine.length - 1];
+  if (!last) return undefined;
+  return { item: last.change_type === "removed" ? null : last.item };
+}
+
+/**
+ * Keeps one storage item current: `onItem` gets the item at once and on every change (also our
+ * own saves), null when it is deleted. Admin only; rejects where the command or the connection
+ * is missing, the caller then works without it.
+ */
+export async function subscribeScheduleItem(
+  hass: HomeAssistant,
+  itemId: string,
+  onItem: (item: StorageScheduleItem | null) => void,
+): Promise<() => void> {
+  const connection = hass.connection;
+  if (!connection?.subscribeMessage) throw new CodedError("schedule_no_subscribe");
+  return connection.subscribeMessage<ScheduleChange[]>(
+    (changes) => {
+      const hit = itemFromChanges(changes, itemId);
+      if (hit) onItem(hit.item);
+    },
+    { type: "schedule/subscribe" },
+  );
+}
+
 /**
  * `update` replaces the whole item: name, icon (dropped if not sent) and all seven days.
  * Returns the item as Home Assistant stored it.

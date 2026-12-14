@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
+from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
+from custom_components.roommind import const
 from custom_components.roommind.const import (
+    ROOMMIND_CONTEXT_ID,
+    async_device_call,
     build_override_live,
     is_override_active,
     is_override_suppressed,
+    presence_override_mode,
 )
 
 
@@ -65,6 +73,26 @@ class TestIsOverrideSuppressed:
         assert is_override_suppressed({}, {"presence_clears_override": True}, True) is True
 
 
+class TestPresenceOverrideMode:
+    """keep / pause / end from presence_clears_override and presence_ends_override."""
+
+    @pytest.mark.parametrize(
+        ("settings", "mode"),
+        [
+            ({}, "keep"),
+            ({"presence_clears_override": True}, "pause"),
+            ({"presence_ends_override": True}, "end"),
+            ({"presence_clears_override": True, "presence_ends_override": True}, "end"),
+        ],
+    )
+    def test_mode(self, settings, mode):
+        assert presence_override_mode(settings) == mode
+
+    def test_end_does_not_pause(self):
+        settings = {"presence_clears_override": True, "presence_ends_override": True}
+        assert is_override_suppressed({}, settings, True) is False
+
+
 class TestBuildOverrideLive:
     """Unit tests for build_override_live (#306)."""
 
@@ -105,3 +133,66 @@ class TestBuildOverrideLive:
         assert live["override_active"] is False
         assert live["override_heat"] is None
         assert live["override_cool"] is None
+
+
+class TestAsyncDeviceCall:
+    """A device call waits for the device, but not forever (#567)."""
+
+    @pytest.mark.asyncio
+    async def test_passes_the_call_on_blocking_with_roommind_context(self):
+        hass = MagicMock()
+        hass.services.async_call = AsyncMock()
+        await async_device_call(hass, "climate", "set_temperature", {"entity_id": "climate.trv", "temperature": 21})
+        args, kwargs = hass.services.async_call.call_args
+        assert args == ("climate", "set_temperature", {"entity_id": "climate.trv", "temperature": 21})
+        assert kwargs["blocking"] is True
+        assert kwargs["context"].parent_id == ROOMMIND_CONTEXT_ID
+
+    @pytest.mark.asyncio
+    async def test_a_device_that_never_answers_fails_after_the_timeout(self, monkeypatch):
+        monkeypatch.setattr(const, "DEVICE_CALL_TIMEOUT_S", 0.01)
+        cancelled = asyncio.Event()
+
+        async def never_answers(*_args, **_kwargs):
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        hass = MagicMock()
+        hass.services.async_call = AsyncMock(side_effect=never_answers)
+        with pytest.raises(TimeoutError, match="no answer from the device within"):
+            await asyncio.wait_for(async_device_call(hass, "climate", "set_hvac_mode", {}), timeout=5)
+        assert cancelled.is_set()
+
+    @pytest.mark.asyncio
+    async def test_a_timeout_raised_by_the_device_itself_passes_unchanged(self):
+        hass = MagicMock()
+        hass.services.async_call = AsyncMock(side_effect=TimeoutError("integration timeout"))
+        with pytest.raises(TimeoutError, match="integration timeout"):
+            await async_device_call(hass, "number", "set_value", {})
+
+
+class TestOffOverride:
+    """An override that holds the room off has no targets (#637)."""
+
+    def test_active_without_targets(self):
+        room = {"override_heat": None, "override_cool": None, "override_type": "off", "override_until": None}
+        assert const.has_override(room) is True
+        assert const.is_override_off(room) is True
+        assert is_override_active(room) is True
+
+    def test_expired(self):
+        room = {"override_type": "off", "override_until": time.time() - 1}
+        assert const.has_override(room) is True
+        assert is_override_active(room) is False
+
+    def test_live_fields(self):
+        live = const.build_override_live({"override_type": "off", "override_until": None})
+        assert live["override_active"] is True
+        assert live["override_type"] == "off"
+        assert live["override_heat"] is None and live["override_cool"] is None
+
+    def test_not_settable_through_override_set(self):
+        assert const.OVERRIDE_OFF not in const.OVERRIDE_TYPES

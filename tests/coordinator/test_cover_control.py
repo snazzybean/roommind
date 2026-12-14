@@ -304,6 +304,7 @@ class TestCoverageGaps:
         coordinator = _create_coordinator(hass, mock_config_entry)
 
         coordinator._model_manager.get_prediction_std = MagicMock(return_value=0.2)
+        coordinator._model_manager.is_solar_learned = MagicMock(return_value=True)
 
         result = coordinator._cover_orchestrator._idle_solar_model_confident("room1", 20.0, 15.0)
 
@@ -322,10 +323,20 @@ class TestCoverageGaps:
         coordinator = _create_coordinator(hass, mock_config_entry)
 
         coordinator._model_manager.get_prediction_std = MagicMock(return_value=0.8)
+        coordinator._model_manager.is_solar_learned = MagicMock(return_value=True)
 
         result = coordinator._cover_orchestrator._idle_solar_model_confident("room1", 20.0, 15.0)
 
         assert result is False
+
+    def test_idle_solar_model_confident_false_solar_not_learned(self, hass, mock_config_entry):
+        """A low prediction_std is not enough while beta_s still sits at its start value."""
+        coordinator = _create_coordinator(hass, mock_config_entry)
+
+        coordinator._model_manager.get_prediction_std = MagicMock(return_value=0.2)
+        coordinator._model_manager.is_solar_learned = MagicMock(return_value=False)
+
+        assert coordinator._cover_orchestrator._idle_solar_model_confident("room1", 20.0, 15.0) is False
 
     def test_idle_solar_model_confident_false_exception(self, hass, mock_config_entry):
         """Exception in get_prediction_std returns False."""

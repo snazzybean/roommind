@@ -19,7 +19,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.14"
 
       - name: Install dependencies
         run: |
@@ -53,7 +53,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.14"
 
       - name: Install dependencies
         run: |
@@ -61,14 +61,12 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Schedule-resolution timezone tests
-        # asyncio_mode is passed explicitly because this branch's base has no
-        # pytest asyncio config; matches how the suite is run elsewhere.
         # Only the pure schedule-resolution tests are swept across HA timezones.
         # MPC/solar tests are deliberately excluded: their decisions depend on
         # the absolute instant (sun position), so pinning a local wall clock
         # while sweeping the HA zone changes the *correct* answer — that is not a
         # timezone-correctness bug.
-        run: pytest tests/utils/test_schedule_utils.py -v -o asyncio_mode=auto
+        run: pytest tests/utils/test_schedule_utils.py -v
 
   frontend:
     name: Frontend type check
@@ -77,7 +75,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
 
@@ -87,7 +85,7 @@ jobs:
 
       - name: Type check
         working-directory: frontend
-        run: npx tsc --noEmit
+        run: npm run typecheck
 
       - name: ESLint
         working-directory: frontend
@@ -110,7 +108,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.14"
 
       - name: Install Python tools
         run: pip install ruff mypy

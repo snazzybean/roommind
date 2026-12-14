@@ -62,15 +62,21 @@ def _temps(data: dict[str, Any]) -> list[float]:
 
 @register("reject_values")
 class RejectValues(Quirk):
-    """Device-side validation (#396 Dyson Kelvin range, #162 Sonoff rejects 0)."""
+    """Device-side validation (#396 Dyson Kelvin range, #162 Sonoff rejects 0). ``silent``: the
+    integration takes the call without error and the device keeps its setpoint (#619).
+    ``mode_min``: a floor per hvac mode below the reported ``min_temp`` (#624, #628)."""
 
     def before_command(self, dev, service, data, now):  # noqa: ANN001, ANN201
         if service != "set_temperature":
             return None
         message = self.p.get("message", "value rejected by device")
+        refuse = CommandResult(True) if self.p.get("silent") else CommandResult(False, message)
+        floor = self.p.get("mode_min", {}).get(data.get("hvac_mode") or dev.hvac_mode)
         for value in _temps(data):
             if value in [float(v) for v in self.p.get("values", [])]:
-                return CommandResult(False, message)
+                return refuse
+            if floor is not None and value < float(floor):
+                return refuse
             kelvin = self.p.get("kelvin_range")
             if kelvin and not (kelvin[0] <= dev.to_c(value) + 273.15 <= kelvin[1]):
                 return CommandResult(False, message)
@@ -79,7 +85,9 @@ class RejectValues(Quirk):
 
 @register("duty_cycle")
 class DutyCycle(Quirk):
-    """Radio duty-cycle budget (#317 Homematic): too many frames per hour get rejected."""
+    """Radio duty-cycle budget (#317 Homematic): too many frames per hour get rejected.
+    ``charge_rejected``: a refused command still costs airtime (the CCU retries it, #626), so a
+    sender that repeats it keeps the budget exhausted."""
 
     def __init__(self, params: dict[str, Any]) -> None:
         super().__init__(params)
@@ -89,6 +97,8 @@ class DutyCycle(Quirk):
         while self.sent and now - self.sent[0] > 3600:
             self.sent.popleft()
         if len(self.sent) >= int(self.p.get("budget_per_hour", 30)):
+            if self.p.get("charge_rejected"):
+                self.sent.append(now)
             return CommandResult(False, self.p.get("reject_message", "duty cycle exhausted"))
         self.sent.append(now)
         return None
@@ -338,3 +348,99 @@ class LostOff(Quirk):
         self.lost = data.get("lost", 0)
         self.shown = data.get("shown")
         self.since = data.get("since")
+
+
+@register("setpoint_limit")
+class SetpointLimit(Quirk):
+    """The device keeps a setpoint within its own ``min``..``max``, narrower than the range the
+    integration reports: a Daikin heats up to 31 while HA shows 7..35 (#620), a Gree takes 8 and
+    keeps 16 (#617). The integration shows the sent value for ``report_after_s`` first (0: it
+    reads the device back at once)."""
+
+    def __init__(self, params: dict[str, Any]) -> None:
+        super().__init__(params)
+        self.shown: float | None = None
+        self.held: float | None = None
+        self.until = 0.0
+
+    def after_command(self, dev, service, data, now, result):  # noqa: ANN001, ANN201
+        if not result.ok or service != "set_temperature" or data.get("temperature") is None:
+            return
+        sent = dev.target
+        kept = min(max(sent, float(self.p.get("min", dev.min_temp))), float(self.p.get("max", dev.max_temp)))
+        self.shown = None
+        if kept == sent:
+            return
+        dev.target = kept
+        if float(self.p.get("report_after_s", 0)) > 0:
+            self.shown, self.held = sent, kept
+            self.until = now + float(self.p["report_after_s"])
+
+    def transform_attributes(self, dev, attrs, now):  # noqa: ANN001, ANN201
+        if self.shown is None or now >= self.until or dev.target != self.held:
+            self.shown = None
+            return attrs
+        return {**attrs, "temperature": self.shown}
+
+    def snapshot(self):  # noqa: ANN201
+        return {"shown": self.shown, "held": self.held, "until": self.until}
+
+    def restore(self, data):  # noqa: ANN001, ANN201
+        self.shown, self.held = data.get("shown"), data.get("held")
+        self.until = data.get("until", 0.0)
+
+
+@register("write_cache")
+class WriteCache(Quirk):
+    """The integration shows a written setpoint as sent while the device keeps it on its own
+    ``device_step`` grid (``rounding`` floor or nearest) and reports that ``report_after_s``
+    later (ZHA: zigpy caches the written value, a SONOFF TRVZB answered 23.9 with 23.5; #589).
+    A turn on the device shows at once."""
+
+    def __init__(self, params: dict[str, Any]) -> None:
+        super().__init__(params)
+        self.shown: float | None = None
+        self.held: float | None = None
+        self.until = 0.0
+
+    def after_command(self, dev, service, data, now, result):  # noqa: ANN001, ANN201
+        if not result.ok or service != "set_temperature" or data.get("temperature") is None:
+            return
+        sent = float(data["temperature"])
+        step = float(self.p.get("device_step", 0.5))
+        cells = sent / step + 1e-9
+        kept = (cells // 1 if self.p.get("rounding", "floor") == "floor" else round(cells)) * step
+        dev.target = round(min(max(kept, dev.min_temp), dev.max_temp), 2)
+        self.shown, self.held = sent, dev.target
+        self.until = now + float(self.p.get("report_after_s", 60))
+
+    def transform_attributes(self, dev, attrs, now):  # noqa: ANN001, ANN201
+        if self.shown is None or now >= self.until or dev.target != self.held:
+            self.shown = None
+            return attrs
+        return {**attrs, "temperature": self.shown}
+
+    def snapshot(self):  # noqa: ANN201
+        return {"shown": self.shown, "held": self.held, "until": self.until}
+
+    def restore(self, data):  # noqa: ANN001, ANN201
+        self.shown, self.held = data.get("shown"), data.get("held")
+        self.until = data.get("until", 0.0)
+
+
+@register("lost_valve_writes")
+class LostValveWrites(Quirk):
+    """Valve degree writes from ``after_s`` to ``after_s + for_s`` after HA start never reach the
+    TRV, while the call returns without error and the number entities keep the old degrees
+    (Zigbee2MQTT publishes the write, the Zigbee delivery fails behind a dead router; #640).
+    ``error``: the call fails with this message instead (ZHA waits for the answer, #626)."""
+
+    def before_command(self, dev, service, data, now):  # noqa: ANN001, ANN201
+        if not service.startswith("set_valve_"):
+            return None
+        since_start = now - dev.boot_time
+        after = float(self.p.get("after_s", 0))
+        if after <= since_start < after + float(self.p.get("for_s", 0)):
+            error = self.p.get("error")
+            return CommandResult(False, error) if error else CommandResult(True)
+        return None

@@ -3,10 +3,12 @@
  */
 
 export type ClimateMode = "auto" | "heat_only" | "cool_only";
+export type OverrideDurationMode = "schedule" | "minutes" | "permanent";
 
 export type RoomMode = "idle" | "heating" | "cooling";
 
-export type OverrideType = "boost" | "eco" | "custom";
+/** "off": a device was switched off on the device itself (#637); only the backend sets it. */
+export type OverrideType = "boost" | "eco" | "custom" | "off";
 
 export interface NotificationTarget {
   entity_id: string;
@@ -31,6 +33,15 @@ export interface SolarSensorLive {
   position: "inside" | "outside" | null;
 }
 
+/** A device whose battery is low or empty; `unreachable` = a battery device unavailable for an hour. */
+export interface BatteryIssue {
+  entity_id: string;
+  name: string;
+  state: "low" | "empty" | "unreachable";
+  /** Percent, null when only a low flag or nothing is known. */
+  level: number | null;
+}
+
 export interface RoomLiveData {
   current_temp: number | null;
   current_humidity: number | null;
@@ -52,6 +63,8 @@ export interface RoomLiveData {
   mpc_active: boolean;
   presence_away: boolean;
   occupancy_vacant?: boolean;
+  /** What set the target besides the schedule (backend TARGET_REASON_*), empty for the schedule. */
+  target_reason?: string;
   /** Air quality readings (#267), null without sensor or reading. */
   co2?: number | null;
   voc?: number | null;
@@ -75,6 +88,8 @@ export interface RoomLiveData {
   solar_sensor?: SolarSensorLive | null;
   /** RoomMind runs the room fan while the room heats or cools (#266). */
   room_fan_active?: boolean;
+  /** Devices with a low or empty battery, worst first (#229). */
+  battery?: BatteryIssue[];
   mold_risk_level: "ok" | "warning" | "critical";
   mold_surface_rh: number | null;
   mold_surface_temp: number | null;
@@ -87,6 +102,8 @@ export interface RoomLiveData {
   preheat?: { mode: "heating" | "cooling"; target: number; at: number } | null;
   /** Devices kept on at their setback target while the room is idle; `until` = earliest switch-off (Unix s). */
   setback?: { devices: string[]; until: number | null } | null;
+  /** An outdoor limit holds back the side the room needs now (#269); °C. */
+  outdoor_pause?: { mode: "heating" | "cooling"; outdoor: number; limit: number } | null;
   mold_prevention_delta: number;
   blind_position: number | null;
   cover_auto_paused: boolean;
@@ -142,13 +159,16 @@ export interface DeviceConfig {
   setback_auto_off?: boolean; // setback ends in off after an hour without demand, default off (#255)
   setpoint_mode?: "proportional" | "direct"; // default "proportional"
   setpoint_offset?: number; // °C added to the room target in direct mode, default 0
+  setback_offset?: number | null; // °C from the target while idle in setback, unset = 2 (0 for a direct TRV with room sensor)
+  max_boost?: number | null; // °C a proportional AC may be set past the target, unset/null = no own limit (#601)
   coil_dry?: "inherit" | "on" | "off"; // default "inherit"
   coil_dry_minutes?: number; // 0 = inherit global
   coil_dry_mode?: "" | "fan_only" | "dry"; // "" = inherit global
   coil_dry_fan_mode?: string; // "" = inherit global, "__keep__" = keep current
   valve_opening_entity?: string; // number entity for direct valve opening degree (0-100%)
   valve_closing_entity?: string; // number entity for direct valve closing degree (0-100%)
-  valve_closing_mode?: "closing_degree" | "idle_opening"; // idle_opening: the second entity is the opening while idle (SONOFF TRV-ZBT)
+  valve_closing_mode?: "closing_degree" | "idle_opening" | "single"; // idle_opening: the second entity is the opening while idle (SONOFF TRV-ZBT); single: no second entity (Bosch BTH-RA)
+  valve_thermostat_off?: boolean; // the TRV stays off while RoomMind holds its valve (Shelly TRV BLE takes a position only while off)
 }
 
 export type ConflictResolution =
@@ -168,11 +188,13 @@ export interface CompressorGroup {
   min_off_minutes: number;
   master_entity: string;
   master_schedule_entity?: string;
-  master_control_mode?: "hvac_mode" | "target_temperature" | "monitor";
+  master_control_mode?: "hvac_mode" | "target_temperature" | "setpoint_assist" | "monitor";
   master_comfort_temperature?: number;
   master_eco_temperature?: number;
   master_idle_temperature?: number;
   master_demand_offset?: number;
+  master_off_max_temperature?: number;
+  master_on_min_temperature?: number;
   conflict_resolution: ConflictResolution;
   action_script: string;
   enforce_uniform_mode: boolean;
@@ -278,6 +300,10 @@ export interface RoomConfig {
   /** Orchestration: expensive electricity prefers the primary source, cheap the AC. */
   heat_source_price_aware?: boolean;
   climate_control_enabled?: boolean;
+  override_duration_mode?: OverrideDurationMode;
+  override_duration_minutes?: number;
+  mold_enabled?: boolean;
+  mold_prevention_intensity?: "" | "light" | "medium" | "strong";
   live?: RoomLiveData;
 }
 
@@ -295,6 +321,8 @@ export interface PriceStatus {
 
 export interface GlobalSettings {
   outdoor_temp_sensor: string;
+  /** Boiler flow temperature, shown in the analytics only (#251). */
+  flow_temp_sensor?: string;
   price_entity?: string;
   outdoor_humidity_sensor: string;
   outdoor_cooling_min?: number;
@@ -314,6 +342,7 @@ export interface GlobalSettings {
   presence_persons?: string[];
   presence_away_action?: PresenceAwayAction;
   presence_clears_override?: boolean;
+  presence_ends_override?: boolean;
   schedule_off_action?: "eco" | "off";
   valve_protection_enabled?: boolean;
   valve_protection_interval_days?: number;
@@ -334,6 +363,7 @@ export interface GlobalSettings {
   mold_prevention_intensity?: "light" | "medium" | "strong";
   mold_prevention_notify_enabled?: boolean;
   mold_prevention_notify_targets?: NotificationTarget[];
+  battery_notify_enabled?: boolean;
   compressor_groups?: CompressorGroup[];
   room_order?: string[];
   group_by_floor?: boolean;
@@ -345,6 +375,11 @@ export interface GlobalSettings {
 export interface HassConnection {
   addEventListener(event: string, callback: () => void): void;
   removeEventListener(event: string, callback: () => void): void;
+  /** Resolves with the function that ends the subscription. */
+  subscribeMessage?<T>(
+    callback: (message: T) => void,
+    subscribeMessage: Record<string, unknown>,
+  ): Promise<() => void>;
 }
 
 export interface HomeAssistant {
@@ -356,6 +391,8 @@ export interface HomeAssistant {
   entities: Record<string, HassEntityRegistryEntry>;
   devices: Record<string, HassDeviceRegistryEntry>;
   language: string;
+  /** Profile settings; `time_format` is "language", "system", "12" or "24", `time_zone` "local" or "server". */
+  locale?: { language: string; time_format?: string; time_zone?: string };
   config: { unit_system: { temperature: string }; time_zone?: string };
   user?: { is_admin: boolean; name?: string };
   connection?: HassConnection;
@@ -417,6 +454,8 @@ export interface AnalyticsDataPoint {
   humidity?: number | null;
   /** Room CO2 in ppm (#267). */
   co2?: number | null;
+  /** Boiler flow temperature in °C, radiator rooms only (#251). */
+  flow_temp?: number | null;
   heat_target?: number | null;
   cool_target?: number | null;
   /** What set the target: "" schedule, else a TargetReason. */

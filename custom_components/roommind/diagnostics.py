@@ -11,8 +11,9 @@ from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import HomeAssistant
 
 from .const import DEFAULT_CONTROL_MODE, DOMAIN, HEATING_SYSTEM_RADIATOR, VERSION
-from .control.mpc_controller import _active_targets, _last_commands, _now, _sent_at
+from .control.mpc_controller import _active_targets, _last_commands, _now, _sent_at, boost_limits, setback_limits
 from .control.residual_heat import residual_tau
+from .utils.device_utils import get_all_entity_ids
 from .utils.history_store import DETAIL_FIELDS
 
 # v2 adds what a simulation needs to rebuild a setup (device capabilities, referenced
@@ -67,6 +68,8 @@ def _build_device_states(hass: HomeAssistant, devices: list[dict]) -> list[dict[
             "setback_auto_off": dev.get("setback_auto_off", False),
             "setpoint_mode": dev.get("setpoint_mode", "proportional"),
             "setpoint_offset": dev.get("setpoint_offset", 0.0),
+            "max_boost": dev.get("max_boost"),
+            "setback_offset": dev.get("setback_offset"),
             "coil_dry": dev.get("coil_dry", "inherit"),
             "coil_dry_minutes": dev.get("coil_dry_minutes", 0),
             "coil_dry_mode": dev.get("coil_dry_mode", ""),
@@ -74,6 +77,7 @@ def _build_device_states(hass: HomeAssistant, devices: list[dict]) -> list[dict[
             "valve_opening_entity": dev.get("valve_opening_entity", ""),
             "valve_closing_entity": dev.get("valve_closing_entity", ""),
             "valve_closing_mode": dev.get("valve_closing_mode", "closing_degree"),
+            "valve_thermostat_off": dev.get("valve_thermostat_off", False),
         }
         if state:
             attrs = state.attributes
@@ -251,6 +255,25 @@ def _build_valve_state(coordinator: Any) -> dict[str, Any]:
     return result
 
 
+def _person_aliases(settings: dict, rooms_config: dict[str, dict]) -> dict[str, str]:
+    """person.* entity -> person_1, person_2, ... in the order RoomMind lists them.
+
+    Exports end up in public issues: who is home stays readable, whose name it is does not.
+    """
+    persons = list(settings.get("presence_persons") or [])
+    for room in rooms_config.values():
+        persons += [p for p in room.get("presence_persons") or [] if p not in persons]
+    return {pid: f"person_{n}" for n, pid in enumerate(dict.fromkeys(persons), start=1)}
+
+
+def _with_person_aliases(data: dict, aliases: dict[str, str]) -> dict:
+    """A copy whose presence_persons list shows the aliases."""
+    if "presence_persons" not in data:
+        return dict(data)
+    persons = data.get("presence_persons") or []
+    return {**data, "presence_persons": [aliases.get(p, p) for p in persons]}
+
+
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: ConfigEntry) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
     data = hass.data.get(DOMAIN, {})
@@ -262,6 +285,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
 
     settings = store.get_settings()
     rooms_config = store.get_rooms()
+    aliases = _person_aliases(settings, rooms_config)
     live_states = coordinator.rooms if coordinator else {}
 
     # Build per-room diagnostics
@@ -341,7 +365,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
                     live_diag["schedule_state"] = ss.state if ss else "not_found"
 
         room_diag: dict[str, Any] = {
-            "config": dict(config),
+            "config": _with_person_aliases(config, aliases),
             "live": live_diag,
         }
 
@@ -376,6 +400,11 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
             cover = _build_cover_state(coordinator, area_id)
             if cover:
                 room_diag["cover"] = cover
+
+        if coordinator:
+            battery = coordinator._batteries.describe(get_all_entity_ids(devices))
+            if battery:
+                room_diag["battery"] = battery
 
         # Heat source orchestration state
         if coordinator and area_id in coordinator._heat_source_states:
@@ -447,7 +476,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
             "latitude": round(hass.config.latitude),
             "longitude": round(hass.config.longitude),
         },
-        "settings": {"control_mode": DEFAULT_CONTROL_MODE, **settings},
+        "settings": {"control_mode": DEFAULT_CONTROL_MODE, **_with_person_aliases(settings, aliases)},
         "rooms": rooms_diag,
         "outdoor": outdoor,
         "recent_history": recent_history,
@@ -457,12 +486,16 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
         "coil_dry_state": (coordinator._coil_dry_manager.get_state() if coordinator is not None else {}),
         # Live AC sensor offsets {entity: {"heat"|"cool"|"idle": [offset K, readings]}}; settings hold the last save
         "ac_head_offsets": (coordinator._head_offsets.get_state() if coordinator is not None else {}),
+        # Setback values devices take {entity: {"heat"|"cool": value, "unit": HA unit}} (#619)
+        "setback_limits": setback_limits.get_state(),
+        # Proportional AC setpoints refused/taken since the start {entity: {"heat"|"cool": [refused, taken]}} (#624)
+        "boost_limits": boost_limits.get_state(),
         "presence": {
             "enabled": settings.get("presence_enabled", False),
-            "persons": settings.get("presence_persons", []),
+            "persons": [aliases[pid] for pid in settings.get("presence_persons") or []],
             "person_states": {
-                pid: (s.state if (s := hass.states.get(pid)) else "unavailable")
-                for pid in settings.get("presence_persons", [])
+                aliases[pid]: (s.state if (s := hass.states.get(pid)) else "unavailable")
+                for pid in settings.get("presence_persons") or []
             },
         },
     }

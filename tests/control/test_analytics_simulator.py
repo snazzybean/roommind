@@ -1088,3 +1088,33 @@ def test_prediction_uses_the_run_system_of_the_heating_source(monkeypatch, run_s
     )
     assert seen["type"] == expected_type
     assert seen["min_run"] == expected_min_run
+
+
+@pytest.mark.parametrize(("devices", "expected"), [([], True), ([{"entity_id": "climate.trv", "type": "trv"}], False)])
+def test_prediction_knows_when_acs_heat_alone(monkeypatch, devices, expected):
+    """Like the controller: only a room heated by ACs alone gets the gentle heating fallback (#601)."""
+    import custom_components.roommind.control.analytics_simulator as sim_mod
+
+    seen: dict = {}
+    real_init = sim_mod.MPCOptimizer.__init__
+
+    def spy_init(self, *args, **kwargs):
+        seen.setdefault("ac_heats_alone", kwargs.get("ac_heats_alone"))
+        real_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(sim_mod.MPCOptimizer, "__init__", spy_init)
+    room_config = {"devices": [{"entity_id": "climate.ac", "type": "ac"}, *devices], "climate_mode": "heat_only"}
+    simulate_prediction(
+        model=RCModel(C=1.0, U=0.05, Q_heat=3.0, Q_cool=0.0, Q_solar=0.0),
+        estimator=ThermalEKF(),
+        target_forecast=[{"target_temp": 21.0}] * 5,
+        outdoor_series=[5.0] * 5,
+        current_temp=20.0,
+        window_open=False,
+        mpc_active=True,
+        room_config=room_config,
+        settings={},
+        all_points=[],
+        acs_can_heat=True,
+    )
+    assert seen["ac_heats_alone"] is expected
