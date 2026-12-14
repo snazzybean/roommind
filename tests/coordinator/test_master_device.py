@@ -520,10 +520,6 @@ class TestMasterDeviceControl:
                 }
             ]
         )
-        state = coordinator._compressor_manager.get_state("g1")
-        assert state is not None
-        state.setpoint_assist_owned_target_temperature = 17.5
-
         await coordinator._async_control_master_devices(
             {"living_room_abc12345": {"commanded_mode": "heating"}},
             {"living_room_abc12345": room},

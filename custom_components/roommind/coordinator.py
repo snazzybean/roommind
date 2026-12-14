@@ -4690,8 +4690,6 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 return
             if master_state.attributes.get("hvac_action") != "idle":
                 return
-            if current < group.master_on_min_temperature and not target_owned_by_roommind:
-                return
 
             target = current_temperature + group.master_demand_offset
         elif requested_action == "idle":
