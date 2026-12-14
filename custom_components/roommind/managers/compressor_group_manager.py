@@ -92,8 +92,8 @@ class CompressorGroupState:
     member_started_at: dict[str, float] = field(default_factory=dict)
     # The last heat or cool the master was really sent (in memory, None after a restart)
     master_last_active: str | None = None
-    # Setpoint-assist idle target set by RoomMind; an external low target is not raised.
-    setpoint_assist_idle_temperature: float | None = None
+    # Last target written by Setpoint assist; a matching low target may be raised again.
+    setpoint_assist_owned_target_temperature: float | None = None
     # Start delay / run-on: the action the rooms want, and since when (monotonic)
     delay_wanted: str | None = None
     delay_wanted_since: float | None = None

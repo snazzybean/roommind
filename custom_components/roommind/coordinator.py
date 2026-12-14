@@ -4673,72 +4673,51 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         current = self._master_setpoint_celsius(master_state)
         current_temperature = self._master_current_temperature_celsius(master_state)
         if current is None or current_temperature is None:
-            state.setpoint_assist_idle_temperature = None
             return
 
-        if master_state.state == "off":
-            state.setpoint_assist_idle_temperature = None
-            return
+        owned_target = state.setpoint_assist_owned_target_temperature
+        if owned_target is not None and abs(current - owned_target) > MASTER_TEMPERATURE_TOLERANCE:
+            state.setpoint_assist_owned_target_temperature = None
+            owned_target = None
+        target_owned_by_roommind = owned_target is not None
+
+        if master_state.state == "off" or current <= group.master_off_max_temperature:
+            if not target_owned_by_roommind:
+                return
 
         if requested_action == "heat":
             if master_state.attributes.get("hvac_action") in ("heating", "preheating"):
                 return
-            if current <= group.master_off_max_temperature:
-                if (
-                    state.setpoint_assist_idle_temperature is None
-                    or abs(current - state.setpoint_assist_idle_temperature) > MASTER_TEMPERATURE_TOLERANCE
-                ):
-                    return
-            elif current < group.master_on_min_temperature:
-                if (
-                    state.setpoint_assist_idle_temperature is None
-                    or abs(current - state.setpoint_assist_idle_temperature) > MASTER_TEMPERATURE_TOLERANCE
-                ):
-                    return
-            elif master_state.attributes.get("hvac_action") != "idle":
+            if master_state.attributes.get("hvac_action") != "idle":
+                return
+            if current < group.master_on_min_temperature and not target_owned_by_roommind:
                 return
 
             target = current_temperature + group.master_demand_offset
-            if abs(current - target) <= MASTER_TEMPERATURE_TOLERANCE:
+        elif requested_action == "idle":
+            if current < group.master_on_min_temperature:
                 return
-            if await self._async_master_call(
-                group,
-                "climate",
-                "set_temperature",
-                {"temperature": self._master_setpoint(master_state, target)},
-                quiet=True,
-            ):
-                _LOGGER.debug(
-                    "Setpoint-assist master '%s' (group '%s'): demand boost %.1f -> %.1f °C",
-                    group.master_entity,
-                    group.name,
-                    current,
-                    target,
-                )
+            target = current_temperature - group.master_demand_offset
+        else:
             return
 
-        if current <= group.master_off_max_temperature:
-            if (
-                state.setpoint_assist_idle_temperature is None
-                or abs(current - state.setpoint_assist_idle_temperature) > MASTER_TEMPERATURE_TOLERANCE
-            ):
-                state.setpoint_assist_idle_temperature = None
-            return
-
-        idle_target = state.setpoint_assist_idle_temperature
-        if idle_target is None or abs(current - idle_target) <= MASTER_TEMPERATURE_TOLERANCE:
-            idle_target = max(group.master_off_max_temperature, current_temperature - group.master_demand_offset)
-            state.setpoint_assist_idle_temperature = idle_target
-        if abs(current - idle_target) <= MASTER_TEMPERATURE_TOLERANCE:
+        if abs(current - target) <= MASTER_TEMPERATURE_TOLERANCE:
             return
         if await self._async_master_call(
             group,
             "climate",
             "set_temperature",
-            {"temperature": self._master_setpoint(master_state, idle_target)},
+            {"temperature": self._master_setpoint(master_state, target)},
             quiet=True,
         ):
-            return
+            state.setpoint_assist_owned_target_temperature = target
+            _LOGGER.debug(
+                "Setpoint-assist master '%s' (group '%s'): target %.1f -> %.1f °C",
+                group.master_entity,
+                group.name,
+                current,
+                target,
+            )
 
     def _master_target(self, group: CompressorGroupConfig, action: str) -> tuple[str, float | None] | None:
         """State the master entity should be in for *action*: (mode or on/off, setpoint or None).

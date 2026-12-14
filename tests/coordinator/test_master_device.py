@@ -335,8 +335,8 @@ class TestMasterDeviceControl:
         assert calls[0].args[2]["temperature"] == 15.0
 
     @pytest.mark.asyncio
-    async def test_setpoint_assist_lowers_an_existing_idle_target_by_delta(self, hass, mock_config_entry):
-        """Setpoint assist continues lowering its own idle target by one delta step."""
+    async def test_setpoint_assist_lowers_an_on_state_target_by_delta(self, hass, mock_config_entry):
+        """Setpoint assist lowers an on-state target by one current-temperature delta."""
         room = _room_with_device("living_room_abc12345", "climate.living_trv")
         master_state = _make_master_state("heat")
         master_state.attributes.update({"temperature": 18.5, "current_temperature": 18.5, "hvac_action": "heating"})
@@ -357,10 +357,6 @@ class TestMasterDeviceControl:
                 }
             ]
         )
-        state = coordinator._compressor_manager.get_state("g1")
-        assert state is not None
-        state.setpoint_assist_idle_temperature = 18.5
-
         await coordinator._async_control_master_devices(
             {"living_room_abc12345": {"commanded_mode": "idle"}},
             {"living_room_abc12345": room},
@@ -463,11 +459,11 @@ class TestMasterDeviceControl:
         assert calls[0].args[2]["temperature"] == 21.0
 
     @pytest.mark.asyncio
-    async def test_setpoint_assist_can_raise_its_own_idle_target(self, hass, mock_config_entry):
-        """A low target set by Setpoint assist can be raised; an external one remains locked out."""
+    async def test_setpoint_assist_raises_a_target_above_the_off_gate(self, hass, mock_config_entry):
+        """A target above the off gate can be raised from the current temperature."""
         room = _room_with_device("living_room_abc12345", "climate.living_trv")
         master_state = _make_master_state("heat")
-        master_state.attributes.update({"temperature": 15.0, "current_temperature": 18.0, "hvac_action": "idle"})
+        master_state.attributes.update({"temperature": 17.5, "current_temperature": 18.0, "hvac_action": "idle"})
         hass.states.get = MagicMock(return_value=master_state)
         hass.services.async_call = AsyncMock()
         hass.data = {"roommind": {"store": _make_store_mock({})}}
@@ -487,7 +483,7 @@ class TestMasterDeviceControl:
         )
         state = coordinator._compressor_manager.get_state("g1")
         assert state is not None
-        state.setpoint_assist_idle_temperature = 15.0
+        state.setpoint_assist_owned_target_temperature = 17.5
 
         await coordinator._async_control_master_devices(
             {"living_room_abc12345": {"commanded_mode": "heating"}},
