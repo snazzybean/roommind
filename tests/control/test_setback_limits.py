@@ -254,3 +254,56 @@ async def test_a_retry_held_back_by_the_backoff_is_still_sent_before_the_next_st
         await _idle(hass)
         clock[0] += 30
     assert [d["temperature"] for d in _sent(hass)][:4] == [16.0, 16.0, 17.0, 17.0]
+
+
+@pytest.mark.asyncio
+async def test_a_unit_rejecting_below_heat_min_without_reporting_steps_and_turns_off(clock):
+    """#628: HA validation error does not update last_reported; unit must step to 17 then turn off."""
+    unit = _Unit(20.0, clock, reported=False)
+    unit.report_at = clock[0] - 10.0
+    hass = _setup(unit)
+
+    async def reject_below_18(_domain, service, data, **_kwargs):
+        if service == "set_temperature" and data["temperature"] < 18.0:
+            raise Exception("below the 18.0 °C minimum for hvac_mode heat")
+
+    hass.services.async_call.side_effect = reject_below_18
+
+    assert not await _idle(hass)
+    clock[0] += C + 1
+    assert not await _idle(hass)  # retries 16.0 once
+    clock[0] += C + 1
+    assert not await _idle(hass)  # steps to 17.0
+    clock[0] += C + 1
+    assert not await _idle(hass)  # retries 17.0 once
+    clock[0] += C + 1
+    assert not await _idle(hass)  # turns off
+
+    setbacks = [d["temperature"] for d in _sent(hass)][:4]
+    assert setbacks == [16.0, 16.0, 17.0, 17.0]
+    assert _sent(hass, "set_hvac_mode")[-1]["hvac_mode"] == "off"
+
+
+@pytest.mark.asyncio
+async def test_a_unit_rejecting_16_without_reporting_accepts_17_and_holds(clock):
+    """#628: when 16 fails validation without a state report but 17 is accepted, 17 is sent and held."""
+    unit = _Unit(20.0, clock, reported=False)
+    unit.report_at = clock[0] - 10.0
+    hass = _setup(unit)
+
+    async def reject_below_17(_domain, service, data, **_kwargs):
+        if service == "set_temperature" and data["temperature"] < 17.0:
+            raise Exception("below the 17.0 °C minimum for hvac_mode heat")
+        if service == "set_temperature":
+            unit.setpoint = data["temperature"]
+            unit.report_at = clock[0]
+
+    hass.services.async_call.side_effect = reject_below_17
+
+    assert not await _idle(hass)
+    clock[0] += C + 1
+    assert not await _idle(hass)
+    clock[0] += C + 1
+    assert await _idle(hass)
+    assert [d["temperature"] for d in _sent(hass)] == [16.0, 16.0, 17.0]
+    assert _sent(hass, "set_hvac_mode") == []
