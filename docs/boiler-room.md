@@ -4,18 +4,25 @@
 
 ## Szybki poradnik
 
-1. **Źródła ciepła → Dodaj źródło ciepła.** Tworzy kotłownię i od razu otwiera edytor schematu.
-2. **Gotowe układy.** Wybierz układ najbliższy Twojej kotłowni (kocioł na pellet z podajnikiem z lewej,
-   retortowy z prawej, zasypowy z buforem, gaz ze sprzęgłem, pompa ciepła z buforem, pellet + kominek).
-   Potem popraw szczegóły w sekcjach *Kocioł*, *Hydraulika*, *Ciepła woda* i *Dodatkowe źródła*.
+1. **Źródła ciepła → Dodaj źródło ciepła.** Okno pyta o gotowy układ albo *Pusty schemat* (sam kocioł
+   wybranego typu po lewej). Po dodaniu pierwszego źródła przycisk znika – jedna kotłownia wystarcza.
+2. **Dodaj do schematu.** Klikasz po kolei to, co masz: podajnik, komin, wentylator, naczynie, STS, pompę CO,
+   ochronę powrotu, bufor / sprzęgło / wymiennik, bojler (z wężownicą lub elektryczny), cyrkulację, grzałki,
+   solary, drugie źródło i obiegi. Element, który czegoś wymaga, dodaje to sam (solary → bojler z dwiema
+   wężownicami lub bufor, grzałka w buforze → bufor…). Każdy element usuniesz krzyżykiem w jego okienku.
 3. **Klikaj elementy.** Kliknięcie kotła, pompy, zaworu, zasobnika czy bojlera otwiera po prawej jego
    okienko: przypisujesz encję z Home Assistant i ustawiasz parametry tego elementu.
 4. **Obiegi i pokoje.** „+ Grzejniki”, „+ Podłogówka”… dodaje obieg w najprostszej postaci – bez pompy,
    zaworu i czujników. Edytor zwija się, a nowy obieg ustawia się na środku rysunku. Pompę, zawór
    mieszający i czujniki dodajesz tylko tam, gdzie naprawdę są. Zaznacz pokoje zasilane z obiegu –
    ich głowice i termostaty podłogówki przypiszą się same.
-5. **Zapisz schemat.** Typ kotła, encje i ustawienia trafiają wprost do konfiguracji źródła ciepła;
-   okno ustawień (ikona trybika: paliwo, koszty, konserwacja, alarmy) pokazuje te same wartości.
+5. **Zapisz schemat.** Typ kotła, encje i ustawienia trafiają wprost do konfiguracji źródła ciepła.
+6. **Ustawienia › Kotłownia** (ikona trybika na karcie prowadzi tam): paliwo i ceny (węgiel, pellet, drewno,
+   gaz, olej, prąd), liczniki gazu/oleju/energii, bojler elektryczny lub grzałka CWU (licznik albo czas pracy ×
+   moc), prąd kotłowni (pompy, sterownik), konserwacja i alarmy. Koszty prądu doliczają się do kosztu
+   całkowitego; cena 0 = cena z encji ceny prądu.
+7. **Filtrowanie encji** (pytanie przy pierwszym uruchomieniu, potem Ustawienia › Ogólne): listy wyboru
+   pokazują tylko pasujące encje, np. same czujniki temperatury dla temperatury.
 
 ### Co widać na żywo
 

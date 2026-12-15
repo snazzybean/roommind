@@ -16,6 +16,7 @@ export type SettingsCategoryId =
   | "mold"
   | "valve"
   | "compressor"
+  | "heat_plants"
   | "coil_dry"
   | "notifications"
   | "reset";
@@ -94,6 +95,12 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         icon: "mdi:brain",
         title: "settings.learning_title",
         intro: "settings.intro.learning",
+      },
+      {
+        id: "heat_plants",
+        icon: "mdi:water-boiler",
+        title: "settings.heat_plants_title",
+        intro: "settings.intro.heat_plants",
       },
       {
         id: "compressor",

@@ -1188,5 +1188,15 @@
   "analytics.dehumidifying_period": "Dehumidifying",
   "analytics.humidify_target": "Humidify target",
   "analytics.dehumidify_target": "Dehumidify target",
-  "analytics.humidity_on_target": "{pct} on target"
+  "analytics.humidity_on_target": "{pct} on target",
+  "settings.heat_plants_title": "Boiler room",
+  "settings.intro.heat_plants": "Advanced settings of the heat source: fuel and prices, meters, electric water heater, maintenance and alarms. The schematic itself is edited on the Heat Sources tab.",
+  "settings.entity_filter": "Filter entities in pickers",
+  "settings.entity_filter_hint": "On: a picker shows only fitting entities, e.g. only temperature sensors for a temperature or only energy meters for a meter. Off: every entity of the domain.",
+  "panel.entity_filter_question.title": "Filter entities?",
+  "panel.entity_filter_question.body": "When you pick an entity (sensor, pump, meter), RoomMind can show only the ones that fit: temperature sensors for a temperature, energy meters for a meter and so on. You can change this any time under Settings › General.",
+  "panel.entity_filter_question.yes": "Yes, show only fitting ones",
+  "panel.entity_filter_question.no": "No, show all",
+  "settings.summary.heat_plants": "{count} heat sources",
+  "settings.summary.heat_plants_one": "1 heat source"
 }

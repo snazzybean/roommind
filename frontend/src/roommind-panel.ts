@@ -31,6 +31,8 @@ import "./components/schedule/rs-schedule-editor";
 import "./components/schedule/rs-schedule-overview";
 import type { RsScheduleEditor } from "./components/schedule/rs-schedule-editor";
 import "./components/shared/rs-icon-button";
+import "./components/shared/rs-edit-dialog";
+import { setEntityFilterEnabled } from "./utils/entity-filter";
 import { tr } from "./utils/i18n";
 
 type TabId = "areas" | "heat_plants" | "analytics" | "schedules" | "settings";
@@ -111,6 +113,9 @@ export class RoomMindPanel extends LitElement {
   @state() private _elementsLoaded = false;
   @state() private _settingsCategory = "";
   @state() private _wide = window.innerWidth >= SETTINGS_WIDE_MIN;
+  /** Entity filter setting; null = never answered, asked once after the first load. */
+  @state() private _entityFilter: boolean | null = true;
+  private _filterAnswered = false;
 
   private _refreshInterval?: ReturnType<typeof setInterval>;
   private _roomsFetchId = 0;
@@ -492,7 +497,37 @@ export class RoomMindPanel extends LitElement {
       }
 
       <div class="content">${this._renderTab()}</div>
+      ${this._roomsLoaded && this._entityFilter === null ? this._renderFilterQuestion() : nothing}
     `;
+  }
+
+  /** Asked once: should entity pickers show only fitting entities? */
+  private _renderFilterQuestion() {
+    const l = this.hass.language;
+    const answer = async (on: boolean) => {
+      if (this._filterAnswered) return;
+      this._filterAnswered = true;
+      this._entityFilter = on;
+      setEntityFilterEnabled(on);
+      try {
+        await this.hass.callWS({ type: "roommind/settings/save", entity_filter: on });
+      } catch (err) {
+        showToast(this, errorText(err, localize("error.unknown", l), l), l);
+      }
+    };
+    return html`<rs-edit-dialog
+      open
+      compact
+      icon="mdi:filter-outline"
+      .heading=${localize("panel.entity_filter_question.title", l)}
+      @rs-dialog-closed=${() => void answer(true)}
+    >
+      <p>${localize("panel.entity_filter_question.body", l)}</p>
+      <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+        <ha-button @click=${() => void answer(false)}>${localize("panel.entity_filter_question.no", l)}</ha-button>
+        <ha-button raised @click=${() => void answer(true)}>${localize("panel.entity_filter_question.yes", l)}</ha-button>
+      </div>
+    </rs-edit-dialog>`;
   }
 
   private _renderTab() {
@@ -517,6 +552,7 @@ export class RoomMindPanel extends LitElement {
           .heatPlants=${this._heatPlants}
           .heatPlantsLive=${this._heatPlantsLive}
           @heat-plants-updated=${this._onRoomUpdated}
+          @open-settings=${this._onOpenSettings}
         ></rs-heat-plants>`;
       case "analytics":
         return html`<rs-analytics
@@ -739,6 +775,7 @@ export class RoomMindPanel extends LitElement {
         coil_dry_fan_mode: string;
         heat_plants?: HeatPlantConfig[];
         heat_plants_live?: Record<string, HeatPlantLive>;
+        entity_filter?: boolean | null;
         server_time?: number;
       }>({
         type: "roommind/rooms/list",
@@ -750,6 +787,9 @@ export class RoomMindPanel extends LitElement {
       this._roomsWithoutArea = result.rooms_without_area ?? [];
       this._heatPlants = result.heat_plants ?? [];
       this._heatPlantsLive = result.heat_plants_live ?? {};
+      // a poll that started before the answer was saved must not ask again
+      this._entityFilter = result.entity_filter ?? (this._filterAnswered ? this._entityFilter : null);
+      setEntityFilterEnabled(this._entityFilter !== false);
       this._vacationActive = result.vacation_active ?? false;
       this._vacationTemp = result.vacation_temp ?? null;
       this._vacationUntil = result.vacation_until ?? null;

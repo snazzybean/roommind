@@ -43,7 +43,7 @@ export type DhwKind =
 export type DhwConnection = "boiler" | "header";
 /** Jak realizowany jest priorytet CWU. */
 export type DhwPriority = "pump" | "diverter" | "none";
-export type Expansion = "open" | "closed";
+export type Expansion = "open" | "closed" | "none";
 export type SolarTarget = "none" | "dhw" | "buffer";
 export type SecondSource = "none" | "fireplace" | "heat_pump" | "electric" | "gas";
 export type SecondTarget = "buffer" | "separator" | "header";
@@ -358,6 +358,7 @@ export type ElementKey =
   | "sys_return"
   | "hp_compressor"
   | "hp_defrost"
+  | "expansion"
   | "boiler_room";
 
 let _idCounter = 0;
@@ -559,6 +560,8 @@ function bodyFromPlant(plant?: Partial<HeatPlantConfig>): BoilerBody {
       return "fireplace";
     case "gas_boiler":
       return "gas";
+    case "oil_boiler":
+      return "oil";
     case "electric_heater":
       return "electric";
     case "heat_pump":
@@ -608,7 +611,7 @@ const DHW = [
 ] as const;
 const DHW_CONN = ["boiler", "header"] as const;
 const DHW_PRIO = ["pump", "diverter", "none"] as const;
-const EXP = ["open", "closed"] as const;
+const EXP = ["open", "closed", "none"] as const;
 const SOLAR = ["none", "dhw", "buffer"] as const;
 const SECOND = ["none", "fireplace", "heat_pump", "electric", "gas"] as const;
 const SECOND_T = ["buffer", "separator", "header"] as const;
@@ -732,8 +735,9 @@ export function plantTypeForBody(body: BoilerBody): HeatPlantConfig["plant_type"
     case "fireplace":
       return "fireplace";
     case "gas":
-    case "oil":
       return "gas_boiler";
+    case "oil":
+      return "oil_boiler";
     case "electric":
       return "electric_heater";
     case "heat_pump":
@@ -777,4 +781,87 @@ export function migrateRooms(
     if (!circuits.some((c) => c.rooms.includes(r))) circuits[otherIdx].rooms.push(r);
   }
   return { ...s, circuits };
+}
+
+/** A drawing with the boiler only: every other part is added one by one. */
+export function emptySchematic(body: BoilerBody): Schematic {
+  return {
+    ...DEFAULT_SCHEMATIC,
+    preset: undefined,
+    body,
+    feeder_side: "none",
+    show_blower: false,
+    show_chimney: false,
+    expansion: "none",
+    safety_cooling: false,
+    boiler_pump: "none",
+    return_protection: "none",
+    separation: "none",
+    secondary_pump: false,
+    dhw: "none",
+    dhw_circulation: false,
+    dhw_heater: false,
+    buffer_heater: false,
+    solar: "none",
+    second_source: "none",
+    circuits: [],
+    bindings: {},
+    type_settings: {},
+  };
+}
+
+/**
+ * Parts that need another part to be drawn bring it along (solar needs a tank with a coil or a
+ * buffer, a buffer coil needs a buffer…); removing a part drops what only it carried.
+ * `patch` is the change just made, so adding and removing are told apart.
+ */
+export function ensureDeps(s: Schematic, patch: Partial<Schematic>): Schematic {
+  const n = { ...s };
+  const removedBuffer = "separation" in patch && n.separation !== "buffer";
+  const removedSep = "separation" in patch && n.separation !== "hydraulic_separator";
+  const removedTank =
+    "dhw" in patch && (n.dhw === "none" || n.dhw === "electric_only" || n.dhw === "plate_instant");
+  if (removedBuffer) {
+    n.buffer_heater = false;
+    if (n.dhw === "buffer_coil") n.dhw = "none";
+    if (n.solar === "buffer") n.solar = "none";
+    if (n.second_source !== "none" && n.second_target === "buffer") n.second_target = "header";
+  }
+  if (removedSep && n.second_source !== "none" && n.second_target === "separator")
+    n.second_target = "header";
+  if (removedTank) {
+    if (n.solar === "dhw") n.solar = "none";
+    if (n.dhw === "none") {
+      n.dhw_circulation = false;
+      n.dhw_heater = false;
+    }
+  }
+  // requirements of what is present
+  if (n.solar === "dhw") {
+    if (
+      n.dhw === "none" ||
+      n.dhw === "electric_only" ||
+      n.dhw === "plate_instant" ||
+      n.dhw === "coil_tank"
+    )
+      n.dhw = "dual_coil_tank";
+    if (n.dhw === "buffer_coil") n.solar = "buffer";
+  }
+  if (
+    n.solar === "buffer" ||
+    n.buffer_heater ||
+    n.dhw === "buffer_coil" ||
+    (n.second_source !== "none" && n.second_target === "buffer")
+  )
+    n.separation = "buffer";
+  if (
+    n.second_source !== "none" &&
+    n.second_target === "separator" &&
+    n.separation !== "hydraulic_separator"
+  )
+    n.separation = "hydraulic_separator";
+  if ((n.dhw_circulation || n.dhw_heater) && n.dhw === "none") n.dhw = "coil_tank";
+  if (n.dhw_heater && (n.dhw === "plate_instant" || n.dhw === "buffer_coil")) n.dhw_heater = false;
+  if (!isAutoFeed(n)) n.feeder_side = "none";
+  return n;
 }

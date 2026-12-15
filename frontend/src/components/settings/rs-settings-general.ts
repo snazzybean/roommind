@@ -14,6 +14,7 @@ export class RsSettingsGeneral extends RsSettingsBase {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ type: Boolean }) public groupByFloor = false;
   @property({ type: Boolean }) public climateControlActive = true;
+  @property({ type: Boolean }) public entityFilter = true;
 
   render() {
     const l = this.hass.language;
@@ -31,6 +32,17 @@ export class RsSettingsGeneral extends RsSettingsBase {
             slot="end"
             .text=${localize("settings.climate_control_hint", l)}
           ></rs-info-icon>
+        </rs-list-row>
+      </div>
+      <div class="settings-section">
+        <rs-list-row
+          switch
+          wrap
+          .heading=${localize("settings.entity_filter", l)}
+          .checked=${this.entityFilter}
+          @toggle-changed=${(e: CustomEvent<boolean>) => this._fire("entityFilter", e.detail)}
+        >
+          <rs-info-icon slot="end" .text=${localize("settings.entity_filter_hint", l)}></rs-info-icon>
         </rs-list-row>
       </div>
       ${
