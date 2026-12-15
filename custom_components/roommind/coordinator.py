@@ -32,6 +32,8 @@ from .const import (
     DEFAULT_ECO_HEAT,
     DEFAULT_OUTDOOR_COOLING_MIN,
     DEFAULT_OUTDOOR_HEATING_MAX,
+    DEFAULT_PM10_THRESHOLD,
+    DEFAULT_PM25_THRESHOLD,
     DOMAIN,
     HEATING_BOOST_TARGET,
     HEATING_SYSTEM_RADIATOR,
@@ -47,7 +49,9 @@ from .const import (
     MIN_POWER_FRACTION,
     MIN_TARGET_TEMP,
     MODE_COOLING,
+    MODE_DEHUMIDIFYING,
     MODE_HEATING,
+    MODE_HUMIDIFYING,
     MODE_IDLE,
     OUTDOOR_UNAVAILABLE_NOTIFICATION_ID,
     OUTDOOR_UNAVAILABLE_NOTIFY_CYCLES,
@@ -67,10 +71,12 @@ from .const import (
     TARGET_REASON_VACATION,
     THERMAL_SAVE_CYCLES,
     UPDATE_INTERVAL,
+    TargetHumidities,
     TargetTemps,
     async_device_call,
     build_override_live,
     has_override,
+    is_humidity_override_active,
     is_override_active,
     is_override_off,
     is_override_suppressed,
@@ -82,6 +88,11 @@ from .control.direct_valve import (
     async_release_valve,
     held_off_opening,
     held_opening,
+)
+from .control.humidity_model import RoomHumidityModelManager, equivalent_indoor_rh
+from .control.humidity_mpc_controller import (
+    HumidityMPCController,
+    get_can_humidify_dehumidify,
 )
 from .control.mpc_controller import (
     DEFAULT_OUTDOOR_TEMP_FALLBACK,
@@ -117,8 +128,9 @@ from .managers.compressor_group_manager import (
 )
 from .managers.cover_orchestrator import CoverOrchestrator, CoverResult
 from .managers.device_setpoint_tracker import DeviceSetpointTracker
-from .managers.ekf_training_manager import EkfTrainingManager
+from .managers.ekf_training_manager import EkfTrainingManager, HumidityEkfTrainingManager
 from .managers.head_offset_tracker import HeadOffsetTracker
+from .managers.heat_plant_manager import HeatPlantManager
 from .managers.heat_source_orchestrator import HeatSourcePlan, evaluate_heat_sources
 from .managers.humidity_manager import (
     HUMIDITY_HIGH,
@@ -193,6 +205,10 @@ def _get_area_name(hass: HomeAssistant, area_id: str) -> str:
 # (area_id, suffix) pair — enabling unambiguous exact matching.
 ROOM_ENTITY_SUFFIXES = (
     "_climate",
+    "_humidifier",
+    "_humidity_action",
+    "_humidity_target",
+    "_humidifying_power",
     "_target_temp",
     "_mode",
     "_override",
@@ -203,13 +219,20 @@ ROOM_ENTITY_SUFFIXES = (
 )
 # Suffixes only valid when the room has covers configured.
 COVER_ENTITY_SUFFIXES = ("_cover_auto", "_cover_paused")
-# Suffixes only valid when the room has a CO2 or VOC sensor (#267).
+# Suffixes only valid when the room has a CO2, VOC, or particulate matter sensor (#267).
 AIR_QUALITY_ENTITY_SUFFIXES = ("_air_quality",)
+HUMIDITY_SENSOR_SUFFIXES = ("_humidity_action", "_humidity_target", "_humidifying_power")
 
 
 def has_air_quality_sensor(room: dict) -> bool:
-    """Whether a room judges its air (CO2 or VOC sensor, not outdoor) and gets the air quality entity."""
-    return bool(room.get("co2_sensor") or room.get("voc_sensor")) and not room.get("is_outdoor", False)
+    """Whether a room judges its air (CO2, VOC, or PM sensor, not outdoor) and gets the air quality entity."""
+    return bool(
+        room.get("co2_sensor")
+        or room.get("voc_sensor")
+        or room.get("pm25_sensor")
+        or room.get("pm10_sensor")
+        or room.get("pm1_sensor")
+    ) and not room.get("is_outdoor", False)
 
 
 # Device states in which a compressor can be running (fan_only and off do not run it)
@@ -322,6 +345,9 @@ def _match_room_entity(parts: str, rooms: dict) -> tuple[str, str] | None:
 _NO_AIR_QUALITY: dict[str, Any] = {
     "co2": None,
     "voc": None,
+    "pm25": None,
+    "pm10": None,
+    "pm1": None,
     "air_quality_bad": False,
     "air_quality_reason": None,
     "ventilation_active": False,
@@ -383,14 +409,18 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._outdoor_warning_sent: bool = False
         self._window_manager = WindowManager()
         self._previous_modes: dict[str, str] = {}
+        self._previous_humidity_modes: dict[str, str] = {}
         self._model_manager: RoomModelManager = RoomModelManager()
+        self._humidity_model_manager: RoomHumidityModelManager = RoomHumidityModelManager()
         self._model_loaded = False
         self._thermal_save_count: int = 0
         self._history_store: HistoryStore | None = None
         self._history_write_count: int = 0
         self._history_rotate_count: int = 0
         self._pending_predictions: dict[str, float] = {}
+        self._pending_humidity_predictions: dict[str, float] = {}
         self._prediction_forecasts: dict[str, list[dict]] = {}
+        self._humidity_prediction_forecasts: dict[str, list[dict]] = {}
         self._weather_manager = WeatherManager(hass)
         self._current_q_solar: float = 0.0
         # Valve protection (anti-seize)
@@ -417,6 +447,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         )
         # EKF training accumulation
         self._ekf_training = EkfTrainingManager(self._model_manager)
+        self._humidity_ekf_training = HumidityEkfTrainingManager(self._humidity_model_manager)
         # Cover/blind automatic control
         from .managers.cover_manager import CoverManager
 
@@ -436,6 +467,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._ac_dry = AcDryManager(hass)
         # Heat source orchestration state (per room)
         self._heat_source_states: dict[str, str] = {}
+        # Heat plants (boilers, heaters, heat pumps, circulation pumps, fuel/cost tracking)
+        self._heat_plant_manager = HeatPlantManager(hass)
+        self.heat_plants_live: dict[str, dict[str, Any]] = {}
         # Track which rooms already have entity platform entities registered
         self._entity_areas: set[str] = set()
         # Min-run enforcement: timestamp when current non-idle mode started
@@ -481,6 +515,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._binary_sensor_entity_areas: set[str] = set()
         self._air_quality_entity_areas: set[str] = set()
         self._climate_entity_areas: set[str] = set()
+        self._humidifier_entity_areas: set[str] = set()
+        self._humidity_sensor_areas: set[str] = set()
+        self._heat_plant_sensor_ids: set[str] = set()
+        self._heat_plant_binary_sensor_ids: set[str] = set()
         # Air quality per room (CO2/VOC with hysteresis) and the ventilation RoomMind runs for it (#267)
         self._air_quality = AirQualityTracker()
         self._ventilation = VentilationController(hass)
@@ -509,6 +547,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self.async_add_entities: Any = None
         self.async_add_switch_entities: Any = None
         self.async_add_climate_entities: Any = None
+        self.async_add_humidifier_entities: Any = None
         self.async_add_binary_sensor_entities: Any = None
 
     async def _async_update_data(self) -> dict:
@@ -554,6 +593,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 self._model_manager = RoomModelManager.from_dict(thermal_data)
                 self._ekf_training._model_manager = self._model_manager
                 self._cover_orchestrator._model_manager = self._model_manager
+            get_hum_data = getattr(store, "get_humidity_model_data", None)
+            humidity_data = get_hum_data() if callable(get_hum_data) else None
+            if isinstance(humidity_data, dict) and humidity_data:
+                self._humidity_model_manager = RoomHumidityModelManager.from_dict(humidity_data)
+                self._humidity_ekf_training.set_model_manager(self._humidity_model_manager)
             self._valve_manager.load_actuation_data(settings.get("valve_last_actuation", {}))
             self._coil_dry_manager.load_state(settings.get("coil_dry_state", {}))
             self._ac_dry.load_state(settings.get("ac_dry_state", {}))
@@ -568,6 +612,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._mold_manager.load_state(settings.get("mold_notify_state", {}))
             self._batteries.load_state(settings.get("battery_notify_state", {}))
             self._batteries.load_low_state(settings.get("battery_low"))
+            self._heat_plant_manager.load_state(settings.get("heat_plant_state", {}))
             self._model_loaded = True
 
         # Initialize history store (once)
@@ -619,6 +664,22 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         # Control master devices based on aggregate room demand
         await self._async_control_master_devices(room_states, rooms, settings)
+        # Process heat plants (boilers, fireplaces, underfloor, heaters, heat pumps, pumps, fuel/cost/maintenance)
+        try:
+            elec_price = self._price_manager.signal.price_at(time.time()) if self._price_manager.signal else None
+            self.heat_plants_live = await self._heat_plant_manager.async_process(
+                rooms,
+                room_states,
+                settings,
+                dynamic_elec_price=elec_price,
+                outdoor_temp=self.outdoor_temp_effective,
+            )
+            self._ensure_heat_plant_entities(settings.get("heat_plants", []))
+            if self._heat_plant_manager.state_dirty and self._thermal_save_count == 0:
+                await store.async_save_settings({"heat_plant_state": self._heat_plant_manager.get_state()})
+                self._heat_plant_manager.state_dirty = False
+        except Exception:  # noqa: BLE001
+            _LOGGER.warning("Heat plant processing failed", exc_info=True)
         # Against the live config, not this cycle's snapshot: a save during the cycle released
         # a valve the snapshot may just have pinned again
         try:
@@ -676,6 +737,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                             # Signed like the heat side; a cool-only room moves its cool side the other way
                             "price_shift": (rs.get("price_shift_heat") or -(rs.get("price_shift_cool") or 0.0)) or "",
                             "co2": rs.get("co2"),
+                            "pm25": rs.get("pm25"),
+                            "pm10": rs.get("pm10"),
+                            "humidity_action": rs.get("humidity_action", "idle"),
+                            "humidify_target": rs.get("humidify_target"),
+                            "dehumidify_target": rs.get("dehumidify_target"),
+                            "humidifying_power": rs.get("humidifying_power", 0),
                             **self._model_inputs.get(area_id, {}),
                             "flow_temp": flow_temp if self._shows_flow_temp(room_config) else None,
                         },
@@ -727,12 +794,29 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     except Exception:  # noqa: BLE001
                         pass
 
+            # Record heat plant time-series history for analytics dashboard
+            for pid, plive in self.heat_plants_live.items():
+                try:
+                    await self.hass.async_add_executor_job(
+                        self._history_store.record_plant,
+                        pid,
+                        plive,
+                    )
+                except Exception:  # noqa: BLE001
+                    _LOGGER.warning("Heat plant history record failed for '%s'", pid)
+
         # Save thermal data periodically
         self._thermal_save_count += 1
         if self._thermal_save_count >= THERMAL_SAVE_CYCLES:
             self._thermal_save_count = 0
             self._note_confidence_days(room_states)
             await store.async_save_thermal_data(self._model_manager.to_dict())
+            if self._humidity_model_manager.get_room_ids():
+                save_hum = getattr(store, "async_save_humidity_model_data", None)
+                if callable(save_hum):
+                    res = save_hum(self._humidity_model_manager.to_dict())
+                    if hasattr(res, "__await__"):
+                        await res
 
         # Rotate history periodically
         self._history_rotate_count += 1
@@ -743,6 +827,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     await self.hass.async_add_executor_job(self._history_store.rotate, area_id)
                 except Exception:  # noqa: BLE001
                     _LOGGER.warning("History rotation failed for '%s'", area_id)
+            for pid in self.heat_plants_live:
+                try:
+                    await self.hass.async_add_executor_job(self._history_store.rotate_plant, pid)
+                except Exception:  # noqa: BLE001
+                    _LOGGER.warning("Heat plant history rotation failed for '%s'", pid)
 
         # Valve protection: finish active cycles (runs every tick, cheap).
         # Pass a {eid: devices[]} map so idle_action is respected when the
@@ -806,6 +895,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._solar_sensors.learned = False
 
         self.rooms = room_states
+        if self.heat_plants_live:
+            return {"rooms": room_states, "heat_plants": self.heat_plants_live}
         return {"rooms": room_states}
 
     def _read_room_sensors(
@@ -1269,17 +1360,39 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # Load schedule blocks once — used for both target temp resolution and MPC lookahead.
         from .utils.schedule_utils import (
             cap_cool_only_heat,
+            find_active_block,
             find_rejected_block_temps,
             get_active_schedule_entity,
+            get_active_schedule_entity_for,
             make_preheat_lead_resolver,
             make_target_resolver,
             read_schedule_blocks,
+            sanitize_block_temp,
         )
 
         schedule_entity_id = get_active_schedule_entity(self.hass, room)
         schedule_blocks = (
             await read_schedule_blocks(self.hass, schedule_entity_id, cache=self._schedule_blocks_cache)
             if schedule_entity_id
+            else None
+        )
+
+        # Optional dedicated schedules for humidification and AC (cooling)
+        _, humidity_schedule_eid = get_active_schedule_entity_for(
+            self.hass, room, "humidity_schedules", "humidity_schedule_selector_entity"
+        )
+        humidity_schedule_blocks = (
+            await read_schedule_blocks(self.hass, humidity_schedule_eid, cache=self._schedule_blocks_cache)
+            if humidity_schedule_eid
+            else schedule_blocks
+        )
+
+        _, ac_schedule_eid = get_active_schedule_entity_for(
+            self.hass, room, "ac_schedules", "ac_schedule_selector_entity"
+        )
+        ac_schedule_blocks = (
+            await read_schedule_blocks(self.hass, ac_schedule_eid, cache=self._schedule_blocks_cache)
+            if ac_schedule_eid
             else None
         )
 
@@ -1295,6 +1408,34 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         targets, target_reason = self._resolve_target_temps_and_reason(
             room, settings, schedule_blocks, schedule_entity_id, room_vacant=occupancy_vacant
         )
+        # If dedicated AC schedules are configured and no override/vacation/presence away forces targets,
+        # resolve the cooling side independently from the AC schedule!
+        if ac_schedule_eid and not target_reason:
+            ac_block = find_active_block(ac_schedule_blocks, time.time()) if ac_schedule_blocks else None
+            ac_state = self.hass.states.get(ac_schedule_eid)
+            ac_on = (
+                ac_block is not None
+                if ac_schedule_blocks is not None
+                else (ac_state is not None and ac_state.state == "on")
+            )
+            if ac_on:
+                blk_cool = (
+                    sanitize_block_temp(
+                        ac_block.get("cool_temperature", ac_block.get("temperature")),
+                        partial(ha_temp_to_celsius, self.hass),
+                    )
+                    if ac_block
+                    else None
+                )
+                ac_cool_target = blk_cool if blk_cool is not None else room.get("comfort_cool", DEFAULT_COMFORT_COOL)
+            else:
+                ac_cool_target = (
+                    None
+                    if settings.get("schedule_off_action", "eco") == "off"
+                    else room.get("eco_cool", DEFAULT_ECO_COOL)
+                )
+            targets = TargetTemps(heat=targets.heat, cool=ac_cool_target)
+
         # Rooms that opted in move their schedule target with the electricity price; the
         # mold boost below still comes on top
         price_shift = (0.0, 0.0)
@@ -1435,6 +1576,20 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 q_occupancy = 1.0
                 break
             # unavailable/unknown/off → skip (conservative: no occupancy heat)
+
+        self._evaluate_humidity_mpc(
+            area_id=area_id,
+            room=room,
+            settings=settings,
+            schedule_blocks=humidity_schedule_blocks,
+            current_temp=current_temp,
+            current_humidity=current_humidity,
+            outdoor_forecast=outdoor_forecast,
+            occupancy_vacant=occupancy_vacant,
+            presence_away=presence_away,
+            q_occupancy=q_occupancy,
+            humidity_control=humidity_control,
+        )
 
         # Determine and apply mode with MPC controller
         controller = MPCController(
@@ -2015,6 +2170,17 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             supply_withheld=supply_withheld,
             ac_drying=ac_dry.active or (ac_dry.settling and mode == MODE_IDLE),
             compressor_held=compressor_forced_on,
+        )
+        self._observe_and_train_humidity(
+            area_id=area_id,
+            room=room,
+            settings=settings,
+            current_temp_raw=current_temp_raw,
+            current_humidity=current_humidity,
+            humidity_control=humidity_control,
+            window_open=window_open,
+            raw_open=raw_open,
+            q_occupancy=q_occupancy,
         )
 
         room_state = self._build_room_state_dict(
@@ -3229,6 +3395,16 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._climate_entity_areas.add(area_id)
 
         if (
+            area_id not in self._humidifier_entity_areas
+            and hasattr(self, "async_add_humidifier_entities")
+            and self.async_add_humidifier_entities
+        ):
+            from .humidifier import _create_room_humidifiers
+
+            self.async_add_humidifier_entities(_create_room_humidifiers(self, area_id))
+            self._humidifier_entity_areas.add(area_id)
+
+        if (
             area_id not in self._climate_control_switch_areas
             and hasattr(self, "async_add_switch_entities")
             and self.async_add_switch_entities
@@ -3272,7 +3448,43 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self.async_add_binary_sensor_entities([RoomMindAirQualitySensor(self, area_id)])
             self._air_quality_entity_areas.add(area_id)
 
+        from .sensor import _create_room_humidity_sensors, has_humidity_dashboard_sensors
+
+        if (
+            has_humidity_dashboard_sensors(room)
+            and area_id not in self._humidity_sensor_areas
+            and self.async_add_entities
+        ):
+            self.async_add_entities(_create_room_humidity_sensors(self, area_id))
+            self._humidity_sensor_areas.add(area_id)
+
         await self.async_request_refresh()
+
+    def _ensure_heat_plant_entities(self, heat_plants: list[dict]) -> None:
+        """Dynamically create HA dashboard sensor and binary sensor entities for newly added heat plants."""
+        if not isinstance(heat_plants, list) or not heat_plants:
+            return
+        from .binary_sensor import _create_heat_plant_binary_sensors
+        from .sensor import _create_heat_plant_sensors
+
+        new_sensors = []
+        new_binary_sensors = []
+        for plant_cfg in heat_plants:
+            if not isinstance(plant_cfg, dict) or not plant_cfg.get("id"):
+                continue
+            pid = str(plant_cfg["id"])
+            if pid not in self._heat_plant_sensor_ids and self.async_add_entities:
+                new_sensors.extend(_create_heat_plant_sensors(self, plant_cfg))
+                self._heat_plant_sensor_ids.add(pid)
+            if pid not in self._heat_plant_binary_sensor_ids and self.async_add_binary_sensor_entities:
+                b_ents = _create_heat_plant_binary_sensors(self, plant_cfg)
+                if b_ents:
+                    new_binary_sensors.extend(b_ents)
+                    self._heat_plant_binary_sensor_ids.add(pid)
+        if new_sensors and self.async_add_entities:
+            self.async_add_entities(new_sensors)
+        if new_binary_sensors and self.async_add_binary_sensor_entities:
+            self.async_add_binary_sensor_entities(new_binary_sensors)
 
     async def async_turn_room_off(self, area_id: str) -> None:
         """Stop controlling the room and have the next cycle switch its devices off (room climate entity off).
@@ -3352,6 +3564,15 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         for kind, threshold in (
             ("co2", room.get("co2_threshold") or DEFAULT_CO2_THRESHOLD),
             ("voc", room.get("voc_threshold")),
+            (
+                "pm25",
+                room.get("pm25_threshold") if "pm25_threshold" in room else DEFAULT_PM25_THRESHOLD,
+            ),
+            (
+                "pm10",
+                room.get("pm10_threshold") if "pm10_threshold" in room else DEFAULT_PM10_THRESHOLD,
+            ),
+            ("pm1", room.get("pm1_threshold")),
         ):
             sensor = room.get(f"{kind}_sensor")
             if not sensor:
@@ -3411,6 +3632,268 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         else:
             self._humidity.stop_venting(area_id)
         return result
+
+    def _evaluate_humidity_mpc(
+        self,
+        *,
+        area_id: str,
+        room: dict,
+        settings: dict,
+        schedule_blocks: dict | None,
+        current_temp: float | None,
+        current_humidity: float | None,
+        outdoor_forecast: list[dict],
+        occupancy_vacant: bool,
+        presence_away: bool,
+        q_occupancy: float,
+        humidity_control: dict[str, Any],
+    ) -> None:
+        """Evaluate MPC / schedule humidity targets and update ``humidity_control`` in-place."""
+        from .utils.schedule_utils import make_humidity_target_resolver
+
+        if not humidity_regulated(room):
+            self._previous_humidity_modes.pop(area_id, None)
+            self._humidity_prediction_forecasts.pop(area_id, None)
+            return
+
+        if not settings.get("humidity_control_enabled", True):
+            humidity_control["humidity_high"] = False
+            humidity_control["humidity_low"] = False
+            humidity_control["humidity_action"] = MODE_IDLE
+            humidity_control["humidifying_power"] = 0
+            humidity_control["humidity_mpc_active"] = False
+            self._previous_humidity_modes.pop(area_id, None)
+            return
+
+        # Auto-clear expired humidity override
+        override_hum = room.get("override_humidify")
+        override_dehum = room.get("override_dehumidify")
+        override_until = room.get("override_humidity_until")
+        if (override_hum is not None or override_dehum is not None) and (
+            override_until is not None and time.time() >= override_until
+        ):
+            store = self.hass.data[DOMAIN]["store"]
+            self.hass.async_create_task(
+                store.async_update_room(
+                    area_id,
+                    {
+                        "override_humidify": None,
+                        "override_dehumidify": None,
+                        "override_humidity_until": None,
+                        "override_humidity_type": None,
+                    },
+                )
+            )
+            room = {
+                **room,
+                "override_humidify": None,
+                "override_dehumidify": None,
+                "override_humidity_until": None,
+                "override_humidity_type": None,
+            }
+
+        resolver = make_humidity_target_resolver(
+            schedule_blocks,
+            room,
+            settings,
+            presence_away=presence_away,
+            room_vacant=occupancy_vacant,
+        )
+        targets = resolver(time.time())
+        low, high = humidity_limits(room)
+
+        # Check if explicit schedule / comfort / eco / override humidity targets are configured
+        uses_dynamic_targets = (
+            room.get("comfort_humidify") is not None
+            or room.get("comfort_dehumidify") is not None
+            or room.get("humidity_min") is not None
+            or room.get("humidity_max") is not None
+            or "eco_humidify" in room
+            or "eco_dehumidify" in room
+            or bool(room.get("humidity_schedules"))
+            or bool(room.get("schedules"))
+            or is_humidity_override_active(room)
+        )
+        if not uses_dynamic_targets:
+            targets = TargetHumidities(humidify=low, dehumidify=high)
+
+        has_ac_dry = (
+            bool(get_ac_eids(room.get("devices", [])))
+            and room.get("ac_dry_enabled", True)
+            and room.get("climate_mode", "auto") != CLIMATE_MODE_HEAT_ONLY
+        )
+        prev_h_mode = self._previous_humidity_modes.get(area_id, MODE_IDLE)
+        if prev_h_mode == MODE_IDLE:
+            if humidity_control.get("humidity_low"):
+                prev_h_mode = MODE_HUMIDIFYING
+            elif humidity_control.get("humidity_high"):
+                prev_h_mode = MODE_DEHUMIDIFYING
+
+        settings_for_h = (
+            settings if settings.get("humidity_mpc_enabled", True) else {**settings, "control_mode": "bangbang"}
+        )
+        h_controller = HumidityMPCController(
+            hass=self.hass,
+            room_config=room,
+            model_manager=self._humidity_model_manager,
+            current_humidity=current_humidity,
+            targets=targets,
+            indoor_temp=current_temp,
+            outdoor_temp=self.outdoor_temp_effective,
+            outdoor_humidity=self.outdoor_humidity,
+            outdoor_forecast=outdoor_forecast,
+            window_open=False,
+            target_resolver=resolver if uses_dynamic_targets else None,
+            previous_mode=prev_h_mode,
+            settings=settings_for_h,
+            has_external_sensor=bool(room.get("humidity_sensor")),
+            q_occupancy=q_occupancy,
+            override_active=is_humidity_override_active(room),
+            has_ac_dry=has_ac_dry,
+        )
+        res = h_controller.evaluate()
+
+        # When MPC is active or dynamic targets differ from static limits, update humidity_high/low
+        if res.mpc_active or (uses_dynamic_targets and (targets.humidify != low or targets.dehumidify != high)):
+            is_high = res.mode == MODE_DEHUMIDIFYING
+            is_low = res.mode == MODE_HUMIDIFYING
+            if targets.humidify is None:
+                is_low = False
+            if targets.dehumidify is None:
+                is_high = False
+            humidity_control["humidity_high"] = is_high
+            humidity_control["humidity_low"] = is_low
+            controlled = settings.get("climate_control_active", True) and room.get("climate_control_enabled", True)
+            if is_high and room.get("ventilation_entity") and controlled:
+                dries = self._humidity.ventilation_dries(
+                    area_id,
+                    current_temp,
+                    current_humidity,
+                    self.outdoor_temp_effective,
+                    self.outdoor_humidity,
+                )
+                humidity_control["humidity_ventilate"] = dries
+                humidity_control["humidity_vent_blocked"] = not dries
+            elif not is_high:
+                self._humidity.stop_venting(area_id)
+                humidity_control["humidity_ventilate"] = False
+                humidity_control["humidity_vent_blocked"] = False
+            action_mode = res.mode
+            action_pf = res.power_fraction
+        else:
+            # Bang-bang fallback on static limits: follow HumidityTracker judgment
+            if humidity_control.get("humidity_low"):
+                action_mode = MODE_HUMIDIFYING
+                action_pf = 1.0
+            elif humidity_control.get("humidity_high"):
+                action_mode = MODE_DEHUMIDIFYING
+                action_pf = 1.0
+            else:
+                action_mode = MODE_IDLE
+                action_pf = 0.0
+
+        self._previous_humidity_modes[area_id] = action_mode
+
+        target_humidity: float | None
+        if action_mode == MODE_HUMIDIFYING and targets.humidify is not None:
+            target_humidity = targets.humidify
+            dev_sp = res.humidifier_setpoint
+        elif action_mode == MODE_DEHUMIDIFYING and targets.dehumidify is not None:
+            target_humidity = targets.dehumidify
+            dev_sp = res.dehumidifier_setpoint
+        else:
+            target_humidity = targets.humidify if targets.humidify is not None else targets.dehumidify
+            dev_sp = res.humidifier_setpoint if res.humidifier_setpoint is not None else res.dehumidifier_setpoint
+
+        if res.plan and len(res.plan.humidities) > 1:
+            now_ts = time.time()
+            dt_s = res.plan.dt_minutes * 60
+            self._humidity_prediction_forecasts[area_id] = [
+                {"ts": round(now_ts + i * dt_s, 1), "humidity": round(h, 2)} for i, h in enumerate(res.plan.humidities)
+            ]
+        else:
+            self._humidity_prediction_forecasts.pop(area_id, None)
+
+        humidity_control.update(
+            {
+                "humidify_target": targets.humidify,
+                "dehumidify_target": targets.dehumidify,
+                "target_humidity": target_humidity,
+                "humidity_action": action_mode,
+                "humidifying_power": round(action_pf * 100) if action_mode != MODE_IDLE else 0,
+                "humidity_device_setpoint": dev_sp,
+                "humidifier_setpoint": res.humidifier_setpoint,
+                "dehumidifier_setpoint": res.dehumidifier_setpoint,
+                "humidity_mpc_active": res.mpc_active,
+                "humidity_confidence": self._humidity_model_manager.get_confidence(area_id),
+                "prehumidify": res.prehumidify,
+            }
+        )
+
+    def _observe_and_train_humidity(
+        self,
+        *,
+        area_id: str,
+        room: dict,
+        settings: dict,
+        current_temp_raw: float | None,
+        current_humidity: float | None,
+        humidity_control: dict[str, Any],
+        window_open: bool,
+        raw_open: bool,
+        q_occupancy: float,
+    ) -> None:
+        """Train the per-room HumidityEKF model with current observations."""
+        learning_disabled = settings.get("learning_disabled_rooms", [])
+        learning_active = area_id not in learning_disabled
+        if (
+            not learning_active
+            or current_humidity is None
+            or current_temp_raw is None
+            or self.outdoor_temp_effective is None
+            or not humidity_regulated(room)
+        ):
+            self._humidity_ekf_training.clear(area_id, resync=True)
+            return
+
+        has_ac_dry = (
+            bool(get_ac_eids(room.get("devices", [])))
+            and room.get("ac_dry_enabled", True)
+            and room.get("climate_mode", "auto") != CLIMATE_MODE_HEAT_ONLY
+        )
+        can_hum, can_dehum = get_can_humidify_dehumidify(
+            room,
+            indoor_temp=current_temp_raw,
+            indoor_rh=current_humidity,
+            outdoor_temp=self.outdoor_temp_effective,
+            outdoor_rh=self.outdoor_humidity,
+            has_ac_dry=has_ac_dry,
+            override_active=is_humidity_override_active(room),
+        )
+        H_out_eq = equivalent_indoor_rh(
+            current_temp_raw,
+            self.outdoor_temp_effective,
+            self.outdoor_humidity,
+        )
+        h_action = humidity_control.get("humidity_action", MODE_IDLE)
+        h_pf = float(humidity_control.get("humidifying_power", 0)) / 100.0 if h_action != MODE_IDLE else 0.0
+        if h_action in (MODE_HUMIDIFYING, MODE_DEHUMIDIFYING) and h_pf <= 0.0:
+            h_action = MODE_IDLE
+            h_pf = 0.0
+
+        self._humidity_ekf_training.process(
+            area_id=area_id,
+            current_humidity=current_humidity,
+            H_outdoor=H_out_eq,
+            ekf_mode=h_action,
+            ekf_pf=h_pf,
+            window_open=window_open,
+            raw_open=raw_open,
+            can_humidify=can_hum,
+            can_dehumidify=can_dehum,
+            dt_minutes=UPDATE_INTERVAL / 60.0,
+            q_occupancy=q_occupancy,
+        )
 
     async def _async_process_ac_dry(
         self,
@@ -3499,20 +3982,38 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         upper humidity limit also wants it while too humid and the outdoor air dries (#526): one
         controller for both, so neither trigger switches off what the other still needs.
         """
+        from .utils.schedule_utils import get_active_schedule_entity_for
+
         rooms = rooms_with_area(self.hass, self.hass.data[DOMAIN]["store"].get_rooms())
         wanted: dict[str, bool] = {}
         if settings.get("climate_control_active", True):
             for area_id, room in rooms.items():
                 entity_id = room.get("ventilation_entity")
+                vent_sched_eid = get_active_schedule_entity_for(
+                    self.hass,
+                    room,
+                    "ventilation_schedules",
+                    "ventilation_schedule_selector_entity",
+                )
+                vent_mode = str(room.get("ventilation_schedule_mode") or "force")
+                has_sensor_trigger = has_air_quality_sensor(room) or humidity_regulated(room)
                 if (
                     not entity_id
-                    or not (has_air_quality_sensor(room) or humidity_regulated(room))
+                    or not (has_sensor_trigger or vent_sched_eid)
                     or not room.get("climate_control_enabled", True)
                 ):
                     continue
                 rs = room_states.get(area_id) or {}
                 bad = bool(rs.get("air_quality_bad")) or bool(rs.get("humidity_ventilate"))
-                wanted[entity_id] = wanted.get(entity_id, False) or bad
+                want = bad
+                if vent_sched_eid:
+                    sched_state = self.hass.states.get(vent_sched_eid)
+                    sched_on = sched_state is not None and sched_state.state == "on"
+                    if vent_mode == "gate":
+                        want = bad and sched_on
+                    else:
+                        want = bad or sched_on
+                wanted[entity_id] = wanted.get(entity_id, False) or want
         try:
             await self._ventilation.async_reconcile(wanted, time.time())
         except Exception:  # noqa: BLE001
@@ -3536,7 +4037,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         rooms = rooms_with_area(self.hass, self.hass.data[DOMAIN]["store"].get_rooms())
         controlled = (
             {a: r for a, r in rooms.items() if r.get("climate_control_enabled", True)}
-            if settings.get("climate_control_active", True)
+            if settings.get("climate_control_active", True) and settings.get("humidity_control_enabled", True)
             else {}
         )
         wanted, blocked = humidity_device_claims(controlled, room_states, self.hass.states.get)
@@ -3546,12 +4047,49 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             _LOGGER.warning("Humidity device control failed", exc_info=True)
         for area_id, rs in room_states.items():
             room = rooms.get(area_id) or {}
-            for key, field in (
-                ("dehumidifier_active", "dehumidifier_entity"),
-                ("humidifier_active", "humidifier_entity"),
+            for key, field, sp_key in (
+                ("dehumidifier_active", "dehumidifier_entity", "dehumidifier_setpoint"),
+                ("humidifier_active", "humidifier_entity", "humidifier_setpoint"),
             ):
                 entity_id = room.get(field)
-                rs[key] = bool(entity_id and humidity_regulated(room) and self._humidity_devices.is_running(entity_id))
+                active = bool(entity_id and humidity_regulated(room) and self._humidity_devices.is_running(entity_id))
+                rs[key] = active
+                if not (active and entity_id and area_id in controlled):
+                    continue
+                target_sp = rs.get(sp_key)
+                if target_sp is None:
+                    continue
+                if entity_id.startswith("humidifier."):
+                    state = self.hass.states.get(entity_id)
+                    attrs = getattr(state, "attributes", None) or {}
+                    has_sp_support = (
+                        "humidity" in attrs
+                        or "min_humidity" in attrs
+                        or "max_humidity" in attrs
+                        or room.get("comfort_humidify") is not None
+                        or room.get("comfort_dehumidify") is not None
+                    )
+                    if has_sp_support and attrs.get("humidity") != target_sp:
+                        try:
+                            await self.hass.services.async_call(
+                                "humidifier",
+                                "set_humidity",
+                                {"entity_id": entity_id, "humidity": int(target_sp)},
+                                blocking=True,
+                                context=make_roommind_context(),
+                            )
+                        except Exception:  # noqa: BLE001
+                            _LOGGER.warning(
+                                "Room '%s': setting target humidity %s%% on '%s' failed",
+                                area_id,
+                                target_sp,
+                                entity_id,
+                                exc_info=True,
+                            )
+                elif entity_id.startswith("switch."):
+                    num_eid = self._find_companion_humidity_number(entity_id)
+                    if num_eid:
+                        await self._async_set_companion_humidity_number(area_id, num_eid, float(target_sp))
         changes: dict[str, Any] = {}
         if self._humidity_devices.dirty:
             changes["humidity_device_state"] = self._humidity_devices.get_state()
@@ -3562,6 +4100,59 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             await self.hass.data[DOMAIN]["store"].async_save_settings(changes)
             self._humidity_devices.dirty = False
             self._humidity_vent_rooms_saved = venting
+
+    def _find_companion_humidity_number(self, switch_eid: str) -> str | None:
+        """Find a companion ``number.*`` target humidity entity for an ESPHome/Zigbee switch humidifier."""
+        obj_id = switch_eid.split(".", 1)[-1]
+        base = obj_id
+        for suffix in ("_nawilzacz", "_humidifier", "_osuszacz", "_dehumidifier", "_switch", "_power"):
+            if base.endswith(suffix) and len(base) > len(suffix):
+                base = base[: -len(suffix)]
+                break
+        for cand_suffix in ("_docelowa_wilgotnosc", "_target_humidity", "_humidity_setpoint", "_target_rh"):
+            for prefix in (base, obj_id):
+                cand = f"number.{prefix}{cand_suffix}"
+                if self.hass.states.get(cand) is not None:
+                    return cand
+        return None
+
+    async def _async_set_companion_humidity_number(self, area_id: str, number_eid: str, target_sp: float) -> None:
+        """Clamp and send target humidity to a companion ``number.*`` entity if changed."""
+        state = self.hass.states.get(number_eid)
+        if state is None or state.state in ("unavailable", "unknown"):
+            return
+        attrs = getattr(state, "attributes", None) or {}
+        min_v = float(attrs.get("min", 30.0))
+        max_v = float(attrs.get("max", 80.0))
+        step_v = float(attrs.get("step", 1.0)) or 1.0
+        clamped = max(min_v, min(max_v, target_sp))
+        if step_v >= 1.0:
+            rounded = float(round((clamped - min_v) / step_v) * step_v + min_v)
+            rounded = max(min_v, min(max_v, rounded))
+        else:
+            rounded = round(clamped, 1)
+        try:
+            current_v = float(state.state)
+        except (TypeError, ValueError):
+            current_v = None
+        if current_v is not None and abs(current_v - rounded) < 0.5:
+            return
+        try:
+            await self.hass.services.async_call(
+                "number",
+                "set_value",
+                {"entity_id": number_eid, "value": rounded},
+                blocking=True,
+                context=make_roommind_context(),
+            )
+        except Exception:  # noqa: BLE001
+            _LOGGER.warning(
+                "Room '%s': setting companion target humidity %s%% on '%s' failed",
+                area_id,
+                rounded,
+                number_eid,
+                exc_info=True,
+            )
 
     async def _async_reconcile_room_fans(self, settings: dict, room_states: dict[str, dict]) -> None:
         """Run each room's fan while the room heats or cools, as set per room (#266).
@@ -3638,6 +4229,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         await self._mold_manager.async_dismiss_room(area_id)
         self._forget_room(area_id)
         self._model_manager.remove_room(area_id)
+        self._humidity_model_manager.remove_room(area_id)
         if self._history_store:
             await self.hass.async_add_executor_job(self._history_store.remove_room, area_id)
         await self.async_request_refresh()
@@ -3761,6 +4353,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # Clean up in-memory state
         self._window_manager.remove_room(area_id)
         self._previous_modes.pop(area_id, None)
+        self._previous_humidity_modes.pop(area_id, None)
         self._override_seeded_at.pop(area_id, None)
         self._rooms_to_switch_off.discard(area_id)
         self._rooms_switched_off.discard(area_id)
@@ -3770,7 +4363,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._startup_guard_warned.discard(area_id)
         self._block_temp_warned = {k for k in self._block_temp_warned if k[0] != area_id}
         self._ekf_training.remove_room(area_id)
+        self._humidity_ekf_training.remove_room(area_id)
         self._pending_predictions.pop(area_id, None)
+        self._pending_humidity_predictions.pop(area_id, None)
+        self._humidity_prediction_forecasts.pop(area_id, None)
         self._model_inputs.pop(area_id, None)
         self._residual_tracker.remove_room(area_id)
         self._afterglow_reading.remove_room(area_id)
@@ -3791,6 +4387,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._humidity.remove_room(area_id)
         self._room_fan.remove_room(area_id)
         self._climate_entity_areas.discard(area_id)
+        self._humidifier_entity_areas.discard(area_id)
+        self._humidity_sensor_areas.discard(area_id)
         self._heat_source_states.pop(area_id, None)
         self._coil_dry_manager.remove_room(area_id)
         self._room_solar.pop(area_id, None)
@@ -3804,12 +4402,24 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         """
         from homeassistant.helpers import entity_registry as er
 
+        from .sensor import has_humidity_dashboard_sensors
+
         store = self.hass.data[DOMAIN]["store"]
         rooms = rooms_with_area(self.hass, store.get_rooms())
+        settings = store.get_settings() if hasattr(store, "get_settings") else {}
+        plant_ids = {
+            str(p["id"])
+            for p in (settings.get("heat_plants", []) if isinstance(settings, dict) else [])
+            if isinstance(p, dict) and p.get("id")
+        }
         registry = er.async_get(self.hass)
 
         # Global entities (not per-room) that should never be cleaned up
-        global_uids = {f"{DOMAIN}_vacation", f"{DOMAIN}_climate_control"}
+        global_uids = {
+            f"{DOMAIN}_vacation",
+            f"{DOMAIN}_climate_control",
+            f"{DOMAIN}_tauron_electricity_price",
+        }
 
         to_remove: list[str] = []
         for entity_entry in registry.entities.values():
@@ -3822,8 +4432,15 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if uid in global_uids:
                 continue
 
-            # Match uid to an owning room via exact suffix matching (#340).
+            # Match uid to an owning room or heat plant via exact suffix matching (#340).
             parts = uid.removeprefix(f"{DOMAIN}_")
+            if parts.startswith("plant_"):
+                rest = parts.removeprefix("plant_")
+                if any(rest.startswith(f"{pid}_") for pid in plant_ids):
+                    continue
+                to_remove.append(entity_entry.entity_id)
+                continue
+
             match = _match_room_entity(parts, rooms)
 
             if match is None:
@@ -3837,6 +4454,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 to_remove.append(entity_entry.entity_id)
             elif suffix in AIR_QUALITY_ENTITY_SUFFIXES and not has_air_quality_sensor(rooms[area_id]):
                 to_remove.append(entity_entry.entity_id)
+            elif suffix in HUMIDITY_SENSOR_SUFFIXES and not has_humidity_dashboard_sensors(rooms[area_id]):
+                to_remove.append(entity_entry.entity_id)
 
         for eid in to_remove:
             _LOGGER.info("Removing orphaned entity: %s", eid)
@@ -3849,18 +4468,23 @@ class RoomMindCoordinator(DataUpdateCoordinator):
     def reset_thermal_room(self, area_id: str) -> None:
         """Reset thermal model, EKF state, and residual tracking for one room."""
         self._model_manager.remove_room(area_id)
+        self._humidity_model_manager.remove_room(area_id)
         self._ekf_training.last_temps.pop(area_id, None)
+        self._humidity_ekf_training.last_humidities.pop(area_id, None)
         self._residual_tracker.clear_room(area_id)
         self._residual_learner.remove_room(area_id)
         self._afterglow_reading.remove_room(area_id)
 
     def reset_thermal_all(self) -> list[str]:
         """Reset all thermal models. Returns list of affected room IDs."""
-        room_ids = self._model_manager.get_room_ids()
+        room_ids = sorted(set(self._model_manager.get_room_ids()) | set(self._humidity_model_manager.get_room_ids()))
         self._model_manager = RoomModelManager()
+        self._humidity_model_manager = RoomHumidityModelManager()
         self._ekf_training.set_model_manager(self._model_manager)
+        self._humidity_ekf_training.set_model_manager(self._humidity_model_manager)
         self._cover_orchestrator.set_model_manager(self._model_manager)
         self._ekf_training.last_temps.clear()
+        self._humidity_ekf_training.last_humidities.clear()
         self._residual_tracker.clear_all()
         self._residual_learner.clear_all()
         self._afterglow_reading = AfterglowReading()
@@ -3868,6 +4492,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
     def boost_learning(self, area_id: str) -> int | None:
         """Boost EKF covariance for a room. Returns n_observations, None without a model."""
+        self._humidity_model_manager.boost_learning(area_id)
         return self._model_manager.boost_learning(area_id)
 
     def clear_cover_override(self, area_id: str) -> None:

@@ -13,6 +13,8 @@ import type {
   RoomConfig,
   NotificationTarget,
   CompressorGroup,
+  HeatPlantConfig,
+  HeatPlantLive,
   RoomWithoutArea,
   PriceStatus,
   PresenceAwayAction,
@@ -45,12 +47,15 @@ import "./settings/rs-settings-presence";
 import "./settings/rs-settings-vacation";
 import "./settings/rs-settings-valve";
 import { compressorGroupProblem } from "./settings/rs-settings-compressor";
+import "./rs-heat-plants";
+import { setEntityFilterEnabled } from "../utils/entity-filter";
 import "./settings/rs-settings-coil-dry";
 import "./settings/rs-settings-mold";
 import "./settings/rs-settings-notifications";
 import "./settings/rs-settings-learning";
 import "./settings/rs-settings-reset";
 import "./settings/rs-settings-orphans";
+import { trUi } from "../utils/i18n";
 
 /** Compressor groups the backend would reject (no member yet, conflicts), kept for the session. */
 let compressorDrafts: CompressorGroup[] = [];
@@ -87,6 +92,7 @@ function tsToDatetimeLocal(ts: number): string {
  */
 const SETTINGS: [keyof GlobalSettings, SettingSync][] = [
   ["group_by_floor", plain("groupByFloor", false)],
+  ["entity_filter", plain("entityFilter", true)],
   ["climate_control_active", plain("climateControlActive", true)],
   ["learning_disabled_rooms", plain("learningDisabledRooms", [])],
   ["outdoor_temp_sensor", plain("outdoorTempSensor", "")],
@@ -162,6 +168,11 @@ const SETTINGS: [keyof GlobalSettings, SettingSync][] = [
   ["coil_dry_fan_mode", plain("coilDryFanMode", "low")],
   ["coil_dry_min_cooling_minutes", plain("coilDryMinCoolingMinutes", 10)],
   ["coil_dry_drain_minutes", plain("coilDryDrainMinutes", 0)],
+  ["humidity_control_enabled", plain("humidityControlEnabled", true)],
+  ["humidity_mpc_enabled", plain("humidityMpcEnabled", true)],
+  ["default_humidity_min", plain("defaultHumidityMin", 40)],
+  ["default_humidity_max", plain("defaultHumidityMax", 60)],
+  ["humidity_alerts_enabled", plain("humidityAlertsEnabled", true)],
   ["mold_detection_enabled", plain("moldDetectionEnabled", false)],
   ["mold_humidity_threshold", plain("moldHumidityThreshold", 70)],
   ["mold_f_rsi", plain("moldFRsi", 0.8)],
@@ -180,6 +191,8 @@ const SETTINGS: [keyof GlobalSettings, SettingSync][] = [
       write: (v) => (v.moldPreventionNotify ? filledTargets(v) : []),
     },
   ],
+  ["heat_plant_notifications_enabled", plain("heatPlantNotificationsEnabled", true)],
+  ["heat_plant_notification_cooldown", plain("heatPlantNotificationCooldown", 180)],
 ];
 
 const SETTING_FIELDS = [...new Set(SETTINGS.flatMap(([, sync]) => sync.fields))];
@@ -194,6 +207,8 @@ export class RsSettings extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ attribute: false }) public rooms: Record<string, RoomConfig> = {};
   @property({ attribute: false }) public roomsWithoutArea: RoomWithoutArea[] = [];
+  @property({ attribute: false }) public heatPlants: HeatPlantConfig[] = [];
+  @property({ attribute: false }) public heatPlantsLive: Record<string, HeatPlantLive> = {};
   @property({ attribute: false }) public priceStatus: PriceStatus | null = null;
   /** Requested category (from the URL); unknown or unavailable ones fall back. */
   @property({ type: String }) public category = "";
@@ -202,6 +217,7 @@ export class RsSettings extends LitElement {
   @state() private _deletedOrphans: ReadonlySet<string> = new Set();
 
   @state() private _groupByFloor = false;
+  @state() private _entityFilter = true;
   @state() private _climateControlActive = true;
   @state() private _learningDisabledRooms: string[] = [];
   @state() private _outdoorTempSensor = "";
@@ -226,6 +242,11 @@ export class RsSettings extends LitElement {
   @state() private _scheduleOffAction: "eco" | "off" = "eco";
   @state() private _valveProtectionEnabled = false;
   @state() private _valveProtectionInterval = 7;
+  @state() private _humidityControlEnabled = true;
+  @state() private _humidityMpcEnabled = true;
+  @state() private _defaultHumidityMin = 40;
+  @state() private _defaultHumidityMax = 60;
+  @state() private _humidityAlertsEnabled = true;
   @state() private _moldDetectionEnabled = false;
   @state() private _moldHumidityThreshold = 70;
   @state() private _moldFRsi = 0.8;
@@ -237,6 +258,8 @@ export class RsSettings extends LitElement {
   @state() private _moldPreventionIntensity: "light" | "medium" | "strong" = "medium";
   @state() private _moldPreventionNotify = false;
   @state() private _batteryNotify = false;
+  @state() private _heatPlantNotificationsEnabled = true;
+  @state() private _heatPlantNotificationCooldown = 180;
   @state() private _compressorGroups: CompressorGroup[] = [];
   @state() private _coilDryEnabled = false;
   @state() private _coilDryMinutes = 20;
@@ -415,7 +438,7 @@ export class RsSettings extends LitElement {
                 .icon=${c.icon}
                 .iconColor=${attention ? "var(--rs-warn)" : ""}
                 .variant=${attention ? "warn" : "default"}
-                .heading=${localize(c.title, l)}
+                .heading=${this._categoryTitle(c.id, c.title)}
                 .secondary=${summary.text}
                 .status=${summary.on === undefined ? "" : summary.on ? "on" : "off"}
                 .selected=${this.wide && selected === c.id}
@@ -427,6 +450,46 @@ export class RsSettings extends LitElement {
         </section>`;
       })}
     </nav>`;
+  }
+
+  private _categoryTitle(
+    id: SettingsCategoryId,
+    fallbackKey: Parameters<typeof localize>[0],
+  ): string {
+    const l = this.hass.language;
+    if (id === "mold") {
+      return trUi(
+        "Nawilżanie, pleśń i osuszanie parownika",
+        "Humidification, mold & evaporator drying",
+      );
+    }
+    if (id === "compressor") {
+      return trUi(
+        "Wspólny system (piec, kotłownia, agregat)",
+        "Shared system (boiler, outdoor unit)",
+      );
+    }
+    return localize(fallbackKey, l);
+  }
+
+  private _categoryIntro(
+    id: SettingsCategoryId,
+    fallbackKey: Parameters<typeof localize>[0],
+  ): string {
+    const l = this.hass.language;
+    if (id === "mold") {
+      return trUi(
+        "Globalne ustawienia nawilżania (MPC), ochrony przed pleśnią oraz osuszania parownika klimatyzacji.",
+        "Global humidification (MPC), mold risk protection, and AC evaporator drying settings.",
+      );
+    }
+    if (id === "compressor") {
+      return trUi(
+        "Ustawienia pieców i kotłowni (temperatury, tryb, ostrzeżenia) oraz wspólnych grup agregatów i jednostek zewnętrznych.",
+        "Boiler & heat plant settings (temperatures, mode, safety warnings) and shared outdoor unit / compressor groups.",
+      );
+    }
+    return localize(fallbackKey, l);
   }
 
   private _renderPage(id: SettingsCategoryId) {
@@ -441,7 +504,7 @@ export class RsSettings extends LitElement {
           </span>
           <div class="page-text">
             <div class="page-title-row">
-              <h2 id="page-title" tabindex="-1">${localize(category.title, l)}</h2>
+              <h2 id="page-title" tabindex="-1">${this._categoryTitle(id, category.title)}</h2>
               ${
                 id === "notifications"
                   ? html`<rs-badge
@@ -451,7 +514,7 @@ export class RsSettings extends LitElement {
                   : nothing
               }
             </div>
-            <p>${localize(category.intro, l)}</p>
+            <p>${this._categoryIntro(id, category.intro)}</p>
           </div>
         </header>
         <div class="page-body">
@@ -482,6 +545,7 @@ export class RsSettings extends LitElement {
         return html`<rs-settings-general
           .hass=${this.hass}
           .groupByFloor=${this._groupByFloor}
+          .entityFilter=${this._entityFilter}
           .climateControlActive=${this._climateControlActive}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-general>`;
@@ -538,15 +602,38 @@ export class RsSettings extends LitElement {
           .valveProtectionInterval=${this._valveProtectionInterval}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-valve>`;
+      case "heat_plants":
+        return html`<rs-heat-plants
+          settings-only
+          .hass=${this.hass}
+          .rooms=${this.rooms}
+          .heatPlants=${this.heatPlants}
+          .heatPlantsLive=${this.heatPlantsLive}
+        ></rs-heat-plants>`;
       case "compressor":
         return html`<rs-settings-compressor
           .hass=${this.hass}
           .compressorGroups=${this._compressorGroups}
+          .heatPlants=${this.heatPlants}
+          .heatPlantsLive=${this.heatPlantsLive}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-compressor>`;
       case "coil_dry":
-        return html`<rs-settings-coil-dry
+      case "mold":
+        return html`<rs-settings-mold
           .hass=${this.hass}
+          .rooms=${this.rooms}
+          .humidityControlEnabled=${this._humidityControlEnabled}
+          .humidityMpcEnabled=${this._humidityMpcEnabled}
+          .defaultHumidityMin=${this._defaultHumidityMin}
+          .defaultHumidityMax=${this._defaultHumidityMax}
+          .humidityAlertsEnabled=${this._humidityAlertsEnabled}
+          .moldDetectionEnabled=${this._moldDetectionEnabled}
+          .moldHumidityThreshold=${this._moldHumidityThreshold}
+          .moldFRsi=${this._moldFRsi}
+          .moldSustainedMinutes=${this._moldSustainedMinutes}
+          .moldPreventionEnabled=${this._moldPreventionEnabled}
+          .moldPreventionIntensity=${this._moldPreventionIntensity}
           .coilDryEnabled=${this._coilDryEnabled}
           .coilDryMinutes=${this._coilDryMinutes}
           .coilDryMode=${this._coilDryMode}
@@ -554,17 +641,6 @@ export class RsSettings extends LitElement {
           .coilDryMinCoolingMinutes=${this._coilDryMinCoolingMinutes}
           .coilDryDrainMinutes=${this._coilDryDrainMinutes}
           .availableFanModes=${this._availableAcFanModes()}
-          @setting-changed=${this._onSettingChanged}
-        ></rs-settings-coil-dry>`;
-      case "mold":
-        return html`<rs-settings-mold
-          .hass=${this.hass}
-          .moldDetectionEnabled=${this._moldDetectionEnabled}
-          .moldHumidityThreshold=${this._moldHumidityThreshold}
-          .moldFRsi=${this._moldFRsi}
-          .moldSustainedMinutes=${this._moldSustainedMinutes}
-          .moldPreventionEnabled=${this._moldPreventionEnabled}
-          .moldPreventionIntensity=${this._moldPreventionIntensity}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-mold>`;
       case "notifications":
@@ -577,6 +653,8 @@ export class RsSettings extends LitElement {
           .moldPreventionEnabled=${this._moldPreventionEnabled}
           .moldPreventionNotify=${this._moldPreventionNotify}
           .batteryNotify=${this._batteryNotify}
+          .heatPlantNotificationsEnabled=${this._heatPlantNotificationsEnabled}
+          .heatPlantNotificationCooldown=${this._heatPlantNotificationCooldown}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-notifications>`;
       case "learning":
@@ -734,6 +812,11 @@ export class RsSettings extends LitElement {
       }
       case "mold": {
         const parts: string[] = [];
+        if (this._humidityControlEnabled) {
+          parts.push(
+            `${trUi("Nawilżanie", "Humidity")} ${this._defaultHumidityMin}–${this._defaultHumidityMax}%${this._humidityMpcEnabled ? " (MPC)" : ""}`,
+          );
+        }
         if (this._moldDetectionEnabled) {
           parts.push(
             localize("settings.summary.mold_detect", l, {
@@ -748,6 +831,9 @@ export class RsSettings extends LitElement {
             }),
           );
         }
+        if (this._coilDryEnabled) {
+          parts.push(`${trUi("Parownik", "Coil dry")} ${formatMinutes(this._coilDryMinutes, l)}`);
+        }
         return parts.length ? { text: parts.join(" · "), on: true } : { text: off, on: false };
       }
       case "valve":
@@ -759,22 +845,49 @@ export class RsSettings extends LitElement {
               on: true,
             }
           : { text: off, on: false };
-      case "compressor": {
-        const groups = this._compressorGroups.length;
-        if (!groups) return { text: localize("settings.summary.compressor_none", l) };
-        const devices = this._compressorGroups.reduce((n, g) => n + g.members.length, 0);
+      case "heat_plants": {
+        const n = this.heatPlants.length;
+        if (!n) return { text: localize("settings.summary.not_set_up", l) };
         return {
-          text: [
+          text: localize(
+            n === 1 ? "settings.summary.heat_plants_one" : "settings.summary.heat_plants",
+            l,
+            {
+              count: count(n),
+            },
+          ),
+          on: true,
+        };
+      }
+      case "compressor": {
+        const plants = this.heatPlants.length;
+        const groups = this._compressorGroups.length;
+        const parts: string[] = [];
+        if (plants > 0) {
+          parts.push(
+            trUi(
+              `${count(plants)} ${plants === 1 ? "piec / źródło" : "piece / źródła"}`,
+              `${count(plants)} ${plants === 1 ? "boiler / plant" : "boilers / plants"}`,
+            ),
+          );
+        }
+        if (groups > 0) {
+          const devices = this._compressorGroups.reduce((n, g) => n + g.members.length, 0);
+          parts.push(
             localize(groups === 1 ? "settings.summary.groups_one" : "settings.summary.groups", l, {
               count: count(groups),
             }),
+          );
+          parts.push(
             localize(
               devices === 1 ? "settings.summary.devices_one" : "settings.summary.devices",
               l,
               { count: count(devices) },
             ),
-          ].join(" · "),
-        };
+          );
+        }
+        if (!parts.length) return { text: localize("settings.summary.compressor_none", l) };
+        return { text: parts.join(" · "), on: plants > 0 || groups > 0 };
       }
       case "coil_dry":
         return this._coilDryEnabled
@@ -843,6 +956,7 @@ export class RsSettings extends LitElement {
 
   private _onSettingChanged(e: CustomEvent<{ key: string; value: unknown }>) {
     const { key, value } = e.detail;
+    if (key === "entityFilter") setEntityFilterEnabled(value !== false);
     this._setFields({ [key]: value });
     this._dirty.set(key, ++this._revision);
     this._autoSave();

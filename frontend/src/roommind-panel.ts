@@ -2,6 +2,8 @@ import { LitElement, html, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type {
   HomeAssistant,
+  HeatPlantConfig,
+  HeatPlantLive,
   PriceStatus,
   RoomConfig,
   RoomWithoutArea,
@@ -22,14 +24,18 @@ import {
 } from "./components/settings/settings-categories";
 import "./components/rs-settings";
 import "./components/rs-analytics";
+import "./components/rs-heat-plants";
 import "./components/dashboard/rs-dashboard";
 import "./components/dashboard/rs-dashboard-edit";
 import "./components/schedule/rs-schedule-editor";
 import "./components/schedule/rs-schedule-overview";
 import type { RsScheduleEditor } from "./components/schedule/rs-schedule-editor";
 import "./components/shared/rs-icon-button";
+import "./components/shared/rs-edit-dialog";
+import { setEntityFilterEnabled } from "./utils/entity-filter";
+import { tr } from "./utils/i18n";
 
-type TabId = "areas" | "analytics" | "schedules" | "settings";
+type TabId = "areas" | "heat_plants" | "analytics" | "schedules" | "settings";
 
 /** Panel width from which settings show list and panel side by side (design system). */
 const SETTINGS_WIDE_MIN = 900;
@@ -59,6 +65,8 @@ export class RoomMindPanel extends LitElement {
   @state() private _activeTab: TabId = "areas";
   @state() private _rooms: Record<string, RoomConfig> = {};
   @state() private _roomsWithoutArea: RoomWithoutArea[] = [];
+  @state() private _heatPlants: HeatPlantConfig[] = [];
+  @state() private _heatPlantsLive: Record<string, HeatPlantLive> = {};
   @state() private _roomsLoaded = false;
   /** First rooms/list failed: shown instead of the dashboard until a load succeeds. */
   @state() private _roomsError = "";
@@ -67,7 +75,7 @@ export class RoomMindPanel extends LitElement {
   @state() private _scheduleEntity: string | null = null;
   @state() private _scheduleRoom = "";
   /** "cover" / "climate" when the opener knew the kind, "" = the editor tells from its use. */
-  @state() private _scheduleKind: "" | "climate" | "cover" = "";
+  @state() private _scheduleKind: "" | "climate" | "ac" | "humidity" | "ventilation" | "cover" = "";
   @state() private _scheduleOffAction: "eco" | "off" = "eco";
   /** The open room came from its analytics page; back returns there. */
   @state() private _roomFromAnalytics = false;
@@ -103,6 +111,9 @@ export class RoomMindPanel extends LitElement {
   @state() private _elementsLoaded = false;
   @state() private _settingsCategory = "";
   @state() private _wide = window.innerWidth >= SETTINGS_WIDE_MIN;
+  /** Entity filter setting; null = never answered, asked once after the first load. */
+  @state() private _entityFilter: boolean | null = true;
+  private _filterAnswered = false;
 
   private _refreshInterval?: ReturnType<typeof setInterval>;
   private _roomsFetchId = 0;
@@ -364,6 +375,7 @@ export class RoomMindPanel extends LitElement {
 
     const tabLabels: Record<TabId, string> = {
       areas: localize("panel.tab.rooms", l),
+      heat_plants: tr(l, "Źródła ciepła", "Heat Sources"),
       analytics: localize("tabs.analytics", l),
       schedules: localize("panel.tab.schedules", l),
       settings: localize("panel.tab.settings", l),
@@ -483,7 +495,41 @@ export class RoomMindPanel extends LitElement {
       }
 
       <div class="content">${this._renderTab()}</div>
+      ${this._roomsLoaded && this._entityFilter === null ? this._renderFilterQuestion() : nothing}
     `;
+  }
+
+  /** Asked once: should entity pickers show only fitting entities? */
+  private _renderFilterQuestion() {
+    const l = this.hass.language;
+    const answer = async (on: boolean) => {
+      if (this._filterAnswered) return;
+      this._filterAnswered = true;
+      this._entityFilter = on;
+      setEntityFilterEnabled(on);
+      try {
+        await this.hass.callWS({ type: "roommind/settings/save", entity_filter: on });
+      } catch (err) {
+        showToast(this, errorText(err, localize("error.unknown", l), l), l);
+      }
+    };
+    return html`<rs-edit-dialog
+      open
+      compact
+      icon="mdi:filter-outline"
+      .heading=${localize("panel.entity_filter_question.title", l)}
+      @rs-dialog-closed=${() => void answer(true)}
+    >
+      <p>${localize("panel.entity_filter_question.body", l)}</p>
+      <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+        <ha-button @click=${() => void answer(false)}
+          >${localize("panel.entity_filter_question.no", l)}</ha-button
+        >
+        <ha-button raised @click=${() => void answer(true)}
+          >${localize("panel.entity_filter_question.yes", l)}</ha-button
+        >
+      </div>
+    </rs-edit-dialog>`;
   }
 
   private _renderTab() {
@@ -503,13 +549,25 @@ export class RoomMindPanel extends LitElement {
     switch (this._activeTab) {
       case "areas":
         return this._renderAreas();
+      case "heat_plants":
+        return html`<rs-heat-plants
+          .hass=${this.hass}
+          .rooms=${this._rooms}
+          .heatPlants=${this._heatPlants}
+          .heatPlantsLive=${this._heatPlantsLive}
+          @heat-plants-updated=${this._onRoomUpdated}
+          @open-settings=${this._onOpenSettings}
+        ></rs-heat-plants>`;
       case "analytics":
         return html`<rs-analytics
           .hass=${this.hass}
           .rooms=${this._rooms}
+          .heatPlants=${this._heatPlants}
+          .heatPlantsLive=${this._heatPlantsLive}
           .initialRoom=${this._analyticsRoom}
           .controlMode=${this._controlMode}
           @room-selected=${this._onAnalyticsRoomSelected}
+          @heat-plants-updated=${this._onRoomUpdated}
         ></rs-analytics>`;
       case "schedules":
         return this._roomsLoaded
@@ -621,9 +679,12 @@ export class RoomMindPanel extends LitElement {
       .controlMode=${common.controlMode}
       .climateControlActive=${common.climateControlActive}
       .summary=${summary}
+      .heatPlants=${this._heatPlants}
+      .heatPlantsLive=${this._heatPlantsLive}
       @area-selected=${this._onAreaSelected}
       @room-updated=${this._onRoomUpdated}
       @edit-requested=${this._startEditing}
+      @open-heat-plants=${() => this._onTabClicked("heat_plants")}
     ></rs-dashboard>`;
   }
 
@@ -632,10 +693,14 @@ export class RoomMindPanel extends LitElement {
       .hass=${this.hass}
       .rooms=${this._rooms}
       .roomsWithoutArea=${this._roomsWithoutArea}
+      .heatPlants=${this._heatPlants}
+      .heatPlantsLive=${this._heatPlantsLive}
       .priceStatus=${this._priceStatus}
       .category=${this._settingsCategory}
       .wide=${this._wide}
       @settings-category-changed=${this._onSettingsCategoryChanged}
+      @open-heat-plants=${() => this._onTabClicked("heat_plants")}
+      @heat-plants-updated=${() => void this._loadRooms()}
     ></rs-settings>`;
   }
 
@@ -717,6 +782,9 @@ export class RoomMindPanel extends LitElement {
         coil_dry_minutes: number;
         coil_dry_mode: string;
         coil_dry_fan_mode: string;
+        heat_plants?: HeatPlantConfig[];
+        heat_plants_live?: Record<string, HeatPlantLive>;
+        entity_filter?: boolean | null;
         server_time?: number;
         mold_detection_enabled: boolean;
         mold_prevention_enabled: boolean;
@@ -729,6 +797,12 @@ export class RoomMindPanel extends LitElement {
       noteServerTime(result.server_time);
       this._rooms = result.rooms;
       this._roomsWithoutArea = result.rooms_without_area ?? [];
+      this._heatPlants = result.heat_plants ?? [];
+      this._heatPlantsLive = result.heat_plants_live ?? {};
+      // a poll that started before the answer was saved must not ask again
+      this._entityFilter =
+        result.entity_filter ?? (this._filterAnswered ? this._entityFilter : null);
+      setEntityFilterEnabled(this._entityFilter !== false);
       this._vacationActive = result.vacation_active ?? false;
       this._vacationTemp = result.vacation_temp ?? null;
       this._vacationUntil = result.vacation_until ?? null;
@@ -1052,10 +1126,20 @@ export class RoomMindPanel extends LitElement {
       const query = new URLSearchParams(window.location.search);
       this._scheduleRoom = query.get("room") ?? "";
       const kind = query.get("kind");
-      this._scheduleKind = kind === "cover" || kind === "climate" ? kind : "";
+      this._scheduleKind =
+        kind === "cover" ||
+        kind === "climate" ||
+        kind === "ac" ||
+        kind === "humidity" ||
+        kind === "ventilation"
+          ? kind
+          : "";
       this._activeTab = this._scheduleRoom ? "areas" : "schedules";
     } else if (path === "/schedules") {
       this._activeTab = "schedules";
+      this._selectedAreaId = null;
+    } else if (path === "/heat_plants") {
+      this._activeTab = "heat_plants";
       this._selectedAreaId = null;
     } else if (path.startsWith("/room/")) {
       this._activeTab = "areas";

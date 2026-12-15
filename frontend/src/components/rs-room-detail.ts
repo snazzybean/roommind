@@ -54,12 +54,24 @@ import {
   resolveHeatingSystemType,
 } from "../utils/device-utils";
 import { preheatSides, type PreheatSides } from "../utils/preheat-sides";
-import { DEFAULT_CO2_THRESHOLD, DEFAULT_OCCUPANCY_ECO_DELAY } from "../utils/constants";
+import {
+  DEFAULT_CO2_THRESHOLD,
+  DEFAULT_OCCUPANCY_ECO_DELAY,
+  DEFAULT_PM10_THRESHOLD,
+  DEFAULT_PM25_THRESHOLD,
+} from "../utils/constants";
 import { NO_OVERRIDE, type EffectiveOverride } from "../utils/override";
 import { tokens } from "../styles/tokens";
+import { tr, trUi } from "../utils/i18n";
 
 type EditableSection =
-  ScheduleCardPart | "devices" | "sensors" | "presence" | "covers" | "heatSource";
+  | ScheduleCardPart
+  | "extraSchedules"
+  | "devices"
+  | "sensors"
+  | "presence"
+  | "covers"
+  | "heatSource";
 
 type RoomFields = Record<string, unknown>;
 
@@ -121,9 +133,34 @@ const ROOM_FIELDS: [string, RoomFieldSync][] = [
   ["co2_threshold", plain("_co2Threshold", (c) => c?.co2_threshold ?? DEFAULT_CO2_THRESHOLD)],
   ["voc_sensor", plain("_vocSensor", (c) => c?.voc_sensor ?? "")],
   ["voc_threshold", plain("_vocThreshold", (c) => c?.voc_threshold ?? null)],
+  ["pm25_sensor", plain("_pm25Sensor", (c) => c?.pm25_sensor ?? "")],
+  ["pm25_threshold", plain("_pm25Threshold", (c) => c?.pm25_threshold ?? DEFAULT_PM25_THRESHOLD)],
+  ["pm10_sensor", plain("_pm10Sensor", (c) => c?.pm10_sensor ?? "")],
+  ["pm10_threshold", plain("_pm10Threshold", (c) => c?.pm10_threshold ?? DEFAULT_PM10_THRESHOLD)],
+  ["pm1_sensor", plain("_pm1Sensor", (c) => c?.pm1_sensor ?? "")],
+  ["pm1_threshold", plain("_pm1Threshold", (c) => c?.pm1_threshold ?? null)],
   ["ventilation_entity", plain("_ventilationEntity", (c) => c?.ventilation_entity ?? "")],
   ["humidity_max", plain("_humidityMax", (c) => c?.humidity_max ?? null)],
   ["humidity_min", plain("_humidityMin", (c) => c?.humidity_min ?? null)],
+  ["eco_humidify", plain("_ecoHumidify", (c) => c?.eco_humidify ?? null)],
+  ["eco_dehumidify", plain("_ecoDehumidify", (c) => c?.eco_dehumidify ?? null)],
+  ["prehumidify_enabled", plain("_prehumidifyEnabled", (c) => c?.prehumidify_enabled ?? true)],
+  [
+    "humidifier_setpoint_mode",
+    plain("_humidifierSetpointMode", (c) => c?.humidifier_setpoint_mode ?? "proportional"),
+  ],
+  [
+    "humidifier_setpoint_offset",
+    plain("_humidifierSetpointOffset", (c) => c?.humidifier_setpoint_offset ?? 0),
+  ],
+  [
+    "dehumidifier_setpoint_mode",
+    plain("_dehumidifierSetpointMode", (c) => c?.dehumidifier_setpoint_mode ?? "proportional"),
+  ],
+  [
+    "dehumidifier_setpoint_offset",
+    plain("_dehumidifierSetpointOffset", (c) => c?.dehumidifier_setpoint_offset ?? 0),
+  ],
   ["dehumidifier_entity", plain("_dehumidifierEntity", (c) => c?.dehumidifier_entity ?? "")],
   ["humidifier_entity", plain("_humidifierEntity", (c) => c?.humidifier_entity ?? "")],
   ["solar_sensor", plain("_solarSensor", (c) => c?.solar_sensor ?? "")],
@@ -157,6 +194,28 @@ const ROOM_FIELDS: [string, RoomFieldSync][] = [
   [
     "schedule_selector_entity",
     plain("_scheduleSelectorEntity", (c) => c?.schedule_selector_entity ?? ""),
+  ],
+  ["humidity_schedules", plain("_humiditySchedules", (c) => c?.humidity_schedules ?? [])],
+  [
+    "humidity_schedule_selector_entity",
+    plain("_humidityScheduleSelectorEntity", (c) => c?.humidity_schedule_selector_entity ?? ""),
+  ],
+  ["ac_schedules", plain("_acSchedules", (c) => c?.ac_schedules ?? [])],
+  [
+    "ac_schedule_selector_entity",
+    plain("_acScheduleSelectorEntity", (c) => c?.ac_schedule_selector_entity ?? ""),
+  ],
+  ["ventilation_schedules", plain("_ventilationSchedules", (c) => c?.ventilation_schedules ?? [])],
+  [
+    "ventilation_schedule_selector_entity",
+    plain(
+      "_ventilationScheduleSelectorEntity",
+      (c) => c?.ventilation_schedule_selector_entity ?? "",
+    ),
+  ],
+  [
+    "ventilation_schedule_mode",
+    plain("_ventilationScheduleMode", (c) => c?.ventilation_schedule_mode ?? "force"),
   ],
   ["comfort_heat", plain("_comfortHeat", (c) => c?.comfort_heat ?? c?.comfort_temp ?? 21.0)],
   ["comfort_cool", plain("_comfortCool", (c) => c?.comfort_cool ?? 24.0)],
@@ -294,9 +353,22 @@ export class RsRoomDetail extends LitElement {
   @state() private _co2Threshold = DEFAULT_CO2_THRESHOLD;
   @state() private _vocSensor = "";
   @state() private _vocThreshold: number | null = null;
+  @state() private _pm25Sensor = "";
+  @state() private _pm25Threshold: number | null = DEFAULT_PM25_THRESHOLD;
+  @state() private _pm10Sensor = "";
+  @state() private _pm10Threshold: number | null = DEFAULT_PM10_THRESHOLD;
+  @state() private _pm1Sensor = "";
+  @state() private _pm1Threshold: number | null = null;
   @state() private _ventilationEntity = "";
   @state() private _humidityMax: number | null = null;
   @state() private _humidityMin: number | null = null;
+  @state() private _ecoHumidify: number | null = null;
+  @state() private _ecoDehumidify: number | null = null;
+  @state() private _prehumidifyEnabled = true;
+  @state() private _humidifierSetpointMode: "proportional" | "direct" = "proportional";
+  @state() private _humidifierSetpointOffset = 0;
+  @state() private _dehumidifierSetpointMode: "proportional" | "direct" = "proportional";
+  @state() private _dehumidifierSetpointOffset = 0;
   @state() private _dehumidifierEntity = "";
   @state() private _humidifierEntity = "";
   @state() private _solarSensor = "";
@@ -311,6 +383,13 @@ export class RsRoomDetail extends LitElement {
   @state() private _climateMode: ClimateMode = "auto";
   @state() private _schedules: ScheduleEntry[] = [];
   @state() private _scheduleSelectorEntity = "";
+  @state() private _humiditySchedules: ScheduleEntry[] = [];
+  @state() private _humidityScheduleSelectorEntity = "";
+  @state() private _acSchedules: ScheduleEntry[] = [];
+  @state() private _acScheduleSelectorEntity = "";
+  @state() private _ventilationSchedules: ScheduleEntry[] = [];
+  @state() private _ventilationScheduleSelectorEntity = "";
+  @state() private _ventilationScheduleMode: "force" | "gate" = "force";
   @state() private _comfortHeat = 21.0;
   @state() private _comfortCool = 24.0;
   @state() private _ecoHeat = 17.0;
@@ -699,7 +778,8 @@ export class RsRoomDetail extends LitElement {
   private _renderSectionCards() {
     const l = this.hass.language;
     const live = this.config?.live;
-    const deviceCount = this._devices.length;
+    const deviceCount =
+      this._devices.length + (this._humidifierEntity ? 1 : 0) + (this._dehumidifierEntity ? 1 : 0);
     return html`
       <rs-list-card
         .heading=${localize("room.section.schedule", l)}
@@ -719,6 +799,13 @@ export class RsRoomDetail extends LitElement {
           .awayHeat=${this._awayHeat}
           .awayCool=${this._awayCool}
           .climateMode=${this._climateMode}
+          .hasHumidifier=${Boolean(this._humidifierEntity)}
+          .hasDehumidifier=${Boolean(this._dehumidifierEntity)}
+          .comfortHumidify=${this._humidityMin}
+          .comfortDehumidify=${this._humidityMax}
+          .ecoHumidify=${this._ecoHumidify}
+          .ecoDehumidify=${this._ecoDehumidify}
+          .prehumidifyEnabled=${this._prehumidifyEnabled}
           .scheduleTempWarnings=${live?.schedule_temp_warnings ?? []}
           .preheatEnabled=${this._preheatEnabled}
           .followDeviceSetpoint=${this._followDeviceSetpoint}
@@ -734,8 +821,11 @@ export class RsRoomDetail extends LitElement {
           .editing=${false}
           @preheat-changed=${this._onPreheatChanged}
           @follow-device-setpoint-changed=${this._onFollowDeviceSetpointChanged}
+          @eco-humidify-changed=${this._onEcoHumidifyChanged}
         ></rs-schedule-settings>
       </rs-list-card>
+
+      ${this._renderExtraSchedulesCard()}
 
       <rs-list-card
         .heading=${localize("room.section.devices", l)}
@@ -748,6 +838,19 @@ export class RsRoomDetail extends LitElement {
           .editing=${false}
           .devices=${this._devices}
           .selectedTempSensor=${this._selectedTempSensor}
+          .humiditySensor=${this._selectedHumiditySensor}
+          .humidifierEntity=${this._humidifierEntity}
+          .dehumidifierEntity=${this._dehumidifierEntity}
+          .humidityMin=${this._humidityMin}
+          .humidityMax=${this._humidityMax}
+          .ecoHumidify=${this._ecoHumidify}
+          .ecoDehumidify=${this._ecoDehumidify}
+          .prehumidifyEnabled=${this._prehumidifyEnabled}
+          .humidifierSetpointMode=${this._humidifierSetpointMode}
+          .humidifierSetpointOffset=${this._humidifierSetpointOffset}
+          .dehumidifierSetpointMode=${this._dehumidifierSetpointMode}
+          .dehumidifierSetpointOffset=${this._dehumidifierSetpointOffset}
+          .live=${live}
           .valveProtectionExclude=${this._valveProtectionExclude}
           .valveProtectionEnabled=${this.valveProtectionEnabled}
           .coilDryEnabledGlobal=${this.coilDryEnabled}
@@ -847,9 +950,22 @@ export class RsRoomDetail extends LitElement {
         .co2Threshold=${this._co2Threshold}
         .vocSensor=${this._vocSensor}
         .vocThreshold=${this._vocThreshold}
+        .pm25Sensor=${this._pm25Sensor}
+        .pm25Threshold=${this._pm25Threshold}
+        .pm10Sensor=${this._pm10Sensor}
+        .pm10Threshold=${this._pm10Threshold}
+        .pm1Sensor=${this._pm1Sensor}
+        .pm1Threshold=${this._pm1Threshold}
         .ventilationEntity=${this._ventilationEntity}
         .humidityMax=${this._humidityMax}
         .humidityMin=${this._humidityMin}
+        .ecoHumidify=${this._ecoHumidify}
+        .ecoDehumidify=${this._ecoDehumidify}
+        .prehumidifyEnabled=${this._prehumidifyEnabled}
+        .humidifierSetpointMode=${this._humidifierSetpointMode}
+        .humidifierSetpointOffset=${this._humidifierSetpointOffset}
+        .dehumidifierSetpointMode=${this._dehumidifierSetpointMode}
+        .dehumidifierSetpointOffset=${this._dehumidifierSetpointOffset}
         .dehumidifierEntity=${this._dehumidifierEntity}
         .humidifierEntity=${this._humidifierEntity}
         .solarSensor=${this._solarSensor}
@@ -964,6 +1080,136 @@ export class RsRoomDetail extends LitElement {
             @open-schedule-editor=${this._onOpenScheduleEditor}
           ></rs-schedule-settings>
         </rs-edit-dialog>`;
+      case "extraSchedules": {
+        const t = (pl: string, en: string) => trUi(pl, en);
+        const humEid = this._humiditySchedules[0]?.entity_id ?? "";
+        const acEid = this._acSchedules[0]?.entity_id ?? "";
+        const ventEid = this._ventilationSchedules[0]?.entity_id ?? "";
+        return html`<rs-edit-dialog
+          open
+          icon="mdi:calendar-multiselect"
+          .heading=${t(
+            "Harmonogramy: Nawilżanie, Klimatyzacja i Wentylacja",
+            "Schedules: Humidification, AC & Ventilation",
+          )}
+          .error=${this._error}
+          @rs-dialog-closed=${this._closeEdit}
+        >
+          <div style="display:flex;flex-direction:column;gap:18px">
+            <section class="group">
+              <h4 class="group-title">${t("Harmonogram nawilżania", "Humidification schedule")}</h4>
+              <ha-entity-picker
+                .hass=${this.hass}
+                .includeDomains=${["schedule"]}
+                .label=${t("Encja harmonogramu nawilżania (schedule.*)", "Humidification schedule entity")}
+                .value=${humEid}
+                @value-changed=${(e: CustomEvent) => {
+                  const v = (e.detail?.value as string) ?? "";
+                  this._humiditySchedules = v ? [{ entity_id: v }] : [];
+                  this._autoSave();
+                }}
+              ></ha-entity-picker>
+              ${
+                humEid
+                  ? html`<ha-button
+                      appearance="plain"
+                      @click=${() =>
+                        void this._onOpenScheduleEditor(
+                          new CustomEvent("open-schedule-editor", {
+                            detail: { entityId: humEid, kind: "humidity" },
+                          }),
+                        )}
+                    >
+                      ${t("Edytuj godziny nawilżania", "Edit humidification blocks")}
+                    </ha-button>`
+                  : nothing
+              }
+            </section>
+
+            <section class="group">
+              <h4 class="group-title">
+                ${t("Harmonogram klimatyzacji (AC)", "Air Conditioning (AC) schedule")}
+              </h4>
+              <ha-entity-picker
+                .hass=${this.hass}
+                .includeDomains=${["schedule"]}
+                .label=${t("Encja harmonogramu klimatyzacji (schedule.*)", "AC cooling schedule entity")}
+                .value=${acEid}
+                @value-changed=${(e: CustomEvent) => {
+                  const v = (e.detail?.value as string) ?? "";
+                  this._acSchedules = v ? [{ entity_id: v }] : [];
+                  this._autoSave();
+                }}
+              ></ha-entity-picker>
+              ${
+                acEid
+                  ? html`<ha-button
+                      appearance="plain"
+                      @click=${() =>
+                        void this._onOpenScheduleEditor(
+                          new CustomEvent("open-schedule-editor", {
+                            detail: { entityId: acEid, kind: "ac" },
+                          }),
+                        )}
+                    >
+                      ${t("Edytuj godziny klimatyzacji", "Edit AC blocks")}
+                    </ha-button>`
+                  : nothing
+              }
+            </section>
+
+            <section class="group">
+              <h4 class="group-title">${t("Harmonogram wentylacji", "Ventilation schedule")}</h4>
+              <ha-entity-picker
+                .hass=${this.hass}
+                .includeDomains=${["schedule"]}
+                .label=${t("Encja harmonogramu wentylacji (schedule.*)", "Ventilation schedule entity")}
+                .value=${ventEid}
+                @value-changed=${(e: CustomEvent) => {
+                  const v = (e.detail?.value as string) ?? "";
+                  this._ventilationSchedules = v ? [{ entity_id: v }] : [];
+                  this._autoSave();
+                }}
+              ></ha-entity-picker>
+              ${
+                ventEid
+                  ? html`<rs-segmented
+                        wrap
+                        .label=${t("Tryb harmonogramu wentylacji", "Ventilation schedule mode")}
+                        .options=${[
+                          {
+                            value: "force",
+                            label: t("Włączaj wg harmonogramu", "Run on schedule (force)"),
+                          },
+                          {
+                            value: "gate",
+                            label: t("Tylko zezwalaj (bramka AQ)", "Allow only in schedule (gate)"),
+                          },
+                        ]}
+                        .value=${this._ventilationScheduleMode}
+                        @value-changed=${(e: CustomEvent<{ value: string }>) => {
+                          this._ventilationScheduleMode =
+                            e.detail.value === "gate" ? "gate" : "force";
+                          this._autoSave();
+                        }}
+                      ></rs-segmented>
+                      <ha-button
+                        appearance="plain"
+                        @click=${() =>
+                          void this._onOpenScheduleEditor(
+                            new CustomEvent("open-schedule-editor", {
+                              detail: { entityId: ventEid, kind: "ventilation" },
+                            }),
+                          )}
+                      >
+                        ${t("Edytuj godziny wentylacji", "Edit ventilation blocks")}
+                      </ha-button>`
+                  : nothing
+              }
+            </section>
+          </div>
+        </rs-edit-dialog>`;
+      }
       case "temperatures":
         return html`<rs-edit-dialog
           open
@@ -989,12 +1235,22 @@ export class RsRoomDetail extends LitElement {
             .awayHeat=${this._awayHeat}
             .awayCool=${this._awayCool}
             .climateMode=${this._climateMode}
+            .hasHumidifier=${Boolean(this._humidifierEntity)}
+            .hasDehumidifier=${Boolean(this._dehumidifierEntity)}
+            .comfortHumidify=${this._humidityMin}
+            .comfortDehumidify=${this._humidityMax}
+            .ecoHumidify=${this._ecoHumidify}
+            .ecoDehumidify=${this._ecoDehumidify}
             @away-heat-changed=${this._onAwayHeatChanged}
             @away-cool-changed=${this._onAwayCoolChanged}
             @comfort-heat-changed=${this._onComfortHeatChanged}
             @comfort-cool-changed=${this._onComfortCoolChanged}
             @eco-heat-changed=${this._onEcoHeatChanged}
             @eco-cool-changed=${this._onEcoCoolChanged}
+            @comfort-humidify-changed=${this._onComfortHumidifyChanged}
+            @comfort-dehumidify-changed=${this._onComfortDehumidifyChanged}
+            @eco-humidify-changed=${this._onEcoHumidifyChanged}
+            @eco-dehumidify-changed=${this._onEcoDehumidifyChanged}
           ></rs-target-temps>
         </rs-edit-dialog>`;
       case "price":
@@ -1084,6 +1340,19 @@ export class RsRoomDetail extends LitElement {
             .focusEntity=${this._focusDevice}
             .devices=${this._devices}
             .selectedTempSensor=${this._selectedTempSensor}
+            .humiditySensor=${this._selectedHumiditySensor}
+            .humidifierEntity=${this._humidifierEntity}
+            .dehumidifierEntity=${this._dehumidifierEntity}
+            .humidityMin=${this._humidityMin}
+            .humidityMax=${this._humidityMax}
+            .ecoHumidify=${this._ecoHumidify}
+            .ecoDehumidify=${this._ecoDehumidify}
+            .prehumidifyEnabled=${this._prehumidifyEnabled}
+            .humidifierSetpointMode=${this._humidifierSetpointMode}
+            .humidifierSetpointOffset=${this._humidifierSetpointOffset}
+            .dehumidifierSetpointMode=${this._dehumidifierSetpointMode}
+            .dehumidifierSetpointOffset=${this._dehumidifierSetpointOffset}
+            .live=${this.config?.live}
             .valveProtectionExclude=${this._valveProtectionExclude}
             .valveProtectionEnabled=${this.valveProtectionEnabled}
             .coilDryEnabledGlobal=${this.coilDryEnabled}
@@ -1091,6 +1360,7 @@ export class RsRoomDetail extends LitElement {
             .coilDryModeGlobal=${this.coilDryMode}
             .coilDryFanModeGlobal=${this.coilDryFanMode}
             @device-changed=${this._onDeviceChanged}
+            @sensor-changed=${this._onSensorChanged}
             @valve-protection-exclude-toggle=${this._onValveProtectionExcludeToggle}
           ></rs-device-section>
         </rs-edit-dialog>`;
@@ -1118,6 +1388,12 @@ export class RsRoomDetail extends LitElement {
             .co2Threshold=${this._co2Threshold}
             .vocSensor=${this._vocSensor}
             .vocThreshold=${this._vocThreshold}
+            .pm25Sensor=${this._pm25Sensor}
+            .pm25Threshold=${this._pm25Threshold}
+            .pm10Sensor=${this._pm10Sensor}
+            .pm10Threshold=${this._pm10Threshold}
+            .pm1Sensor=${this._pm1Sensor}
+            .pm1Threshold=${this._pm1Threshold}
             .ventilationEntity=${this._ventilationEntity}
             .humidityMax=${this._humidityMax}
             .humidityMin=${this._humidityMin}
@@ -1252,8 +1528,85 @@ export class RsRoomDetail extends LitElement {
    * The schedule dialog opens the editor page: a pending room save (e.g. the just created
    * helper's assignment) goes out first, the page switch unmounts this element.
    */
+  private _renderExtraSchedulesCard() {
+    const l = this.hass.language;
+    const t = (pl: string, en: string) => tr(l, pl, en);
+    const hasAc = this._devices.some((d) => d.type === "ac");
+    const hasHum = Boolean(
+      this._humidifierEntity ||
+      this._dehumidifierEntity ||
+      this._humidityMin != null ||
+      this._humidityMax != null ||
+      this._humiditySchedules.length > 0,
+    );
+    const hasVent = Boolean(this._ventilationEntity || this._ventilationSchedules.length > 0);
+    if (!hasAc && !hasHum && !hasVent) return nothing;
+
+    const labelOf = (list: ScheduleEntry[]) => {
+      const eid = list[0]?.entity_id;
+      if (!eid) return t("Brak (używa głównego lub progów)", "None (uses main schedule or limits)");
+      return (this.hass.states[eid]?.attributes?.friendly_name as string) || eid;
+    };
+
+    return html`<rs-list-card
+      .heading=${t(
+        "Harmonogramy: Nawilżanie / Klimatyzacja / Wentylacja",
+        "Schedules: Humidification / AC / Ventilation",
+      )}
+      @edit-click=${this._openEdit("extraSchedules")}
+    >
+      ${
+        hasHum
+          ? html`<rs-list-row
+              clickable
+              chevron
+              icon="mdi:air-humidifier"
+              .heading=${t("Harmonogram nawilżania", "Humidification schedule")}
+              .secondary=${labelOf(this._humiditySchedules)}
+              @row-click=${this._openEdit("extraSchedules")}
+            ></rs-list-row>`
+          : nothing
+      }
+      ${
+        hasAc
+          ? html`<rs-list-row
+              clickable
+              chevron
+              icon="mdi:snowflake"
+              .heading=${t("Harmonogram klimatyzacji (AC)", "AC cooling schedule")}
+              .secondary=${labelOf(this._acSchedules)}
+              @row-click=${this._openEdit("extraSchedules")}
+            ></rs-list-row>`
+          : nothing
+      }
+      ${
+        hasVent
+          ? html`<rs-list-row
+              clickable
+              chevron
+              icon="mdi:fan"
+              .heading=${t("Harmonogram wentylacji", "Ventilation schedule")}
+              .secondary=${`${labelOf(this._ventilationSchedules)}${
+                this._ventilationSchedules.length > 0
+                  ? ` · ${
+                      this._ventilationScheduleMode === "gate"
+                        ? t("bramka AQ", "gate")
+                        : t("wymuszony", "force")
+                    }`
+                  : ""
+              }`}
+              @row-click=${this._openEdit("extraSchedules")}
+            ></rs-list-row>`
+          : nothing
+      }
+    </rs-list-card>`;
+  }
+
   private async _onOpenScheduleEditor(
-    e: CustomEvent<{ entityId: string; kind?: "climate" | "cover" }>,
+    e: CustomEvent<{
+      entityId: string;
+      kind?: "climate" | "ac" | "humidity" | "ventilation" | "cover";
+    }>,
   ) {
     e.stopPropagation();
     if (this._saveDebounce) {
@@ -1316,6 +1669,26 @@ export class RsRoomDetail extends LitElement {
   private _onEcoHeatChanged(e: CustomEvent<{ value: number }>) {
     this._ecoHeat = e.detail.value;
     if (this._ecoCool < this._ecoHeat) this._ecoCool = this._ecoHeat;
+    this._autoSave();
+  }
+
+  private _onComfortHumidifyChanged(e: CustomEvent<{ value: number | null }>) {
+    this._humidityMin = e.detail.value;
+    this._autoSave();
+  }
+
+  private _onComfortDehumidifyChanged(e: CustomEvent<{ value: number | null }>) {
+    this._humidityMax = e.detail.value;
+    this._autoSave();
+  }
+
+  private _onEcoHumidifyChanged(e: CustomEvent<{ value: number | null }>) {
+    this._ecoHumidify = e.detail.value;
+    this._autoSave();
+  }
+
+  private _onEcoDehumidifyChanged(e: CustomEvent<{ value: number | null }>) {
+    this._ecoDehumidify = e.detail.value;
     this._autoSave();
   }
 
@@ -1475,12 +1848,38 @@ export class RsRoomDetail extends LitElement {
       this._vocSensor = value as string;
     } else if (key === "voc_threshold") {
       this._vocThreshold = value as number | null;
+    } else if (key === "pm25_sensor") {
+      this._pm25Sensor = value as string;
+    } else if (key === "pm25_threshold") {
+      this._pm25Threshold = value as number | null;
+    } else if (key === "pm10_sensor") {
+      this._pm10Sensor = value as string;
+    } else if (key === "pm10_threshold") {
+      this._pm10Threshold = value as number | null;
+    } else if (key === "pm1_sensor") {
+      this._pm1Sensor = value as string;
+    } else if (key === "pm1_threshold") {
+      this._pm1Threshold = value as number | null;
     } else if (key === "ventilation_entity") {
       this._ventilationEntity = value as string;
     } else if (key === "humidity_max") {
       this._humidityMax = value as number | null;
     } else if (key === "humidity_min") {
       this._humidityMin = value as number | null;
+    } else if (key === "eco_humidify") {
+      this._ecoHumidify = value as number | null;
+    } else if (key === "eco_dehumidify") {
+      this._ecoDehumidify = value as number | null;
+    } else if (key === "prehumidify_enabled") {
+      this._prehumidifyEnabled = value as boolean;
+    } else if (key === "humidifier_setpoint_mode") {
+      this._humidifierSetpointMode = value as "proportional" | "direct";
+    } else if (key === "humidifier_setpoint_offset") {
+      this._humidifierSetpointOffset = value as number;
+    } else if (key === "dehumidifier_setpoint_mode") {
+      this._dehumidifierSetpointMode = value as "proportional" | "direct";
+    } else if (key === "dehumidifier_setpoint_offset") {
+      this._dehumidifierSetpointOffset = value as number;
     } else if (key === "dehumidifier_entity") {
       this._dehumidifierEntity = value as string;
     } else if (key === "humidifier_entity") {

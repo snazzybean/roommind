@@ -137,3 +137,15 @@ Select a room and time range (24h / 7d / 30d / 90d / custom) to view temperature
 - **Heat loss** in the model card: how many degrees per hour the room loses without heating at 10° difference to outside, for comparing rooms or a renovation before and after. Degrees per hour, not watts, because RoomMind does not know the size of the room.
 
 Humidity needs a humidity sensor on the room. Humidity and time on target start with the first readings after the update, older history has neither. Rooms with a CO₂ sensor get a CO₂ plot below the temperature, from the first reading on.
+
+## Heat sources and humidity
+
+### Boiler room
+
+A heat source (boiler, heat pump or fireplace) with a drawn, live schematic of its boiler room, a setup wizard,
+safety states, fuel and energy costs and maintenance. See [boiler-room.md](boiler-room.md).
+
+### Humidity control
+
+Humidifiers and dehumidifiers per room on a learned moisture model with predictive control, humidity bands and
+schedules. See [humidity-and-boiler-mpc.md](humidity-and-boiler-mpc.md).

@@ -46,6 +46,17 @@ RoomMind turns the thermostats, radiator valves and air conditioners you already
 
 <p align="center"><img src="docs/images/mobile.png" alt="RoomMind on a phone: room overview and room page" width="520"></p>
 
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/boiler-room-schematic.png" alt="Live boiler-room schematic with pellet boiler, cylinder, solar, buffer, fireplace and heating circuits"></td>
+    <td width="50%"><img src="docs/images/boiler-room-editor.png" alt="Boiler-room editor with a part selected and the add-to-schematic palette"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Boiler room</b><br>Drawn live from your layout and entities</td>
+    <td align="center"><b>Schematic editor</b><br>Click a part, pick its entity</td>
+  </tr>
+</table>
+
 ## Features
 
 <table>
@@ -66,12 +77,20 @@ RoomMind turns the thermostats, radiator valves and air conditioners you already
     <td>Pause while a window is open · cover shading, night close and cover schedules · mold risk with notifications and prevention · CO₂/VOC with ventilation control · electricity price shifts the target · valve protection</td>
   </tr>
   <tr>
+    <td>🏭 <b>Heat sources</b></td>
+    <td>Pellet, pea-coal, manual-fed, gas, oil and electric boilers, heat pumps and fireplaces · setup wizard and a drawn, live <a href="docs/boiler-room.md">boiler-room schematic</a> with pumps, valves, buffer, hot water, solar and circuits per room · safety states and layout warnings · fuel, gas, oil and electricity use and costs · maintenance (hopper, ash, chimney) · learned boiler model with a weather-compensated supply recommendation</td>
+  </tr>
+  <tr>
+    <td>💧 <b>Humidity</b></td>
+    <td>Humidifiers and dehumidifiers per room with <a href="docs/humidity-and-boiler-mpc.md">predictive control (MPC)</a> on a learned moisture model · comfort, eco and away bands · humidity schedules · room humidifier entity · PM2.5/PM10 air quality</td>
+  </tr>
+  <tr>
     <td>📊 <b>Insight</b></td>
-    <td>Analytics page · <a href="#dashboard-card">dashboard card</a> · <a href="#room-climate-entity">room climate entity</a> for automations, thermostat cards and voice assistants · English, German, French, Italian and Spanish</td>
+    <td>Analytics page · <a href="#dashboard-card">dashboard card</a> · <a href="#room-climate-entity">room climate entity</a> for automations, thermostat cards and voice assistants · English, German, French, Italian, Spanish and Polish</td>
   </tr>
 </table>
 
-Every feature in detail: [docs/features.md](docs/features.md). Device types, setpoint modes and the `Priority` slider: [Control and Device Guide](docs/control-and-devices.md).
+Every feature in detail: [docs/features.md](docs/features.md). Heat sources and the boiler room: [docs/boiler-room.md](docs/boiler-room.md). Humidity and heat-source MPC: [docs/humidity-and-boiler-mpc.md](docs/humidity-and-boiler-mpc.md). Changes of the heat-source and humidity work: [CHANGELOG.md](CHANGELOG.md). Device types, setpoint modes and the `Priority` slider: [Control and Device Guide](docs/control-and-devices.md).
 
 ## Installation
 
