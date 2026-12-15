@@ -1,0 +1,3104 @@
+/**
+ * rs-boiler-schematic – drawn (SVG, parametric) live schematic of a boiler room.
+ *
+ * Everything is drawn from a `Schematic` config: boiler body, hopper + screw feeder on the left
+ * or right, chimney, blower, expansion vessel, boiler pump (supply/return), return protection
+ * (4-way, thermostatic 3-way / Laddomat, motorised 3-way, bypass pump), separation (hydraulic
+ * separator, plate heat exchanger, buffer tank), DHW (coil tank, dual coil, tank-in-tank,
+ * fresh-water module, coil in buffer) with pump or diverter priority, circulation, electric
+ * heaters, solar, a second heat source and any number of heating circuits, each with its own
+ * emitter, mixing valve and pump position.
+ *
+ * Live values come from HeatPlantLive plus any entity bound to a drawn element. In view mode a
+ * click on an element opens its entity; in edit mode it selects the element for editing.
+ */
+import {
+  LitElement,
+  html,
+  css,
+  svg,
+  nothing,
+  type TemplateResult,
+  type SVGTemplateResult,
+} from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import type { HomeAssistant, HeatPlantConfig, HeatPlantLive } from "../../types";
+import { tokens } from "../../styles/tokens";
+import { openEntityInfo } from "../../utils/events";
+import {
+  type Schematic,
+  type SchematicCircuit,
+  type ElementKey,
+  type Emitter,
+  type Mixing,
+  type PumpPos,
+  SCHEMATIC_PRESETS,
+  normalizeSchematic,
+  applyPreset,
+  newCircuitId,
+  isAutoFeed,
+  isSolid,
+  hasFlame,
+} from "./schematic-model";
+
+const YS = 150; // supply header
+const YR = 470; // return header
+const H = 600;
+
+type Svg = SVGTemplateResult | typeof nothing;
+type CircKey = "pump" | "valve" | "supply" | "return";
+
+interface Live {
+  supply: number | null;
+  ret: number | null;
+  sysSupply: number | null;
+  sysReturn: number | null;
+  secSupply: number | null;
+  secReturn: number | null;
+  dhw: number | null;
+  flue: number | null;
+  feeder: number | null;
+  burning: boolean;
+  hold: boolean;
+  power: number;
+  feederOn: boolean;
+  blowerOn: boolean;
+  blowerPct: number | null;
+  hopperPct: number | null;
+  hopperKg: number | null;
+  primaryFlow: boolean;
+  systemFlow: boolean;
+  secondaryFlow: boolean;
+  dhwFlow: boolean;
+  circFlow: boolean;
+  solarFlow: boolean;
+  secondFlow: boolean;
+  boilerPumpOn: boolean;
+  rpPumpOn: boolean;
+  sepPumpOn: boolean;
+}
+
+/** Element metadata: label + which entity domains make sense. */
+const ELEMENTS: Record<ElementKey, { pl: string; en: string; domains: string[] }> = {
+  boiler: {
+    pl: "Kocioł / sterownik",
+    en: "Boiler / controller",
+    domains: ["climate", "water_heater", "switch", "sensor", "select"],
+  },
+  supply: { pl: "Temp. zasilania kotła", en: "Boiler supply temp", domains: ["sensor"] },
+  return: { pl: "Temp. powrotu kotła", en: "Boiler return temp", domains: ["sensor"] },
+  flue: { pl: "Temp. spalin (komin)", en: "Flue gas temp", domains: ["sensor"] },
+  feeder: {
+    pl: "Podajnik (ślimak)",
+    en: "Feeder screw",
+    domains: ["switch", "binary_sensor", "sensor", "input_boolean"],
+  },
+  hopper: {
+    pl: "Zasobnik paliwa – poziom",
+    en: "Fuel hopper level",
+    domains: ["sensor", "number", "input_number"],
+  },
+  blower: {
+    pl: "Wentylator nadmuchu",
+    en: "Combustion blower",
+    domains: ["sensor", "fan", "number", "switch"],
+  },
+  boiler_pump: {
+    pl: "Pompa kotłowa (CO)",
+    en: "Boiler pump",
+    domains: ["switch", "binary_sensor", "sensor", "fan", "input_boolean"],
+  },
+  rp_valve: {
+    pl: "Zawór ochrony powrotu",
+    en: "Return protection valve",
+    domains: ["number", "sensor", "valve", "cover", "input_number"],
+  },
+  rp_pump: {
+    pl: "Pompa przewałowa",
+    en: "Bypass pump",
+    domains: ["switch", "binary_sensor", "sensor", "input_boolean"],
+  },
+  sep_top: { pl: "Bufor/sprzęgło – góra", en: "Buffer/separator top", domains: ["sensor"] },
+  sep_bottom: { pl: "Bufor/sprzęgło – dół", en: "Buffer/separator bottom", domains: ["sensor"] },
+  sep_pump: {
+    pl: "Pompa strony wtórnej",
+    en: "Secondary pump",
+    domains: ["switch", "binary_sensor", "sensor", "input_boolean"],
+  },
+  dhw_tank: {
+    pl: "Zasobnik CWU – temp.",
+    en: "DHW tank temp",
+    domains: ["sensor", "water_heater"],
+  },
+  dhw_pump: {
+    pl: "Pompa ładująca CWU",
+    en: "DHW charging pump",
+    domains: ["switch", "binary_sensor", "sensor", "input_boolean"],
+  },
+  dhw_diverter: {
+    pl: "Zawór przełączający CWU",
+    en: "DHW diverter valve",
+    domains: ["switch", "binary_sensor", "valve", "sensor"],
+  },
+  dhw_circ: {
+    pl: "Pompa cyrkulacji CWU",
+    en: "DHW circulation pump",
+    domains: ["switch", "binary_sensor", "sensor", "input_boolean"],
+  },
+  dhw_heater: {
+    pl: "Grzałka CWU",
+    en: "DHW electric heater",
+    domains: ["switch", "binary_sensor", "sensor"],
+  },
+  buffer_heater: {
+    pl: "Grzałka bufora",
+    en: "Buffer electric heater",
+    domains: ["switch", "binary_sensor", "sensor"],
+  },
+  solar_temp: { pl: "Kolektor – temp.", en: "Solar collector temp", domains: ["sensor"] },
+  solar_pump: {
+    pl: "Pompa solarna",
+    en: "Solar pump",
+    domains: ["switch", "binary_sensor", "sensor"],
+  },
+  second_temp: {
+    pl: "Drugie źródło – temp.",
+    en: "Second source temp",
+    domains: ["sensor", "climate", "water_heater"],
+  },
+  second_pump: {
+    pl: "Drugie źródło – pompa",
+    en: "Second source pump",
+    domains: ["switch", "binary_sensor", "sensor"],
+  },
+  sys_supply: {
+    pl: "Zasilanie instalacji (za zaworem)",
+    en: "System supply (after valve)",
+    domains: ["sensor"],
+  },
+  sys_return: { pl: "Powrót z instalacji", en: "System return", domains: ["sensor"] },
+  boiler_room: { pl: "Temp. kotłowni", en: "Boiler room temp", domains: ["sensor"] },
+};
+
+const CIRC_ELEMENTS: Record<CircKey, { pl: string; en: string; domains: string[] }> = {
+  pump: {
+    pl: "Pompa obiegu",
+    en: "Circuit pump",
+    domains: ["switch", "binary_sensor", "sensor", "input_boolean", "fan"],
+  },
+  valve: {
+    pl: "Zawór mieszający / siłownik",
+    en: "Mixing valve / actuator",
+    domains: ["number", "sensor", "valve", "cover", "input_number", "climate"],
+  },
+  supply: { pl: "Temp. zasilania obiegu", en: "Circuit supply temp", domains: ["sensor"] },
+  return: { pl: "Temp. powrotu obiegu", en: "Circuit return temp", domains: ["sensor"] },
+};
+
+const ON_STATES = new Set([
+  "on",
+  "heat",
+  "heating",
+  "open",
+  "opening",
+  "running",
+  "active",
+  "auto",
+  "true",
+]);
+
+/** Temperature → pipe colour (blue 20 °C … red 75 °C). */
+const TEMP_STOPS: Array<[number, [number, number, number]]> = [
+  [15, [21, 101, 192]], // deep blue
+  [30, [30, 136, 229]], // blue
+  [40, [92, 107, 192]], // indigo
+  [48, [142, 36, 170]], // purple
+  [56, [216, 27, 96]], // magenta
+  [64, [244, 81, 30]], // orange-red
+  [75, [229, 57, 53]], // red
+];
+
+/** Temperature → pipe colour (blue = cold … purple … red = hot). */
+function tempColor(t: number | null, fallback: string): string {
+  if (t == null || Number.isNaN(t)) return fallback;
+  if (t <= TEMP_STOPS[0][0]) return `rgb(${TEMP_STOPS[0][1].join(",")})`;
+  for (let i = 1; i < TEMP_STOPS.length; i++) {
+    const [t1, c1] = TEMP_STOPS[i];
+    if (t <= t1) {
+      const [t0, c0] = TEMP_STOPS[i - 1];
+      const k = (t - t0) / (t1 - t0);
+      const c = c0.map((v, j) => Math.round(v + (c1[j] - v) * k));
+      return `rgb(${c.join(",")})`;
+    }
+  }
+  return `rgb(${TEMP_STOPS[TEMP_STOPS.length - 1][1].join(",")})`;
+}
+
+const fmt = (v: number | null | undefined, d = 0) =>
+  v == null || Number.isNaN(v) ? "--" : v.toFixed(d);
+
+@customElement("rs-boiler-schematic")
+export class RsBoilerSchematic extends LitElement {
+  @property({ attribute: false }) public hass!: HomeAssistant;
+  @property({ attribute: false }) public plant!: HeatPlantConfig;
+  @property({ attribute: false }) public live?: HeatPlantLive;
+
+  @state() private _editing = false;
+  @state() private _draft: Schematic | null = null;
+  @state() private _selected: string | null = null;
+  @state() private _big = false;
+
+  private get _isPl(): boolean {
+    return (this.hass?.language ?? "en").toLowerCase().startsWith("pl");
+  }
+  private _t(pl: string, en: string) {
+    return this._isPl ? pl : en;
+  }
+
+  private get _s(): Schematic {
+    return this._draft ?? normalizeSchematic(this.plant?.schematic, this.plant);
+  }
+
+  // ───────────────────────────── entity helpers ─────────────────────────────
+
+  private _fallbackEntity(key: ElementKey): string {
+    const p = this.plant;
+    const map: Partial<Record<ElementKey, string | undefined>> = {
+      boiler: p.source_entity,
+      supply: p.supply_temp_sensor,
+      return: p.return_temp_sensor,
+      flue: p.flue_temp_sensor,
+      feeder: p.feeder_entity || p.feeder_temp_sensor,
+      hopper: p.hopper_level_sensor,
+      blower: p.blower_sensor,
+      boiler_pump: p.ch_pump_entity,
+      dhw_tank: p.dhw_temp_sensor,
+      dhw_pump: p.dhw_pump_entity,
+      dhw_circ: p.dhw_circulation_pump_entity,
+      boiler_room: p.boiler_room_temp_sensor,
+    };
+    return map[key] ?? "";
+  }
+
+  private _entity(key: ElementKey): string {
+    return this._s.bindings[key] || this._fallbackEntity(key);
+  }
+
+  private _circEntity(c: SchematicCircuit, k: CircKey): string {
+    const own = c.entities?.[k];
+    if (own) return own;
+    if (c.emitter === "ufh") {
+      if (k === "pump") return this.plant.ufh_pump_entity ?? "";
+      if (k === "supply") return this.plant.ufh_supply_temp_sensor ?? "";
+    }
+    return "";
+  }
+
+  private _num(id: string): number | null {
+    if (!id) return null;
+    const st = this.hass?.states?.[id];
+    if (!st) return null;
+    const attrTemp = st.attributes?.current_temperature;
+    const v = parseFloat(typeof attrTemp === "number" ? String(attrTemp) : st.state);
+    return Number.isFinite(v) ? v : null;
+  }
+
+  private _on(id: string): boolean | null {
+    if (!id) return null;
+    const st = this.hass?.states?.[id];
+    if (!st) return null;
+    const s = String(st.state).toLowerCase();
+    if (ON_STATES.has(s)) return true;
+    const n = parseFloat(s);
+    if (Number.isFinite(n)) return n > 0;
+    return false;
+  }
+
+  private _circFlow(c: SchematicCircuit, systemFlow: boolean): boolean {
+    const id = this._circEntity(c, "pump");
+    const v = this._on(id);
+    if (v != null) return v;
+    if (c.pump === "none") return systemFlow;
+    if (c.emitter === "ufh" && this.live?.ufh_pump_active != null)
+      return !!this.live.ufh_pump_active;
+    return !!this.live?.ch_pump_active;
+  }
+
+  private _computeLive(s: Schematic): Live {
+    const l = this.live;
+    const num = (k: ElementKey, fb: number | null | undefined) =>
+      this._num(this._entity(k)) ?? fb ?? null;
+    const on = (k: ElementKey, fb: boolean) => this._on(this._entity(k)) ?? fb;
+    const supply = num("supply", l?.supply_temp);
+    const ret = num("return", l?.return_temp);
+    const state = l?.state ?? "idle";
+    const hold = state === "hold" || !!l?.in_fire_hold;
+    const burning =
+      !!l?.source_active ||
+      state === "heating" ||
+      state === "dhw" ||
+      state === "heating_and_dhw" ||
+      state === "active";
+    const boilerPumpOn =
+      s.boiler_pump === "none" ? burning : on("boiler_pump", !!l?.ch_pump_active);
+    const primaryFlow = boilerPumpOn;
+    const rpPumpOn = on("rp_pump", primaryFlow);
+    const sepPumpOn = on("sep_pump", primaryFlow);
+    const anyCirc = s.circuits.some((c) => this._circFlow(c, false));
+    const systemFlow = s.separation === "none" ? primaryFlow || anyCirc : sepPumpOn || anyCirc;
+    const sysSupply = num("sys_supply", null) ?? supply;
+    const sysReturn = num("sys_return", null) ?? ret;
+    const secSupply = s.separation !== "none" ? (num("sep_top", null) ?? sysSupply) : sysSupply;
+    const secReturn = s.separation !== "none" ? (num("sep_bottom", null) ?? sysReturn) : sysReturn;
+    const dhwPumpFb = !!l?.dhw_pump_active || state === "dhw" || state === "heating_and_dhw";
+    const dhwFlow =
+      s.dhw_priority === "diverter" ? on("dhw_diverter", dhwPumpFb) : on("dhw_pump", dhwPumpFb);
+    const feederOn = on("feeder", !!l?.feeder_active);
+    const blowerPct = num("blower", l?.blower_pct ?? null);
+    const blowerOn = blowerPct != null ? blowerPct > 0 : burning;
+    return {
+      supply,
+      ret,
+      sysSupply,
+      sysReturn,
+      secSupply,
+      secReturn,
+      dhw: num("dhw_tank", l?.dhw_temp),
+      flue: num("flue", l?.flue_temp),
+      feeder: l?.feeder_temp ?? null,
+      burning,
+      hold,
+      power: l?.mean_power_pct ?? (burning ? 60 : 0),
+      feederOn,
+      blowerOn,
+      blowerPct,
+      hopperPct: num("hopper", l?.hopper_pct ?? null),
+      hopperKg: l?.fuel_remaining_kg ?? null,
+      primaryFlow,
+      systemFlow,
+      secondaryFlow: systemFlow,
+      dhwFlow,
+      circFlow: on("dhw_circ", !!l?.dhw_circulation_pump_active),
+      solarFlow: on("solar_pump", false),
+      secondFlow: on("second_pump", false),
+      boilerPumpOn,
+      rpPumpOn,
+      sepPumpOn,
+    };
+  }
+
+  // ───────────────────────────── interaction ─────────────────────────────
+
+  private _onEl(key: string) {
+    if (this._editing) {
+      this._selected = this._selected === key ? null : key;
+      return;
+    }
+    let id = "";
+    if (key.startsWith("circ:")) {
+      const [, cid, k] = key.split(":");
+      const c = this._s.circuits.find((x) => x.id === cid);
+      if (c) {
+        id =
+          this._circEntity(c, (k as CircKey) || "pump") ||
+          this._circEntity(c, "supply") ||
+          this._circEntity(c, "pump") ||
+          this._circEntity(c, "valve");
+      }
+    } else {
+      id = this._entity(key as ElementKey);
+    }
+    if (id) openEntityInfo(this, id);
+  }
+
+  private _startEdit() {
+    this._draft = structuredClone(normalizeSchematic(this.plant?.schematic, this.plant));
+    this._editing = true;
+    this._selected = null;
+  }
+
+  private _cancelEdit() {
+    this._draft = null;
+    this._editing = false;
+    this._selected = null;
+  }
+
+  private _save() {
+    if (!this._draft) return;
+    this.dispatchEvent(
+      new CustomEvent("schematic-save", {
+        detail: { plantId: this.plant.id, schematic: this._draft },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+    this._editing = false;
+    this._selected = null;
+    // keep showing the saved draft until the new config arrives
+    const saved = this._draft;
+    this._draft = null;
+    this.plant = { ...this.plant, schematic: saved as unknown as Record<string, unknown> };
+  }
+
+  private _upd(patch: Partial<Schematic>) {
+    if (!this._draft) return;
+    this._draft = { ...this._draft, ...patch };
+  }
+
+  private _bind(key: string, entityId: string) {
+    if (!this._draft) return;
+    const bindings = { ...this._draft.bindings };
+    if (entityId) bindings[key] = entityId;
+    else delete bindings[key];
+    this._upd({ bindings });
+  }
+
+  private _updCircuit(id: string, patch: Partial<SchematicCircuit>) {
+    if (!this._draft) return;
+    this._upd({
+      circuits: this._draft.circuits.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+    });
+  }
+
+  private _addCircuit(emitter: Emitter) {
+    if (!this._draft) return;
+    const names: Record<Emitter, string> = {
+      radiators: this._t("Grzejniki", "Radiators"),
+      ufh: this._t("Podłogówka", "Underfloor"),
+      wall: this._t("Ogrzewanie ścienne", "Wall heating"),
+      fancoil: this._t("Klimakonwektor", "Fan coil"),
+      air_heater: this._t("Nagrzewnica", "Air heater"),
+      pool: this._t("Basen", "Pool"),
+      garage: this._t("Garaż", "Garage"),
+      other: this._t("Obieg", "Circuit"),
+    };
+    const lowTemp = emitter === "ufh" || emitter === "wall";
+    const c: SchematicCircuit = {
+      id: newCircuitId(),
+      name: names[emitter],
+      emitter,
+      mixing: lowTemp ? "valve3_motor" : "none",
+      pump: "supply",
+      entities: {},
+    };
+    this._upd({ circuits: [...this._draft.circuits, c] });
+    this._selected = `circ:${c.id}`;
+  }
+
+  private _moveCircuit(id: string, dir: -1 | 1) {
+    if (!this._draft) return;
+    const list = [...this._draft.circuits];
+    const i = list.findIndex((c) => c.id === id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= list.length) return;
+    [list[i], list[j]] = [list[j], list[i]];
+    this._upd({ circuits: list });
+  }
+
+  private _removeCircuit(id: string) {
+    if (!this._draft) return;
+    this._upd({ circuits: this._draft.circuits.filter((c) => c.id !== id) });
+    this._selected = null;
+  }
+
+  // ───────────────────────────── svg primitives ─────────────────────────────
+
+  /** A pipe: coloured line + animated flow overlay; `over` draws a gap where it crosses others. */
+  private _pipe(
+    d: string,
+    color: string,
+    flowing: boolean,
+    opts: { w?: number; over?: boolean; dashed?: boolean } = {},
+  ): Svg {
+    const w = opts.w ?? 7;
+    return svg`
+      ${opts.over ? svg`<path d=${d} class="halo" stroke-width=${w + 8}></path>` : nothing}
+      <path d=${d} class="pipe ${opts.dashed ? "dashed" : ""}" stroke=${color} stroke-width=${w}></path>
+      ${flowing ? svg`<path d=${d} class="flow" stroke-width=${Math.max(2, w - 4)}></path>` : nothing}
+    `;
+  }
+
+  /** Clickable element wrapper with a hit box. */
+  private _el(
+    key: string,
+    box: [number, number, number, number],
+    body: Svg | Svg[],
+    title: string,
+  ): Svg {
+    const [x, y, w, h] = box;
+    const sel = this._editing && this._selected === key;
+    const bound = !this._editing && this._hasEntityFor(key);
+    return svg`<g class="el ${sel ? "sel" : ""} ${this._editing || bound ? "click" : ""}" @click=${(
+      e: Event,
+    ) => {
+      e.stopPropagation();
+      this._onEl(key);
+    }}>
+      <title>${title}</title>
+      ${body}
+      <rect class="hit" x=${x} y=${y} width=${w} height=${h} rx="8"></rect>
+    </g>`;
+  }
+
+  private _hasEntityFor(key: string): boolean {
+    if (key.startsWith("circ:")) {
+      const [, cid] = key.split(":");
+      const c = this._s.circuits.find((x) => x.id === cid);
+      return (
+        !!c &&
+        (["pump", "valve", "supply", "return"] as CircKey[]).some((k) => !!this._circEntity(c, k))
+      );
+    }
+    return !!this._entity(key as ElementKey);
+  }
+
+  private _pill(x: number, y: number, text: string, cls = ""): Svg {
+    const w = Math.max(30, text.length * 6.6 + 12);
+    return svg`<g class="pill ${cls}">
+      <rect x=${x - w / 2} y=${y - 10} width=${w} height="20" rx="10"></rect>
+      <text x=${x} y=${y + 4} text-anchor="middle">${text}</text>
+    </g>`;
+  }
+
+  private _tempPill(x: number, y: number, t: number | null, cls = ""): Svg {
+    if (t == null) return nothing;
+    return this._pill(x, y, `${fmt(t, t < 100 ? 1 : 0)}°`, cls);
+  }
+
+  private _label(
+    x: number,
+    y: number,
+    text: string,
+    anchor: "start" | "middle" | "end" = "middle",
+    cls = "",
+  ): Svg {
+    return svg`<text class="lbl halo-text ${cls}" x=${x} y=${y} text-anchor=${anchor}>${text}</text>`;
+  }
+
+  /** Circulation pump symbol; dir = arrow direction. */
+  private _pump(
+    cx: number,
+    cy: number,
+    dir: "right" | "left" | "down" | "up",
+    active: boolean,
+  ): Svg {
+    const rot = { right: 0, down: 90, left: 180, up: 270 }[dir];
+    return svg`<g class="pump ${active ? "on" : ""}" transform="translate(${cx} ${cy})">
+      <circle r="14" class="pump-body"></circle>
+      <g class=${active ? "spin" : ""}>
+        <path d="M0 -9 L0 9 M-9 0 L9 0" class="impeller"></path>
+      </g>
+      <path d="M-8 -9 L10 0 L-8 9" class="pump-tri" transform="rotate(${rot})"></path>
+    </g>`;
+  }
+
+  /** Three-way valve: ports left/right (on the line) and bypass port `bp`. */
+  private _valve3(
+    cx: number,
+    cy: number,
+    line: "h" | "v",
+    bp: "up" | "down" | "left" | "right",
+    kind: Mixing | "motor" | "thermo",
+    pos: number | null,
+  ): Svg {
+    const s = 9;
+    const tri = (rot: number) =>
+      svg`<path d="M0 0 L${-s * 1.5} ${-s} L${-s * 1.5} ${s} Z" class="valve" transform="rotate(${rot})"></path>`;
+    const lineRots = line === "h" ? [0, 180] : [90, 270];
+    const bpRot = { left: 0, up: 90, right: 180, down: 270 }[bp];
+    const isMotor = kind === "valve3_motor" || kind === "valve4_motor" || kind === "motor";
+    const isThermo = kind === "valve3_thermo" || kind === "thermo";
+    const actX = line === "h" ? 0 : bp === "left" ? 18 : -18;
+    const actY = line === "h" ? (bp === "down" ? -20 : 20) : 0;
+    return svg`<g transform="translate(${cx} ${cy})">
+      ${tri(lineRots[0])}${tri(lineRots[1])}${tri(bpRot)}
+      ${
+        isMotor
+          ? svg`<line x1="0" y1="0" x2=${actX} y2=${actY} class="stem"></line>
+             <rect x=${actX - 9} y=${actY - 8} width="18" height="16" rx="3" class="actuator"></rect>
+             <text x=${actX} y=${actY + 4} class="act-txt" text-anchor="middle">M</text>`
+          : isThermo
+            ? svg`<line x1="0" y1="0" x2=${actX} y2=${actY} class="stem"></line>
+               <circle cx=${actX} cy=${actY} r="6" class="bulb"></circle>`
+            : kind === "manual"
+              ? svg`<line x1="0" y1="0" x2=${actX} y2=${actY} class="stem"></line>
+                 <line x1=${actX - 8} y1=${actY} x2=${actX + 8} y2=${actY} class="stem" stroke-width="3"></line>`
+              : nothing
+      }
+      ${
+        pos != null
+          ? svg`<text x=${line === "h" ? 0 : actX + (actX >= 0 ? 14 : -14)} y=${line === "h" ? actY + (actY > 0 ? 22 : -14) : 4}
+              class="pos-txt" text-anchor=${line === "h" ? "middle" : actX >= 0 ? "start" : "end"}>${fmt(pos)}%</text>`
+          : nothing
+      }
+    </g>`;
+  }
+
+  // ───────────────────────────── drawing ─────────────────────────────
+
+  private _drawHopper(
+    x0: number,
+    side: "left" | "right",
+    bx: number,
+    lv: Live,
+    s: Schematic,
+  ): { svg: Svg; w: number } {
+    const w = s.feeder_kind === "external_tank" ? 175 : 150;
+    const top = 250;
+    const bottom = 440;
+    const hx1 = x0 + 12;
+    const hx2 = x0 + (s.feeder_kind === "external_tank" ? 150 : 122);
+    const neck = (hx1 + hx2) / 2;
+    const shape = `M${hx1} ${top} L${hx2} ${top} L${hx2} ${bottom - 55} L${neck + 16} ${bottom} L${neck - 16} ${bottom} L${hx1} ${bottom - 55} Z`;
+    const pct = lv.hopperPct;
+    const fillTop =
+      pct != null ? bottom - ((bottom - top) * Math.max(0, Math.min(100, pct))) / 100 : bottom;
+    const clip = `hop-${this.plant.id}`;
+    const tubeY = 448;
+    const burnerX = side === "left" ? bx + 32 : bx + 108;
+    const tubeX1 = side === "left" ? neck - 30 : burnerX;
+    const tubeX2 = side === "left" ? burnerX : neck + 30;
+    const motorX = side === "left" ? tubeX1 - 28 : tubeX2;
+    // screw (auger) zigzag inside the tube
+    let screw = "";
+    for (let x = tubeX1 + 4; x < tubeX2 - 4; x += 10)
+      screw += `M${x} ${tubeY - 7} L${x + 5} ${tubeY + 7} `;
+    const vacuum = s.feeder_kind === "vacuum";
+    const body = svg`
+      <defs><clipPath id=${clip}><path d=${shape}></path></clipPath></defs>
+      <path d=${shape} class="hopper"></path>
+      ${
+        pct != null
+          ? svg`<g clip-path="url(#${clip})">
+              <rect x=${hx1} y=${fillTop} width=${hx2 - hx1} height=${bottom - fillTop} class="fuel"></rect>
+              <rect x=${hx1} y=${fillTop} width=${hx2 - hx1} height=${bottom - fillTop} class="fuel-dots"></rect>
+            </g>`
+          : svg`<g clip-path="url(#${clip})"><rect x=${hx1} y=${top + 70} width=${hx2 - hx1} height=${bottom - top} class="fuel unknown"></rect></g>`
+      }
+      <rect x=${hx1 - 4} y=${top - 10} width=${hx2 - hx1 + 8} height="10" rx="3" class="lid"></rect>
+      ${this._label(neck, top - 18, vacuum ? this._t("Zasobnik (ssawa)", "Hopper (vacuum)") : s.feeder_kind === "external_tank" ? this._t("Zasobnik zewnętrzny", "External hopper") : this._t("Zasobnik", "Hopper"), "middle", "strong")}
+      ${this._pill(neck, top + 30, pct != null ? `${fmt(pct)}%${lv.hopperKg != null ? ` · ${fmt(lv.hopperKg)} kg` : ""}` : "? %", "fuel-pill")}
+    `;
+    const feederSvg = svg`
+      <rect x=${tubeX1} y=${tubeY - 10} width=${tubeX2 - tubeX1} height="20" rx="4" class="tube"></rect>
+      <path d=${screw} class="screw ${lv.feederOn ? "turn" : ""}"></path>
+      <rect x=${motorX} y=${tubeY - 13} width="28" height="26" rx="4" class="motor ${lv.feederOn ? "on" : ""}"></rect>
+      <text x=${motorX + 14} y=${tubeY + 4} text-anchor="middle" class="act-txt">M</text>
+      ${this._label((tubeX1 + tubeX2) / 2, tubeY + 44, this._t("podajnik", "feeder"), "middle", "dim")}
+      ${lv.feeder != null ? this._tempPill((tubeX1 + tubeX2) / 2, tubeY + 64, lv.feeder, lv.feeder > (this.plant.feeder_max_temp ?? 60) ? "err" : "") : nothing}
+      ${
+        vacuum
+          ? svg`<path d="M${neck} ${top - 10} C ${neck} 150, ${burnerX} 130, ${burnerX} 180" class="hose"></path>`
+          : nothing
+      }
+    `;
+    return {
+      svg: svg`
+        ${this._el("hopper", [hx1 - 6, top - 30, hx2 - hx1 + 12, bottom - top + 32], body, ELEMENTS.hopper[this._isPl ? "pl" : "en"])}
+        ${this._el("feeder", [Math.min(tubeX1, motorX) - 2, tubeY - 16, Math.abs(tubeX2 - tubeX1) + 32, 92], feederSvg, ELEMENTS.feeder[this._isPl ? "pl" : "en"])}
+      `,
+      w,
+    };
+  }
+
+  private _drawBoiler(bx: number, lv: Live, s: Schematic): Svg {
+    const x1 = bx;
+    const x2 = bx + 140;
+    const y1 = 180;
+    const y2 = 520;
+    const supC = tempColor(lv.supply, "#e53935");
+    const retC = tempColor(lv.ret, "#1e88e5");
+    const grad = `bg-${this.plant.id}`;
+    const flame = hasFlame(s);
+    const burn = lv.burning;
+    const scale = 0.55 + Math.min(100, Math.max(0, lv.power)) / 220;
+    const chamber = s.body !== "electric" && s.body !== "heat_pump";
+    const feederLeft = s.feeder_side === "left";
+
+    let fire: Svg = nothing;
+    if (flame && (burn || lv.hold)) {
+      const ember = !burn && lv.hold;
+      if (s.body === "gas" || s.body === "oil") {
+        fire = svg`${[0, 1, 2, 3, 4].map(
+          (
+            i,
+          ) => svg`<path class="flame ${ember ? "ember" : ""}" style="animation-delay:${i * 0.07}s"
+            transform="translate(${bx + 38 + i * 16} 482) scale(${ember ? 0.3 : scale * 0.7})"
+            d="M0 0 C -8 -10, -4 -22, 0 -34 C 4 -22, 8 -10, 0 0 Z"></path>`,
+        )}`;
+      } else {
+        const fx = isAutoFeed(s)
+          ? s.body === "retort"
+            ? bx + 70
+            : feederLeft
+              ? bx + 52
+              : bx + 88
+          : bx + 70;
+        fire = svg`<g transform="translate(${fx} ${s.body === "retort" ? 482 : 470}) scale(${ember ? 0.35 : scale})">
+          <path class="flame ${ember ? "ember" : ""}" d="M0 0 C -26 -8, -24 -40, -6 -70 C -4 -50, 8 -48, 6 -78 C 26 -52, 28 -12, 0 0 Z"></path>
+          <path class="flame inner ${ember ? "ember" : ""}" d="M0 0 C -12 -6, -12 -24, -2 -40 C 0 -28, 8 -28, 6 -44 C 16 -28, 14 -8, 0 0 Z"></path>
+        </g>`;
+      }
+    }
+
+    let burner: Svg = nothing;
+    if (s.body === "pellet") {
+      const bxs = feederLeft ? bx + 18 : bx + 82;
+      burner = svg`<rect x=${bxs} y="478" width="40" height="14" rx="4" class="burner"></rect>`;
+    } else if (s.body === "retort") {
+      burner = svg`<path d="M${bx + 50} 482 L${bx + 90} 482 L${bx + 84} 498 L${bx + 56} 498 Z" class="burner"></path>`;
+    } else if (s.body === "manual" || s.body === "fireplace") {
+      burner = svg`<line x1=${bx + 22} y1="486" x2=${bx + 118} y2="486" class="grate"></line>
+        <g class="logs"><rect x=${bx + 40} y="472" width="60" height="10" rx="5"></rect><rect x=${bx + 50} y="462" width="44" height="10" rx="5"></rect></g>`;
+    } else if (s.body === "gas" || s.body === "oil") {
+      burner = svg`<rect x=${bx + 28} y="484" width="84" height="8" rx="3" class="burner"></rect>`;
+    }
+
+    const isHp = s.body === "heat_pump";
+    const isEl = s.body === "electric";
+    const lbl = this.plant.name || this._t("Kocioł", "Boiler");
+
+    const bodySvg = svg`
+      <defs>
+        <linearGradient id=${grad} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color=${supC}></stop>
+          <stop offset="1" stop-color=${retC}></stop>
+        </linearGradient>
+      </defs>
+      <rect x=${x1} y=${y1} width="140" height=${y2 - y1} rx="10" class="boiler-shell"></rect>
+      <rect x=${x1 + 6} y=${y1 + 6} width="128" height=${y2 - y1 - 12} rx="7" fill="url(#${grad})" class="jacket"></rect>
+      ${
+        chamber
+          ? svg`
+            <rect x=${x1 + 18} y="330" width="104" height="172" rx="6" class="chamber"></rect>
+            ${[0, 1, 2, 3, 4, 5].map((i) => svg`<line x1=${x1 + 28 + i * 17} y1="240" x2=${x1 + 28 + i * 17} y2="318" class="hx-tube"></line>`)}
+            ${burner}${fire}
+            ${isSolid(s) ? svg`<rect x=${x1 + 30} y="503" width="80" height="10" rx="2" class="ashpan"></rect>` : nothing}
+            ${s.body === "fireplace" ? svg`<rect x=${x1 + 18} y="330" width="104" height="172" rx="6" class="glass"></rect>` : nothing}`
+          : isHp
+            ? svg`<circle cx=${bx + 70} cy="380" r="46" class="hp-fan"></circle>
+                <g class=${burn ? "spin slow" : ""} transform-origin=${`${bx + 70} 380`}>
+                  ${[0, 72, 144, 216, 288].map((r) => svg`<path d="M${bx + 70} 380 q 10 -30 0 -42 q -14 12 0 42" class="blade" transform="rotate(${r} ${bx + 70} 380)"></path>`)}
+                </g>
+                ${this._label(bx + 70, 452, this._t("sprężarka", "compressor"), "middle", "dim")}`
+            : isEl
+              ? svg`<path d=${`M${bx + 30} 470 ` + Array.from({ length: 8 }, (_, i) => `L${bx + 38 + i * 10} ${i % 2 ? 470 : 340}`).join(" ")} class="heater ${burn ? "on" : ""}"></path>`
+              : nothing
+      }
+      <rect x=${x1 + 14} y=${y1 + 14} width="70" height="30" rx="5" class="lcd"></rect>
+      <text x=${x1 + 49} y=${y1 + 35} text-anchor="middle" class="lcd-txt">${fmt(lv.supply)}°C</text>
+      <circle cx=${x1 + 104} cy=${y1 + 29} r="6" class="led ${burn ? "on" : lv.hold ? "hold" : ""}"></circle>
+      ${
+        s.safety_cooling && isSolid(s)
+          ? svg`
+        <path d=${`M${x2 - 30} 214 q 6 -8 12 0 q 6 8 12 0`} class="sts"></path>
+        <text x=${x2 - 18} y="234" class="tiny" text-anchor="middle">STS</text>`
+          : nothing
+      }
+      ${this._label(bx + 70, 545, lbl, "middle", "strong")}
+      ${this._label(bx + 70, 562, this._bodyLabel(s), "middle", "dim")}
+      ${lv.power > 0 && (burn || lv.hold) ? this._label(bx + 70, 579, `${this._t("moc", "power")} ${fmt(lv.power)}%`, "middle", "dim") : nothing}
+    `;
+    return this._el(
+      "boiler",
+      [x1 - 4, y1 - 4, 148, y2 - y1 + 8],
+      bodySvg,
+      ELEMENTS.boiler[this._isPl ? "pl" : "en"],
+    );
+  }
+
+  private _bodyLabel(s: Schematic): string {
+    const m: Record<string, [string, string]> = {
+      pellet: ["kocioł na pellet", "pellet boiler"],
+      retort: ["kocioł retortowy / ekogroszek", "retort / pea coal"],
+      manual: ["kocioł zasypowy", "manual-fed boiler"],
+      gas: ["kocioł gazowy", "gas boiler"],
+      oil: ["kocioł olejowy", "oil boiler"],
+      electric: ["kocioł elektryczny", "electric boiler"],
+      heat_pump: ["pompa ciepła", "heat pump"],
+      fireplace: ["kominek z płaszczem wodnym", "water-jacket fireplace"],
+    };
+    const v = m[s.body];
+    return this._t(v[0], v[1]);
+  }
+
+  private _drawChimney(bx: number, lv: Live, s: Schematic): Svg {
+    if (!s.show_chimney) return nothing;
+    const cx = bx + 35;
+    const hot = lv.flue != null && lv.flue > (this.plant.flue_max_temp ?? 220);
+    const body = svg`
+      <rect x=${cx - 10} y="22" width="20" height="158" class="flue-pipe"></rect>
+      <rect x=${cx - 15} y="14" width="30" height="8" rx="2" class="flue-cap"></rect>
+      ${
+        lv.burning
+          ? svg`${[0, 1, 2].map((i) => svg`<circle class="smoke" style="animation-delay:${i}s" cx=${cx} cy="8" r=${6 + i * 2}></circle>`)}`
+          : nothing
+      }
+      ${this._label(cx - 16, 60, this._t("spaliny", "flue"), "end", "dim")}
+      ${this._tempPill(cx, 100, lv.flue, hot ? "err" : "flue-pill")}
+    `;
+    return this._el("flue", [cx - 18, 0, 36, 180], body, ELEMENTS.flue[this._isPl ? "pl" : "en"]);
+  }
+
+  private _drawBlower(bx: number, lv: Live, s: Schematic): Svg {
+    if (!s.show_blower || !hasFlame(s) || s.body === "fireplace") return nothing;
+    const left = s.feeder_side !== "right";
+    const cx = left ? bx - 2 : bx + 142;
+    const cy = 405;
+    const body = svg`
+      <circle cx=${cx} cy=${cy} r="15" class="blower"></circle>
+      <g class=${lv.blowerOn ? "spin fast" : ""} transform-origin=${`${cx} ${cy}`}>
+        ${[0, 90, 180, 270].map((r) => svg`<path d="M${cx} ${cy} q 6 -6 0 -12" class="blade" transform="rotate(${r} ${cx} ${cy})"></path>`)}
+      </g>
+      ${lv.blowerPct != null ? svg`<text x=${cx} y=${cy - 20} text-anchor="middle" class="pos-txt">${fmt(lv.blowerPct)}%</text>` : nothing}
+    `;
+    return this._el(
+      "blower",
+      [cx - 18, cy - 32, 36, 52],
+      body,
+      ELEMENTS.blower[this._isPl ? "pl" : "en"],
+    );
+  }
+
+  /** Expansion vessel (open above the boiler, closed hanging from the return). */
+  private _drawExpansion(bx: number, zoneX: number, s: Schematic): Svg {
+    if (s.expansion === "open") {
+      const cx = bx + 105;
+      return svg`
+        <path d=${`M${cx} ${YS} L${cx} 88`} class="pipe thin"></path>
+        <rect x=${cx - 26} y="46" width="52" height="42" rx="4" class="vessel-open"></rect>
+        <rect x=${cx - 22} y="64" width="44" height="20" class="vessel-water"></rect>
+        ${this._label(cx, 40, this._t("naczynie otwarte", "open vessel"), "middle", "dim")}
+      `;
+    }
+    const cx = zoneX + 62;
+    return svg`
+      <path d=${`M${cx} ${YR} L${cx} 500`} class="pipe thin"></path>
+      <rect x=${cx - 15} y="500" width="30" height="58" rx="14" class="vessel"></rect>
+      <path d=${`M${cx - 15} 529 L${cx + 15} 529`} class="membrane"></path>
+      ${this._label(cx, 574, this._t("przeponowe", "exp. vessel"), "middle", "dim")}
+    `;
+  }
+
+  private _drawRadiator(x: number, y: number, w: number, h: number): Svg {
+    const n = Math.max(5, Math.floor(w / 11));
+    const step = w / n;
+    return svg`<rect x=${x} y=${y} width=${w} height=${h} rx="4" class="emitter"></rect>
+      ${Array.from({ length: n - 1 }, (_, i) => svg`<line x1=${x + step * (i + 1)} y1=${y + 4} x2=${x + step * (i + 1)} y2=${y + h - 4} class="fin"></line>`)}`;
+  }
+
+  private _drawEmitter(e: Emitter, x: number, y: number, w: number, h: number, color: string): Svg {
+    switch (e) {
+      case "radiators":
+        return this._drawRadiator(x, y, w, h);
+      case "garage":
+        return svg`${this._drawRadiator(x + 18, y + 18, w - 36, h - 22)}
+          <path d=${`M${x} ${y + 16} L${x + w / 2} ${y} L${x + w} ${y + 16}`} class="roof"></path>`;
+      case "ufh":
+      case "wall": {
+        const vertical = e === "wall";
+        let d = "";
+        if (!vertical) {
+          const rows = 5;
+          const rh = (h - 12) / (rows - 1);
+          d = `M${x + 6} ${y + 6}`;
+          for (let i = 0; i < rows; i++) {
+            const yy = y + 6 + i * rh;
+            const xe = i % 2 === 0 ? x + w - 6 : x + 6;
+            d += ` L${xe} ${yy}` + (i < rows - 1 ? ` L${xe} ${yy + rh}` : "");
+          }
+        } else {
+          const cols = 7;
+          const cw = (w - 12) / (cols - 1);
+          d = `M${x + 6} ${y + 4}`;
+          for (let i = 0; i < cols; i++) {
+            const xx = x + 6 + i * cw;
+            const ye = i % 2 === 0 ? y + h - 4 : y + 4;
+            d += ` L${xx} ${ye}` + (i < cols - 1 ? ` L${xx + cw} ${ye}` : "");
+          }
+        }
+        return svg`<rect x=${x} y=${y} width=${w} height=${h} rx="4" class="emitter floor ${vertical ? "wall" : ""}"></rect>
+          <path d=${d} class="coil" stroke=${color}></path>`;
+      }
+      case "fancoil":
+      case "air_heater":
+        return svg`<rect x=${x} y=${y} width=${w} height=${h} rx="6" class="emitter"></rect>
+          <circle cx=${x + 26} cy=${y + h / 2} r="18" class="blower"></circle>
+          <path d=${`M${x + 26} ${y + h / 2 - 12} L${x + 26} ${y + h / 2 + 12} M${x + 14} ${y + h / 2} L${x + 38} ${y + h / 2}`} class="blade"></path>
+          ${[0, 1, 2].map((i) => svg`<path d=${`M${x + 56} ${y + 18 + i * 16} q 10 -6 20 0 t 20 0`} class="air"></path>`)}`;
+      case "pool":
+        return svg`<rect x=${x} y=${y} width=${w} height=${h} rx="6" class="emitter pool"></rect>
+          ${[0, 1, 2].map((i) => svg`<path d=${`M${x + 8} ${y + 20 + i * 16} q 12 -8 24 0 t 24 0 t 24 0 t 24 0`} class="wave"></path>`)}`;
+      default:
+        return svg`<rect x=${x} y=${y} width=${w} height=${h} rx="6" class="emitter"></rect>
+          <path d=${`M${x + 10} ${y + h / 2} ` + Array.from({ length: 9 }, (_, i) => `L${x + 18 + i * ((w - 28) / 8)} ${y + h / 2 + (i % 2 ? -14 : 14)}`).join(" ")} class="coil" stroke=${color}></path>`;
+    }
+  }
+
+  private _emitterName(e: Emitter): string {
+    const m: Record<Emitter, [string, string]> = {
+      radiators: ["grzejniki", "radiators"],
+      ufh: ["ogrzewanie podłogowe", "underfloor"],
+      wall: ["ogrzewanie ścienne", "wall heating"],
+      fancoil: ["klimakonwektor", "fan coil"],
+      air_heater: ["nagrzewnica", "air heater"],
+      pool: ["basen (wymiennik)", "pool (exchanger)"],
+      garage: ["garaż / warsztat", "garage"],
+      other: ["inny odbiornik", "other"],
+    };
+    return this._t(m[e][0], m[e][1]);
+  }
+
+  /** One heating circuit column hanging between the headers. */
+  private _drawCircuit(x0: number, c: SchematicCircuit, lv: Live): Svg {
+    const xs = x0 + 40;
+    const xr = x0 + 110;
+    const flowing = this._circFlow(c, lv.systemFlow);
+    const supT =
+      this._num(this._circEntity(c, "supply")) ??
+      (c.emitter === "ufh" ? (this.live?.ufh_supply_temp ?? null) : null);
+    const retT = this._num(this._circEntity(c, "return"));
+    const sysS = lv.secSupply;
+    const supEff =
+      supT ??
+      (c.mixing === "none"
+        ? sysS
+        : sysS != null && lv.secReturn != null
+          ? (sysS + lv.secReturn) / 2
+          : sysS);
+    const supC = tempColor(supEff, "#e53935");
+    const hdrC = tempColor(sysS, "#e53935");
+    const retC = tempColor(retT ?? lv.secReturn, "#1e88e5");
+    const valvePos = this._num(this._circEntity(c, "valve"));
+    const key = `circ:${c.id}`;
+    const ey = 322;
+    const eh = 66;
+    const mixY = 212;
+    const pumpY = c.pump === "return" ? 444 : 268;
+    const four = c.mixing === "valve4_motor";
+
+    const xe = x0 + 140;
+    const mixed = c.mixing !== "none";
+    // Mixed circuits: return leaves the emitter at the top, tees into the bypass at valve level,
+    // then runs down to the return header along the column edge.
+    const pipes = four
+      ? svg`
+        ${this._pipe(`M${xs} ${YS} L${xs} ${mixY}`, hdrC, flowing)}
+        ${this._pipe(`M${xs} ${mixY} L${xs} ${ey}`, supC, flowing)}
+        ${this._pipe(`M${xr} ${ey} L${xr} ${mixY + 16}`, retC, flowing)}
+        ${this._pipe(`M${xr + 14} ${mixY} L${xe} ${mixY} L${xe} ${YR}`, retC, flowing)}
+      `
+      : mixed
+        ? svg`
+          ${this._pipe(`M${xs} ${YS} L${xs} ${mixY}`, hdrC, flowing)}
+          ${this._pipe(`M${xs} ${mixY} L${xs} ${ey}`, supC, flowing)}
+          ${this._pipe(`M${xr} ${ey} L${xr} ${mixY} L${xe} ${mixY} L${xe} ${YR}`, retC, flowing)}
+          ${this._pipe(`M${xr} ${mixY} L${xs + 12} ${mixY}`, retC, flowing, { w: 5 })}
+          <circle cx=${xr} cy=${mixY} r="5" class="tee" fill=${retC}></circle>
+        `
+        : svg`
+          ${this._pipe(`M${xs} ${YS} L${xs} ${ey}`, supC, flowing)}
+          ${this._pipe(`M${xr} ${ey + eh} L${xr} ${YR}`, retC, flowing)}
+        `;
+
+    let mixer: Svg = nothing;
+    if (four) {
+      mixer = svg`<rect x=${xs - 14} y=${mixY - 16} width=${xr - xs + 28} height="32" rx="14" class="valve4"></rect>
+        <circle cx=${(xs + xr) / 2} cy=${mixY} r="10" class="rotor"></circle>
+        <path d=${`M${(xs + xr) / 2 - 7} ${mixY + 7} L${(xs + xr) / 2 + 7} ${mixY - 7}`} class="rotor-line"></path>
+        <text x=${(xs + xr) / 2} y=${mixY - 22} text-anchor="middle" class="tiny">4D${valvePos != null ? ` · ${fmt(valvePos)}%` : ""}</text>`;
+    } else if (c.mixing !== "none") {
+      mixer = this._valve3(xs, mixY, "v", "right", c.mixing, valvePos);
+    }
+
+    const emitterSvg = this._drawEmitter(c.emitter, x0 + 16, ey, 118, eh, supC);
+    const body = svg`
+      ${pipes}
+      ${mixer}
+      ${
+        c.pump === "none"
+          ? nothing
+          : c.pump === "return"
+            ? mixed
+              ? this._pump(xe, 420, "down", flowing)
+              : this._pump(xr, pumpY, "down", flowing)
+            : this._pump(xs, pumpY, "down", flowing)
+      }
+      ${emitterSvg}
+      ${this._tempPill(xs, 298, supT)}
+      ${mixed ? this._tempPill(xe, c.pump === "return" ? 300 : 430, retT) : this._tempPill(xr, c.pump === "return" ? 412 : 430, retT)}
+      <text x=${x0 + 75} y="408" text-anchor="middle" class="lbl strong halo-text">${c.name || this._emitterName(c.emitter)}</text>
+      <text x=${x0 + 75} y="422" text-anchor="middle" class="lbl dim halo-text">${this._emitterName(c.emitter)}</text>
+    `;
+    return this._el(
+      key,
+      [x0 + 4, YS + 12, 142, YR - YS - 24],
+      body,
+      c.name || this._emitterName(c.emitter),
+    );
+  }
+
+  /** DHW column (tank/module) hanging off the supply/return lines. */
+  private _drawDhw(x0: number, lv: Live, s: Schematic, primary: boolean): { svg: Svg; w: number } {
+    const w = 180;
+    const supT = primary ? lv.supply : lv.secSupply;
+    const supC = tempColor(supT, "#e53935");
+    const retC = tempColor(primary ? lv.ret : lv.secReturn, "#1e88e5");
+    const flowing = lv.dhwFlow;
+    const xs = x0 + 18;
+    const xr = x0 + 34;
+    const tx1 = x0 + 48;
+    const tx2 = x0 + 128;
+    const ty1 = 222;
+    const ty2 = 440;
+    const tank = s.dhw !== "plate_instant";
+    const dual = s.dhw === "dual_coil_tank" || s.solar === "dhw";
+    const coilTop = dual ? 240 : 320;
+    const coilBot = dual ? 310 : 420;
+    const dhwC = tempColor(lv.dhw, "#ff7043");
+    const diverter = s.dhw_priority === "diverter";
+    const parts: Svg[] = [];
+
+    // primary connections
+    if (s.dhw === "tank_in_tank") {
+      parts.push(this._pipe(`M${xs} ${YS} L${xs} 250 L${tx1} 250`, supC, flowing));
+      parts.push(this._pipe(`M${tx1} 420 L${xr} 420 L${xr} ${YR}`, retC, flowing));
+    } else if (tank) {
+      parts.push(
+        this._pipe(`M${xs} ${YS} L${xs} ${coilTop} L${tx1 + 8} ${coilTop}`, supC, flowing),
+      );
+      parts.push(
+        this._pipe(`M${tx1 + 8} ${coilBot} L${xr} ${coilBot} L${xr} ${YR}`, retC, flowing),
+      );
+    } else {
+      parts.push(this._pipe(`M${xs} ${YS} L${xs} 290 L${x0 + 60} 290`, supC, flowing));
+      parts.push(this._pipe(`M${x0 + 60} 370 L${xr} 370 L${xr} ${YR}`, retC, flowing));
+    }
+    if (diverter) {
+      parts.push(
+        this._el(
+          "dhw_diverter",
+          [xs - 22, YS - 34, 44, 52],
+          this._valve3(xs, YS, "h", "down", "motor", null),
+          ELEMENTS.dhw_diverter[this._isPl ? "pl" : "en"],
+        ),
+      );
+    } else if (s.dhw_priority === "pump") {
+      parts.push(
+        this._el(
+          "dhw_pump",
+          [xs - 16, 236, 32, 32],
+          this._pump(xs, 252, "down", flowing),
+          ELEMENTS.dhw_pump[this._isPl ? "pl" : "en"],
+        ),
+      );
+    }
+
+    // vessel
+    let vessel: Svg;
+    if (tank) {
+      let coil = `M${tx1 + 8} ${coilTop}`;
+      const turns = 6;
+      for (let i = 0; i <= turns; i++) {
+        const yy = coilTop + ((coilBot - coilTop) * i) / turns;
+        coil += ` L${i % 2 ? tx1 + 8 : tx2 - 10} ${yy}`;
+      }
+      coil += ` L${tx1 + 8} ${coilBot}`;
+      vessel = svg`
+        <rect x=${tx1} y=${ty1} width=${tx2 - tx1} height=${ty2 - ty1} rx="26" class="tank"></rect>
+        <rect x=${tx1 + 4} y=${ty1 + 4} width=${tx2 - tx1 - 8} height=${ty2 - ty1 - 8} rx="22" fill=${dhwC} class="tank-water"></rect>
+        ${
+          s.dhw === "tank_in_tank"
+            ? svg`<rect x=${tx1 + 18} y=${ty1 + 22} width=${tx2 - tx1 - 36} height=${ty2 - ty1 - 60} rx="16" class="inner-tank"></rect>`
+            : svg`<path d=${coil} class="coil" stroke=${supC}></path>`
+        }
+        <text x=${(tx1 + tx2) / 2} y=${ty1 + 36} text-anchor="middle" class="lbl strong halo-text">${this._t("CWU", "DHW")}</text>
+      `;
+    } else {
+      vessel = svg`<rect x=${x0 + 60} y="276" width="56" height="108" rx="4" class="phx"></rect>
+        ${[0, 1, 2, 3, 4].map((i) => svg`<line x1=${x0 + 66 + i * 11} y1="282" x2=${x0 + 66 + i * 11} y2="378" class="fin"></line>`)}
+        <text x=${x0 + 88} y="268" text-anchor="middle" class="lbl dim halo-text">${this._t("moduł świeżej wody", "fresh-water module")}</text>`;
+    }
+    parts.push(
+      this._el(
+        "dhw_tank",
+        [tx1 - 4, ty1 - 4, tx2 - tx1 + 8, ty2 - ty1 + 8],
+        vessel,
+        ELEMENTS.dhw_tank[this._isPl ? "pl" : "en"],
+      ),
+    );
+    parts.push(this._tempPill((tx1 + tx2) / 2, ty1 + 62, lv.dhw, "dhw-pill"));
+
+    // domestic water: hot out (top) to tap, cold in (bottom)
+    const hotX = tank ? tx2 - 24 : x0 + 116;
+    const hotFrom = tank ? ty1 : 296;
+    parts.push(
+      this._pipe(`M${hotX} ${hotFrom} L${hotX} 92 L${hotX + 18} 92`, dhwC, false, {
+        w: 5,
+        over: true,
+      }),
+    );
+    parts.push(svg`<g class="tap" transform="translate(${hotX + 18} 92)">
+      <rect x="0" y="-6" width="16" height="12" rx="2"></rect><rect x="4" y="-14" width="8" height="8" rx="2"></rect>
+      <path d="M16 0 L22 0 L22 8"></path>
+      ${flowing || lv.circFlow ? svg`<circle class="drop" cx="22" cy="14" r="2.5"></circle>` : nothing}
+    </g>`);
+    const coldY = tank ? ty2 - 18 : 370;
+    const coldFrom = tank ? tx2 : x0 + 116;
+    parts.push(
+      this._pipe(
+        `M${x0 + w - 4} ${coldY + 12} L${coldFrom + 12} ${coldY + 12} L${coldFrom + 12} ${coldY} L${coldFrom} ${coldY}`,
+        "#4dd0e1",
+        false,
+        { w: 5, over: true },
+      ),
+    );
+    parts.push(this._label(x0 + w - 6, coldY + 30, this._t("zimna", "cold"), "end", "dim"));
+
+    if (s.dhw_circulation) {
+      const cx = tank ? tx1 + 22 : x0 + 96;
+      parts.push(
+        this._pipe(
+          `M${cx} 84 L${cx} ${tank ? ty1 + 6 : 290}`,
+          tempColor(lv.dhw != null ? lv.dhw - 6 : null, "#ff8a65"),
+          lv.circFlow,
+          { w: 4, over: true },
+        ),
+      );
+      parts.push(
+        this._el(
+          "dhw_circ",
+          [cx - 15, 98, 30, 30],
+          this._pump(cx, 113, "down", lv.circFlow),
+          ELEMENTS.dhw_circ[this._isPl ? "pl" : "en"],
+        ),
+      );
+      parts.push(this._label(cx - 18, 108, this._t("cyrkulacja", "circulation"), "end", "dim"));
+    }
+    if (s.dhw_heater && tank) {
+      const on = this._on(this._entity("dhw_heater"));
+      parts.push(
+        this._el(
+          "dhw_heater",
+          [tx2 - 46, 280, 56, 24],
+          svg`<path d=${`M${tx2 + 6} 292 L${tx2 - 40} 292`} class="heater ${on ? "on" : ""}"></path>
+        <text x=${tx2 + 10} y="296" class="tiny">⚡</text>`,
+          ELEMENTS.dhw_heater[this._isPl ? "pl" : "en"],
+        ),
+      );
+    }
+    if (s.solar === "dhw" && tank) parts.push(this._drawSolar(x0 + 120, tx2, 330, 420, lv));
+    return { svg: svg`${parts}`, w };
+  }
+
+  /** Solar collector above, feeding a coil at (coilTop..coilBot) entering the vessel at x `entryX`. */
+  private _drawSolar(px: number, entryX: number, coilTop: number, coilBot: number, lv: Live): Svg {
+    const t = this._num(this._entity("solar_temp"));
+    const c = tempColor(t, "#ffb300");
+    const sx = px + 30;
+    const rx = px + 44;
+    let coil = `M${entryX - 6} ${coilTop}`;
+    for (let i = 0; i <= 4; i++) {
+      const yy = coilTop + ((coilBot - coilTop) * i) / 4;
+      coil += ` L${i % 2 ? entryX - 6 : entryX - 50} ${yy}`;
+    }
+    coil += ` L${entryX - 6} ${coilBot}`;
+    const panel = svg`
+      <g transform="translate(${px} 18) skewX(-18)">
+        <rect x="10" y="0" width="56" height="34" class="solar"></rect>
+        ${[1, 2, 3].map((i) => svg`<line x1=${10 + i * 14} y1="0" x2=${10 + i * 14} y2="34" class="solar-line"></line>`)}
+      </g>
+      ${this._tempPill(px + 38, 64, t)}
+    `;
+    return svg`
+      ${this._pipe(`M${sx} 52 L${sx} ${coilTop} L${entryX - 6} ${coilTop}`, c, lv.solarFlow, { w: 4, over: true })}
+      ${this._pipe(`M${entryX - 6} ${coilBot} L${rx} ${coilBot} L${rx} 52`, tempColor(t != null ? t - 10 : null, "#ffa000"), lv.solarFlow, { w: 4, over: true })}
+      <path d=${coil} class="coil" stroke=${c}></path>
+      ${this._el("solar_temp", [px, 10, 86, 66], panel, ELEMENTS.solar_temp[this._isPl ? "pl" : "en"])}
+      ${this._el("solar_pump", [rx - 14, 160, 28, 30], this._pump(rx, 175, "up", lv.solarFlow), ELEMENTS.solar_pump[this._isPl ? "pl" : "en"])}
+    `;
+  }
+
+  private _drawSecondSource(
+    x0: number,
+    s: Schematic,
+    lv: Live,
+    inX: number,
+    inY: number,
+    outX: number,
+    outY: number,
+  ): Svg {
+    if (s.second_source === "none") return nothing;
+    const t = this._num(this._entity("second_temp"));
+    const c = tempColor(t, "#ef6c00");
+    const label: Record<string, [string, string]> = {
+      fireplace: ["kominek z płaszczem", "water-jacket fireplace"],
+      heat_pump: ["pompa ciepła", "heat pump"],
+      electric: ["kocioł elektryczny", "electric boiler"],
+      gas: ["kocioł gazowy", "gas boiler"],
+    };
+    const lb = label[s.second_source];
+    const bx = x0 + 6;
+    const box = svg`
+      <rect x=${bx} y="16" width="62" height="56" rx="8" class="second"></rect>
+      ${
+        s.second_source === "fireplace" || s.second_source === "gas"
+          ? svg`<path class="flame ${lv.secondFlow ? "" : "ember"}" transform="translate(${bx + 31} 62) scale(0.45)" d="M0 0 C -26 -8, -24 -40, -6 -70 C -4 -50, 8 -48, 6 -78 C 26 -52, 28 -12, 0 0 Z"></path>`
+          : s.second_source === "heat_pump"
+            ? svg`<circle cx=${bx + 31} cy="44" r="18" class="hp-fan"></circle>`
+            : svg`<path d=${`M${bx + 14} 56 L${bx + 22} 30 L${bx + 30} 56 L${bx + 38} 30 L${bx + 46} 56`} class="heater on"></path>`
+      }
+      <text x=${bx + 31} y="10" text-anchor="middle" class="lbl dim halo-text">${this._t(lb[0], lb[1])}</text>
+      ${this._tempPill(bx + 31, 86, t)}
+    `;
+    return svg`
+      ${this._pipe(`M${bx + 46} 72 L${bx + 46} 104 L${inX} 104 L${inX} ${inY}`, c, lv.secondFlow, { w: 5, over: true })}
+      ${this._pipe(`M${outX} ${outY} L${bx + 16} ${outY} L${bx + 16} 72`, tempColor(t != null ? t - 15 : null, "#42a5f5"), lv.secondFlow, { w: 5, over: true, dashed: true })}
+      ${this._el("second_temp", [bx - 4, 0, 72, 100], box, this._t(lb[0], lb[1]))}
+      ${this._el("second_pump", [bx + 2, 118, 28, 30], this._pump(bx + 16, 134, "up", lv.secondFlow), ELEMENTS.second_pump[this._isPl ? "pl" : "en"])}
+    `;
+  }
+
+  private _drawSeparation(x0: number, lv: Live, s: Schematic): { svg: Svg; w: number } {
+    const pS = tempColor(lv.sysSupply, "#e53935");
+    const pR = tempColor(lv.sysReturn, "#1e88e5");
+    const sS = tempColor(lv.secSupply, "#e53935");
+    const sR = tempColor(lv.secReturn, "#1e88e5");
+    const pf = lv.primaryFlow;
+    const sf = lv.secondaryFlow;
+    const top = this._num(this._entity("sep_top"));
+    const bot = this._num(this._entity("sep_bottom"));
+
+    if (s.separation === "hydraulic_separator") {
+      const w = 120;
+      const cx = x0 + 60;
+      const g = `sep-${this.plant.id}`;
+      const body = svg`
+        <defs><linearGradient id=${g} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color=${tempColor(top ?? lv.sysSupply, "#e53935")}></stop><stop offset="1" stop-color=${tempColor(bot ?? lv.sysReturn, "#1e88e5")}></stop></linearGradient></defs>
+        <rect x=${cx - 20} y=${YS - 34} width="40" height=${YR - YS + 68} rx="12" class="tank"></rect>
+        <rect x=${cx - 16} y=${YS - 30} width="32" height=${YR - YS + 60} rx="10" fill="url(#${g})" class="tank-water"></rect>
+        <path d=${`M${cx} ${YS - 34} L${cx} ${YS - 46} M${cx - 6} ${YS - 46} L${cx + 6} ${YS - 46}`} class="stem"></path>
+        <text x=${cx} y=${YS - 54} text-anchor="middle" class="lbl dim halo-text">${this._t("sprzęgło", "separator")}</text>
+        ${this._tempPill(cx, YS + 40, top)}${this._tempPill(cx, YR - 40, bot)}
+      `;
+      return {
+        w,
+        svg: svg`
+          ${this._pipe(`M${x0} ${YS} L${cx - 20} ${YS}`, pS, pf)}
+          ${this._pipe(`M${cx - 20} ${YR} L${x0} ${YR}`, pR, pf)}
+          ${this._pipe(`M${cx + 20} ${YS} L${x0 + w} ${YS}`, sS, sf)}
+          ${this._pipe(`M${x0 + w} ${YR} L${cx + 20} ${YR}`, sR, sf)}
+          ${this._el("sep_top", [cx - 24, YS - 60, 48, YR - YS + 100], body, this._t("Sprzęgło hydrauliczne", "Hydraulic separator"))}
+          ${s.second_source !== "none" && s.second_target === "separator" ? this._drawSecondSource(x0 - 30, s, lv, cx - 6, YS - 34, cx + 6, YR + 34) : nothing}
+        `,
+      };
+    }
+
+    if (s.separation === "plate_hx") {
+      const w = 140;
+      const hx1 = x0 + 40;
+      const hx2 = x0 + 100;
+      const body = svg`
+        <rect x=${hx1} y="240" width=${hx2 - hx1} height="140" rx="5" class="phx"></rect>
+        ${[0, 1, 2, 3, 4, 5].map((i) => svg`<line x1=${hx1 + 6 + i * 10} y1="246" x2=${hx1 + 6 + i * 10} y2="374" class="fin"></line>`)}
+        <text x=${(hx1 + hx2) / 2} y="232" text-anchor="middle" class="lbl dim halo-text">${this._t("wymiennik płytowy", "plate HX")}</text>
+        ${this._tempPill((hx1 + hx2) / 2, 400, top)}
+      `;
+      return {
+        w,
+        svg: svg`
+          ${this._pipe(`M${x0} ${YS} L${x0 + 22} ${YS} L${x0 + 22} 255 L${hx1} 255`, pS, pf)}
+          ${this._pipe(`M${hx1} 365 L${x0 + 22} 365 L${x0 + 22} ${YR} L${x0} ${YR}`, pR, pf)}
+          ${this._pipe(`M${hx2} 255 L${x0 + 118} 255 L${x0 + 118} ${YS} L${x0 + w} ${YS}`, sS, sf)}
+          ${this._pipe(`M${x0 + w} ${YR} L${x0 + 118} ${YR} L${x0 + 118} 365 L${hx2} 365`, sR, sf)}
+          ${this._el("sep_top", [hx1 - 6, 220, hx2 - hx1 + 12, 196], body, this._t("Wymiennik płytowy", "Plate heat exchanger"))}
+        `,
+      };
+    }
+
+    // buffer
+    const extraTop = s.second_source !== "none" && s.second_target === "buffer";
+    const w = extraTop ? 210 : 180;
+    const off = extraTop ? 30 : 0;
+    const tx1 = x0 + 45 + off;
+    const tx2 = x0 + 135 + off;
+    const g = `buf-${this.plant.id}`;
+    const parts: Svg[] = [];
+    const body = svg`
+      <defs><linearGradient id=${g} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color=${tempColor(top ?? lv.sysSupply, "#e53935")}></stop><stop offset="0.5" stop-color=${tempColor(top != null && bot != null ? (top + bot) / 2 : null, "#ab47bc")}></stop><stop offset="1" stop-color=${tempColor(bot ?? lv.sysReturn, "#1e88e5")}></stop></linearGradient></defs>
+      <rect x=${tx1} y="118" width=${tx2 - tx1} height="384" rx="34" class="tank"></rect>
+      <rect x=${tx1 + 5} y="123" width=${tx2 - tx1 - 10} height="374" rx="30" fill="url(#${g})" class="tank-water"></rect>
+      <text x=${(tx1 + tx2) / 2} y="232" text-anchor="middle" class="lbl strong halo-text">${this._t("Bufor", "Buffer")}</text>
+      <text x=${(tx1 + tx2) / 2} y="248" text-anchor="middle" class="lbl dim halo-text">${fmt(s.buffer_volume_l)} l</text>
+      ${this._tempPill((tx1 + tx2) / 2, 190, top)}
+      ${this._tempPill((tx1 + tx2) / 2, 430, bot)}
+    `;
+    parts.push(this._pipe(`M${x0} ${YS} L${tx1} ${YS}`, pS, pf));
+    parts.push(this._pipe(`M${tx1} ${YR} L${x0} ${YR}`, pR, pf));
+    parts.push(this._pipe(`M${tx2} ${YS} L${x0 + w} ${YS}`, sS, sf));
+    parts.push(this._pipe(`M${x0 + w} ${YR} L${tx2} ${YR}`, sR, sf));
+    parts.push(
+      this._el("sep_top", [tx1 - 4, 114, tx2 - tx1 + 8, 392], body, this._t("Bufor", "Buffer")),
+    );
+    if (s.buffer_heater) {
+      const on = this._on(this._entity("buffer_heater"));
+      parts.push(
+        this._el(
+          "buffer_heater",
+          [tx1 + 6, 290, tx2 - tx1 - 4, 24],
+          svg`<path d=${`M${tx2 + 8} 302 L${tx1 + 24} 302`} class="heater ${on ? "on" : ""}"></path>
+        <text x=${tx2 + 10} y="296" class="tiny">⚡</text>`,
+          ELEMENTS.buffer_heater[this._isPl ? "pl" : "en"],
+        ),
+      );
+    }
+    if (s.dhw === "buffer_coil") {
+      const dhwC = tempColor(lv.dhw ?? top, "#ff7043");
+      let coil = `M${tx1 + 14} 330`;
+      for (let i = 0; i <= 6; i++) coil += ` L${i % 2 ? tx1 + 14 : tx2 - 14} ${330 - i * 22}`;
+      parts.push(
+        this._el(
+          "dhw_tank",
+          [tx1 + 6, 190, tx2 - tx1 - 12, 150],
+          svg`<path d=${coil} class="coil" stroke=${dhwC}></path>`,
+          ELEMENTS.dhw_tank[this._isPl ? "pl" : "en"],
+        ),
+      );
+      parts.push(
+        this._pipe(`M${tx1 + 14} 330 L${tx1 + 14} 118`, "#4dd0e1", false, {
+          w: 4,
+          over: true,
+          dashed: true,
+        }),
+      );
+      parts.push(
+        this._pipe(`M${tx2 - 14} 198 L${tx2 - 14} 92 L${tx2 + 6} 92`, dhwC, lv.dhwFlow, {
+          w: 4,
+          over: true,
+        }),
+      );
+      parts.push(
+        svg`<g class="tap" transform="translate(${tx2 + 6} 92)"><rect x="0" y="-6" width="16" height="12" rx="2"></rect><path d="M16 0 L22 0 L22 8"></path></g>`,
+      );
+      parts.push(this._label(tx1 + 10, 100, this._t("zimna", "cold"), "end", "dim"));
+      parts.push(this._label(tx2 + 30, 82, this._t("CWU", "DHW"), "start", "dim"));
+      parts.push(this._tempPill(tx2 + 40, 108, lv.dhw, "dhw-pill"));
+    }
+    if (extraTop) parts.push(this._drawSecondSource(x0, s, lv, tx1 + 30, 118, tx1, 490));
+    if (s.solar === "buffer") parts.push(this._drawSolar(tx2 - 48, tx2, 420, 480, lv));
+    return { w, svg: svg`${parts}` };
+  }
+
+  private _drawReturnProtection(x0: number, lv: Live, s: Schematic): { svg: Svg; w: number } {
+    const w = 150;
+    const cx = x0 + 75;
+    const pS = tempColor(lv.supply, "#e53935");
+    const pR = tempColor(lv.ret, "#1e88e5");
+    const sS = tempColor(lv.sysSupply, "#e53935");
+    const sR = tempColor(lv.sysReturn, "#1e88e5");
+    const f = lv.primaryFlow;
+    const sf = lv.systemFlow;
+    const pos = this._num(this._entity("rp_valve"));
+    const T = this._isPl ? "pl" : "en";
+
+    if (s.return_protection === "valve4") {
+      const vy1 = 262;
+      const vy2 = 358;
+      const body = svg`
+        <rect x=${cx - 36} y=${vy1} width="72" height=${vy2 - vy1} rx="14" class="valve4"></rect>
+        <circle cx=${cx} cy=${(vy1 + vy2) / 2} r="22" class="rotor"></circle>
+        <path d=${`M${cx - 15} ${(vy1 + vy2) / 2 + 15} L${cx + 15} ${(vy1 + vy2) / 2 - 15}`} class="rotor-line"></path>
+        <rect x=${cx + 40} y=${(vy1 + vy2) / 2 - 12} width="26" height="24" rx="4" class="actuator"></rect>
+        <text x=${cx + 53} y=${(vy1 + vy2) / 2 + 5} text-anchor="middle" class="act-txt">M</text>
+        <text x=${cx} y=${vy1 - 8} text-anchor="middle" class="lbl dim halo-text">${this._t("zawór 4D", "4-way valve")}${pos != null ? ` · ${fmt(pos)}%` : ""}</text>
+      `;
+      return {
+        w,
+        svg: svg`
+          ${this._pipe(`M${x0} ${YS} L${cx - 22} ${YS} L${cx - 22} ${vy1}`, pS, f)}
+          ${this._pipe(`M${cx + 22} ${vy1} L${cx + 22} ${YS} L${x0 + w} ${YS}`, sS, sf)}
+          ${this._pipe(`M${x0 + w} ${YR} L${cx + 22} ${YR} L${cx + 22} ${vy2}`, sR, sf)}
+          ${this._pipe(`M${cx - 22} ${vy2} L${cx - 22} ${YR} L${x0} ${YR}`, pR, f)}
+          ${this._el("rp_valve", [cx - 40, vy1 - 24, 110, vy2 - vy1 + 30], body, ELEMENTS.rp_valve[T])}
+          ${this._el("sys_supply", [x0 + w - 40, YS - 28, 40, 24], this._tempPill(x0 + w - 20, YS - 18, this._num(this._entity("sys_supply"))), ELEMENTS.sys_supply[T])}
+        `,
+      };
+    }
+
+    if (s.return_protection === "bypass_pump") {
+      return {
+        w,
+        svg: svg`
+          ${this._pipe(`M${x0} ${YS} L${x0 + w} ${YS}`, pS, f)}
+          ${this._pipe(`M${x0 + w} ${YR} L${x0} ${YR}`, pR, f)}
+          ${this._pipe(`M${cx} ${YS} L${cx} ${YR}`, tempColor(lv.supply != null && lv.ret != null ? (lv.supply + lv.ret) / 2 : null, "#ab47bc"), lv.rpPumpOn, { w: 5 })}
+          ${this._el("rp_pump", [cx - 18, 290, 36, 40], this._pump(cx, 310, "down", lv.rpPumpOn), ELEMENTS.rp_pump[T])}
+          <path d=${`M${cx - 8} 384 L${cx + 8} 384 L${cx} 398 Z`} class="check"></path>
+          ${this._label(cx + 20, 314, this._t("pompa przewałowa", "bypass pump"), "start", "dim")}
+        `,
+      };
+    }
+
+    // 3-way on return with bypass from supply
+    const kind = s.return_protection === "valve3_thermo" ? "thermo" : "motor";
+    return {
+      w,
+      svg: svg`
+        ${this._pipe(`M${x0} ${YS} L${x0 + w} ${YS}`, pS, f)}
+        ${this._pipe(`M${x0 + w} ${YR} L${cx + 12} ${YR}`, sR, f)}
+        ${this._pipe(`M${cx - 12} ${YR} L${x0} ${YR}`, pR, f)}
+        ${this._pipe(`M${cx} ${YS} L${cx} ${YR - 12}`, pS, f, { w: 5 })}
+        ${this._el("rp_valve", [cx - 26, YR - 42, 52, 70], this._valve3(cx, YR, "h", "up", kind, pos), ELEMENTS.rp_valve[T])}
+        ${this._label(cx + 10, YR - 54, kind === "thermo" ? this._t("zawór termostatyczny", "thermostatic valve") : this._t("zawór 3D + siłownik", "3-way + actuator"), "middle", "dim")}
+        ${this._label(cx + 8, 300, this._t("bypass", "bypass"), "start", "dim")}
+      `,
+    };
+  }
+
+  private _drawStraight(
+    x0: number,
+    w: number,
+    supC: string,
+    retC: string,
+    sf: boolean,
+    rf: boolean,
+  ): Svg {
+    return svg`
+      ${this._pipe(`M${x0} ${YS} L${x0 + w} ${YS}`, supC, sf)}
+      ${this._pipe(`M${x0 + w} ${YR} L${x0} ${YR}`, retC, rf)}
+    `;
+  }
+
+  private _drawDiagram(s: Schematic, lv: Live): TemplateResult {
+    const parts: Svg[] = [];
+    const under: Svg[] = []; // header segments drawn below elements
+    let x = 14;
+    const pS = tempColor(lv.supply, "#e53935");
+    const pR = tempColor(lv.ret, "#1e88e5");
+
+    // hopper left
+    const feeder = isAutoFeed(s) && s.feeder_side !== "none";
+    let bx = x;
+    let hopperLeft: { svg: Svg; w: number } | null = null;
+    if (feeder && s.feeder_side === "left") {
+      const tmp = this._drawHopper(
+        x,
+        "left",
+        x + (s.feeder_kind === "external_tank" ? 175 : 150),
+        lv,
+        s,
+      );
+      hopperLeft = tmp;
+      bx = x + tmp.w;
+    }
+    if (s.show_blower && s.feeder_side !== "right" && !hopperLeft) bx = Math.max(bx, x + 20);
+    // boiler
+    parts.push(this._drawChimney(bx, lv, s));
+    parts.push(this._drawBoiler(bx, lv, s));
+    parts.push(this._drawBlower(bx, lv, s));
+    if (hopperLeft) parts.push(hopperLeft.svg);
+    // supply stub + return inlet
+    under.push(this._pipe(`M${bx + 105} 180 L${bx + 105} ${YS}`, pS, lv.primaryFlow));
+    parts.push(
+      this._el(
+        "supply",
+        [bx + 112, YS - 26, 50, 24],
+        this._tempPill(bx + 136, YS - 16, lv.supply, "sup-pill"),
+        ELEMENTS.supply[this._isPl ? "pl" : "en"],
+      ),
+    );
+    x = bx + 140;
+    if (feeder && s.feeder_side === "right") {
+      const tmp = this._drawHopper(x + 10, "right", bx, lv, s);
+      parts.unshift(tmp.svg);
+      under.push(
+        this._drawStraight(
+          bx + 105,
+          x - bx - 105 + tmp.w + 10,
+          pS,
+          pR,
+          lv.primaryFlow,
+          lv.primaryFlow,
+        ),
+      );
+      x += tmp.w + 10;
+    } else {
+      under.push(this._pipe(`M${bx + 105} ${YS} L${x} ${YS}`, pS, lv.primaryFlow));
+    }
+    parts.push(
+      this._el(
+        "return",
+        [x + 6, YR + 14, 50, 24],
+        this._tempPill(x + 30, YR + 26, lv.ret, "ret-pill"),
+        ELEMENTS.return[this._isPl ? "pl" : "en"],
+      ),
+    );
+
+    // pump & vessel zone
+    {
+      const w = 84;
+      under.push(this._drawStraight(x, w, pS, pR, lv.primaryFlow, lv.primaryFlow));
+      if (s.boiler_pump !== "none") {
+        const onSup = s.boiler_pump === "supply";
+        parts.push(
+          this._el(
+            "boiler_pump",
+            [x + 16, (onSup ? YS : YR) - 18, 40, 36],
+            this._pump(x + 34, onSup ? YS : YR, onSup ? "right" : "left", lv.boilerPumpOn),
+            ELEMENTS.boiler_pump[this._isPl ? "pl" : "en"],
+          ),
+        );
+        parts.push(
+          this._label(
+            x + 34,
+            onSup ? YS + 32 : YR - 24,
+            this._t("pompa CO", "CH pump"),
+            "middle",
+            "dim",
+          ),
+        );
+      } else {
+        parts.push(this._label(x + 34, YS + 28, this._t("grawitacja", "gravity"), "middle", "dim"));
+      }
+      parts.push(this._drawExpansion(bx, x, s));
+      x += w;
+    }
+
+    const dhwDrawn = s.dhw !== "none" && s.dhw !== "buffer_coil" && s.dhw !== "electric_only";
+    if (dhwDrawn && s.dhw_connection === "boiler") {
+      const d = this._drawDhw(x, lv, s, true);
+      under.push(
+        this._drawStraight(
+          x,
+          d.w,
+          pS,
+          pR,
+          lv.primaryFlow || lv.dhwFlow,
+          lv.primaryFlow || lv.dhwFlow,
+        ),
+      );
+      parts.push(d.svg);
+      x += d.w;
+    }
+
+    if (s.return_protection !== "none") {
+      const r = this._drawReturnProtection(x, lv, s);
+      parts.push(r.svg);
+      x += r.w;
+    }
+
+    if (s.separation !== "none") {
+      const r = this._drawSeparation(x, lv, s);
+      parts.push(r.svg);
+      x += r.w;
+      if (s.secondary_pump && s.separation !== "buffer") {
+        const w = 64;
+        under.push(
+          this._drawStraight(
+            x,
+            w,
+            tempColor(lv.secSupply, "#e53935"),
+            tempColor(lv.secReturn, "#1e88e5"),
+            lv.secondaryFlow,
+            lv.secondaryFlow,
+          ),
+        );
+        parts.push(
+          this._el(
+            "sep_pump",
+            [x + 12, YS - 18, 40, 36],
+            this._pump(x + 32, YS, "right", lv.sepPumpOn),
+            ELEMENTS.sep_pump[this._isPl ? "pl" : "en"],
+          ),
+        );
+        x += w;
+      }
+    }
+
+    if (
+      s.second_source !== "none" &&
+      (s.second_target === "header" ||
+        (s.second_target === "separator" && s.separation !== "hydraulic_separator") ||
+        (s.second_target === "buffer" && s.separation !== "buffer"))
+    ) {
+      const w = 110;
+      under.push(
+        this._drawStraight(
+          x,
+          w,
+          tempColor(lv.secSupply, "#e53935"),
+          tempColor(lv.secReturn, "#1e88e5"),
+          lv.systemFlow,
+          lv.systemFlow,
+        ),
+      );
+      parts.push(this._drawSecondSource(x + 10, s, lv, x + 70, YS, x + 40, YR));
+      x += w;
+    }
+
+    if (s.dhw === "electric_only") {
+      const ex = x + 14;
+      under.push(
+        this._drawStraight(
+          x,
+          90,
+          tempColor(lv.secSupply, "#e53935"),
+          tempColor(lv.secReturn, "#1e88e5"),
+          lv.systemFlow,
+          lv.systemFlow,
+        ),
+      );
+      parts.push(
+        this._el(
+          "dhw_tank",
+          [ex, 230, 70, 200],
+          svg`
+        <rect x=${ex} y="236" width="60" height="180" rx="22" class="tank"></rect>
+        <rect x=${ex + 4} y="240" width="52" height="172" rx="18" class="tank-water" fill=${tempColor(lv.dhw, "#ff7043")}></rect>
+        <path d=${`M${ex + 12} 380 L${ex + 48} 380`} class="heater on"></path>
+        <text x=${ex + 30} y="300" text-anchor="middle" class="lbl strong halo-text">${this._t("bojler el.", "el. DHW")}</text>
+        ${this._tempPill(ex + 30, 330, lv.dhw)}
+      `,
+          ELEMENTS.dhw_tank[this._isPl ? "pl" : "en"],
+        ),
+      );
+      x += 90;
+    }
+
+    if (dhwDrawn && s.dhw_connection === "header") {
+      const d = this._drawDhw(x, lv, s, false);
+      under.push(
+        this._drawStraight(
+          x,
+          d.w,
+          tempColor(lv.secSupply, "#e53935"),
+          tempColor(lv.secReturn, "#1e88e5"),
+          lv.systemFlow || lv.dhwFlow,
+          lv.systemFlow || lv.dhwFlow,
+        ),
+      );
+      parts.push(d.svg);
+      x += d.w;
+    }
+
+    const sS = tempColor(lv.secSupply, "#e53935");
+    const sR = tempColor(lv.secReturn, "#1e88e5");
+    for (const c of s.circuits) {
+      under.push(this._drawStraight(x, 150, sS, sR, lv.systemFlow, lv.systemFlow));
+      parts.push(this._drawCircuit(x, c, lv));
+      x += 150;
+    }
+    // header end caps
+    const endX = x + 4;
+    under.push(this._drawStraight(x, 4, sS, sR, false, false));
+    parts.push(
+      svg`<circle cx=${endX} cy=${YS} r="5" class="cap"></circle><circle cx=${endX} cy=${YR} r="5" class="cap"></circle>`,
+    );
+    if (s.circuits.length === 0) {
+      parts.push(
+        this._label(
+          endX - 10,
+          YS + 40,
+          this._t("brak obiegów – dodaj w edycji", "no circuits – add in edit mode"),
+          "end",
+          "dim",
+        ),
+      );
+    }
+    const width = endX + 40;
+
+    const bg = svg`
+      <line x1="0" y1=${YS} x2=${width} y2=${YS} class="guide"></line>
+      <line x1="0" y1=${YR} x2=${width} y2=${YR} class="guide"></line>
+    `;
+    const boilerRoomT = this._num(this._entity("boiler_room"));
+    return html`<svg
+      class="diagram"
+      viewBox="0 0 ${width} ${H}"
+      style="min-width:${Math.min(width, 900)}px"
+      role="img"
+      aria-label=${this._t("Schemat kotłowni", "Boiler room schematic")}
+      @click=${() => this._editing && (this._selected = null)}
+    >
+      ${bg} ${under} ${parts}
+      ${
+        boilerRoomT != null
+          ? this._el(
+              "boiler_room",
+              [width - 120, 4, 116, 26],
+              svg`${this._pill(width - 62, 16, `${this._t("kotłownia", "room")} ${fmt(boilerRoomT, 1)}°`)}`,
+              ELEMENTS.boiler_room[this._isPl ? "pl" : "en"],
+            )
+          : nothing
+      }
+    </svg>`;
+  }
+
+  // ───────────────────────────── editor UI ─────────────────────────────
+
+  private _select<T extends string>(
+    label: string,
+    value: T,
+    options: Array<[T, string]>,
+    onChange: (v: T) => void,
+  ): TemplateResult {
+    return html`<label class="fld">
+      <span>${label}</span>
+      <select
+        .value=${value}
+        @change=${(e: Event) => onChange((e.target as HTMLSelectElement).value as T)}
+      >
+        ${options.map(([v, l]) => html`<option value=${v} ?selected=${v === value}>${l}</option>`)}
+      </select>
+    </label>`;
+  }
+
+  private _check(label: string, value: boolean, onChange: (v: boolean) => void): TemplateResult {
+    return html`<label class="chk">
+      <input
+        type="checkbox"
+        .checked=${value}
+        @change=${(e: Event) => onChange((e.target as HTMLInputElement).checked)}
+      />
+      <span>${label}</span>
+    </label>`;
+  }
+
+  private _picker(
+    label: string,
+    value: string,
+    domains: string[],
+    onChange: (v: string) => void,
+    fallback = "",
+  ): TemplateResult {
+    return html`<div class="picker">
+      <ha-entity-picker
+        .hass=${this.hass}
+        .includeDomains=${domains}
+        .label=${label}
+        .value=${value}
+        allow-custom-entity
+        @value-changed=${(e: CustomEvent) => onChange((e.detail?.value as string) ?? "")}
+      ></ha-entity-picker>
+      ${!value && fallback ? html`<div class="hint">${this._t("domyślnie z konfiguracji źródła", "default from source config")}: <code>${fallback}</code></div>` : nothing}
+    </div>`;
+  }
+
+  private _renderSelected(s: Schematic): TemplateResult | typeof nothing {
+    const sel = this._selected;
+    if (!sel) {
+      return html`<div class="sel-box empty">
+        <ha-icon icon="mdi:gesture-tap"></ha-icon>
+        ${this._t("Kliknij element na rysunku (pompę, zawór, zasobnik, obieg…), aby przypisać mu encję lub zmienić jego ustawienia.", "Click an element in the drawing (pump, valve, hopper, circuit…) to bind an entity or change its settings.")}
+      </div>`;
+    }
+    const T = this._isPl ? "pl" : "en";
+    if (sel.startsWith("circ:")) {
+      const cid = sel.split(":")[1];
+      const idx = s.circuits.findIndex((c) => c.id === cid);
+      const c = s.circuits[idx];
+      if (!c) return nothing;
+      return html`<div class="sel-box">
+        <div class="sel-head">
+          <ha-icon icon="mdi:pipe"></ha-icon>
+          <strong>${c.name || this._emitterName(c.emitter)}</strong>
+          <span class="spacer"></span>
+          <button
+            class="mini"
+            ?disabled=${idx === 0}
+            @click=${() => this._moveCircuit(c.id, -1)}
+            title=${this._t("W lewo", "Left")}
+          >
+            ◀
+          </button>
+          <button
+            class="mini"
+            ?disabled=${idx === s.circuits.length - 1}
+            @click=${() => this._moveCircuit(c.id, 1)}
+            title=${this._t("W prawo", "Right")}
+          >
+            ▶
+          </button>
+          <button
+            class="mini danger"
+            @click=${() => this._removeCircuit(c.id)}
+            title=${this._t("Usuń obieg", "Remove circuit")}
+          >
+            ✕
+          </button>
+        </div>
+        <label class="fld"
+          ><span>${this._t("Nazwa", "Name")}</span>
+          <input
+            type="text"
+            .value=${c.name}
+            @input=${(e: Event) => this._updCircuit(c.id, { name: (e.target as HTMLInputElement).value })}
+          />
+        </label>
+        <div class="row2">
+          ${this._select(this._t("Odbiornik", "Emitter"), c.emitter, this._emitterOptions(), (v) => this._updCircuit(c.id, { emitter: v }))}
+          ${this._select(this._t("Mieszanie", "Mixing"), c.mixing, this._mixingOptions(), (v) => this._updCircuit(c.id, { mixing: v }))}
+        </div>
+        ${this._select(this._t("Pompa obiegu", "Circuit pump"), c.pump, this._pumpOptions(), (v) => this._updCircuit(c.id, { pump: v }))}
+        ${(["pump", "valve", "supply", "return"] as CircKey[])
+          .filter((k) =>
+            k === "valve" ? c.mixing !== "none" : k === "pump" ? c.pump !== "none" : true,
+          )
+          .map((k) =>
+            this._picker(
+              CIRC_ELEMENTS[k][T],
+              c.entities?.[k] ?? "",
+              CIRC_ELEMENTS[k].domains,
+              (v) => {
+                const entities = { ...(c.entities ?? {}) };
+                if (v) entities[k] = v;
+                else delete entities[k];
+                this._updCircuit(c.id, { entities });
+              },
+              c.emitter === "ufh" && (k === "pump" || k === "supply")
+                ? ((k === "pump"
+                    ? this.plant.ufh_pump_entity
+                    : this.plant.ufh_supply_temp_sensor) ?? "")
+                : "",
+            ),
+          )}
+      </div>`;
+    }
+    const key = sel as ElementKey;
+    const meta = ELEMENTS[key];
+    if (!meta) return nothing;
+    // related element pairs so one click covers both ends
+    const extra: ElementKey[] =
+      key === "sep_top"
+        ? ["sep_bottom"]
+        : key === "rp_valve"
+          ? ["sys_supply", "sys_return"]
+          : key === "solar_temp"
+            ? ["solar_pump"]
+            : key === "second_temp"
+              ? ["second_pump"]
+              : [];
+    return html`<div class="sel-box">
+      <div class="sel-head">
+        <ha-icon icon="mdi:link-variant"></ha-icon><strong>${meta[T]}</strong>
+      </div>
+      ${[key, ...extra].map((k) =>
+        this._picker(
+          ELEMENTS[k][T],
+          s.bindings[k] ?? "",
+          ELEMENTS[k].domains,
+          (v) => this._bind(k, v),
+          this._fallbackEntity(k),
+        ),
+      )}
+      ${this._elementOptions(key, s)}
+    </div>`;
+  }
+
+  /** Quick options shown next to a selected element. */
+  private _elementOptions(key: ElementKey, s: Schematic): TemplateResult | typeof nothing {
+    switch (key) {
+      case "hopper":
+      case "feeder":
+        return html`<div class="row2">
+          ${this._select(this._t("Strona podajnika", "Feeder side"), s.feeder_side, this._feederSideOptions(), (v) => this._upd({ feeder_side: v }))}
+          ${this._select(this._t("Typ podawania", "Feed type"), s.feeder_kind, this._feederKindOptions(), (v) => this._upd({ feeder_kind: v }))}
+        </div>`;
+      case "boiler_pump":
+        return this._select(
+          this._t("Położenie pompy", "Pump position"),
+          s.boiler_pump,
+          this._pumpOptions(),
+          (v) => this._upd({ boiler_pump: v }),
+        );
+      case "rp_valve":
+      case "rp_pump":
+        return this._select(
+          this._t("Ochrona powrotu", "Return protection"),
+          s.return_protection,
+          this._rpOptions(),
+          (v) => this._upd({ return_protection: v }),
+        );
+      case "dhw_tank":
+      case "dhw_pump":
+      case "dhw_diverter":
+        return html`<div class="row2">
+          ${this._select(this._t("Typ CWU", "DHW type"), s.dhw, this._dhwOptions(), (v) => this._upd({ dhw: v }))}
+          ${this._select(this._t("Priorytet", "Priority"), s.dhw_priority, this._dhwPrioOptions(), (v) => this._upd({ dhw_priority: v }))}
+        </div>`;
+      case "sep_top":
+      case "sep_bottom":
+      case "sep_pump":
+        return this._select(
+          this._t("Rozdzielenie", "Separation"),
+          s.separation,
+          this._sepOptions(),
+          (v) => this._upd({ separation: v }),
+        );
+      default:
+        return nothing;
+    }
+  }
+
+  private _emitterOptions(): Array<[Emitter, string]> {
+    return (
+      ["radiators", "ufh", "wall", "fancoil", "air_heater", "pool", "garage", "other"] as Emitter[]
+    ).map((e) => [e, this._emitterName(e)]);
+  }
+  private _mixingOptions(): Array<[Mixing, string]> {
+    return [
+      ["none", this._t("bez mieszania (bezpośrednio)", "none (direct)")],
+      ["valve3_motor", this._t("zawór 3D z siłownikiem", "3-way + actuator")],
+      ["valve4_motor", this._t("zawór 4D z siłownikiem", "4-way + actuator")],
+      ["valve3_thermo", this._t("zawór termostatyczny (stała temp.)", "thermostatic (fixed temp)")],
+      ["manual", this._t("zawór mieszający ręczny", "manual mixing valve")],
+    ];
+  }
+  private _pumpOptions(): Array<[PumpPos, string]> {
+    return [
+      ["supply", this._t("na zasilaniu", "on supply")],
+      ["return", this._t("na powrocie", "on return")],
+      ["none", this._t("brak pompy", "no pump")],
+    ];
+  }
+  private _feederSideOptions(): Array<[Schematic["feeder_side"], string]> {
+    return [
+      ["left", this._t("z lewej", "left")],
+      ["right", this._t("z prawej", "right")],
+      ["none", this._t("brak podajnika", "no feeder")],
+    ];
+  }
+  private _feederKindOptions(): Array<[Schematic["feeder_kind"], string]> {
+    return [
+      ["screw", this._t("zasobnik + ślimak", "hopper + screw")],
+      ["external_tank", this._t("duży zasobnik zewnętrzny", "large external hopper")],
+      ["vacuum", this._t("podawanie pneumatyczne (ssawa)", "vacuum feed")],
+    ];
+  }
+  private _rpOptions(): Array<[Schematic["return_protection"], string]> {
+    return [
+      ["none", this._t("brak", "none")],
+      ["valve4", this._t("zawór czterodrogowy (4D)", "4-way valve")],
+      [
+        "valve3_thermo",
+        this._t("zawór termostatyczny 3D / Laddomat", "thermostatic 3-way / Laddomat"),
+      ],
+      ["valve3_motor", this._t("zawór 3D z siłownikiem", "3-way + actuator")],
+      ["bypass_pump", this._t("pompa przewałowa (bypass)", "bypass pump")],
+    ];
+  }
+  private _sepOptions(): Array<[Schematic["separation"], string]> {
+    return [
+      ["none", this._t("brak (układ bezpośredni)", "none (direct)")],
+      ["hydraulic_separator", this._t("sprzęgło hydrauliczne", "hydraulic separator")],
+      ["plate_hx", this._t("wymiennik płytowy (otwarty/zamknięty)", "plate heat exchanger")],
+      ["buffer", this._t("bufor ciepła", "buffer tank")],
+    ];
+  }
+  private _dhwOptions(): Array<[Schematic["dhw"], string]> {
+    return [
+      ["none", this._t("brak CWU", "no DHW")],
+      ["coil_tank", this._t("bojler z wężownicą", "coil tank")],
+      ["dual_coil_tank", this._t("bojler z dwiema wężownicami", "dual-coil tank")],
+      ["tank_in_tank", this._t("zbiornik w zbiorniku", "tank-in-tank")],
+      ["plate_instant", this._t("przepływowo (wymiennik płytowy)", "instant (plate HX)")],
+      ["buffer_coil", this._t("wężownica w buforze", "coil in buffer")],
+      ["electric_only", this._t("osobny bojler elektryczny", "separate electric tank")],
+    ];
+  }
+  private _dhwPrioOptions(): Array<[Schematic["dhw_priority"], string]> {
+    return [
+      ["pump", this._t("pompa ładująca", "charging pump")],
+      ["diverter", this._t("zawór przełączający 3D", "3-way diverter")],
+      ["none", this._t("brak (grawitacja)", "none (gravity)")],
+    ];
+  }
+
+  private _renderEditor(s: Schematic): TemplateResult {
+    const autoFeed = isAutoFeed(s);
+    return html`<aside class="editor">
+      ${this._renderSelected(s)}
+
+      <details open>
+        <summary>${this._t("Gotowe układy", "Presets")}</summary>
+        <div class="presets">
+          ${SCHEMATIC_PRESETS.map(
+            (p) =>
+              html`<button
+                class="preset ${s.preset === p.id ? "active" : ""}"
+                title=${this._t(p.descPl, p.descEn)}
+                @click=${() => this._draft && (this._draft = applyPreset(this._draft, p))}
+              >
+                ${this._t(p.labelPl, p.labelEn)}
+              </button>`,
+          )}
+        </div>
+      </details>
+
+      <details open>
+        <summary>${this._t("Kocioł", "Boiler")}</summary>
+        ${this._select(
+          this._t("Typ źródła", "Source type"),
+          s.body,
+          [
+            ["pellet", this._t("kocioł na pellet", "pellet boiler")],
+            ["retort", this._t("retortowy / ekogroszek", "retort / pea coal")],
+            ["manual", this._t("zasypowy (drewno/węgiel)", "manual-fed (wood/coal)")],
+            ["gas", this._t("gazowy", "gas")],
+            ["oil", this._t("olejowy", "oil")],
+            ["electric", this._t("elektryczny", "electric")],
+            ["heat_pump", this._t("pompa ciepła", "heat pump")],
+            ["fireplace", this._t("kominek z płaszczem", "water-jacket fireplace")],
+          ],
+          (v) =>
+            this._upd({
+              body: v,
+              feeder_side:
+                v === "pellet" || v === "retort"
+                  ? s.feeder_side === "none"
+                    ? "left"
+                    : s.feeder_side
+                  : "none",
+            }),
+        )}
+        ${
+          autoFeed
+            ? html`<div class="row2">
+                ${this._select(this._t("Podajnik", "Feeder"), s.feeder_side, this._feederSideOptions(), (v) => this._upd({ feeder_side: v }))}
+                ${this._select(this._t("Typ podawania", "Feed type"), s.feeder_kind, this._feederKindOptions(), (v) => this._upd({ feeder_kind: v }))}
+              </div>`
+            : nothing
+        }
+        <div class="row2">
+          ${this._select(
+            this._t("Naczynie wzbiorcze", "Expansion vessel"),
+            s.expansion,
+            [
+              ["closed", this._t("zamknięte (przeponowe)", "closed (membrane)")],
+              ["open", this._t("otwarte", "open")],
+            ],
+            (v) => this._upd({ expansion: v }),
+          )}
+          ${this._select(this._t("Pompa kotłowa", "Boiler pump"), s.boiler_pump, this._pumpOptions(), (v) => this._upd({ boiler_pump: v }))}
+        </div>
+        <div class="checks">
+          ${this._check(this._t("wentylator nadmuchu", "blower"), s.show_blower, (v) => this._upd({ show_blower: v }))}
+          ${this._check(this._t("komin / spaliny", "chimney / flue"), s.show_chimney, (v) => this._upd({ show_chimney: v }))}
+          ${this._check(this._t("wężownica schładzająca (STS)", "safety cooling coil (STS)"), s.safety_cooling, (v) => this._upd({ safety_cooling: v }))}
+        </div>
+      </details>
+
+      <details open>
+        <summary>${this._t("Hydraulika", "Hydraulics")}</summary>
+        ${this._select(this._t("Ochrona powrotu / mieszanie przy kotle", "Return protection / boiler mixing"), s.return_protection, this._rpOptions(), (v) => this._upd({ return_protection: v }))}
+        ${this._select(this._t("Rozdzielenie obiegów", "Circuit separation"), s.separation, this._sepOptions(), (v) => this._upd({ separation: v, dhw: v !== "buffer" && s.dhw === "buffer_coil" ? "coil_tank" : s.dhw }))}
+        ${
+          s.separation === "buffer"
+            ? html`<div class="row2">
+                <label class="fld"
+                  ><span>${this._t("Pojemność bufora [l]", "Buffer volume [l]")}</span>
+                  <input
+                    type="number"
+                    min="50"
+                    max="5000"
+                    step="50"
+                    .value=${String(s.buffer_volume_l)}
+                    @change=${(e: Event) => this._upd({ buffer_volume_l: Number((e.target as HTMLInputElement).value) || 500 })}
+                  />
+                </label>
+                ${this._check(this._t("grzałka w buforze", "buffer heater"), s.buffer_heater, (v) => this._upd({ buffer_heater: v }))}
+              </div>`
+            : s.separation !== "none"
+              ? this._check(
+                  this._t("pompa po stronie wtórnej", "secondary-side pump"),
+                  s.secondary_pump,
+                  (v) => this._upd({ secondary_pump: v }),
+                )
+              : nothing
+        }
+      </details>
+
+      <details open>
+        <summary>${this._t("Ciepła woda (CWU)", "Hot water (DHW)")}</summary>
+        ${this._select(
+          this._t("Rodzaj", "Type"),
+          s.dhw,
+          this._dhwOptions().filter(([v]) => v !== "buffer_coil" || s.separation === "buffer"),
+          (v) => this._upd({ dhw: v }),
+        )}
+        ${
+          s.dhw !== "none" && s.dhw !== "buffer_coil" && s.dhw !== "electric_only"
+            ? html`<div class="row2">
+                ${this._select(
+                  this._t("Podłączenie", "Connection"),
+                  s.dhw_connection,
+                  [
+                    ["boiler", this._t("przy kotle (przed zaworem)", "at boiler (before valve)")],
+                    ["header", this._t("na rozdzielaczu", "on the header")],
+                  ],
+                  (v) => this._upd({ dhw_connection: v }),
+                )}
+                ${this._select(this._t("Priorytet CWU", "DHW priority"), s.dhw_priority, this._dhwPrioOptions(), (v) => this._upd({ dhw_priority: v }))}
+              </div>`
+            : nothing
+        }
+        <div class="checks">
+          ${s.dhw !== "none" && s.dhw !== "buffer_coil" && s.dhw !== "electric_only" ? this._check(this._t("cyrkulacja CWU", "DHW circulation"), s.dhw_circulation, (v) => this._upd({ dhw_circulation: v })) : nothing}
+          ${s.dhw !== "none" && s.dhw !== "plate_instant" && s.dhw !== "buffer_coil" && s.dhw !== "electric_only" ? this._check(this._t("grzałka elektryczna w bojlerze", "electric heater in tank"), s.dhw_heater, (v) => this._upd({ dhw_heater: v })) : nothing}
+        </div>
+      </details>
+
+      <details>
+        <summary>${this._t("Dodatkowe źródła", "Extra sources")}</summary>
+        ${this._select(
+          this._t("Kolektory słoneczne", "Solar collectors"),
+          s.solar,
+          [
+            ["none", this._t("brak", "none")],
+            ["dhw", this._t("na bojler CWU", "to DHW tank")],
+            ["buffer", this._t("na bufor", "to buffer")],
+          ],
+          (v) =>
+            this._upd({
+              solar: v,
+              dhw: v === "dhw" && s.dhw === "coil_tank" ? "dual_coil_tank" : s.dhw,
+            }),
+        )}
+        <div class="row2">
+          ${this._select(
+            this._t("Drugie źródło", "Second source"),
+            s.second_source,
+            [
+              ["none", this._t("brak", "none")],
+              ["fireplace", this._t("kominek z płaszczem", "water-jacket fireplace")],
+              ["heat_pump", this._t("pompa ciepła", "heat pump")],
+              ["electric", this._t("kocioł elektryczny", "electric boiler")],
+              ["gas", this._t("kocioł gazowy", "gas boiler")],
+            ],
+            (v) => this._upd({ second_source: v }),
+          )}
+          ${
+            s.second_source !== "none"
+              ? this._select(
+                  this._t("Podłączone do", "Connected to"),
+                  s.second_target,
+                  [
+                    ["buffer", this._t("bufora", "buffer")],
+                    ["separator", this._t("sprzęgła", "separator")],
+                    ["header", this._t("rozdzielacza", "header")],
+                  ],
+                  (v) => this._upd({ second_target: v }),
+                )
+              : nothing
+          }
+        </div>
+      </details>
+
+      <details open>
+        <summary>${this._t("Obiegi grzewcze", "Heating circuits")} (${s.circuits.length})</summary>
+        <div class="circ-list">
+          ${s.circuits.map(
+            (c) =>
+              html`<button
+                class="circ-item ${this._selected === `circ:${c.id}` ? "active" : ""}"
+                @click=${() => (this._selected = `circ:${c.id}`)}
+              >
+                <strong>${c.name || this._emitterName(c.emitter)}</strong>
+                <span
+                  >${this._emitterName(c.emitter)} ·
+                  ${this._mixingOptions().find(([m]) => m === c.mixing)?.[1]}</span
+                >
+              </button>`,
+          )}
+        </div>
+        <div class="add-row">
+          ${(
+            [
+              "radiators",
+              "ufh",
+              "wall",
+              "fancoil",
+              "air_heater",
+              "pool",
+              "garage",
+              "other",
+            ] as Emitter[]
+          ).map(
+            (e) =>
+              html`<button class="mini add" @click=${() => this._addCircuit(e)}>
+                + ${this._emitterName(e)}
+              </button>`,
+          )}
+        </div>
+      </details>
+    </aside>`;
+  }
+
+  // ───────────────────────────── render ─────────────────────────────
+
+  render() {
+    if (!this.plant || !this.hass) return nothing;
+    const s = this._s;
+    const lv = this._computeLive(s);
+    const stateTxt = lv.hold
+      ? this._t("podtrzymanie", "hold")
+      : lv.burning
+        ? this._t("praca", "running")
+        : this._t("postój", "idle");
+    return html`
+      <div class="wrap ${this._editing ? "editing" : ""} ${this._big ? "big" : ""}">
+        <div class="bar">
+          <span class="chip ${lv.burning ? "on" : lv.hold ? "hold" : ""}"
+            ><span class="dot"></span>${stateTxt}</span
+          >
+          ${lv.power > 0 && lv.burning ? html`<span class="chip">${this._t("moc", "power")} ${fmt(lv.power)}%</span>` : nothing}
+          ${this.live?.current_thermal_kw ? html`<span class="chip">${fmt(this.live.current_thermal_kw, 1)} kW</span>` : nothing}
+          ${lv.supply != null ? html`<span class="chip">▲ ${fmt(lv.supply, 1)}° / ▼ ${fmt(lv.ret, 1)}°</span>` : nothing}
+          ${lv.dhw != null && s.dhw !== "none" ? html`<span class="chip">${this._t("CWU", "DHW")} ${fmt(lv.dhw, 1)}°</span>` : nothing}
+          <span class="spacer"></span>
+          ${
+            this._editing
+              ? html`<button class="btn" @click=${this._cancelEdit}>
+                    ${this._t("Anuluj", "Cancel")}
+                  </button>
+                  <button class="btn primary" @click=${this._save}>
+                    ${this._t("Zapisz schemat", "Save schematic")}
+                  </button>`
+              : html`<button
+                    class="icon-btn"
+                    title=${this._t("Powiększ", "Enlarge")}
+                    @click=${() => (this._big = !this._big)}
+                  >
+                    <ha-icon
+                      icon=${this._big ? "mdi:arrow-collapse" : "mdi:arrow-expand"}
+                    ></ha-icon>
+                  </button>
+                  <button class="btn" @click=${this._startEdit}>
+                    <ha-icon icon="mdi:pencil-ruler"></ha-icon
+                    >${this._t("Edytuj schemat", "Edit schematic")}
+                  </button>`
+          }
+        </div>
+        <div class="body">
+          <div class="canvas">${this._drawDiagram(s, lv)}</div>
+          ${this._editing ? this._renderEditor(s) : nothing}
+        </div>
+        ${
+          !this._editing
+            ? html`<div class="legend">
+                <span><i class="lg hot"></i>${this._t("zasilanie", "supply")}</span>
+                <span><i class="lg cold"></i>${this._t("powrót", "return")}</span>
+                <span><i class="lg dhw"></i>${this._t("woda użytkowa", "domestic water")}</span>
+                <span
+                  ><i class="lg flow"></i
+                  >${this._t("przepływ (pompa pracuje)", "flow (pump running)")}</span
+                >
+                <span class="dim"
+                  >${this._t("Kliknij element, aby otworzyć jego encję.", "Click an element to open its entity.")}</span
+                >
+              </div>`
+            : nothing
+        }
+      </div>
+    `;
+  }
+
+  static styles = [
+    tokens,
+    css`
+      :host {
+        display: block;
+        --sch-bg: var(--card-background-color, #fff);
+        --sch-line: var(--divider-color, #ddd);
+        --sch-metal: var(--secondary-background-color, #eceff1);
+        --sch-ink: var(--primary-text-color, #222);
+        --sch-dim: var(--secondary-text-color, #666);
+      }
+      .wrap {
+        border: 1px solid var(--divider-color);
+        border-radius: 14px;
+        overflow: hidden;
+        background: var(--sch-bg);
+      }
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--divider-color);
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        background: var(--secondary-background-color);
+        color: var(--primary-text-color);
+        white-space: nowrap;
+      }
+      .chip .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--disabled-text-color, #999);
+      }
+      .chip.on .dot {
+        background: #ff7043;
+        box-shadow: 0 0 6px #ff7043;
+      }
+      .chip.hold .dot {
+        background: #ffb300;
+      }
+      .spacer {
+        flex: 1;
+      }
+      .btn,
+      .icon-btn,
+      .mini {
+        font: inherit;
+        font-size: 13px;
+        border: 1px solid var(--divider-color);
+        background: var(--card-background-color);
+        color: var(--primary-text-color);
+        border-radius: 8px;
+        padding: 6px 12px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .btn ha-icon,
+      .icon-btn ha-icon {
+        --mdc-icon-size: 18px;
+      }
+      .icon-btn {
+        padding: 5px 7px;
+      }
+      .btn.primary {
+        background: var(--primary-color);
+        border-color: var(--primary-color);
+        color: var(--text-primary-color, #fff);
+      }
+      .btn:hover,
+      .icon-btn:hover,
+      .mini:hover {
+        border-color: var(--primary-color);
+      }
+      .body {
+        display: flex;
+        align-items: stretch;
+      }
+      .canvas {
+        flex: 1;
+        min-width: 0;
+        overflow-x: auto;
+        padding: 6px 4px 0;
+      }
+      .wrap:not(.big) .diagram {
+        max-height: 520px;
+      }
+      .diagram {
+        display: block;
+        width: 100%;
+        height: auto;
+        font-family: var(--primary-font-family, Roboto, sans-serif);
+        user-select: none;
+      }
+      .editor {
+        width: 340px;
+        flex-shrink: 0;
+        border-left: 1px solid var(--divider-color);
+        padding: 10px 12px;
+        max-height: 720px;
+        overflow-y: auto;
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        font-size: 13px;
+      }
+      @media (max-width: 900px) {
+        .body {
+          flex-direction: column;
+        }
+        .editor {
+          width: auto;
+          border-left: none;
+          border-top: 1px solid var(--divider-color);
+          max-height: none;
+        }
+      }
+      details {
+        border: 1px solid var(--divider-color);
+        border-radius: 10px;
+        padding: 6px 10px 10px;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 500;
+        padding: 4px 0;
+      }
+      details[open] > summary {
+        margin-bottom: 6px;
+      }
+      .fld {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        margin-bottom: 6px;
+        min-width: 0;
+      }
+      .fld span {
+        font-size: 11px;
+        color: var(--secondary-text-color);
+      }
+      select,
+      input[type="text"],
+      input[type="number"] {
+        font: inherit;
+        font-size: 13px;
+        padding: 6px 8px;
+        border-radius: 8px;
+        border: 1px solid var(--divider-color);
+        background: var(--card-background-color);
+        color: var(--primary-text-color);
+        min-width: 0;
+        width: 100%;
+        box-sizing: border-box;
+      }
+      .row2 {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        align-items: end;
+      }
+      .checks {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .chk {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        margin-bottom: 4px;
+      }
+      .presets {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .preset {
+        font: inherit;
+        font-size: 12px;
+        text-align: left;
+        padding: 7px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--divider-color);
+        background: var(--card-background-color);
+        color: var(--primary-text-color);
+        cursor: pointer;
+      }
+      .preset.active,
+      .circ-item.active {
+        border-color: var(--primary-color);
+        background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.08);
+      }
+      .sel-box {
+        border: 1px solid var(--primary-color);
+        border-radius: 10px;
+        padding: 8px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .sel-box.empty {
+        border-style: dashed;
+        border-color: var(--divider-color);
+        color: var(--secondary-text-color);
+        flex-direction: row;
+        align-items: flex-start;
+        gap: 8px;
+        font-size: 12px;
+      }
+      .sel-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .mini {
+        padding: 3px 8px;
+        font-size: 12px;
+      }
+      .mini:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      .mini.danger:hover {
+        border-color: var(--error-color, #db4437);
+        color: var(--error-color, #db4437);
+      }
+      .picker .hint {
+        font-size: 11px;
+        color: var(--secondary-text-color);
+        margin: 2px 2px 4px;
+      }
+      .circ-list {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        margin-bottom: 8px;
+      }
+      .circ-item {
+        font: inherit;
+        text-align: left;
+        border: 1px solid var(--divider-color);
+        border-radius: 8px;
+        padding: 6px 10px;
+        background: var(--card-background-color);
+        color: var(--primary-text-color);
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+      }
+      .circ-item span {
+        font-size: 11px;
+        color: var(--secondary-text-color);
+      }
+      .add-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        padding: 6px 12px 10px;
+        font-size: 11px;
+        color: var(--secondary-text-color);
+        align-items: center;
+      }
+      .lg {
+        display: inline-block;
+        width: 18px;
+        height: 5px;
+        border-radius: 3px;
+        margin-right: 5px;
+        vertical-align: middle;
+      }
+      .lg.hot {
+        background: #e53935;
+      }
+      .lg.cold {
+        background: #1e88e5;
+      }
+      .lg.dhw {
+        background: linear-gradient(90deg, #4dd0e1, #ff7043);
+      }
+      .lg.flow {
+        background: repeating-linear-gradient(90deg, #888 0 5px, transparent 5px 10px);
+      }
+
+      /* ── SVG ── */
+      .guide {
+        stroke: var(--sch-line);
+        stroke-width: 1;
+        stroke-dasharray: 2 6;
+        opacity: 0.5;
+      }
+      .pipe {
+        fill: none;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .pipe.thin {
+        stroke: var(--sch-dim);
+        stroke-width: 3;
+      }
+      .pipe.dashed {
+        stroke-dasharray: 10 6;
+      }
+      .halo {
+        fill: none;
+        stroke: var(--sch-bg);
+        stroke-linecap: butt;
+      }
+      .flow {
+        fill: none;
+        stroke: rgba(255, 255, 255, 0.85);
+        stroke-dasharray: 4 14;
+        stroke-linecap: round;
+        animation: flow 0.9s linear infinite;
+      }
+      @keyframes flow {
+        to {
+          stroke-dashoffset: -18;
+        }
+      }
+      .el.click {
+        cursor: pointer;
+      }
+      .hit {
+        fill: transparent;
+        stroke: transparent;
+        stroke-width: 2;
+      }
+      .el.click:hover .hit {
+        stroke: var(--primary-color);
+        stroke-dasharray: 4 4;
+      }
+      .el.sel .hit {
+        stroke: var(--primary-color);
+        stroke-width: 3;
+        fill: rgba(var(--rgb-primary-color, 3, 169, 244), 0.06);
+      }
+      .lbl {
+        font-size: 12px;
+        fill: var(--sch-ink);
+      }
+      .lbl.dim {
+        font-size: 11px;
+        fill: var(--sch-dim);
+      }
+      .lbl.strong {
+        font-weight: 600;
+      }
+      .halo-text {
+        paint-order: stroke;
+        stroke: var(--sch-bg);
+        stroke-width: 4px;
+        stroke-linejoin: round;
+      }
+      .tiny {
+        font-size: 10px;
+        fill: var(--sch-dim);
+      }
+      .pill rect {
+        fill: var(--sch-bg);
+        stroke: var(--sch-line);
+        stroke-width: 1;
+      }
+      .pill text {
+        font-size: 11.5px;
+        font-weight: 600;
+        fill: var(--sch-ink);
+      }
+      .pill.err rect {
+        stroke: var(--error-color, #db4437);
+        fill: rgba(219, 68, 55, 0.12);
+      }
+      .pill.sup-pill rect {
+        stroke: #e53935;
+      }
+      .pill.ret-pill rect {
+        stroke: #1e88e5;
+      }
+      .pill.dhw-pill rect {
+        stroke: #ff7043;
+      }
+      .pill.fuel-pill rect {
+        stroke: #8d6e63;
+      }
+      .boiler-shell {
+        fill: var(--sch-metal);
+        stroke: var(--sch-dim);
+        stroke-width: 2;
+      }
+      .jacket {
+        opacity: 0.35;
+      }
+      .chamber {
+        fill: #263238;
+        stroke: #111;
+        stroke-width: 1.5;
+      }
+      .glass {
+        fill: rgba(144, 202, 249, 0.12);
+        stroke: #90a4ae;
+        stroke-width: 3;
+      }
+      .hx-tube {
+        stroke: rgba(0, 0, 0, 0.25);
+        stroke-width: 6;
+        stroke-linecap: round;
+      }
+      .burner {
+        fill: #607d8b;
+        stroke: #37474f;
+      }
+      .grate {
+        stroke: #90a4ae;
+        stroke-width: 4;
+        stroke-dasharray: 6 4;
+      }
+      .logs rect {
+        fill: #6d4c41;
+      }
+      .ashpan {
+        fill: #9e9e9e;
+        stroke: #616161;
+      }
+      .lcd {
+        fill: #1b5e20;
+        stroke: #0d3311;
+      }
+      .lcd-txt {
+        fill: #b9f6ca;
+        font-size: 14px;
+        font-family: monospace;
+        font-weight: 700;
+      }
+      .led {
+        fill: #9e9e9e;
+      }
+      .led.on {
+        fill: #ff7043;
+        filter: drop-shadow(0 0 4px #ff7043);
+      }
+      .led.hold {
+        fill: #ffb300;
+      }
+      .sts {
+        fill: none;
+        stroke: #29b6f6;
+        stroke-width: 2.5;
+      }
+      .flame {
+        fill: #ff7043;
+        transform-box: fill-box;
+        transform-origin: 50% 100%;
+        animation: flicker 0.35s ease-in-out infinite alternate;
+      }
+      .flame.inner {
+        fill: #ffd54f;
+        animation-duration: 0.25s;
+      }
+      .flame.ember {
+        fill: #bf360c;
+        animation-duration: 1.4s;
+      }
+      @keyframes flicker {
+        from {
+          transform: scale(1, 1) skewX(0deg);
+        }
+        to {
+          transform: scale(0.92, 1.08) skewX(3deg);
+        }
+      }
+      .flue-pipe {
+        fill: #78909c;
+        stroke: #455a64;
+      }
+      .flue-cap {
+        fill: #546e7a;
+      }
+      .smoke {
+        fill: rgba(158, 158, 158, 0.45);
+        animation: smoke 3s ease-out infinite;
+        transform-box: fill-box;
+        transform-origin: center;
+      }
+      @keyframes smoke {
+        from {
+          opacity: 0.7;
+          transform: translate(0, 0) scale(0.6);
+        }
+        to {
+          opacity: 0;
+          transform: translate(14px, -10px) scale(1.6);
+        }
+      }
+      .hopper {
+        fill: var(--sch-metal);
+        stroke: var(--sch-dim);
+        stroke-width: 2;
+      }
+      .lid {
+        fill: var(--sch-dim);
+      }
+      .fuel {
+        fill: #c8a165;
+      }
+      .fuel.unknown {
+        fill: #c8a165;
+        opacity: 0.25;
+      }
+      .fuel-dots {
+        fill: url(#none);
+        fill: transparent;
+        stroke: rgba(110, 76, 40, 0.35);
+        stroke-width: 1;
+        stroke-dasharray: 2 5;
+      }
+      .tube {
+        fill: #b0bec5;
+        stroke: #607d8b;
+      }
+      .screw {
+        fill: none;
+        stroke: #455a64;
+        stroke-width: 2;
+      }
+      .screw.turn {
+        stroke-dasharray: 6 4;
+        animation: flow 0.5s linear infinite;
+      }
+      .motor {
+        fill: #90a4ae;
+        stroke: #455a64;
+      }
+      .motor.on {
+        fill: #66bb6a;
+      }
+      .hose {
+        fill: none;
+        stroke: #90a4ae;
+        stroke-width: 6;
+        stroke-dasharray: 8 4;
+      }
+      .blower,
+      .hp-fan {
+        fill: var(--sch-metal);
+        stroke: var(--sch-dim);
+        stroke-width: 2;
+      }
+      .blade {
+        fill: none;
+        stroke: var(--sch-dim);
+        stroke-width: 2.5;
+        stroke-linecap: round;
+      }
+      .spin {
+        animation: spin 1.2s linear infinite;
+      }
+      .spin.fast {
+        animation-duration: 0.5s;
+      }
+      .spin.slow {
+        animation-duration: 3s;
+      }
+      .pump .spin {
+        transform-box: fill-box;
+        transform-origin: center;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      .pump-body {
+        fill: var(--sch-bg);
+        stroke: var(--sch-dim);
+        stroke-width: 2.5;
+      }
+      .pump.on .pump-body {
+        stroke: #43a047;
+        fill: #e8f5e9;
+      }
+      .impeller {
+        stroke: var(--sch-dim);
+        stroke-width: 1.5;
+        opacity: 0.5;
+      }
+      .pump-tri {
+        fill: none;
+        stroke: var(--sch-ink);
+        stroke-width: 2;
+        stroke-linejoin: round;
+      }
+      .pump.on .pump-tri {
+        stroke: #2e7d32;
+      }
+      .valve {
+        fill: var(--sch-bg);
+        stroke: var(--sch-ink);
+        stroke-width: 1.8;
+        stroke-linejoin: round;
+      }
+      .stem {
+        stroke: var(--sch-ink);
+        stroke-width: 1.8;
+      }
+      .actuator {
+        fill: #ffe082;
+        stroke: #8d6e00;
+      }
+      .act-txt {
+        font-size: 10px;
+        font-weight: 700;
+        fill: #333;
+      }
+      .bulb {
+        fill: #ef5350;
+        stroke: #b71c1c;
+      }
+      .pos-txt {
+        font-size: 10.5px;
+        font-weight: 600;
+        fill: var(--sch-ink);
+      }
+      .valve4 {
+        fill: var(--sch-metal);
+        stroke: var(--sch-ink);
+        stroke-width: 2;
+      }
+      .rotor {
+        fill: var(--sch-bg);
+        stroke: var(--sch-ink);
+        stroke-width: 2;
+      }
+      .rotor-line {
+        stroke: var(--sch-ink);
+        stroke-width: 3;
+        stroke-linecap: round;
+      }
+      .check {
+        fill: var(--sch-ink);
+      }
+      .vessel {
+        fill: #ef5350;
+        stroke: #b71c1c;
+      }
+      .membrane {
+        stroke: #fff;
+        stroke-width: 2;
+      }
+      .vessel-open {
+        fill: var(--sch-metal);
+        stroke: var(--sch-dim);
+        stroke-width: 2;
+      }
+      .vessel-water {
+        fill: #64b5f6;
+        opacity: 0.6;
+      }
+      .tank {
+        fill: var(--sch-metal);
+        stroke: var(--sch-dim);
+        stroke-width: 2;
+      }
+      .tank-water {
+        opacity: 0.28;
+      }
+      .inner-tank {
+        fill: rgba(255, 112, 67, 0.25);
+        stroke: #ff7043;
+        stroke-width: 2;
+      }
+      .coil {
+        fill: none;
+        stroke-width: 3.5;
+        stroke-linejoin: round;
+      }
+      .phx {
+        fill: var(--sch-metal);
+        stroke: var(--sch-ink);
+        stroke-width: 2;
+      }
+      .fin {
+        stroke: var(--sch-dim);
+        stroke-width: 1.5;
+      }
+      .emitter {
+        fill: var(--sch-metal);
+        stroke: var(--sch-dim);
+        stroke-width: 2;
+      }
+      .emitter.floor {
+        fill: rgba(141, 110, 99, 0.12);
+      }
+      .emitter.pool {
+        fill: rgba(79, 195, 247, 0.25);
+      }
+      .wave,
+      .air {
+        fill: none;
+        stroke: #4fc3f7;
+        stroke-width: 2;
+      }
+      .air {
+        stroke: #ff8a65;
+      }
+      .roof {
+        fill: none;
+        stroke: var(--sch-dim);
+        stroke-width: 3;
+        stroke-linejoin: round;
+      }
+      .heater {
+        fill: none;
+        stroke: #9e9e9e;
+        stroke-width: 3.5;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .heater.on {
+        stroke: #ff7043;
+        filter: drop-shadow(0 0 3px #ff7043);
+      }
+      .tap rect,
+      .tap path {
+        fill: #90a4ae;
+        stroke: #546e7a;
+        stroke-width: 1.5;
+      }
+      .tap path {
+        fill: none;
+      }
+      .drop {
+        fill: #4fc3f7;
+        animation: drip 1s ease-in infinite;
+      }
+      @keyframes drip {
+        from {
+          transform: translateY(0);
+          opacity: 1;
+        }
+        to {
+          transform: translateY(10px);
+          opacity: 0;
+        }
+      }
+      .solar {
+        fill: #1a237e;
+        stroke: #0d1442;
+      }
+      .solar-line {
+        stroke: #5c6bc0;
+      }
+      .second {
+        fill: var(--sch-metal);
+        stroke: var(--sch-dim);
+        stroke-width: 2;
+      }
+      .cap {
+        fill: var(--sch-dim);
+      }
+      .tee {
+        stroke: var(--sch-bg);
+        stroke-width: 1.5;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .flow,
+        .spin,
+        .flame,
+        .smoke,
+        .screw.turn,
+        .drop {
+          animation: none !important;
+        }
+      }
+    `,
+  ];
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "rs-boiler-schematic": RsBoilerSchematic;
+  }
+}
