@@ -10,6 +10,8 @@ i porusza się według encji z Home Assistanta.
 
 <p align="center"><img src="../images/boiler-room-schematic.png" alt="Schemat kotłowni z kotłem na pellet" width="900"></p>
 
+<p align="center"><img src="../images/boiler-room-tour.gif" alt="Przegląd: kreator, podgląd działania, edycja kotłowni" width="900"></p>
+
 ## Szybki poradnik
 
 1. **Źródła ciepła → Dodaj źródło ciepła.** Kreator zadaje po jednym pytaniu na ekranie i tylko te, które mają

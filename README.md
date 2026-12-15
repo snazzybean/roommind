@@ -46,6 +46,8 @@ RoomMind turns the thermostats, radiator valves and air conditioners you already
 
 <p align="center"><img src="docs/images/mobile.png" alt="RoomMind on a phone: room overview and room page" width="520"></p>
 
+<p align="center"><img src="docs/images/boiler-room-tour.gif" alt="Tour: adding a heat source with the wizard, the boiler room running in preview mode, editing parts, assigning rooms and adding circuits" width="900"></p>
+
 <table>
   <tr>
     <td width="50%"><img src="docs/images/boiler-room-schematic.png" alt="Live boiler-room schematic with pellet boiler, cylinder, solar, buffer, fireplace and heating circuits"></td>

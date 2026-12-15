@@ -10,6 +10,8 @@ your layout and animated from Home Assistant entities.
 
 <p align="center"><img src="images/boiler-room-schematic.png" alt="Live boiler-room schematic of a pellet boiler with hopper and feeder on the left, cylinder with solar coil, four-way valve, buffer, fireplace, radiators and underfloor heating" width="900"></p>
 
+<p align="center"><img src="images/boiler-room-tour.gif" alt="Tour: wizard, preview mode, editing the running boiler room" width="900"></p>
+
 ## Quick start
 
 1. **Heat sources → Add heat source.** A short wizard asks one question per screen, and only what fits the
