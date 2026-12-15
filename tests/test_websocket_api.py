@@ -84,6 +84,7 @@ async def test_list_rooms_empty(ws_hass, store, connection):
             "hidden_rooms": [],
             "room_order": [],
             "group_by_floor": False,
+            "entity_filter": None,
             "floor_order": [],
             "ha_floor_order": [],
             "control_mode": "mpc",

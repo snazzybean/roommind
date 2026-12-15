@@ -45,6 +45,8 @@ import "./settings/rs-settings-presence";
 import "./settings/rs-settings-vacation";
 import "./settings/rs-settings-valve";
 import { compressorGroupProblem } from "./settings/rs-settings-compressor";
+import "./rs-heat-plants";
+import { setEntityFilterEnabled } from "../utils/entity-filter";
 import "./settings/rs-settings-coil-dry";
 import "./settings/rs-settings-mold";
 import "./settings/rs-settings-notifications";
@@ -88,6 +90,7 @@ function tsToDatetimeLocal(ts: number): string {
  */
 const SETTINGS: [keyof GlobalSettings, SettingSync][] = [
   ["group_by_floor", plain("groupByFloor", false)],
+  ["entity_filter", plain("entityFilter", true)],
   ["climate_control_active", plain("climateControlActive", true)],
   ["learning_disabled_rooms", plain("learningDisabledRooms", [])],
   ["outdoor_temp_sensor", plain("outdoorTempSensor", "")],
@@ -209,6 +212,7 @@ export class RsSettings extends LitElement {
   @state() private _deletedOrphans: ReadonlySet<string> = new Set();
 
   @state() private _groupByFloor = false;
+  @state() private _entityFilter = true;
   @state() private _climateControlActive = true;
   @state() private _learningDisabledRooms: string[] = [];
   @state() private _outdoorTempSensor = "";
@@ -515,6 +519,7 @@ export class RsSettings extends LitElement {
         return html`<rs-settings-general
           .hass=${this.hass}
           .groupByFloor=${this._groupByFloor}
+          .entityFilter=${this._entityFilter}
           .climateControlActive=${this._climateControlActive}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-general>`;
@@ -569,6 +574,14 @@ export class RsSettings extends LitElement {
           .valveProtectionInterval=${this._valveProtectionInterval}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-valve>`;
+      case "heat_plants":
+        return html`<rs-heat-plants
+          settings-only
+          .hass=${this.hass}
+          .rooms=${this.rooms}
+          .heatPlants=${this.heatPlants}
+          .heatPlantsLive=${this.heatPlantsLive}
+        ></rs-heat-plants>`;
       case "compressor":
         return html`<rs-settings-compressor
           .hass=${this.hass}
@@ -808,6 +821,16 @@ export class RsSettings extends LitElement {
               on: true,
             }
           : { text: off, on: false };
+      case "heat_plants": {
+        const n = this.heatPlants.length;
+        if (!n) return { text: localize("settings.summary.not_set_up", l) };
+        return {
+          text: localize(n === 1 ? "settings.summary.heat_plants_one" : "settings.summary.heat_plants", l, {
+            count: count(n),
+          }),
+          on: true,
+        };
+      }
       case "compressor": {
         const plants = this.heatPlants.length;
         const groups = this._compressorGroups.length;
@@ -901,6 +924,7 @@ export class RsSettings extends LitElement {
 
   private _onSettingChanged(e: CustomEvent<{ key: string; value: unknown }>) {
     const { key, value } = e.detail;
+    if (key === "entityFilter") setEntityFilterEnabled(value !== false);
     this._setFields({ [key]: value });
     this._dirty.set(key, ++this._revision);
     this._autoSave();

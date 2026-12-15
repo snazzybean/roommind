@@ -1188,5 +1188,15 @@
   "analytics.dehumidifying_period": "Osuszanie",
   "analytics.humidify_target": "Cel nawilżania",
   "analytics.dehumidify_target": "Cel osuszania",
-  "analytics.humidity_on_target": "{pct} w celu"
+  "analytics.humidity_on_target": "{pct} w celu",
+  "settings.heat_plants_title": "Kotłownia",
+  "settings.intro.heat_plants": "Zaawansowane ustawienia źródła ciepła: paliwo i ceny, liczniki, bojler elektryczny, konserwacja i alarmy. Sam schemat edytujesz w zakładce Źródła ciepła.",
+  "settings.entity_filter": "Filtruj encje przy wyborze",
+  "settings.entity_filter_hint": "Włączone: lista pokazuje tylko pasujące encje, np. same czujniki temperatury dla temperatury albo same liczniki energii dla licznika. Wyłączone: wszystkie encje danego typu.",
+  "panel.entity_filter_question.title": "Filtrować encje?",
+  "panel.entity_filter_question.body": "Gdy wybierasz encję (czujnik, pompę, licznik), RoomMind może pokazywać tylko pasujące: czujniki temperatury dla temperatury, liczniki energii dla licznika itd. Zmienisz to w każdej chwili w Ustawienia › Ogólne.",
+  "panel.entity_filter_question.yes": "Tak, tylko pasujące",
+  "panel.entity_filter_question.no": "Nie, pokazuj wszystkie",
+  "settings.summary.heat_plants": "{count} źródła ciepła",
+  "settings.summary.heat_plants_one": "1 źródło ciepła"
 }

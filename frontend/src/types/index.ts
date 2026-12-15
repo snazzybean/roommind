@@ -212,9 +212,10 @@ export type HeatPlantType =
   | "gas_boiler"
   | "electric_heater"
   | "air_heater"
-  | "heat_pump";
+  | "heat_pump"
+  | "oil_boiler";
 
-export type FuelType = "coal" | "pellet" | "wood" | "gas" | "electricity";
+export type FuelType = "coal" | "pellet" | "wood" | "gas" | "electricity" | "oil";
 
 export type BoilerMode = "auto" | "heating" | "summer_dhw_only" | "hold";
 
@@ -367,6 +368,14 @@ export interface HeatPlantConfig {
   notify_chimney_enabled?: boolean;
   chimney_clean_interval_kg?: number;
   chimney_clean_interval_days?: number;
+  /** Heating oil calorific value [kWh/l]. */
+  calorific_value_kwh_l?: number;
+  /** Price per kWh for electric parts; 0 = price entity / fuel price. */
+  electricity_price?: number;
+  dhw_electric_entity?: string;
+  dhw_electric_power_kw?: number;
+  dhw_electric_energy_sensor?: string;
+  aux_energy_sensor?: string;
   /** Drawn boiler-room schematic (see components/boiler-room/schematic-model.ts). */
   schematic?: Record<string, unknown>;
 }
@@ -433,7 +442,7 @@ export interface HeatPlantLive {
   active_devices: string[];
   mean_power_pct: number;
   max_power_pct: number;
-  fuel_unit: "kg" | "m³" | "kWh";
+  fuel_unit: "kg" | "m³" | "kWh" | "l";
   fuel_source_mode?:
     | "fuel_sensor"
     | "daily_fuel_sensor"
@@ -465,6 +474,19 @@ export interface HeatPlantLive {
   total_refilled_bags?: number;
   cost_today: number;
   cost_total: number;
+  electricity_price?: number;
+  dhw_electric_power_kw?: number | null;
+  dhw_electric_kwh_today?: number;
+  dhw_electric_kwh_total?: number;
+  dhw_electric_cost_today?: number;
+  dhw_electric_cost_total?: number;
+  aux_power_kw?: number | null;
+  aux_kwh_today?: number;
+  aux_kwh_total?: number;
+  aux_cost_today?: number;
+  aux_cost_total?: number;
+  total_cost_today?: number;
+  total_cost_total?: number;
   fuel_remaining_kg?: number | null;
   hopper_pct?: number | null;
   hours_until_refill?: number | null;
@@ -707,6 +729,8 @@ export interface GlobalSettings {
   heat_plants?: HeatPlantConfig[];
   room_order?: string[];
   group_by_floor?: boolean;
+  /** Entity pickers show only fitting entities; null = not asked yet. */
+  entity_filter?: boolean | null;
   floor_order?: string[];
   boost_applied_at?: Record<string, number>;
 }

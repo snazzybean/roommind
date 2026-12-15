@@ -307,6 +307,7 @@ _SETTINGS_SAVE_FIELDS = (
     "heat_plant_notification_cooldown",
     "room_order",
     "group_by_floor",
+    "entity_filter",
     "floor_order",
     "compressor_groups",
     "heat_plants",
@@ -574,6 +575,7 @@ async def websocket_list_rooms(
             "hidden_rooms": settings.get("hidden_rooms", []),
             "room_order": settings.get("room_order", []),
             "group_by_floor": settings.get("group_by_floor", False),
+            "entity_filter": settings.get("entity_filter"),
             "floor_order": settings.get("floor_order", []),
             "ha_floor_order": ha_floor_order(hass),
             "control_mode": settings.get("control_mode", DEFAULT_CONTROL_MODE),
@@ -1144,6 +1146,8 @@ async def websocket_get_settings(
         ],
         vol.Optional("room_order"): [str],
         vol.Optional("group_by_floor"): bool,
+        # Entity pickers show only fitting entities (temperature sensors, energy meters…); None = not asked yet
+        vol.Optional("entity_filter"): vol.Any(None, bool),
         vol.Optional("floor_order"): [str],
         vol.Optional("compressor_groups"): [
             {
@@ -1265,6 +1269,12 @@ async def websocket_get_settings(
                 vol.Optional("currency", default="PLN"): str,
                 vol.Optional("energy_sensor", default=""): str,
                 vol.Optional("fuel_consumption_sensor", default=""): str,
+                vol.Optional("calorific_value_kwh_l", default=10.0): vol.All(vol.Coerce(float), vol.Range(min=1, max=20)),
+                vol.Optional("electricity_price", default=0.0): vol.All(vol.Coerce(float), vol.Range(min=0, max=1000)),
+                vol.Optional("dhw_electric_entity", default=""): str,
+                vol.Optional("dhw_electric_power_kw", default=2.0): vol.All(vol.Coerce(float), vol.Range(min=0, max=100)),
+                vol.Optional("dhw_electric_energy_sensor", default=""): str,
+                vol.Optional("aux_energy_sensor", default=""): str,
                 vol.Optional("feeder_entity", default=""): str,
                 vol.Optional("feeder_kg_per_hour", default=12.0): vol.All(
                     vol.Coerce(float), vol.Range(min=0.1, max=200.0)

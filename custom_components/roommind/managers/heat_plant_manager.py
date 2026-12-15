@@ -59,6 +59,7 @@ PLANT_TYPE_GAS_BOILER = "gas_boiler"
 PLANT_TYPE_ELECTRIC_HEATER = "electric_heater"
 PLANT_TYPE_AIR_HEATER = "air_heater"
 PLANT_TYPE_HEAT_PUMP = "heat_pump"
+PLANT_TYPE_OIL_BOILER = "oil_boiler"
 
 HEAT_PLANT_TYPES = (
     PLANT_TYPE_COAL_BOILER,
@@ -69,6 +70,7 @@ HEAT_PLANT_TYPES = (
     PLANT_TYPE_ELECTRIC_HEATER,
     PLANT_TYPE_AIR_HEATER,
     PLANT_TYPE_HEAT_PUMP,
+    PLANT_TYPE_OIL_BOILER,
 )
 
 # Solid-fuel heat sources that maintain a live firebed and cannot be switched off completely on idle
@@ -83,6 +85,7 @@ FUEL_TYPE_PELLET = "pellet"
 FUEL_TYPE_WOOD = "wood"
 FUEL_TYPE_GAS = "gas"
 FUEL_TYPE_ELECTRICITY = "electricity"
+FUEL_TYPE_OIL = "oil"
 
 FUEL_TYPES = (
     FUEL_TYPE_COAL,
@@ -90,9 +93,16 @@ FUEL_TYPES = (
     FUEL_TYPE_WOOD,
     FUEL_TYPE_GAS,
     FUEL_TYPE_ELECTRICITY,
+    FUEL_TYPE_OIL,
 )
 
 SOLID_FUEL_TYPES = (FUEL_TYPE_COAL, FUEL_TYPE_PELLET, FUEL_TYPE_WOOD)
+# Fuels with a flue (Siegert stack-loss formula applies)
+COMBUSTION_FUEL_TYPES = (*SOLID_FUEL_TYPES, FUEL_TYPE_GAS, FUEL_TYPE_OIL)
+
+# Unit factors to kWh (energy meters) and kW (power sensors)
+_ENERGY_UNITS_KWH = {"wh": 0.001, "kwh": 1.0, "mwh": 1000.0}
+_POWER_UNITS_KW = {"w": 0.001, "kw": 1.0, "mw": 1000.0}
 
 BOILER_MODE_AUTO = "auto"
 BOILER_MODE_HEATING = "heating"
@@ -153,9 +163,35 @@ def siegert_efficiency_pct(
         FUEL_TYPE_PELLET: 0.056,
         FUEL_TYPE_WOOD: 0.068,
         FUEL_TYPE_GAS: 0.045,
+        FUEL_TYPE_OIL: 0.050,
     }.get(fuel_type, 0.060)
     stack_loss = max(2.0, min(48.0, k_siegert * (flue_temp_c - ambient_temp_c)))
     return max(30.0, min(98.0, 100.0 - stack_loss - radiation_loss_pct))
+
+
+def _normalize_fuel_reading(
+    value: float, unit: str, fuel_type: str, gas_kwh_m3: float, oil_kwh_l: float
+) -> float:
+    """A fuel meter reading in the plant's fuel unit: kg (solid), m³ (gas) or litres (oil).
+
+    Gas meters may report litres or kWh, oil meters m³ or kWh; those are converted.
+    """
+    u = unit.strip().lower()
+    if fuel_type in SOLID_FUEL_TYPES:
+        return value / 1000.0 if u == "g" else value * 1000.0 if u == "t" else value
+    if fuel_type == FUEL_TYPE_GAS:
+        if u in ("l", "dm³", "dm3"):
+            return value / 1000.0
+        if u in _ENERGY_UNITS_KWH and gas_kwh_m3 > 0:
+            return value * _ENERGY_UNITS_KWH[u] / gas_kwh_m3
+        return value
+    if fuel_type == FUEL_TYPE_OIL:
+        if u in ("m³", "m3"):
+            return value * 1000.0
+        if u in _ENERGY_UNITS_KWH and oil_kwh_l > 0:
+            return value * _ENERGY_UNITS_KWH[u] / oil_kwh_l
+        return value
+    return value
 
 
 def _sanitize_radiator_sensors(raw: Any) -> list[dict[str, Any]]:
@@ -271,8 +307,16 @@ class HeatPlantConfig:
     nominal_power_kw: float = 15.0  # Nominal thermal output [kW]
     fuel_price: float = 1500.0  # Price: per ton (1000 kg) for coal/pellet/wood, per m³ for gas, per kWh for electricity
     currency: str = "PLN"
-    energy_sensor: str = ""  # Optional HA sensor (kWh or W/kW)
-    fuel_consumption_sensor: str = ""  # Optional HA sensor (kg, g or m³)
+    energy_sensor: str = ""  # Optional HA sensor (Wh/kWh/MWh energy or W/kW power)
+    fuel_consumption_sensor: str = ""  # Optional HA meter (kg/g solid, m³/l/kWh gas, l/m³ oil)
+    calorific_value_kwh_l: float = 10.0  # Heating oil calorific value [kWh/l]
+    electricity_price: float = 0.0  # Price per kWh for electric parts (0 = price entity / fuel price)
+    # Electric DHW heating: separate electric tank or heater in the tank / buffer
+    dhw_electric_entity: str = ""  # switch / heater entity (on = heating)
+    dhw_electric_power_kw: float = 2.0  # Heater power used when there is no meter
+    dhw_electric_energy_sensor: str = ""  # Optional meter (kWh) or power sensor (W)
+    # Auxiliary electricity of the boiler room (pumps, controller, blower, feeder)
+    aux_energy_sensor: str = ""  # Optional meter (kWh) or power sensor (W)
     # Auger/feeder screw (podajnik) kg tracking & hopper/ash/chimney maintenance
     feeder_entity: str = ""  # Optional switch/binary_sensor for auger/podajnik
     feeder_kg_per_hour: float = 12.0  # Feeder throughput [kg/h] of continuous screw run
@@ -314,6 +358,7 @@ class HeatPlantConfig:
             PLANT_TYPE_ELECTRIC_HEATER: FUEL_TYPE_ELECTRICITY,
             PLANT_TYPE_AIR_HEATER: FUEL_TYPE_ELECTRICITY,
             PLANT_TYPE_HEAT_PUMP: FUEL_TYPE_ELECTRICITY,
+            PLANT_TYPE_OIL_BOILER: FUEL_TYPE_OIL,
         }.get(plant_type, FUEL_TYPE_COAL)
         fuel_type = str(data.get("fuel_type") or default_fuel)
         if fuel_type not in FUEL_TYPES:
@@ -398,6 +443,12 @@ class HeatPlantConfig:
             currency=str(data.get("currency") or "PLN"),
             energy_sensor=str(data.get("energy_sensor") or ""),
             fuel_consumption_sensor=str(data.get("fuel_consumption_sensor") or ""),
+            calorific_value_kwh_l=max(1.0, float(data.get("calorific_value_kwh_l", 10.0) or 10.0)),
+            electricity_price=max(0.0, float(data.get("electricity_price", 0.0) or 0.0)),
+            dhw_electric_entity=str(data.get("dhw_electric_entity") or ""),
+            dhw_electric_power_kw=max(0.0, float(data.get("dhw_electric_power_kw", 2.0) or 0.0)),
+            dhw_electric_energy_sensor=str(data.get("dhw_electric_energy_sensor") or ""),
+            aux_energy_sensor=str(data.get("aux_energy_sensor") or ""),
             feeder_entity=str(data.get("feeder_entity") or ""),
             feeder_kg_per_hour=max(0.1, float(data.get("feeder_kg_per_hour", 12.0) or 12.0)),
             hopper_capacity_kg=max(1.0, float(data.get("hopper_capacity_kg", 100.0) or 100.0)),
@@ -482,6 +533,12 @@ class HeatPlantConfig:
             "currency": self.currency,
             "energy_sensor": self.energy_sensor,
             "fuel_consumption_sensor": self.fuel_consumption_sensor,
+            "calorific_value_kwh_l": self.calorific_value_kwh_l,
+            "electricity_price": self.electricity_price,
+            "dhw_electric_entity": self.dhw_electric_entity,
+            "dhw_electric_power_kw": self.dhw_electric_power_kw,
+            "dhw_electric_energy_sensor": self.dhw_electric_energy_sensor,
+            "aux_energy_sensor": self.aux_energy_sensor,
             "feeder_entity": self.feeder_entity,
             "feeder_kg_per_hour": self.feeder_kg_per_hour,
             "hopper_capacity_kg": self.hopper_capacity_kg,
@@ -516,6 +573,16 @@ class HeatPlantRuntimeState:
     last_ts: float | None = None
     last_energy_reading: float | None = None
     last_fuel_reading: float | None = None
+    last_dhw_el_reading: float | None = None
+    last_aux_reading: float | None = None
+    dhw_el_kwh_today: float = 0.0
+    dhw_el_kwh_total: float = 0.0
+    dhw_el_cost_today: float = 0.0
+    dhw_el_cost_total: float = 0.0
+    aux_kwh_today: float = 0.0
+    aux_kwh_total: float = 0.0
+    aux_cost_today: float = 0.0
+    aux_cost_total: float = 0.0
     runtime_hours_today: float = 0.0
     runtime_hours_total: float = 0.0
     thermal_kwh_today: float = 0.0
@@ -553,6 +620,16 @@ class HeatPlantRuntimeState:
             "was_warm": self.was_warm,
             "last_energy_reading": self.last_energy_reading,
             "last_fuel_reading": self.last_fuel_reading,
+            "last_dhw_el_reading": self.last_dhw_el_reading,
+            "last_aux_reading": self.last_aux_reading,
+            "dhw_el_kwh_today": round(self.dhw_el_kwh_today, 4),
+            "dhw_el_kwh_total": round(self.dhw_el_kwh_total, 4),
+            "dhw_el_cost_today": round(self.dhw_el_cost_today, 4),
+            "dhw_el_cost_total": round(self.dhw_el_cost_total, 4),
+            "aux_kwh_today": round(self.aux_kwh_today, 4),
+            "aux_kwh_total": round(self.aux_kwh_total, 4),
+            "aux_cost_today": round(self.aux_cost_today, 4),
+            "aux_cost_total": round(self.aux_cost_total, 4),
             "runtime_hours_today": round(self.runtime_hours_today, 4),
             "runtime_hours_total": round(self.runtime_hours_total, 4),
             "thermal_kwh_today": round(self.thermal_kwh_today, 4),
@@ -593,6 +670,16 @@ class HeatPlantRuntimeState:
             was_warm=bool(data.get("was_warm", False)),
             last_energy_reading=_opt_float("last_energy_reading"),
             last_fuel_reading=_opt_float("last_fuel_reading"),
+            last_dhw_el_reading=_opt_float("last_dhw_el_reading"),
+            last_aux_reading=_opt_float("last_aux_reading"),
+            dhw_el_kwh_today=float(data.get("dhw_el_kwh_today", 0.0) or 0.0),
+            dhw_el_kwh_total=float(data.get("dhw_el_kwh_total", 0.0) or 0.0),
+            dhw_el_cost_today=float(data.get("dhw_el_cost_today", 0.0) or 0.0),
+            dhw_el_cost_total=float(data.get("dhw_el_cost_total", 0.0) or 0.0),
+            aux_kwh_today=float(data.get("aux_kwh_today", 0.0) or 0.0),
+            aux_kwh_total=float(data.get("aux_kwh_total", 0.0) or 0.0),
+            aux_cost_today=float(data.get("aux_cost_today", 0.0) or 0.0),
+            aux_cost_total=float(data.get("aux_cost_total", 0.0) or 0.0),
             runtime_hours_today=float(data.get("runtime_hours_today", 0.0) or 0.0),
             runtime_hours_total=float(data.get("runtime_hours_total", 0.0) or 0.0),
             thermal_kwh_today=float(data.get("thermal_kwh_today", 0.0) or 0.0),
@@ -1327,6 +1414,45 @@ class HeatPlantManager:
 
         return max(0.0, min(1.0, demand_pf))
 
+    def _meter_step(
+        self,
+        sensor: str,
+        st: HeatPlantRuntimeState,
+        last_attr: str,
+        dt_hours: float,
+        *,
+        on_entity: str = "",
+        nominal_kw: float = 0.0,
+    ) -> tuple[float | None, float]:
+        """Power [kW] and energy since the last step [kWh] of an electric consumer.
+
+        A meter (Wh/kWh/MWh) gives the energy directly; a power sensor (W/kW) is integrated over
+        the step. Without either, an on/off entity times the nominal power is used.
+        """
+        power_kw: float | None = None
+        delta_kwh = 0.0
+        if sensor:
+            state = self.hass.states.get(sensor)
+            val = read_sensor_value(self.hass, sensor, last_attr, "electric")
+            unit = str(state.attributes.get("unit_of_measurement") or "").strip().lower() if state else ""
+            if val is not None:
+                if unit in _POWER_UNITS_KW:
+                    power_kw = max(0.0, val * _POWER_UNITS_KW[unit])
+                    delta_kwh = power_kw * dt_hours
+                else:
+                    val *= _ENERGY_UNITS_KWH.get(unit, 1.0)
+                    last = getattr(st, last_attr)
+                    if last is not None:
+                        delta_kwh = val - last if val >= last else max(0.0, val)
+                    setattr(st, last_attr, val)
+            return power_kw, delta_kwh
+        if on_entity:
+            on_state = self.hass.states.get(on_entity)
+            is_on = on_state is not None and str(on_state.state).lower() in ("on", "heat", "heating", "electric", "eco", "performance", "high_demand")
+            power_kw = nominal_kw if is_on else 0.0
+            delta_kwh = power_kw * dt_hours
+        return power_kw, delta_kwh
+
     def _compute_rates_and_accumulate(
         self,
         plant: HeatPlantConfig,
@@ -1361,6 +1487,10 @@ class HeatPlantManager:
             st.distribution_loss_kwh_today = 0.0
             st.distribution_loss_cost_today = 0.0
             st.distribution_loss_fuel_kg_today = 0.0
+            st.dhw_el_kwh_today = 0.0
+            st.dhw_el_cost_today = 0.0
+            st.aux_kwh_today = 0.0
+            st.aux_cost_today = 0.0
             self.state_dirty = True
 
         dt_hours = 0.0
@@ -1376,11 +1506,12 @@ class HeatPlantManager:
         if plant.energy_sensor:
             e_val = read_sensor_value(self.hass, plant.energy_sensor, plant.id, "energy")
             e_state = self.hass.states.get(plant.energy_sensor)
-            unit = str(e_state.attributes.get("unit_of_measurement") or "") if e_state else ""
+            unit = str(e_state.attributes.get("unit_of_measurement") or "").strip().lower() if e_state else ""
             if e_val is not None:
-                if unit in ("W", "kW"):
-                    sensor_power_kw = e_val / 1000.0 if unit == "W" else e_val
+                if unit in _POWER_UNITS_KW:
+                    sensor_power_kw = e_val * _POWER_UNITS_KW[unit]
                 else:
+                    e_val *= _ENERGY_UNITS_KWH.get(unit, 1.0)
                     if st.last_energy_reading is not None:
                         if e_val >= st.last_energy_reading:
                             sensor_energy_delta_kwh = e_val - st.last_energy_reading
@@ -1395,8 +1526,9 @@ class HeatPlantManager:
             f_state = self.hass.states.get(plant.fuel_consumption_sensor)
             f_unit = str(f_state.attributes.get("unit_of_measurement") or "").strip().lower() if f_state else ""
             if f_val is not None:
-                if f_unit == "g":
-                    f_val = f_val / 1000.0
+                f_val = _normalize_fuel_reading(
+                    f_val, f_unit, plant.fuel_type, plant.calorific_value_kwh_m3, plant.calorific_value_kwh_l
+                )
                 if st.last_fuel_reading is not None:
                     if f_val >= st.last_fuel_reading:
                         sensor_fuel_delta = f_val - st.last_fuel_reading
@@ -1422,7 +1554,7 @@ class HeatPlantManager:
         # 5. Real dynamic efficiency via Siegert stack loss from flue gas temperature
         siegert_eff = (
             siegert_efficiency_pct(flue_temp, ambient_temp, plant.fuel_type)
-            if plant.fuel_type in (*SOLID_FUEL_TYPES, FUEL_TYPE_GAS)
+            if plant.fuel_type in COMBUSTION_FUEL_TYPES
             else None
         )
         real_efficiency_pct = siegert_eff if siegert_eff is not None else plant.efficiency_pct
@@ -1535,6 +1667,12 @@ class HeatPlantManager:
                 else 0.0
             )
             price_per_unit = plant.fuel_price
+        elif plant.fuel_type == FUEL_TYPE_OIL:
+            fuel_unit = "l"
+            burn_rate_per_h = (
+                current_input_kw / plant.calorific_value_kwh_l if plant.calorific_value_kwh_l > 0 else 0.0
+            )
+            price_per_unit = plant.fuel_price
         else:
             fuel_unit = "kWh"
             burn_rate_per_h = current_input_kw
@@ -1552,6 +1690,8 @@ class HeatPlantManager:
             cost_per_kwh_thermal = price_per_unit / usable_kwh_kg
         elif plant.fuel_type == FUEL_TYPE_GAS and plant.calorific_value_kwh_m3 > 0:
             cost_per_kwh_thermal = price_per_unit / (plant.calorific_value_kwh_m3 * eff)
+        elif plant.fuel_type == FUEL_TYPE_OIL and plant.calorific_value_kwh_l > 0:
+            cost_per_kwh_thermal = price_per_unit / (plant.calorific_value_kwh_l * eff)
         elif plant.plant_type == PLANT_TYPE_HEAT_PUMP:
             cost_per_kwh_thermal = price_per_unit / cop
         else:
@@ -1602,6 +1742,9 @@ class HeatPlantManager:
                 elif plant.fuel_type == FUEL_TYPE_GAS:
                     d_in_kwh = d_fuel * plant.calorific_value_kwh_m3
                     d_th_kwh = d_in_kwh * eff
+                elif plant.fuel_type == FUEL_TYPE_OIL:
+                    d_in_kwh = d_fuel * plant.calorific_value_kwh_l
+                    d_th_kwh = d_in_kwh * eff
             elif feeder_fuel_delta is not None and feeder_duty_pct is None:
                 d_fuel = feeder_fuel_delta
                 if plant.fuel_type in SOLID_FUEL_TYPES:
@@ -1611,6 +1754,9 @@ class HeatPlantManager:
                 d_fuel = 0.0
                 d_in_kwh = 0.0
                 d_th_kwh = 0.0
+            elif plant.fuel_type == FUEL_TYPE_ELECTRICITY and sensor_energy_delta_kwh is not None:
+                # the meter is the bill: energy used = kWh paid for
+                d_fuel = d_in_kwh
             else:
                 d_fuel = burn_rate_per_h * dt_hours
 
@@ -1639,7 +1785,48 @@ class HeatPlantManager:
                     st.fuel_since_chimney_clean_kg += d_fuel
                 self.state_dirty = True
 
+        # Electric parts: DHW heater / electric tank and the boiler room's own consumption
+        elec_price = plant.electricity_price
+        if elec_price <= 0 and plant.fuel_type == FUEL_TYPE_ELECTRICITY and plant.fuel_price > 0:
+            elec_price = plant.fuel_price
+        if elec_price <= 0:
+            elec_price = dynamic_elec_price if dynamic_elec_price is not None else 0.0
+        dhw_el_kw, dhw_el_kwh = self._meter_step(
+            plant.dhw_electric_energy_sensor,
+            st,
+            "last_dhw_el_reading",
+            dt_hours,
+            on_entity=plant.dhw_electric_entity,
+            nominal_kw=plant.dhw_electric_power_kw,
+        )
+        aux_kw, aux_kwh = self._meter_step(plant.aux_energy_sensor, st, "last_aux_reading", dt_hours)
+        if dhw_el_kwh > 0:
+            st.dhw_el_kwh_today += dhw_el_kwh
+            st.dhw_el_kwh_total += dhw_el_kwh
+            st.dhw_el_cost_today += dhw_el_kwh * elec_price
+            st.dhw_el_cost_total += dhw_el_kwh * elec_price
+            self.state_dirty = True
+        if aux_kwh > 0:
+            st.aux_kwh_today += aux_kwh
+            st.aux_kwh_total += aux_kwh
+            st.aux_cost_today += aux_kwh * elec_price
+            st.aux_cost_total += aux_kwh * elec_price
+            self.state_dirty = True
+
         return {
+            "electricity_price": round(elec_price, 4),
+            "dhw_electric_power_kw": round(dhw_el_kw, 3) if dhw_el_kw is not None else None,
+            "dhw_electric_kwh_today": round(st.dhw_el_kwh_today, 3),
+            "dhw_electric_kwh_total": round(st.dhw_el_kwh_total, 3),
+            "dhw_electric_cost_today": round(st.dhw_el_cost_today, 2),
+            "dhw_electric_cost_total": round(st.dhw_el_cost_total, 2),
+            "aux_power_kw": round(aux_kw, 3) if aux_kw is not None else None,
+            "aux_kwh_today": round(st.aux_kwh_today, 3),
+            "aux_kwh_total": round(st.aux_kwh_total, 3),
+            "aux_cost_today": round(st.aux_cost_today, 2),
+            "aux_cost_total": round(st.aux_cost_total, 2),
+            "total_cost_today": round(st.cost_today + st.dhw_el_cost_today + st.aux_cost_today, 2),
+            "total_cost_total": round(st.cost_total + st.dhw_el_cost_total + st.aux_cost_total, 2),
             "fuel_unit": fuel_unit,
             "fuel_source_mode": fuel_source_mode,
             "calculation_method": calc_method,
