@@ -548,6 +548,8 @@ export class RsBoilerSchematic extends LitElement {
   @property({ attribute: false }) public rooms: Record<string, RoomConfig> = {};
   /** Open in edit mode once (a just-added heat source). */
   @property({ type: Boolean }) public autoEdit = false;
+  /** Drawing only (no toolbar, editor or legend), e.g. in the setup wizard. */
+  @property({ type: Boolean, reflect: true }) public preview = false;
 
   @state() private _editing = false;
   @state() private _draft: Schematic | null = null;
@@ -4031,6 +4033,12 @@ export class RsBoilerSchematic extends LitElement {
     if (!this.plant || !this.hass) return nothing;
     const s = this._s;
     const lv = this._computeLive(s);
+    if (this.preview)
+      return html`<div class="wrap">
+        <div class="body">
+          <div class="canvas" style="pointer-events:none">${this._drawDiagram(s, lv)}</div>
+        </div>
+      </div>`;
     const stateTxt = lv.hold
       ? this._t("podtrzymanie", "hold")
       : lv.burning
@@ -4227,6 +4235,11 @@ export class RsBoilerSchematic extends LitElement {
       .body {
         display: flex;
         align-items: stretch;
+      }
+      :host([preview]) .canvas svg {
+        width: 100%;
+        height: auto;
+        max-height: 330px;
       }
       .canvas {
         flex: 1;

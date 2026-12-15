@@ -13,6 +13,13 @@
  * - Maintenance gauges, one-click confirmations, and HA notifications for:
  *   refueling (dołożenie opału), ash tray emptying (popielnik), and chimney cleaning (czyszczenie komina).
  */
+import "./boiler-room/rs-setup-quiz";
+import {
+  type QuizAnswers,
+  loadAnswers,
+  quizToPlant,
+  quizToSchematic,
+} from "./boiler-room/setup-quiz";
 import { LitElement, html, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type {
@@ -141,6 +148,8 @@ export class RsHeatPlants extends LitElement {
   @state() private _autoEditId: string | null = null;
   /** Layout chooser shown when adding a heat source. */
   @state() private _addOpen = false;
+  /** Setup wizard: `{}` for a new source, `{ plantId }` to run it again on an existing one. */
+  @state() private _quiz: { plantId?: string } | null = null;
   @state() private _addBody: BoilerBody = "pellet";
   private _lastEditTs = 0;
 
@@ -882,14 +891,24 @@ export class RsHeatPlants extends LitElement {
   protected willUpdate(changed: Map<string, unknown>): void {
     if (!this.settingsOnly || !changed.has("heatPlants")) return;
     // keep the inline form on the stored values unless the user is typing in it right now
-    const id = this._editingId && this.heatPlants.some((p) => p.id === this._editingId) ? this._editingId : this.heatPlants[0]?.id;
+    const id =
+      this._editingId && this.heatPlants.some((p) => p.id === this._editingId)
+        ? this._editingId
+        : this.heatPlants[0]?.id;
     const fresh = this.heatPlants.find((p) => p.id === id);
     if (!fresh) {
       this._editingId = null;
       this._draft = null;
-    } else if (!this._draft || this._draft.id !== fresh.id || Date.now() - this._lastEditTs > 3000) {
+    } else if (
+      !this._draft ||
+      this._draft.id !== fresh.id ||
+      Date.now() - this._lastEditTs > 3000
+    ) {
       this._editingId = fresh.id;
-      this._draft = { ...fresh, radiator_sensors: (fresh.radiator_sensors ?? []).map((r) => ({ ...r })) };
+      this._draft = {
+        ...fresh,
+        radiator_sensors: (fresh.radiator_sensors ?? []).map((r) => ({ ...r })),
+      };
     }
   }
 
@@ -900,22 +919,25 @@ export class RsHeatPlants extends LitElement {
       </p>`;
     }
     return html`
-      ${this.heatPlants.length > 1
-        ? html`<div class="mode-pills settings-pick">
-            ${this.heatPlants.map(
-              (p) => html`<button
-                type="button"
-                class="mode-pill ${p.id === this._draft?.id ? "active" : ""}"
-                @click=${() => {
-                  this._editingId = p.id;
-                  this._draft = { ...p };
-                }}
-              >
-                ${p.name || this._plantTypeLabel(p.plant_type)}
-              </button>`,
-            )}
-          </div>`
-        : nothing}
+      ${
+        this.heatPlants.length > 1
+          ? html`<div class="mode-pills settings-pick">
+              ${this.heatPlants.map(
+                (p) =>
+                  html`<button
+                    type="button"
+                    class="mode-pill ${p.id === this._draft?.id ? "active" : ""}"
+                    @click=${() => {
+                      this._editingId = p.id;
+                      this._draft = { ...p };
+                    }}
+                  >
+                    ${p.name || this._plantTypeLabel(p.plant_type)}
+                  </button>`,
+              )}
+            </div>`
+          : nothing
+      }
       ${this._renderSettingsBody(this._draft, true)}
     `;
   }
@@ -1000,7 +1022,11 @@ export class RsHeatPlants extends LitElement {
           // one boiler room is all most homes need: the button goes once a source exists
           this.heatPlants.length === 0
             ? html`<div class="quick-add-bar">
-                <button type="button" class="quick-add-btn primary" @click=${() => (this._addOpen = true)}>
+                <button
+                  type="button"
+                  class="quick-add-btn primary"
+                  @click=${() => (this._quiz = {})}
+                >
                   <ha-icon icon="mdi:plus"></ha-icon>
                   ${this._t("Dodaj źródło ciepła", "Add heat source")}
                 </button>
@@ -1008,14 +1034,15 @@ export class RsHeatPlants extends LitElement {
             : nothing
         }
       </div>
-      ${this._renderGuide()}
-      ${this._addOpen ? this._renderAddChooser() : nothing}
-
+      ${this._renderGuide()} ${this._addOpen ? this._renderAddChooser() : nothing}
+      ${this._quiz ? this._renderQuiz() : nothing}
       ${
         this.heatPlants.length === 0
           ? html`<ha-card class="empty-state">
               <ha-icon icon="mdi:water-boiler"></ha-icon>
-              <h3>${this._t("Brak skonfigurowanych źródeł ciepła", "No heat sources configured")}</h3>
+              <h3>
+                ${this._t("Brak skonfigurowanych źródeł ciepła", "No heat sources configured")}
+              </h3>
               <p>
                 ${this._t(
                   "Dodaj źródło, a potem na schemacie wybierz typ kotła (pellet, ekogroszek, gaz, pompa ciepła…), hydraulikę i pokoje zasilane z każdego obiegu.",
@@ -1023,7 +1050,11 @@ export class RsHeatPlants extends LitElement {
                 )}
               </p>
               <div class="quick-add-bar" style="justify-content: center; margin-top: 14px">
-                <button type="button" class="quick-add-btn primary" @click=${() => (this._addOpen = true)}>
+                <button
+                  type="button"
+                  class="quick-add-btn primary"
+                  @click=${() => (this._quiz = {})}
+                >
                   <ha-icon icon="mdi:plus"></ha-icon>
                   ${this._t("Dodaj źródło ciepła", "Add heat source")}
                 </button>
@@ -1035,7 +1066,6 @@ export class RsHeatPlants extends LitElement {
               )}
             </div>`
       }
-
       ${this._draft && this._editingId && !this.settingsOnly ? this._renderEditDialog(this._draft) : nothing}
     `;
   }
@@ -1047,8 +1077,8 @@ export class RsHeatPlants extends LitElement {
         "mdi:plus-circle-outline",
         this._t("Dodaj źródło ciepła", "Add a heat source"),
         this._t(
-          "„Dodaj źródło ciepła” pyta o gotowy układ albo pusty schemat (sam kocioł po lewej) i od razu otwiera edytor.",
-          "“Add heat source” asks for a ready layout or an empty schematic (only the boiler on the left) and opens the editor.",
+          "„Dodaj źródło ciepła” zadaje kilka krótkich pytań (kocioł, instalacja, bufor, CWU, solary, obiegi) i rysuje z nich kotłownię. Możesz pominąć pytania i wybrać gotowy układ albo pusty schemat. Ikona różdżki na karcie uruchamia kreator ponownie z Twoimi odpowiedziami.",
+          "“Add heat source” asks a few short questions (boiler, system, buffer, hot water, solar, circuits) and draws the boiler room from them. You can skip them and pick a ready layout or an empty schematic. The wand icon on the card runs the wizard again with your answers.",
         ),
       ],
       [
@@ -1091,10 +1121,11 @@ export class RsHeatPlants extends LitElement {
       </summary>
       <ol>
         ${steps.map(
-          ([icon, title, text]) => html`<li>
-            <ha-icon .icon=${icon}></ha-icon>
-            <div><strong>${title}</strong><span>${text}</span></div>
-          </li>`,
+          ([icon, title, text]) =>
+            html`<li>
+              <ha-icon .icon=${icon}></ha-icon>
+              <div><strong>${title}</strong><span>${text}</span></div>
+            </li>`,
         )}
       </ol>
       <p class="guide-legend">
@@ -1147,7 +1178,9 @@ export class RsHeatPlants extends LitElement {
             </span>
             ${
               curMode === "summer_dhw_only"
-                ? html`<span class="status-pill tag">☀ ${this._t("Tryb LATO (CWU)", "SUMMER (DHW)")}</span>`
+                ? html`<span class="status-pill tag"
+                    >☀ ${this._t("Tryb LATO (CWU)", "SUMMER (DHW)")}</span
+                  >`
                 : curMode === "heating"
                   ? html`<span class="status-pill tag">❄ ${this._t("Tryb ZIMA", "WINTER")}</span>`
                   : nothing
@@ -1175,13 +1208,14 @@ export class RsHeatPlants extends LitElement {
                 ? ` · ${this._t("Wspomagane przez", "Assisted by")}: ${live.assisted_by.join(", ")}`
                 : ""
             }
-            ${
-              plant.source_entity
-                ? ` · ${this._entityFriendlyName(plant.source_entity)}`
-                : ""
-            }
+            ${plant.source_entity ? ` · ${this._entityFriendlyName(plant.source_entity)}` : ""}
           </div>
         </div>
+        <rs-icon-button
+          icon="mdi:auto-fix"
+          .label=${this._t("Kreator kotłowni (pytania od nowa)", "Boiler room wizard (answer again)")}
+          @click=${() => (this._quiz = { plantId: plant.id })}
+        ></rs-icon-button>
         <rs-icon-button
           icon="mdi:cog-outline"
           .label=${this._t("Ustawienia zaawansowane (zakładka Ustawienia)", "Advanced settings (Settings tab)")}
@@ -1195,7 +1229,6 @@ export class RsHeatPlants extends LitElement {
             )}
         ></rs-icon-button>
       </div>
-
 
       ${
         warnings.length > 0
@@ -1267,7 +1300,9 @@ export class RsHeatPlants extends LitElement {
           >
             −
           </button>
-          <span class="step-val">${formatTempLocale(plant.target_supply_temp, this.hass, 0, 1)}${unit}</span>
+          <span class="step-val"
+            >${formatTempLocale(plant.target_supply_temp, this.hass, 0, 1)}${unit}</span
+          >
           <button
             type="button"
             class="step-btn"
@@ -1292,7 +1327,9 @@ export class RsHeatPlants extends LitElement {
           >
             −
           </button>
-          <span class="step-val">${formatTempLocale(plant.idle_supply_temp, this.hass, 0, 1)}${unit}</span>
+          <span class="step-val"
+            >${formatTempLocale(plant.idle_supply_temp, this.hass, 0, 1)}${unit}</span
+          >
           <button
             type="button"
             class="step-btn"
@@ -1319,7 +1356,9 @@ export class RsHeatPlants extends LitElement {
                 >
                   −
                 </button>
-                <span class="step-val">${formatTempLocale(plant.dhw_target_temp, this.hass, 0, 1)}${unit}</span>
+                <span class="step-val"
+                  >${formatTempLocale(plant.dhw_target_temp, this.hass, 0, 1)}${unit}</span
+                >
                 <button
                   type="button"
                   class="step-btn"
@@ -1333,7 +1372,6 @@ export class RsHeatPlants extends LitElement {
               </div>`
             : nothing
         }
-
         ${
           live?.recommended_supply_temp != null &&
           Math.abs(live.recommended_supply_temp - plant.target_supply_temp) >= 1
@@ -1360,11 +1398,7 @@ export class RsHeatPlants extends LitElement {
               "Auto-Calculated Burn, Calorific Value, Pipe Losses & Costs",
             )}
           </span>
-          <button
-            type="button"
-            class="preset-btn"
-            @click=${() => this._onResetStats(plant.id)}
-          >
+          <button type="button" class="preset-btn" @click=${() => this._onResetStats(plant.id)}>
             ${this._t("Zeruj liczniki", "Reset counters")}
           </button>
         </div>
@@ -1381,7 +1415,8 @@ export class RsHeatPlants extends LitElement {
                     ${formatNumber(plant.calorific_value_mj_kg, this.hass, 1)} MJ/kg
                   </span>
                   <span class="metric-sub">
-                    ${formatNumber(usableKwhKg, this.hass, 2)} kWh/kg · η ${formatNumber(effUsed, this.hass, 1)}%
+                    ${formatNumber(usableKwhKg, this.hass, 2)} kWh/kg · η
+                    ${formatNumber(effUsed, this.hass, 1)}%
                   </span>
                 </div>`
               : plant.plant_type === "heat_pump"
@@ -1442,9 +1477,8 @@ export class RsHeatPlants extends LitElement {
               ${formatNumber(live?.cost_today ?? 0, this.hass, 2)} ${plant.currency}
             </span>
             <span class="metric-sub">
-              ${this._t("Łącznie", "Total")}:
-              ${formatNumber(live?.cost_total ?? 0, this.hass, 2)} ${plant.currency} ·
-              ${formatNumber(live?.cost_per_kwh_thermal ?? 0, this.hass, 2)}
+              ${this._t("Łącznie", "Total")}: ${formatNumber(live?.cost_total ?? 0, this.hass, 2)}
+              ${plant.currency} · ${formatNumber(live?.cost_per_kwh_thermal ?? 0, this.hass, 2)}
               ${plant.currency}/kWh
             </span>
           </div>
@@ -1457,11 +1491,14 @@ export class RsHeatPlants extends LitElement {
                   </span>
                   <span class="metric-val">
                     ${formatNumber(live?.dhw_electric_kwh_today ?? 0, this.hass, 2)} kWh ·
-                    ${formatNumber(live?.dhw_electric_cost_today ?? 0, this.hass, 2)} ${plant.currency}
+                    ${formatNumber(live?.dhw_electric_cost_today ?? 0, this.hass, 2)}
+                    ${plant.currency}
                   </span>
                   <span class="metric-sub">
-                    ${this._t("Teraz", "Now")}: ${formatNumber(live?.dhw_electric_power_kw ?? 0, this.hass, 2)} kW ·
-                    ${this._t("Łącznie", "Total")}: ${formatNumber(live?.dhw_electric_kwh_total ?? 0, this.hass, 1)} kWh
+                    ${this._t("Teraz", "Now")}:
+                    ${formatNumber(live?.dhw_electric_power_kw ?? 0, this.hass, 2)} kW ·
+                    ${this._t("Łącznie", "Total")}:
+                    ${formatNumber(live?.dhw_electric_kwh_total ?? 0, this.hass, 1)} kWh
                   </span>
                 </div>`
               : nothing
@@ -1478,7 +1515,8 @@ export class RsHeatPlants extends LitElement {
                     ${formatNumber(live?.aux_cost_today ?? 0, this.hass, 2)} ${plant.currency}
                   </span>
                   <span class="metric-sub">
-                    ${this._t("Łącznie", "Total")}: ${formatNumber(live?.aux_kwh_total ?? 0, this.hass, 1)} kWh ·
+                    ${this._t("Łącznie", "Total")}:
+                    ${formatNumber(live?.aux_kwh_total ?? 0, this.hass, 1)} kWh ·
                     ${formatNumber(live?.aux_cost_total ?? 0, this.hass, 2)} ${plant.currency}
                   </span>
                 </div>`
@@ -1491,14 +1529,16 @@ export class RsHeatPlants extends LitElement {
                     <ha-icon icon="mdi:sigma"></ha-icon>
                     ${this._t("Koszt całkowity kotłowni", "Boiler room total cost")}
                   </span>
-                  <span class="metric-val">${formatNumber(live.total_cost_today, this.hass, 2)} ${plant.currency}</span>
+                  <span class="metric-val"
+                    >${formatNumber(live.total_cost_today, this.hass, 2)} ${plant.currency}</span
+                  >
                   <span class="metric-sub">
-                    ${this._t("Łącznie", "Total")}: ${formatNumber(live.total_cost_total ?? 0, this.hass, 2)} ${plant.currency}
+                    ${this._t("Łącznie", "Total")}:
+                    ${formatNumber(live.total_cost_total ?? 0, this.hass, 2)} ${plant.currency}
                   </span>
                 </div>`
               : nothing
           }
-
           ${
             (plant.radiator_sensors?.length ?? 0) > 0 || live?.distribution_loss_pct != null
               ? html`<div class="metric-tile ${live?.high_pipe_loss_warning ? "warn" : ""}">
@@ -1530,7 +1570,6 @@ export class RsHeatPlants extends LitElement {
 
         ${isSolidFuel ? this._renderFuelLogAndMaintenance(plant, live) : nothing}
       </div>
-
     </ha-card>`;
   }
 
@@ -1677,7 +1716,10 @@ export class RsHeatPlants extends LitElement {
               <ha-icon icon="mdi:delete-variant"></ha-icon>
               ${this._t("Popielnik (zbiera się ciągle podczas palenia)", "Ash Tray (accumulates continuously)")}
             </span>
-            <b>${Math.round(ashPct)}% (~${formatNumber(live?.estimated_ash_kg ?? 0, this.hass, 2)} kg)</b>
+            <b
+              >${Math.round(ashPct)}% (~${formatNumber(live?.estimated_ash_kg ?? 0, this.hass, 2)}
+              kg)</b
+            >
           </div>
           <div class="maint-bar">
             <i
@@ -1689,8 +1731,7 @@ export class RsHeatPlants extends LitElement {
             ${this._t("Spalono od czyszczenia", "Burned since cleaning")}:
             ${formatNumber(live?.fuel_since_ash_clean_kg ?? 0, this.hass, 2)} /
             ${plant.ash_clean_interval_kg ?? 150} kg ·
-            ${formatNumber(live?.days_since_ash_clean ?? 0, this.hass, 1)}
-            ${this._t("dni", "days")}
+            ${formatNumber(live?.days_since_ash_clean ?? 0, this.hass, 1)} ${this._t("dni", "days")}
           </div>
           <div class="maint-actions">
             <button
@@ -1764,7 +1805,9 @@ export class RsHeatPlants extends LitElement {
       <div class="dialog-body ${inline ? "inline" : ""}">
         <!-- Basic identity, type, priority & non-extinguishable protection -->
         <section class="group">
-          <h4 class="group-title">${this._t("Podstawowe informacje i współpraca źródeł", "General & Multi-Source Priority")}</h4>
+          <h4 class="group-title">
+            ${this._t("Podstawowe informacje i współpraca źródeł", "General & Multi-Source Priority")}
+          </h4>
           <div class="pair">
             <ha-textfield
               .label=${this._t("Nazwa źródła ciepła", "Heat source name")}
@@ -1784,7 +1827,6 @@ export class RsHeatPlants extends LitElement {
             ></rs-number-field>
           </div>
 
-
           ${
             otherPlants.length > 0
               ? html`<rs-field
@@ -1799,11 +1841,14 @@ export class RsHeatPlants extends LitElement {
                     @change=${(e: Event) =>
                       this._updateDraft({ parent_plant_id: (e.target as HTMLSelectElement).value })}
                   >
-                    <option value="">${this._t("Brak (niezależne źródło)", "None (independent)")}</option>
+                    <option value="">
+                      ${this._t("Brak (niezależne źródło)", "None (independent)")}
+                    </option>
                     ${otherPlants.map(
-                      (p) => html`<option value=${p.id} ?selected=${draft.parent_plant_id === p.id}>
-                        ${p.name}
-                      </option>`,
+                      (p) =>
+                        html`<option value=${p.id} ?selected=${draft.parent_plant_id === p.id}>
+                          ${p.name}
+                        </option>`,
                     )}
                   </select>
                 </rs-field>`
@@ -1814,8 +1859,7 @@ export class RsHeatPlants extends LitElement {
             switch
             .heading=${this._t("Aktywne sterowanie tym źródłem", "Enable active control")}
             .checked=${draft.enabled}
-            @toggle-changed=${(e: CustomEvent<boolean>) =>
-              this._updateDraft({ enabled: e.detail })}
+            @toggle-changed=${(e: CustomEvent<boolean>) => this._updateDraft({ enabled: e.detail })}
           ></rs-list-row>
 
           <rs-list-row
@@ -1863,7 +1907,6 @@ export class RsHeatPlants extends LitElement {
           </div>
         </section>
 
-
         <!-- Main Heat Source Entity & Supply Target -->
         <!-- Main Heat Source Entity & Supply Target -->
         <section class="group">
@@ -1873,14 +1916,19 @@ export class RsHeatPlants extends LitElement {
               "Heat Source Control & Temperature Setpoints",
             )}
           </h4>
-          <rs-field .label=${this._t("Tryb pracy pieca (Zima / Lato / Auto)", "Boiler operating mode")}>
+          <rs-field
+            .label=${this._t("Tryb pracy pieca (Zima / Lato / Auto)", "Boiler operating mode")}
+          >
             <rs-segmented
               wrap
               .label=${this._t("Tryb pracy", "Boiler mode")}
               .options=${[
                 { value: "auto", label: this._t("Auto", "Auto") },
                 { value: "heating", label: this._t("Zima / Grzanie", "Winter / Heating") },
-                { value: "summer_dhw_only", label: this._t("Lato (tylko CWU)", "Summer (DHW only)") },
+                {
+                  value: "summer_dhw_only",
+                  label: this._t("Lato (tylko CWU)", "Summer (DHW only)"),
+                },
                 { value: "hold", label: this._t("Podtrzymanie", "Hold") },
               ]}
               .value=${draft.boiler_mode ?? "auto"}
@@ -1949,8 +1997,6 @@ export class RsHeatPlants extends LitElement {
           </div>
         </section>
 
-
-
         <!-- Fuel, kg Counting, Feeder Screw & Costs -->
         <section class="group">
           <h4 class="group-title">
@@ -1959,27 +2005,31 @@ export class RsHeatPlants extends LitElement {
               "Fuel, Burned Fuel Counting (kg) & Energy Costs",
             )}
           </h4>
-          ${isSolidFuel ? html`<div class="pair">
-            <ha-entity-picker
-              .hass=${this.hass}
-              .entityFilter=${this._ef("fuel")}
-              .includeDomains=${["sensor", "input_number"]}
-              .label=${this._t("Czujnik spalania dobowego (kg/24h)", "Daily fuel burn sensor (kg/24h)")}
-              .value=${draft.daily_fuel_sensor ?? ""}
-              @value-changed=${(e: CustomEvent) =>
-                this._updateDraft({ daily_fuel_sensor: (e.detail?.value as string) ?? "" })}
-            ></ha-entity-picker>
-            <rs-number-field
-              .label=${this._t("Waga 1 worka opału (do szybkich zasypów)", "Weight per fuel bag")}
-              suffix="kg"
-              .min=${5}
-              .max=${100}
-              .step=${1}
-              .value=${draft.bag_weight_kg ?? 25}
-              @value-changed=${(e: CustomEvent<{ value: number }>) =>
-                this._updateDraft({ bag_weight_kg: e.detail.value })}
-            ></rs-number-field>
-          </div>` : nothing}
+          ${
+            isSolidFuel
+              ? html`<div class="pair">
+                  <ha-entity-picker
+                    .hass=${this.hass}
+                    .entityFilter=${this._ef("fuel")}
+                    .includeDomains=${["sensor", "input_number"]}
+                    .label=${this._t("Czujnik spalania dobowego (kg/24h)", "Daily fuel burn sensor (kg/24h)")}
+                    .value=${draft.daily_fuel_sensor ?? ""}
+                    @value-changed=${(e: CustomEvent) =>
+                      this._updateDraft({ daily_fuel_sensor: (e.detail?.value as string) ?? "" })}
+                  ></ha-entity-picker>
+                  <rs-number-field
+                    .label=${this._t("Waga 1 worka opału (do szybkich zasypów)", "Weight per fuel bag")}
+                    suffix="kg"
+                    .min=${5}
+                    .max=${100}
+                    .step=${1}
+                    .value=${draft.bag_weight_kg ?? 25}
+                    @value-changed=${(e: CustomEvent<{ value: number }>) =>
+                      this._updateDraft({ bag_weight_kg: e.detail.value })}
+                  ></rs-number-field>
+                </div>`
+              : nothing
+          }
           <rs-field .label=${this._t("Rodzaj paliwa / energii", "Fuel / energy type")}>
             <rs-segmented
               wrap
@@ -2132,17 +2182,17 @@ export class RsHeatPlants extends LitElement {
                         @value-changed=${(e: CustomEvent<{ value: number }>) =>
                           this._updateDraft({ efficiency_pct: e.detail.value })}
                       ></rs-number-field>`
-                : draft.plant_type === "heat_pump"
-                  ? html`<rs-number-field
-                      .label=${this._t("Średni współczynnik COP pompy ciepła", "Average Heat Pump COP")}
-                      .min=${1.0}
-                      .max=${8.0}
-                      .step=${0.1}
-                      .value=${draft.cop}
-                      @value-changed=${(e: CustomEvent<{ value: number }>) =>
-                        this._updateDraft({ cop: e.detail.value })}
-                    ></rs-number-field>`
-                  : nothing
+                    : draft.plant_type === "heat_pump"
+                      ? html`<rs-number-field
+                          .label=${this._t("Średni współczynnik COP pompy ciepła", "Average Heat Pump COP")}
+                          .min=${1.0}
+                          .max=${8.0}
+                          .step=${0.1}
+                          .value=${draft.cop}
+                          @value-changed=${(e: CustomEvent<{ value: number }>) =>
+                            this._updateDraft({ cop: e.detail.value })}
+                        ></rs-number-field>`
+                      : nothing
           }
 
           <div class="pair">
@@ -2159,12 +2209,18 @@ export class RsHeatPlants extends LitElement {
             <rs-number-field
               .label=${
                 isSolidFuel
-                  ? this._t("Cena za tonę (lub za 1 kg gdy ≤ 20)", "Price per ton (or per kg if ≤ 20)")
+                  ? this._t(
+                      "Cena za tonę (lub za 1 kg gdy ≤ 20)",
+                      "Price per ton (or per kg if ≤ 20)",
+                    )
                   : draft.fuel_type === "gas"
                     ? this._t("Cena za 1 m³ gazu", "Price per 1 m³ of gas")
                     : draft.fuel_type === "oil"
                       ? this._t("Cena za 1 litr oleju", "Price per litre of oil")
-                      : this._t("Cena za 1 kWh energii (0 = z encji ceny prądu)", "Price per kWh (0 = from the price entity)")
+                      : this._t(
+                          "Cena za 1 kWh energii (0 = z encji ceny prądu)",
+                          "Price per kWh (0 = from the price entity)",
+                        )
               }
               .suffix=${draft.currency}
               .min=${0}
@@ -2183,8 +2239,14 @@ export class RsHeatPlants extends LitElement {
               .entityFilter=${this._ef("energy")}
               .label=${
                 draft.fuel_type === "electricity"
-                  ? this._t("Licznik energii źródła (Wh/kWh) lub moc (W/kW)", "Source energy meter (Wh/kWh) or power (W/kW)")
-                  : this._t("Moc cieplna (kW) lub energia cieplna (kWh) – opcjonalnie", "Heat output (kW) or heat energy (kWh) – optional")
+                  ? this._t(
+                      "Licznik energii źródła (Wh/kWh) lub moc (W/kW)",
+                      "Source energy meter (Wh/kWh) or power (W/kW)",
+                    )
+                  : this._t(
+                      "Moc cieplna (kW) lub energia cieplna (kWh) – opcjonalnie",
+                      "Heat output (kW) or heat energy (kWh) – optional",
+                    )
               }
               .value=${draft.energy_sensor}
               @value-changed=${(e: CustomEvent) =>
@@ -2199,7 +2261,10 @@ export class RsHeatPlants extends LitElement {
                   ? this._t("Licznik gazu (m³, l lub kWh)", "Gas meter (m³, l or kWh)")
                   : draft.fuel_type === "oil"
                     ? this._t("Licznik oleju (l lub m³)", "Oil meter (l or m³)")
-                    : this._t("Licznik spalonego opału (kg / g / t)", "Burned fuel meter (kg / g / t)")
+                    : this._t(
+                        "Licznik spalonego opału (kg / g / t)",
+                        "Burned fuel meter (kg / g / t)",
+                      )
               }
               .value=${draft.fuel_consumption_sensor}
               @value-changed=${(e: CustomEvent) =>
@@ -2595,6 +2660,56 @@ export class RsHeatPlants extends LitElement {
     );
   }
 
+  private _renderQuiz() {
+    const plant = this._quiz?.plantId
+      ? this.heatPlants.find((p) => p.id === this._quiz!.plantId)
+      : undefined;
+    const previous = plant ? normalizeSchematic(plant.schematic, plant) : undefined;
+    const answers = previous
+      ? loadAnswers(previous.quiz, previous.body)
+      : loadAnswers(this._lastQuizAnswers());
+    return html`<rs-setup-quiz
+      .hass=${this.hass}
+      .answers=${answers}
+      .plant=${plant}
+      .previous=${previous}
+      ?rerun=${!!plant}
+      @quiz-cancel=${() => (this._quiz = null)}
+      @quiz-skip=${() => {
+        this._quiz = null;
+        this._addOpen = true;
+      }}
+      @quiz-done=${(e: CustomEvent<{ answers: QuizAnswers }>) => this._onQuizDone(e.detail.answers, plant)}
+    ></rs-setup-quiz>`;
+  }
+
+  /** Answers already given for another source: a new one starts from them. */
+  private _lastQuizAnswers(): unknown {
+    for (const p of this.heatPlants) {
+      const q = (p.schematic as { quiz?: unknown } | undefined)?.quiz;
+      if (q) return q;
+    }
+    return undefined;
+  }
+
+  private _onQuizDone(answers: QuizAnswers, plant?: HeatPlantConfig) {
+    this._quiz = null;
+    if (plant) {
+      const schematic = quizToSchematic(answers, normalizeSchematic(plant.schematic, plant));
+      this._onSchematicSave(plant.id, {
+        ...quizToPlant(answers),
+        schematic: schematic as unknown as Record<string, unknown>,
+      });
+      return;
+    }
+    const plantPatch = quizToPlant(answers);
+    this._onAddPlant(
+      plantPatch.plant_type,
+      quizToSchematic(answers) as unknown as Record<string, unknown>,
+      plantPatch,
+    );
+  }
+
   /** Create the source from the chooser: a ready layout, or an empty drawing of one boiler. */
   private _createSource(presetId: string | null) {
     const preset = presetId ? SCHEMATIC_PRESETS.find((p) => p.id === presetId) : undefined;
@@ -2602,7 +2717,10 @@ export class RsHeatPlants extends LitElement {
       ? applyPreset(normalizeSchematic({ body: preset.value.body ?? this._addBody }), preset)
       : emptySchematic(this._addBody);
     this._addOpen = false;
-    this._onAddPlant(plantTypeForBody(schematic.body), schematic as unknown as Record<string, unknown>);
+    this._onAddPlant(
+      plantTypeForBody(schematic.body),
+      schematic as unknown as Record<string, unknown>,
+    );
   }
 
   private _renderAddChooser() {
@@ -2632,8 +2750,12 @@ export class RsHeatPlants extends LitElement {
         <div class="chooser-grid">
           <div class="chooser-card empty">
             <ha-icon icon="mdi:vector-square-plus"></ha-icon>
-            <strong>${this._t("Pusty schemat – zacznij od zera", "Empty schematic – start from scratch")}</strong>
-            <span>${this._t("Sam kocioł po lewej; resztę dodajesz przyciskami „+”.", "Only the boiler on the left; add the rest with the “+” buttons.")}</span>
+            <strong
+              >${this._t("Pusty schemat – zacznij od zera", "Empty schematic – start from scratch")}</strong
+            >
+            <span
+              >${this._t("Sam kocioł po lewej; resztę dodajesz przyciskami „+”.", "Only the boiler on the left; add the rest with the “+” buttons.")}</span
+            >
             <label class="chooser-type">
               ${this._t("Typ kotła", "Boiler type")}
               <select
@@ -2643,23 +2765,37 @@ export class RsHeatPlants extends LitElement {
                 ${bodies.map(([v, l]) => html`<option value=${v} ?selected=${v === this._addBody}>${l}</option>`)}
               </select>
             </label>
-            <button type="button" class="quick-add-btn primary" @click=${() => this._createSource(null)}>
-              <ha-icon icon="mdi:arrow-right"></ha-icon>${this._t("Zacznij od zera", "Start from scratch")}
+            <button
+              type="button"
+              class="quick-add-btn primary"
+              @click=${() => this._createSource(null)}
+            >
+              <ha-icon icon="mdi:arrow-right"></ha-icon
+              >${this._t("Zacznij od zera", "Start from scratch")}
             </button>
           </div>
           ${SCHEMATIC_PRESETS.map(
-            (p) => html`<button type="button" class="chooser-card" @click=${() => this._createSource(p.id)}>
-              <ha-icon icon="mdi:sitemap-outline"></ha-icon>
-              <strong>${this._t(p.labelPl, p.labelEn)}</strong>
-              <span>${this._t(p.descPl, p.descEn)}</span>
-            </button>`,
+            (p) =>
+              html`<button
+                type="button"
+                class="chooser-card"
+                @click=${() => this._createSource(p.id)}
+              >
+                <ha-icon icon="mdi:sitemap-outline"></ha-icon>
+                <strong>${this._t(p.labelPl, p.labelEn)}</strong>
+                <span>${this._t(p.descPl, p.descEn)}</span>
+              </button>`,
           )}
         </div>
       </div>
     </rs-edit-dialog>`;
   }
 
-  private _onAddPlant(presetType: HeatPlantType = "pellet_boiler", schematic?: Record<string, unknown>) {
+  private _onAddPlant(
+    presetType: HeatPlantType = "pellet_boiler",
+    schematic?: Record<string, unknown>,
+    extra?: Partial<HeatPlantConfig>,
+  ) {
     const id = `plant_${Date.now().toString(36)}`;
     const isFireplace = presetType === "fireplace";
     const isGas = presetType === "gas_boiler";
@@ -2746,6 +2882,7 @@ export class RsHeatPlants extends LitElement {
       distribution_loss_alert_pct: 20,
     };
     Object.assign(newPlant, this._typeDefaults(presetType));
+    if (extra) Object.assign(newPlant, extra);
     if (schematic) newPlant.schematic = schematic;
     const next = [...this.heatPlants, newPlant];
     // The new source opens straight in the schematic editor (type, hydraulics, rooms)
@@ -2992,9 +3129,7 @@ export class RsHeatPlants extends LitElement {
   ) {
     fireSaveStatus(this, "saving");
     // Optimistically update local plant list so steppers feel immediate
-    this.heatPlants = this.heatPlants.map((p) =>
-      p.id === plantId ? { ...p, ...payload } : p,
-    );
+    this.heatPlants = this.heatPlants.map((p) => (p.id === plantId ? { ...p, ...payload } : p));
     try {
       await this.hass.callWS({
         type: "roommind/heat_plants/set_temperatures",
@@ -3008,12 +3143,7 @@ export class RsHeatPlants extends LitElement {
     }
   }
 
-  private async _onLogRefill(
-    plantId: string,
-    kg: number,
-    bags: number,
-    filledToFull: boolean,
-  ) {
+  private async _onLogRefill(plantId: string, kg: number, bags: number, filledToFull: boolean) {
     fireSaveStatus(this, "saving");
     try {
       await this.hass.callWS({
