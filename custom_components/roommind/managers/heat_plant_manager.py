@@ -230,11 +230,11 @@ class HeatPlantConfig:
     supply_temp_sensor: str = ""
     return_temp_sensor: str = ""
     dhw_temp_sensor: str = ""
-    dhw_supply_temp_sensor: str = ""  # DHW charging coil supply temp (e.g. 52°C on Galmet Info CWU)
+    dhw_supply_temp_sensor: str = ""  # DHW charging coil supply temp (e.g. 52°C on the controller's DHW screen)
     flue_temp_sensor: str = ""
     feeder_temp_sensor: str = ""  # Auger/feeder tube temperature (e.g. 31°C — burn-back safety!)
     boiler_room_temp_sensor: str = ""  # Optional boiler room ambient temp for Siegert flue loss
-    # Controller telemetry (Galmet eLider / stoker boiler screen)
+    # Controller telemetry (stoker boiler controller screen)
     feeder_work_time_sensor: str = ""  # Feeder work time sensor [s] (e.g. 12.0 s)
     feeder_pause_time_sensor: str = ""  # Feeder pause time sensor [s] (e.g. 960.0 s)
     feeder_work_time_s: float = 0.0  # Optional manual feeder work time [s]
@@ -1311,7 +1311,7 @@ class HeatPlantManager:
             demand_pf = max(0.7, temp_pf, min_hold_pf)
         elif in_fire_hold or (plant.cannot_extinguish and plant.enabled):
             if blower_pct is not None and blower_pct == 0.0:
-                # Blower explicitly off (e.g. Galmet CNF 0%): pure ember standby
+                # Blower explicitly off (e.g. controller reports 0%): pure ember standby
                 demand_pf = min_hold_pf
             else:
                 extra_hold = 0.0
@@ -1414,7 +1414,7 @@ class HeatPlantManager:
                 if dt_hours > 0:
                     feeder_fuel_delta = plant.feeder_kg_per_hour * dt_hours
 
-        # 4. Feeder work/pause duty cycle (e.g. Galmet eLider 12.0s / 960.0s)
+        # 4. Feeder work/pause duty cycle (e.g. controller reports 12.0s / 960.0s)
         feeder_duty_pct: float | None = None
         if feeder_work_s is not None and feeder_pause_s is not None and feeder_work_s > 0 and (feeder_work_s + feeder_pause_s) > 0:
             feeder_duty_pct = round((feeder_work_s / (feeder_work_s + feeder_pause_s)) * 100.0, 2)
@@ -1957,7 +1957,7 @@ class HeatPlantManager:
                 else supply_temp
             )
 
-            # Galmet eLider / stoker controller telemetry
+            # Stoker boiler controller telemetry
             feeder_work_s = self._read_numeric(plant.feeder_work_time_sensor, "feeder work time")
             if feeder_work_s is None and plant.feeder_work_time_s > 0:
                 feeder_work_s = plant.feeder_work_time_s

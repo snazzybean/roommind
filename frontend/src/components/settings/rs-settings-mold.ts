@@ -19,6 +19,7 @@ import "../shared/rs-info-icon";
 import "../shared/rs-field";
 import { numberRow } from "../shared/number-row";
 import "./rs-settings-coil-dry";
+import { tr } from "../../utils/i18n";
 
 // DIN 4108-2 temperature factor f_Rsi of the coldest spot (corner, window reveal) per insulation level.
 const INSULATION_LEVELS = [
@@ -62,7 +63,7 @@ export class RsSettingsMold extends RsSettingsBase {
   }
 
   private _t(pl: string, en: string): string {
-    return this._isPl ? pl : en;
+    return tr(this.hass?.language, pl, en);
   }
 
   render() {

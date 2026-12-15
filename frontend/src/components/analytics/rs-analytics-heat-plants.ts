@@ -4,7 +4,7 @@
  * Displays comprehensive boiler physics & combustion analytics:
  * - Active safety & efficiency warnings banner (burn-back, overheat, flue, fire-out, pipe loss)
  * - KPI summary strip (fuel burned & kg/24h, thermal energy produced vs delivered, pipe heat loss, fuel cost)
- * - Full Galmet eLider & boiler telemetry grid (supply/target/recommended, return + ΔT, CWU + CWU supply
+ * - Full boiler controller telemetry grid (supply/target/recommended, return + ΔT, CWU + CWU supply
  *   + circulation pump, flue + real Siegert efficiency, feeder temp, feeder work/pause cycle, blower %)
  * - Dedicated Pipe / Distribution Heat Loss card (boiler → radiators) with per-radiator comparison table
  * - Maintenance gauges (auto-calculated hopper level, continuous ash accumulation, chimney wear)
@@ -26,6 +26,7 @@ import { formatNumber } from "../../utils/format";
 import { openEntityInfo } from "../../utils/events";
 import "../shared/rs-list-card";
 import "./rs-analytics-boiler-model";
+import { tr } from "../../utils/i18n";
 
 @customElement("rs-analytics-heat-plants")
 export class RsAnalyticsHeatPlants extends LitElement {
@@ -48,7 +49,7 @@ export class RsAnalyticsHeatPlants extends LitElement {
   }
 
   private _t(pl: string, en: string): string {
-    return this._isPl ? pl : en;
+    return tr(this.hass?.language, pl, en);
   }
 
   protected willUpdate() {

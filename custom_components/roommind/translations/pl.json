@@ -1,0 +1,49 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "RoomMind",
+        "description": "Skonfiguruj RoomMind do sterowania klimatem w pokojach. Pokoje ustawisz potem w panelu RoomMind na pasku bocznym."
+      }
+    },
+    "abort": {
+      "already_configured": "RoomMind jest już skonfigurowany."
+    }
+  },
+  "issues": {
+    "restart_required": {
+      "title": "Wymagany restart",
+      "fix_flow": {
+        "step": {
+          "confirm_restart": {
+            "title": "Zrestartować Home Assistant?",
+            "description": "RoomMind {version} jest zainstalowany, ale Home Assistant wciąż działa na starej wersji. Aktualizacja zakończy się po restarcie."
+          }
+        }
+      }
+    },
+    "deprecated_entities": {
+      "title": "Encje RoomMind do zastąpienia",
+      "description": "Każdy pokój ma teraz jedną encję climate (`climate.roommind_` plus ID pokoju), która pokazuje i steruje pokojem: temperatura zadana, presety komfort/eko, tryb i to, co RoomMind właśnie robi. Stare encje pokoi na razie działają, ale zostaną usunięte w przyszłym wydaniu. Nadal odwołują się do nich bezpośrednio automatyzacje lub skrypty:\n\n{entities}\n\nCzego użyć zamiast nich:\n- czujnik temperatury zadanej → temperatura zadana encji climate\n- czujnik trybu → jej `hvac_action`\n- encja nadpisania → `climate.set_temperature` lub preset encji climate (obowiązuje do następnej zmiany harmonogramu, preset Harmonogram (`none`) wraca do harmonogramu)\n\nTo powiadomienie zniknie, gdy nic już ich nie będzie używać (sprawdzane przy starcie Home Assistant)."
+    }
+  },
+  "entity": {
+    "climate": {
+      "room": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "none": "Harmonogram",
+              "manual": "Ręcznie"
+            }
+          }
+        }
+      }
+    },
+    "binary_sensor": {
+      "air_quality": {
+        "name": "{room}: słaba jakość powietrza"
+      }
+    }
+  }
+}

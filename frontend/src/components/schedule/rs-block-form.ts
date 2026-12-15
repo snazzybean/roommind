@@ -25,6 +25,7 @@ import {
 import "../shared/rs-segmented";
 import "../shared/rs-stepper";
 import "../shared/rs-number-field";
+import { trUi } from "../../utils/i18n";
 
 export interface BlockTempChange {
   heat?: number;
@@ -247,16 +248,13 @@ export class RsBlockForm extends LitElement {
 
   private _renderTemperature() {
     const l = this.hass.language;
-    const isPl = (l ?? "pl").toLowerCase().startsWith("pl");
     if (this.scheduleKind === "ventilation") {
       return html`<div class="section">
         <p class="section-title">
-          ${isPl ? "Wentylacja w tym przedziale godzin" : "Ventilation in this time block"}
+          ${trUi("Wentylacja w tym przedziale godzin", "Ventilation in this time block")}
         </p>
         <p class="hint">
-          ${isPl
-            ? "W tym przedziale harmonogram wentylacji jest AKTYWNY (tryb wymuszony włącza wentylację; tryb bramki zezwala na pracę przy złej jakości powietrza)."
-            : "During this time block the ventilation schedule is ACTIVE (force mode runs ventilation; gate mode permits ventilation when air quality is bad)."}
+          ${trUi("W tym przedziale harmonogram wentylacji jest AKTYWNY (tryb wymuszony włącza wentylację; tryb bramki zezwala na pracę przy złej jakości powietrza).", "During this time block the ventilation schedule is ACTIVE (force mode runs ventilation; gate mode permits ventilation when air quality is bad).")}
         </p>
       </div>`;
     }
@@ -268,9 +266,7 @@ export class RsBlockForm extends LitElement {
               <p class="section-title" id="temp-title">
                 ${
                   this.scheduleKind === "ac"
-                    ? isPl
-                      ? "Temperatura chłodzenia (AC)"
-                      : "AC Cooling Temperature"
+                    ? trUi("Temperatura chłodzenia (AC)", "AC Cooling Temperature")
                     : localize("schedule_editor.temperature", l)
                 }
               </p>
@@ -295,10 +291,10 @@ export class RsBlockForm extends LitElement {
         showHumidity
           ? html`<div class="section">
               <p class="section-title">
-                ${isPl ? "Nawilżacz w tym przedziale godzin" : "Humidifier in this time block"}
+                ${trUi("Nawilżacz w tym przedziale godzin", "Humidifier in this time block")}
               </p>
               <rs-segmented
-                .label=${isPl ? "Nawilżacz" : "Humidifier"}
+                .label=${trUi("Nawilżacz", "Humidifier")}
                 .options=${[
                   {
                     value: "comfort",
@@ -312,7 +308,7 @@ export class RsBlockForm extends LitElement {
                   },
                   {
                     value: "off",
-                    label: isPl ? "Wyłączony" : "Off",
+                    label: trUi("Wyłączony", "Off"),
                     icon: "mdi:air-humidifier-off",
                   },
                 ]}
@@ -324,11 +320,11 @@ export class RsBlockForm extends LitElement {
                   ? html`<div class="temp-row cool">
                       <span>
                         <ha-icon icon="mdi:air-humidifier" aria-hidden="true"></ha-icon>
-                        ${isPl ? "Nawilżaj poniżej" : "Humidify below"}
+                        ${trUi("Nawilżaj poniżej", "Humidify below")}
                       </span>
                       <rs-stepper
                         .language=${l}
-                        .label=${isPl ? "Nawilżaj poniżej" : "Humidify below"}
+                        .label=${trUi("Nawilżaj poniżej", "Humidify below")}
                         .value=${this._humidify}
                         .min=${25}
                         .max=${75}
@@ -341,9 +337,7 @@ export class RsBlockForm extends LitElement {
                     </div>`
                   : this._humMode === "off"
                     ? html`<p class="hint">
-                        ${isPl
-                          ? "Nawilżacz będzie całkowicie wyłączony w tych godzinach (np. w nocy)."
-                          : "The humidifier will stay off during these hours (e.g. at night)."}
+                        ${trUi("Nawilżacz będzie całkowicie wyłączony w tych godzinach (np. w nocy).", "The humidifier will stay off during these hours (e.g. at night).")}
                       </p>`
                     : nothing
               }

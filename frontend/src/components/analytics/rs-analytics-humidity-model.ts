@@ -22,6 +22,7 @@ import "../shared/rs-list-card";
 import "../shared/rs-stat-tile";
 import "../shared/rs-hint-chip";
 import "../shared/rs-info-icon";
+import { tr } from "../../utils/i18n";
 
 const HUMIDITY_REF_DELTA_RH = 10;
 const MIN_HUM_IDLE_SAMPLES = 20;
@@ -62,7 +63,7 @@ export class RsAnalyticsHumidityModel extends LitElement {
   }
 
   private _t(pl: string, en: string): string {
-    return this._isPl ? pl : en;
+    return tr(this.hass?.language, pl, en);
   }
 
   private get _hm(): HumidityModelInfo | undefined {

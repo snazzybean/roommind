@@ -16,6 +16,7 @@ import "../shared/rs-list-card";
 import "../shared/rs-list-row";
 import "./rs-schedule-create";
 import "../shared/rs-segmented";
+import { tr } from "../../utils/i18n";
 
 interface ScheduleItem {
   entityId: string;
@@ -48,7 +49,7 @@ export class RsScheduleOverview extends LitElement {
   }
 
   private _t(pl: string, en: string): string {
-    return this._isPl ? pl : en;
+    return tr(this.hass?.language, pl, en);
   }
 
   private _items(): ScheduleItem[] {

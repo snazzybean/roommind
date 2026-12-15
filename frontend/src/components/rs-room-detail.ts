@@ -53,6 +53,7 @@ import {
 } from "../utils/constants";
 import { NO_OVERRIDE, type EffectiveOverride } from "../utils/override";
 import { tokens } from "../styles/tokens";
+import { tr, trUi } from "../utils/i18n";
 
 type EditableSection =
   | ScheduleCardPart
@@ -1042,8 +1043,7 @@ export class RsRoomDetail extends LitElement {
           ></rs-schedule-settings>
         </rs-edit-dialog>`;
       case "extraSchedules": {
-        const isPl = lang.toLowerCase().startsWith("pl");
-        const t = (pl: string, en: string) => (isPl ? pl : en);
+        const t = (pl: string, en: string) => trUi(pl, en);
         const humEid = this._humiditySchedules[0]?.entity_id ?? "";
         const acEid = this._acSchedules[0]?.entity_id ?? "";
         const ventEid = this._ventilationSchedules[0]?.entity_id ?? "";
@@ -1433,8 +1433,7 @@ export class RsRoomDetail extends LitElement {
    */
   private _renderExtraSchedulesCard() {
     const l = this.hass.language;
-    const isPl = l.toLowerCase().startsWith("pl");
-    const t = (pl: string, en: string) => (isPl ? pl : en);
+    const t = (pl: string, en: string) => tr(l, pl, en);
     const hasAc = this._devices.some((d) => d.type === "ac");
     const hasHum = Boolean(
       this._humidifierEntity ||
