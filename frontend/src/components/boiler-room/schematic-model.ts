@@ -64,6 +64,10 @@ export interface SchematicCircuit {
   pump: PumpPos;
   /** Encje elementów obiegu: pump, valve, supply, return. */
   entities?: Partial<Record<"pump" | "valve" | "supply" | "return", string>>;
+  /** Pomieszczenia (HA area_id) zasilane z tego obiegu. */
+  rooms?: string[];
+  /** Odbiorniki w pokojach (climate.*: głowice, termostaty podłogówki) na tym obiegu. */
+  devices?: string[];
 }
 
 export interface Schematic {
@@ -336,6 +340,9 @@ function defaultCircuits(plant?: Partial<HeatPlantConfig>): SchematicCircuit[] {
   return out;
 }
 
+const strList = (v: unknown): string[] =>
+  Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string" && !!x))] : [];
+
 const pick = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T =>
   typeof v === "string" && (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
 
@@ -405,6 +412,8 @@ export function normalizeSchematic(raw: unknown, plant?: Partial<HeatPlantConfig
                 : {},
             ).filter((e): e is [string, string] => typeof e[1] === "string" && !!e[1]),
           ),
+          rooms: strList(c.rooms),
+          devices: strList(c.devices),
         }))
     : defaultCircuits(plant);
   const hasDhw = !!(plant?.dhw_temp_sensor || plant?.dhw_pump_entity);
@@ -464,3 +473,62 @@ export const isAutoFeed = (s: Schematic) => s.body === "pellet" || s.body === "r
 export const isSolid = (s: Schematic) =>
   isAutoFeed(s) || s.body === "manual" || s.body === "fireplace";
 export const hasFlame = (s: Schematic) => isSolid(s) || s.body === "gas" || s.body === "oil";
+
+/** Heat source type stored on the plant for a drawn boiler body. */
+export function plantTypeForBody(body: BoilerBody): HeatPlantConfig["plant_type"] {
+  switch (body) {
+    case "pellet":
+      return "pellet_boiler";
+    case "retort":
+      return "coal_boiler";
+    case "manual":
+      return "wood_boiler";
+    case "fireplace":
+      return "fireplace";
+    case "gas":
+    case "oil":
+      return "gas_boiler";
+    case "electric":
+      return "electric_heater";
+    case "heat_pump":
+      return "heat_pump";
+  }
+}
+
+/**
+ * Older configs keep served rooms and receivers on the plant only. Spread them over the drawn
+ * circuits once: underfloor receivers to the first underfloor circuit, the rest to the first
+ * other circuit, every room to the circuits of its receivers (else the first circuit).
+ */
+export function migrateRooms(
+  s: Schematic,
+  plant: Partial<HeatPlantConfig> | undefined,
+  isUnderfloor: (entityId: string) => boolean,
+  roomOfDevice: (entityId: string) => string,
+): Schematic {
+  if (!s.circuits.length) return s;
+  if (s.circuits.some((c) => (c.rooms?.length ?? 0) > 0 || (c.devices?.length ?? 0) > 0)) return s;
+  const rooms = plant?.assigned_rooms ?? [];
+  const devices = plant?.assigned_devices ?? [];
+  if (!rooms.length && !devices.length) return s;
+  const ufhIdx = s.circuits.findIndex((c) => c.emitter === "ufh" || c.emitter === "wall");
+  const otherIdx = Math.max(
+    0,
+    s.circuits.findIndex((c) => c.emitter !== "ufh" && c.emitter !== "wall"),
+  );
+  const circuits = s.circuits.map((c) => ({
+    ...c,
+    rooms: [] as string[],
+    devices: [] as string[],
+  }));
+  for (const d of devices) {
+    const i = isUnderfloor(d) && ufhIdx >= 0 ? ufhIdx : otherIdx;
+    circuits[i].devices.push(d);
+    const r = roomOfDevice(d);
+    if (r && rooms.includes(r) && !circuits[i].rooms.includes(r)) circuits[i].rooms.push(r);
+  }
+  for (const r of rooms) {
+    if (!circuits.some((c) => c.rooms.includes(r))) circuits[otherIdx].rooms.push(r);
+  }
+  return { ...s, circuits };
+}

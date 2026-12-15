@@ -22,7 +22,7 @@ import {
   type SVGTemplateResult,
 } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { HomeAssistant, HeatPlantConfig, HeatPlantLive } from "../../types";
+import type { HomeAssistant, HeatPlantConfig, HeatPlantLive, RoomConfig } from "../../types";
 import { tokens } from "../../styles/tokens";
 import { openEntityInfo } from "../../utils/events";
 import {
@@ -35,7 +35,9 @@ import {
   SCHEMATIC_PRESETS,
   normalizeSchematic,
   applyPreset,
+  migrateRooms,
   newCircuitId,
+  plantTypeForBody,
   isAutoFeed,
   isSolid,
   hasFlame,
@@ -195,6 +197,194 @@ const CIRC_ELEMENTS: Record<CircKey, { pl: string; en: string; domains: string[]
   return: { pl: "Temp. powrotu obiegu", en: "Circuit return temp", domains: ["sensor"] },
 };
 
+/** Drawn elements whose entity is a field of the heat source config (one source of truth). */
+const PLANT_FIELD: Partial<Record<ElementKey, keyof HeatPlantConfig>> = {
+  boiler: "source_entity",
+  supply: "supply_temp_sensor",
+  return: "return_temp_sensor",
+  flue: "flue_temp_sensor",
+  feeder: "feeder_entity",
+  hopper: "hopper_level_sensor",
+  blower: "blower_sensor",
+  boiler_pump: "ch_pump_entity",
+  dhw_tank: "dhw_temp_sensor",
+  dhw_pump: "dhw_pump_entity",
+  dhw_circ: "dhw_circulation_pump_entity",
+  boiler_room: "boiler_room_temp_sensor",
+};
+
+type PlantKey = keyof HeatPlantConfig;
+interface ExtraPicker {
+  field: PlantKey;
+  pl: string;
+  en: string;
+  domains: string[];
+}
+interface ExtraNumber {
+  field: PlantKey;
+  pl: string;
+  en: string;
+  unit: string;
+  min: number;
+  max: number;
+  step: number;
+}
+/** Further entities and settings that belong to a drawn element (formerly in the settings dialog). */
+const ELEMENT_EXTRAS: Partial<
+  Record<ElementKey, { pickers?: ExtraPicker[]; numbers?: ExtraNumber[] }>
+> = {
+  boiler: {
+    pickers: [
+      {
+        field: "boiler_target_temp_entity",
+        pl: "Zadana temp. kotła (zapis do sterownika)",
+        en: "Boiler target temp (writable)",
+        domains: ["number", "input_number", "climate", "water_heater"],
+      },
+      {
+        field: "dhw_target_temp_entity",
+        pl: "Zadana temp. CWU (zapis do sterownika)",
+        en: "DHW target temp (writable)",
+        domains: ["number", "input_number", "water_heater"],
+      },
+    ],
+  },
+  supply: {
+    pickers: [
+      {
+        field: "flow_rate_sensor",
+        pl: "Przepływomierz (l/min)",
+        en: "Flow meter (l/min)",
+        domains: ["sensor"],
+      },
+    ],
+    numbers: [
+      {
+        field: "flow_rate_l_min",
+        pl: "Przepływ stały, gdy brak czujnika",
+        en: "Fixed flow without sensor",
+        unit: "l/min",
+        min: 0,
+        max: 200,
+        step: 0.5,
+      },
+    ],
+  },
+  feeder: {
+    pickers: [
+      {
+        field: "feeder_temp_sensor",
+        pl: "Temp. podajnika",
+        en: "Feeder temperature",
+        domains: ["sensor"],
+      },
+      {
+        field: "feeder_work_time_sensor",
+        pl: "Czas pracy podajnika (s)",
+        en: "Feeder work time (s)",
+        domains: ["sensor", "number", "input_number"],
+      },
+      {
+        field: "feeder_pause_time_sensor",
+        pl: "Czas przerwy podajnika (s)",
+        en: "Feeder pause time (s)",
+        domains: ["sensor", "number", "input_number"],
+      },
+    ],
+    numbers: [
+      {
+        field: "feeder_work_time_s",
+        pl: "Praca podajnika (gdy brak czujnika)",
+        en: "Feeder work (no sensor)",
+        unit: "s",
+        min: 0,
+        max: 600,
+        step: 1,
+      },
+      {
+        field: "feeder_pause_time_s",
+        pl: "Przerwa podajnika (gdy brak czujnika)",
+        en: "Feeder pause (no sensor)",
+        unit: "s",
+        min: 0,
+        max: 3600,
+        step: 1,
+      },
+    ],
+  },
+  blower: {
+    pickers: [
+      {
+        field: "blower_mode_sensor",
+        pl: "Tryb nadmuchu",
+        en: "Blower mode",
+        domains: ["sensor", "select", "input_select"],
+      },
+    ],
+  },
+  boiler_pump: {
+    numbers: [
+      {
+        field: "ch_pump_min_supply_temp",
+        pl: "Start pompy od temp. kotła",
+        en: "Pump start from boiler temp",
+        unit: "°C",
+        min: 10,
+        max: 80,
+        step: 1,
+      },
+      {
+        field: "ch_pump_overrun_temp",
+        pl: "Wymuszenie pompy (przegrzanie) od",
+        en: "Forced run (overheat) from",
+        unit: "°C",
+        min: 50,
+        max: 99,
+        step: 1,
+      },
+    ],
+  },
+  dhw_tank: {
+    pickers: [
+      {
+        field: "dhw_supply_temp_sensor",
+        pl: "Temp. zasilania wężownicy CWU",
+        en: "DHW coil supply temp",
+        domains: ["sensor"],
+      },
+    ],
+    numbers: [
+      {
+        field: "dhw_target_temp",
+        pl: "Zadana CWU",
+        en: "DHW target",
+        unit: "°C",
+        min: 30,
+        max: 75,
+        step: 1,
+      },
+      {
+        field: "dhw_hysteresis",
+        pl: "Histereza CWU",
+        en: "DHW hysteresis",
+        unit: "K",
+        min: 1,
+        max: 15,
+        step: 0.5,
+      },
+      {
+        field: "dhw_min_supply_delta",
+        pl: "Kocioł cieplejszy od CWU o min.",
+        en: "Boiler above DHW by at least",
+        unit: "K",
+        min: 0,
+        max: 20,
+        step: 0.5,
+      },
+    ],
+  },
+};
+
 const ON_STATES = new Set([
   "on",
   "heat",
@@ -242,11 +432,16 @@ export class RsBoilerSchematic extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ attribute: false }) public plant!: HeatPlantConfig;
   @property({ attribute: false }) public live?: HeatPlantLive;
+  @property({ attribute: false }) public rooms: Record<string, RoomConfig> = {};
+  /** Open in edit mode once (a just-added heat source). */
+  @property({ type: Boolean }) public autoEdit = false;
 
   @state() private _editing = false;
   @state() private _draft: Schematic | null = null;
   @state() private _selected: string | null = null;
   @state() private _big = false;
+  /** Heat source fields changed in the editor (entities, settings), saved with the schematic. */
+  @state() private _plantDraft: Partial<HeatPlantConfig> = {};
 
   private get _isPl(): boolean {
     return (this.hass?.language ?? "en").toLowerCase().startsWith("pl");
@@ -255,43 +450,122 @@ export class RsBoilerSchematic extends LitElement {
     return this._isPl ? pl : en;
   }
 
+  /** The heat source as it will be saved (config + unsaved edits). */
+  private get _p(): HeatPlantConfig {
+    return { ...this.plant, ...this._plantDraft };
+  }
+
   private get _s(): Schematic {
-    return this._draft ?? normalizeSchematic(this.plant?.schematic, this.plant);
+    return this._draft ?? this._stored();
+  }
+
+  private _stored(): Schematic {
+    return migrateRooms(
+      normalizeSchematic(this.plant?.schematic, this.plant),
+      this.plant,
+      (id) => this._isUnderfloorDevice(id),
+      (id) => this._roomOfDevice(id),
+    );
+  }
+
+  protected updated(): void {
+    if (this.autoEdit && !this._editing && this.plant) {
+      this._startEdit();
+      this.dispatchEvent(
+        new CustomEvent("schematic-edit-started", { bubbles: true, composed: true }),
+      );
+    }
+  }
+
+  // ───────────────────────────── rooms ─────────────────────────────
+
+  private _roomIds(): string[] {
+    return Object.entries(this.rooms ?? {})
+      .filter(([, r]) => !r.is_outdoor)
+      .map(([id]) => id);
+  }
+
+  private _roomName(id: string): string {
+    return this.rooms?.[id]?.display_name || this.hass?.areas?.[id]?.name || id;
+  }
+
+  private _roomDevices(areaId: string): string[] {
+    const r = this.rooms?.[areaId];
+    if (!r) return [];
+    const ids = r.devices?.length
+      ? r.devices.filter((d) => d.type !== "ac").map((d) => d.entity_id)
+      : [...(r.thermostats ?? [])];
+    return ids.filter(Boolean);
+  }
+
+  private _roomOfDevice(entityId: string): string {
+    for (const [id, r] of Object.entries(this.rooms ?? {})) {
+      const ids = r.devices?.map((d) => d.entity_id) ?? [
+        ...(r.thermostats ?? []),
+        ...(r.acs ?? []),
+      ];
+      if (ids.includes(entityId)) return id;
+    }
+    return "";
+  }
+
+  private _isUnderfloorDevice(entityId: string): boolean {
+    for (const r of Object.values(this.rooms ?? {})) {
+      for (const d of r.devices ?? []) {
+        if (d.entity_id === entityId)
+          return d.heating_system_type === "underfloor" || r.heating_system_type === "underfloor";
+      }
+      if ((r.thermostats ?? []).includes(entityId)) return r.heating_system_type === "underfloor";
+    }
+    return false;
+  }
+
+  private _friendly(id: string): string {
+    return (this.hass?.states?.[id]?.attributes?.friendly_name as string | undefined) || id;
+  }
+
+  /** The first underfloor circuit drives the source's own underfloor pump / supply sensor. */
+  private _isMainUfh(c: SchematicCircuit, s: Schematic = this._s): boolean {
+    return c.emitter === "ufh" && s.circuits.find((x) => x.emitter === "ufh")?.id === c.id;
   }
 
   // ───────────────────────────── entity helpers ─────────────────────────────
 
-  private _fallbackEntity(key: ElementKey): string {
-    const p = this.plant;
-    const map: Partial<Record<ElementKey, string | undefined>> = {
-      boiler: p.source_entity,
-      supply: p.supply_temp_sensor,
-      return: p.return_temp_sensor,
-      flue: p.flue_temp_sensor,
-      feeder: p.feeder_entity || p.feeder_temp_sensor,
-      hopper: p.hopper_level_sensor,
-      blower: p.blower_sensor,
-      boiler_pump: p.ch_pump_entity,
-      dhw_tank: p.dhw_temp_sensor,
-      dhw_pump: p.dhw_pump_entity,
-      dhw_circ: p.dhw_circulation_pump_entity,
-      boiler_room: p.boiler_room_temp_sensor,
-    };
-    return map[key] ?? "";
+  private _plantField(key: ElementKey): string {
+    const field = PLANT_FIELD[key];
+    if (!field) return "";
+    const v = this._p[field];
+    if (typeof v === "string" && v) return v;
+    // older plants: feeder known only by its temperature sensor
+    if (key === "feeder") return this._p.feeder_temp_sensor ?? "";
+    return "";
   }
 
   private _entity(key: ElementKey): string {
-    return this._s.bindings[key] || this._fallbackEntity(key);
+    if (PLANT_FIELD[key]) return this._plantField(key) || this._s.bindings[key] || "";
+    return this._s.bindings[key] || "";
   }
 
   private _circEntity(c: SchematicCircuit, k: CircKey): string {
-    const own = c.entities?.[k];
-    if (own) return own;
-    if (c.emitter === "ufh") {
-      if (k === "pump") return this.plant.ufh_pump_entity ?? "";
-      if (k === "supply") return this.plant.ufh_supply_temp_sensor ?? "";
+    if (this._isMainUfh(c) && (k === "pump" || k === "supply")) {
+      const v = k === "pump" ? this._p.ufh_pump_entity : this._p.ufh_supply_temp_sensor;
+      if (v) return v;
     }
-    return "";
+    return c.entities?.[k] ?? "";
+  }
+
+  private _setCircEntity(c: SchematicCircuit, k: CircKey, v: string) {
+    const entities = { ...(c.entities ?? {}) };
+    if (this._isMainUfh(c) && (k === "pump" || k === "supply")) {
+      this._setPlant(k === "pump" ? { ufh_pump_entity: v } : { ufh_supply_temp_sensor: v });
+      delete entities[k];
+    } else if (v) entities[k] = v;
+    else delete entities[k];
+    this._updCircuit(c.id, { entities });
+  }
+
+  private _setPlant(patch: Partial<HeatPlantConfig>) {
+    this._plantDraft = { ...this._plantDraft, ...patch };
   }
 
   private _num(id: string): number | null {
@@ -412,32 +686,59 @@ export class RsBoilerSchematic extends LitElement {
   }
 
   private _startEdit() {
-    this._draft = structuredClone(normalizeSchematic(this.plant?.schematic, this.plant));
+    this._draft = structuredClone(this._stored());
+    this._plantDraft = {};
     this._editing = true;
     this._selected = null;
   }
 
   private _cancelEdit() {
     this._draft = null;
+    this._plantDraft = {};
     this._editing = false;
     this._selected = null;
   }
 
+  /** Everything the editor changed, as one patch of the heat source config. */
+  private _buildPatch(s: Schematic): Partial<HeatPlantConfig> {
+    const patch: Partial<HeatPlantConfig> = { ...this._plantDraft };
+    const bindings = { ...s.bindings };
+    // entities of drawn elements live on the heat source itself
+    for (const [key, field] of Object.entries(PLANT_FIELD) as Array<[ElementKey, PlantKey]>) {
+      if (bindings[key]) {
+        if (!(field in patch)) (patch as Record<string, unknown>)[field] = bindings[key];
+        delete bindings[key];
+      }
+    }
+    const roomSet = new Set<string>();
+    const devSet = new Set<string>();
+    for (const c of s.circuits) {
+      (c.rooms ?? []).forEach((r) => roomSet.add(r));
+      (c.devices ?? []).forEach((d) => devSet.add(d));
+    }
+    patch.assigned_rooms = [...roomSet];
+    patch.assigned_devices = [...devSet];
+    patch.plant_type = plantTypeForBody(s.body);
+    patch.schematic = { ...s, bindings } as unknown as Record<string, unknown>;
+    return patch;
+  }
+
   private _save() {
     if (!this._draft) return;
+    const patch = this._buildPatch(this._draft);
     this.dispatchEvent(
       new CustomEvent("schematic-save", {
-        detail: { plantId: this.plant.id, schematic: this._draft },
+        detail: { plantId: this.plant.id, patch },
         bubbles: true,
         composed: true,
       }),
     );
     this._editing = false;
     this._selected = null;
-    // keep showing the saved draft until the new config arrives
-    const saved = this._draft;
+    // keep showing the saved state until the new config arrives
     this._draft = null;
-    this.plant = { ...this.plant, schematic: saved as unknown as Record<string, unknown> };
+    this._plantDraft = {};
+    this.plant = { ...this.plant, ...patch };
   }
 
   private _upd(patch: Partial<Schematic>) {
@@ -447,6 +748,16 @@ export class RsBoilerSchematic extends LitElement {
 
   private _bind(key: string, entityId: string) {
     if (!this._draft) return;
+    const field = PLANT_FIELD[key as ElementKey];
+    if (field) {
+      this._setPlant({ [field]: entityId } as Partial<HeatPlantConfig>);
+      if (this._draft.bindings[key]) {
+        const b = { ...this._draft.bindings };
+        delete b[key];
+        this._upd({ bindings: b });
+      }
+      return;
+    }
     const bindings = { ...this._draft.bindings };
     if (entityId) bindings[key] = entityId;
     else delete bindings[key];
@@ -684,8 +995,16 @@ export class RsBoilerSchematic extends LitElement {
       <path d=${screw} class="screw ${lv.feederOn ? "turn" : ""}"></path>
       <rect x=${motorX} y=${tubeY - 13} width="28" height="26" rx="4" class="motor ${lv.feederOn ? "on" : ""}"></rect>
       <text x=${motorX + 14} y=${tubeY + 4} text-anchor="middle" class="act-txt">M</text>
-      ${this._label((tubeX1 + tubeX2) / 2, tubeY + 44, this._t("podajnik", "feeder"), "middle", "dim")}
-      ${lv.feeder != null ? this._tempPill((tubeX1 + tubeX2) / 2, tubeY + 64, lv.feeder, lv.feeder > (this.plant.feeder_max_temp ?? 60) ? "err" : "") : nothing}
+      ${this._label(
+        (tubeX1 + tubeX2) / 2,
+        tubeY + 44,
+        this.live?.feeder_work_time_s != null && this.live?.feeder_pause_time_s != null
+          ? `${this._t("podajnik", "feeder")} ${fmt(this.live.feeder_work_time_s)}/${fmt(this.live.feeder_pause_time_s)} s`
+          : this._t("podajnik", "feeder"),
+        "middle",
+        "dim",
+      )}
+      ${lv.feeder != null ? this._tempPill((tubeX1 + tubeX2) / 2, tubeY + 64, lv.feeder, lv.feeder > (this._p.feeder_max_temp ?? 60) ? "err" : "") : nothing}
       ${
         vacuum
           ? svg`<path d="M${neck} ${top - 10} C ${neck} 150, ${burnerX} 130, ${burnerX} 180" class="hose"></path>`
@@ -756,7 +1075,7 @@ export class RsBoilerSchematic extends LitElement {
 
     const isHp = s.body === "heat_pump";
     const isEl = s.body === "electric";
-    const lbl = this.plant.name || this._t("Kocioł", "Boiler");
+    const lbl = this._p.name || this._t("Kocioł", "Boiler");
 
     const bodySvg = svg`
       <defs>
@@ -825,7 +1144,7 @@ export class RsBoilerSchematic extends LitElement {
   private _drawChimney(bx: number, lv: Live, s: Schematic): Svg {
     if (!s.show_chimney) return nothing;
     const cx = bx + 35;
-    const hot = lv.flue != null && lv.flue > (this.plant.flue_max_temp ?? 220);
+    const hot = lv.flue != null && lv.flue > (this._p.flue_max_temp ?? 220);
     const body = svg`
       <rect x=${cx - 10} y="22" width="20" height="158" class="flue-pipe"></rect>
       <rect x=${cx - 15} y="14" width="30" height="8" rx="2" class="flue-cap"></rect>
@@ -836,6 +1155,17 @@ export class RsBoilerSchematic extends LitElement {
       }
       ${this._label(cx - 16, 60, this._t("spaliny", "flue"), "end", "dim")}
       ${this._tempPill(cx, 100, lv.flue, hot ? "err" : "flue-pill")}
+      ${
+        this.live?.real_efficiency_pct != null && lv.flue != null
+          ? this._label(
+              cx + 16,
+              124,
+              `η ${fmt(this.live.real_efficiency_pct)}%${this.live.flue_loss_pct != null ? ` · ${this._t("strata", "loss")} ${fmt(this.live.flue_loss_pct)}%` : ""}`,
+              "start",
+              "dim",
+            )
+          : nothing
+      }
     `;
     return this._el("flue", [cx - 18, 0, 36, 180], body, ELEMENTS.flue[this._isPl ? "pl" : "en"]);
   }
@@ -851,6 +1181,7 @@ export class RsBoilerSchematic extends LitElement {
         ${[0, 90, 180, 270].map((r) => svg`<path d="M${cx} ${cy} q 6 -6 0 -12" class="blade" transform="rotate(${r} ${cx} ${cy})"></path>`)}
       </g>
       ${lv.blowerPct != null ? svg`<text x=${cx} y=${cy - 20} text-anchor="middle" class="pos-txt">${fmt(lv.blowerPct)}%</text>` : nothing}
+      ${this.live?.blower_mode ? svg`<text x=${cx} y=${cy + 28} text-anchor="middle" class="tiny halo-text">${this.live.blower_mode}</text>` : nothing}
     `;
     return this._el(
       "blower",
@@ -1012,7 +1343,23 @@ export class RsBoilerSchematic extends LitElement {
     }
 
     const emitterSvg = this._drawEmitter(c.emitter, x0 + 16, ey, 118, eh, supC);
+    const rooms = c.rooms ?? [];
+    const demanding = new Set(this.live?.demanding_rooms ?? []);
+    const activeDevs = new Set(this.live?.active_devices ?? []);
+    const hotRooms = rooms.filter((r) => demanding.has(r));
+    const heating = hotRooms.length > 0 || (c.devices ?? []).some((d) => activeDevs.has(d));
+    let roomsTxt = "";
+    if (rooms.length) {
+      const names = rooms.map((r) => {
+        const t = this.rooms?.[r]?.live?.current_temp;
+        return `${this._roomName(r)}${t != null ? ` ${fmt(t, 1)}°` : ""}`;
+      });
+      roomsTxt = names.slice(0, 2).join(", ") + (names.length > 2 ? ` +${names.length - 2}` : "");
+    } else if (this._editing) {
+      roomsTxt = this._t("brak pokoi – kliknij, aby przypisać", "no rooms – click to assign");
+    }
     const body = svg`
+      ${heating ? svg`<rect x=${x0 + 10} y=${ey - 6} width="130" height=${eh + 12} rx="10" class="emit-hot"></rect>` : nothing}
       ${pipes}
       ${mixer}
       ${
@@ -1029,6 +1376,12 @@ export class RsBoilerSchematic extends LitElement {
       ${mixed ? this._tempPill(xe, c.pump === "return" ? 300 : 430, retT) : this._tempPill(xr, c.pump === "return" ? 412 : 430, retT)}
       <text x=${x0 + 75} y="408" text-anchor="middle" class="lbl strong halo-text">${c.name || this._emitterName(c.emitter)}</text>
       <text x=${x0 + 75} y="422" text-anchor="middle" class="lbl dim halo-text">${this._emitterName(c.emitter)}</text>
+      ${
+        roomsTxt
+          ? svg`<text x=${x0 + 75} y="438" text-anchor="middle" class="lbl rooms halo-text ${heating ? "hot" : ""} ${rooms.length ? "" : "empty"}">
+              ${heating ? "🔥 " : ""}${roomsTxt}<title>${rooms.map((r) => this._roomName(r)).join(", ")}</title></text>`
+          : nothing
+      }
     `;
     return this._el(
       key,
@@ -1552,7 +1905,12 @@ export class RsBoilerSchematic extends LitElement {
           this._label(
             x + 34,
             onSup ? YS + 32 : YR - 24,
-            this._t("pompa CO", "CH pump"),
+            this.live?.ch_pump_blocked_cold
+              ? this._t(
+                  `pompa CO · czeka do ${fmt(this._p.ch_pump_min_supply_temp)}°`,
+                  `CH pump · waits for ${fmt(this._p.ch_pump_min_supply_temp)}°`,
+                )
+              : this._t("pompa CO", "CH pump"),
             "middle",
             "dim",
           ),
@@ -1784,6 +2142,135 @@ export class RsBoilerSchematic extends LitElement {
     </div>`;
   }
 
+  private _numField(n: ExtraNumber): TemplateResult {
+    const v = this._p[n.field];
+    return html`<label class="fld"
+      ><span>${this._t(n.pl, n.en)} [${n.unit}]</span>
+      <input
+        type="number"
+        min=${n.min}
+        max=${n.max}
+        step=${n.step}
+        .value=${v == null ? "" : String(v)}
+        @change=${(e: Event) => {
+          const raw = (e.target as HTMLInputElement).value;
+          if (raw === "") return;
+          const num = Math.min(n.max, Math.max(n.min, Number(raw)));
+          if (Number.isFinite(num)) this._setPlant({ [n.field]: num } as Partial<HeatPlantConfig>);
+        }}
+    /></label>`;
+  }
+
+  private _renderExtras(key: string): TemplateResult | typeof nothing {
+    const ex = ELEMENT_EXTRAS[key as ElementKey];
+    if (!ex) return nothing;
+    return html`
+      ${(ex.pickers ?? []).map((pk) =>
+        this._picker(
+          this._t(pk.pl, pk.en),
+          (this._p[pk.field] as string | undefined) ?? "",
+          pk.domains,
+          (v) => this._setPlant({ [pk.field]: v } as Partial<HeatPlantConfig>),
+        ),
+      )}
+      ${ex.numbers?.length ? html`<div class="row2">${ex.numbers.map((n) => this._numField(n))}</div>` : nothing}
+    `;
+  }
+
+  /** Rooms fed by a circuit and the receivers (TRVs / UFH thermostats) on it. */
+  private _renderCircuitRooms(c: SchematicCircuit): TemplateResult {
+    const rooms = c.rooms ?? [];
+    const devices = c.devices ?? [];
+    const all = this._roomIds();
+    const elsewhere = (id: string) =>
+      this._s.circuits
+        .filter((x) => x.id !== c.id && (x.rooms ?? []).includes(id))
+        .map((x) => x.name);
+    const toggleRoom = (id: string, on: boolean) => {
+      const nextRooms = on ? [...new Set([...rooms, id])] : rooms.filter((r) => r !== id);
+      // a room brings its own receivers along (and takes them away)
+      const roomDevs = this._roomDevices(id);
+      const nextDevs = on
+        ? [...new Set([...devices, ...roomDevs.filter((d) => this._fitsCircuit(d, c))])]
+        : devices.filter((d) => !roomDevs.includes(d));
+      this._updCircuit(c.id, { rooms: nextRooms, devices: nextDevs });
+    };
+    const toggleDev = (id: string, on: boolean) =>
+      this._updCircuit(c.id, {
+        devices: on ? [...new Set([...devices, id])] : devices.filter((d) => d !== id),
+      });
+    const candidateDevs = [...new Set([...rooms.flatMap((r) => this._roomDevices(r)), ...devices])];
+    return html`<div class="rooms-box">
+      <div class="sub-title">
+        <ha-icon icon="mdi:home-thermometer-outline"></ha-icon>
+        ${this._t("Pomieszczenia zasilane z tego obiegu", "Rooms fed by this circuit")}
+      </div>
+      ${
+        all.length === 0
+          ? html`<div class="hint">
+              ${this._t("Brak pomieszczeń w RoomMind – dodaj je w zakładce Pokoje.", "No RoomMind rooms yet – add them on the Rooms tab.")}
+            </div>`
+          : html`<div class="room-chips">
+              ${all.map((id) => {
+                const on = rooms.includes(id);
+                const other = elsewhere(id);
+                return html`<label
+                  class="room-chip ${on ? "on" : ""}"
+                  title=${other.length ? `${this._t("także", "also")}: ${other.join(", ")}` : ""}
+                >
+                  <input
+                    type="checkbox"
+                    .checked=${on}
+                    @change=${(e: Event) => toggleRoom(id, (e.target as HTMLInputElement).checked)}
+                  />
+                  ${this._roomName(id)}${other.length ? html`<small> · ${other.join(", ")}</small>` : nothing}
+                </label>`;
+              })}
+            </div>`
+      }
+      ${
+        candidateDevs.length
+          ? html`<div class="sub-title">
+                <ha-icon icon="mdi:radiator"></ha-icon>
+                ${this._t("Odbiorniki na tym obiegu (głowice, termostaty)", "Receivers on this circuit (TRVs, thermostats)")}
+              </div>
+              <div class="room-chips">
+                ${candidateDevs.map((d) => {
+                  const room = this._roomOfDevice(d);
+                  return html`<label class="room-chip dev ${devices.includes(d) ? "on" : ""}">
+                    <input
+                      type="checkbox"
+                      .checked=${devices.includes(d)}
+                      @change=${(e: Event) => toggleDev(d, (e.target as HTMLInputElement).checked)}
+                    />
+                    ${this._friendly(d)}${room ? html`<small> · ${this._roomName(room)}</small>` : nothing}
+                  </label>`;
+                })}
+              </div>`
+          : nothing
+      }
+      ${this._picker(
+        this._t("Dodaj inny odbiornik (climate.*)", "Add another receiver (climate.*)"),
+        "",
+        ["climate"],
+        (v) => {
+          if (v) toggleDev(v, true);
+        },
+      )}
+    </div>`;
+  }
+
+  /** Underfloor thermostats belong to underfloor/wall circuits, TRVs to the others. */
+  private _fitsCircuit(entityId: string, c: SchematicCircuit): boolean {
+    const lowTemp = c.emitter === "ufh" || c.emitter === "wall";
+    const ufhDev = this._isUnderfloorDevice(entityId);
+    const anyOtherKind = !(
+      this.rooms &&
+      Object.values(this.rooms).some((r) => (r.devices ?? []).some((d) => d.entity_id === entityId))
+    );
+    return anyOtherKind || ufhDev === lowTemp;
+  }
+
   private _renderSelected(s: Schematic): TemplateResult | typeof nothing {
     const sel = this._selected;
     if (!sel) {
@@ -1847,21 +2334,20 @@ export class RsBoilerSchematic extends LitElement {
           .map((k) =>
             this._picker(
               CIRC_ELEMENTS[k][T],
-              c.entities?.[k] ?? "",
+              this._circEntity(c, k),
               CIRC_ELEMENTS[k].domains,
-              (v) => {
-                const entities = { ...(c.entities ?? {}) };
-                if (v) entities[k] = v;
-                else delete entities[k];
-                this._updCircuit(c.id, { entities });
-              },
-              c.emitter === "ufh" && (k === "pump" || k === "supply")
-                ? ((k === "pump"
-                    ? this.plant.ufh_pump_entity
-                    : this.plant.ufh_supply_temp_sensor) ?? "")
-                : "",
+              (v) => this._setCircEntity(c, k, v),
             ),
           )}
+        ${
+          this._isMainUfh(c, s)
+            ? html`<div class="row2">
+                ${this._numField({ field: "ufh_min_supply_temp", pl: "Min. zasilanie podłogówki", en: "UFH min supply", unit: "°C", min: 15, max: 45, step: 1 })}
+                ${this._numField({ field: "ufh_max_supply_temp", pl: "Maks. (wyłączenie pompy)", en: "Max (pump cut-off)", unit: "°C", min: 25, max: 60, step: 1 })}
+              </div>`
+            : nothing
+        }
+        ${this._renderCircuitRooms(c)}
       </div>`;
     }
     const key = sel as ElementKey;
@@ -1883,14 +2369,9 @@ export class RsBoilerSchematic extends LitElement {
         <ha-icon icon="mdi:link-variant"></ha-icon><strong>${meta[T]}</strong>
       </div>
       ${[key, ...extra].map((k) =>
-        this._picker(
-          ELEMENTS[k][T],
-          s.bindings[k] ?? "",
-          ELEMENTS[k].domains,
-          (v) => this._bind(k, v),
-          this._fallbackEntity(k),
-        ),
+        this._picker(ELEMENTS[k][T], this._entity(k), ELEMENTS[k].domains, (v) => this._bind(k, v)),
       )}
+      ${this._renderExtras(key === "dhw_pump" || key === "dhw_diverter" ? "dhw_tank" : key)}
       ${this._elementOptions(key, s)}
     </div>`;
   }
@@ -2045,7 +2526,6 @@ export class RsBoilerSchematic extends LitElement {
             ["retort", this._t("retortowy / ekogroszek", "retort / pea coal")],
             ["manual", this._t("zasypowy (drewno/węgiel)", "manual-fed (wood/coal)")],
             ["gas", this._t("gazowy", "gas")],
-            ["oil", this._t("olejowy", "oil")],
             ["electric", this._t("elektryczny", "electric")],
             ["heat_pump", this._t("pompa ciepła", "heat pump")],
             ["fireplace", this._t("kominek z płaszczem", "water-jacket fireplace")],
@@ -2208,6 +2688,13 @@ export class RsBoilerSchematic extends LitElement {
                   >${this._emitterName(c.emitter)} ·
                   ${this._mixingOptions().find(([m]) => m === c.mixing)?.[1]}</span
                 >
+                <span class="circ-rooms"
+                  >${
+                    (c.rooms ?? []).length
+                      ? (c.rooms ?? []).map((r) => this._roomName(r)).join(", ")
+                      : this._t("brak przypisanych pokoi", "no rooms assigned")
+                  }</span
+                >
               </button>`,
           )}
         </div>
@@ -2254,6 +2741,10 @@ export class RsBoilerSchematic extends LitElement {
           ${lv.power > 0 && lv.burning ? html`<span class="chip">${this._t("moc", "power")} ${fmt(lv.power)}%</span>` : nothing}
           ${this.live?.current_thermal_kw ? html`<span class="chip">${fmt(this.live.current_thermal_kw, 1)} kW</span>` : nothing}
           ${lv.supply != null ? html`<span class="chip">▲ ${fmt(lv.supply, 1)}° / ▼ ${fmt(lv.ret, 1)}°</span>` : nothing}
+          ${this.live?.delta_t != null ? html`<span class="chip ${this.live.low_return_warning ? "warn" : ""}">ΔT ${fmt(this.live.delta_t, 1)} K</span>` : nothing}
+          ${this.live?.flow_rate_l_min ? html`<span class="chip">${fmt(this.live.flow_rate_l_min, 1)} l/min</span>` : nothing}
+          ${this.live?.feeder_duty_pct != null ? html`<span class="chip">${this._t("podajnik", "feeder")} ${fmt(this.live.feeder_duty_pct)}%</span>` : nothing}
+          ${(this.live?.demanding_rooms?.length ?? 0) > 0 ? html`<span class="chip on"><span class="dot"></span>${this._t("grzeje pokoi", "rooms heating")}: ${this.live!.demanding_rooms.length}</span>` : nothing}
           ${lv.dhw != null && s.dhw !== "none" ? html`<span class="chip">${this._t("CWU", "DHW")} ${fmt(lv.dhw, 1)}°</span>` : nothing}
           <span class="spacer"></span>
           ${
@@ -3078,6 +3569,70 @@ export class RsBoilerSchematic extends LitElement {
       }
       .cap {
         fill: var(--sch-dim);
+      }
+      .emit-hot {
+        fill: rgba(255, 112, 67, 0.12);
+        stroke: #ff7043;
+        stroke-width: 2;
+        stroke-dasharray: 5 4;
+      }
+      .lbl.rooms {
+        font-size: 11px;
+        fill: var(--sch-ink);
+      }
+      .lbl.rooms.hot {
+        fill: #e64a19;
+        font-weight: 600;
+      }
+      .lbl.rooms.empty {
+        fill: var(--primary-color);
+        font-style: italic;
+      }
+      .chip.warn {
+        background: rgba(255, 152, 0, 0.18);
+      }
+      .rooms-box {
+        border-top: 1px solid var(--divider-color);
+        padding-top: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .sub-title {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 500;
+        font-size: 12px;
+      }
+      .sub-title ha-icon {
+        --mdc-icon-size: 16px;
+        color: var(--secondary-text-color);
+      }
+      .room-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      .room-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 8px 3px 4px;
+        border: 1px solid var(--divider-color);
+        border-radius: 999px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .room-chip.on {
+        border-color: var(--primary-color);
+        background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.1);
+      }
+      .room-chip input {
+        margin: 0;
+      }
+      .room-chip small {
+        color: var(--secondary-text-color);
       }
       .tee {
         stroke: var(--sch-bg);

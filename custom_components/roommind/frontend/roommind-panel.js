@@ -10224,7 +10224,7 @@
         color: var(--secondary-text-color);
         font-size: 14px;
       }
-    `]}};I([D({attribute:!1})],Tc.prototype,`hass`,void 0),I([D({type:Object})],Tc.prototype,`rooms`,void 0),I([D({attribute:!1})],Tc.prototype,`heatPlants`,void 0),I([D({attribute:!1})],Tc.prototype,`heatPlantsLive`,void 0),I([D()],Tc.prototype,`initialRoom`,void 0),I([D()],Tc.prototype,`controlMode`,void 0),I([O()],Tc.prototype,`_section`,void 0),I([O()],Tc.prototype,`_selectedRoom`,void 0),I([O()],Tc.prototype,`_rangeStart`,void 0),I([O()],Tc.prototype,`_rangeEnd`,void 0),I([O()],Tc.prototype,`_data`,void 0),I([O()],Tc.prototype,`_boilerData`,void 0),I([O()],Tc.prototype,`_chartAnchor`,void 0),I([O()],Tc.prototype,`_loading`,void 0),I([O()],Tc.prototype,`_boilerLoading`,void 0),I([O()],Tc.prototype,`_activeQuick`,void 0),Tc=I([E(`rs-analytics`)],Tc);var Ec=0;function Dc(){return Ec+=1,`c${Date.now().toString(36)}${Ec}`}var Oc=()=>({id:Dc(),name:`Grzejniki`,emitter:`radiators`,mixing:`none`,pump:`supply`}),kc=()=>({id:Dc(),name:`Podłogówka`,emitter:`ufh`,mixing:`valve3_motor`,pump:`supply`}),Ac=[{id:`galmet_glaxia`,labelPl:`Galmet Glaxia (pellet, podajnik z lewej)`,labelEn:`Galmet Glaxia (pellet, feeder on the left)`,descPl:`Kocioł na pellet z zasobnikiem i podajnikiem ślimakowym po lewej, wentylator, zawór 4D, bojler CWU z pompą ładującą, grzejniki + podłogówka na zaworze 3D.`,descEn:`Pellet boiler with hopper and screw feeder on the left, blower, 4-way valve, DHW tank with charging pump, radiators + UFH on a 3-way valve.`,value:{body:`pellet`,feeder_side:`left`,feeder_kind:`screw`,show_blower:!0,boiler_pump:`supply`,return_protection:`valve4`,separation:`none`,dhw:`coil_tank`,dhw_connection:`boiler`,dhw_priority:`pump`,expansion:`closed`,safety_cooling:!0}},{id:`retort_right`,labelPl:`Ekogroszek retortowy (podajnik z prawej)`,labelEn:`Retort pea-coal boiler (feeder on the right)`,descPl:`Podajnik retortowy z prawej, pompa przewałowa jako ochrona powrotu, układ otwarty.`,descEn:`Retort feeder on the right, bypass pump as return protection, open vented system.`,value:{body:`retort`,feeder_side:`right`,feeder_kind:`screw`,show_blower:!0,boiler_pump:`supply`,return_protection:`bypass_pump`,separation:`none`,expansion:`open`,dhw:`coil_tank`,dhw_connection:`boiler`}},{id:`manual_buffer`,labelPl:`Zasypowy + bufor (Laddomat)`,labelEn:`Manual-fed boiler + buffer (Laddomat)`,descPl:`Kocioł zasypowy, zawór termostatyczny na powrocie, bufor z grzałką, CWU z wężownicy w buforze.`,descEn:`Manually fed boiler, thermostatic return valve, buffer tank with heater, DHW from a coil in the buffer.`,value:{body:`manual`,feeder_side:`none`,show_blower:!0,boiler_pump:`return`,return_protection:`valve3_thermo`,separation:`buffer`,buffer_heater:!0,dhw:`buffer_coil`,expansion:`closed`}},{id:`gas_separator`,labelPl:`Gaz + sprzęgło hydrauliczne`,labelEn:`Gas boiler + hydraulic separator`,descPl:`Kocioł gazowy, sprzęgło, obiegi z własnymi pompami, CWU przez zawór przełączający.`,descEn:`Gas boiler, hydraulic separator, circuits with own pumps, DHW via diverter valve.`,value:{body:`gas`,feeder_side:`none`,show_blower:!1,boiler_pump:`supply`,return_protection:`none`,separation:`hydraulic_separator`,dhw:`coil_tank`,dhw_connection:`boiler`,dhw_priority:`diverter`,expansion:`closed`,safety_cooling:!1}},{id:`heat_pump_buffer`,labelPl:`Pompa ciepła + bufor + solar`,labelEn:`Heat pump + buffer + solar`,descPl:`Pompa ciepła ładująca bufor, kolektory słoneczne na CWU (dwie wężownice).`,descEn:`Heat pump charging a buffer, solar collectors on a dual-coil DHW tank.`,value:{body:`heat_pump`,feeder_side:`none`,show_blower:!1,show_chimney:!1,boiler_pump:`supply`,return_protection:`none`,separation:`buffer`,dhw:`dual_coil_tank`,dhw_connection:`boiler`,dhw_priority:`diverter`,solar:`dhw`,safety_cooling:!1}},{id:`pellet_fireplace`,labelPl:`Pellet + kominek z płaszczem → bufor`,labelEn:`Pellet + water-jacket fireplace → buffer`,descPl:`Kocioł pelletowy z zaworem termostatycznym, kominek z płaszczem dogrzewający bufor.`,descEn:`Pellet boiler with thermostatic valve, water-jacket fireplace feeding the buffer.`,value:{body:`pellet`,feeder_side:`left`,feeder_kind:`screw`,return_protection:`valve3_thermo`,separation:`buffer`,second_source:`fireplace`,second_target:`buffer`,dhw:`coil_tank`,dhw_connection:`header`,dhw_priority:`pump`}}];function jc(e){switch(e?.plant_type){case`pellet_boiler`:return`pellet`;case`coal_boiler`:return`retort`;case`wood_boiler`:return`manual`;case`fireplace`:return`fireplace`;case`gas_boiler`:return`gas`;case`electric_heater`:return`electric`;case`heat_pump`:case`air_heater`:return`heat_pump`;default:return`pellet`}}function Mc(e){let t=[Oc()];return(e?.ufh_pump_entity||e?.ufh_supply_temp_sensor)&&t.push(kc()),t}var Nc=(e,t,n)=>typeof e==`string`&&t.includes(e)?e:n,Pc=[`pellet`,`retort`,`manual`,`gas`,`oil`,`electric`,`heat_pump`,`fireplace`],Fc=[`left`,`right`,`none`],Ic=[`screw`,`external_tank`,`vacuum`],Lc=[`supply`,`return`,`none`],Rc=[`none`,`valve4`,`valve3_thermo`,`valve3_motor`,`bypass_pump`],zc=[`none`,`hydraulic_separator`,`plate_hx`,`buffer`],Bc=[`none`,`coil_tank`,`dual_coil_tank`,`tank_in_tank`,`plate_instant`,`buffer_coil`,`electric_only`],Vc=[`boiler`,`header`],Hc=[`pump`,`diverter`,`none`],Uc=[`open`,`closed`],Wc=[`none`,`dhw`,`buffer`],Gc=[`none`,`fireplace`,`heat_pump`,`electric`,`gas`],Kc=[`buffer`,`separator`,`header`],qc=[`radiators`,`ufh`,`wall`,`fancoil`,`air_heater`,`pool`,`garage`,`other`],Jc=[`none`,`valve3_motor`,`valve4_motor`,`valve3_thermo`,`manual`];function Yc(e,t){let n=e&&typeof e==`object`?e:{},r=Object.keys(n).length>0,i=Nc(n.body,Pc,jc(t)),a=i===`pellet`||i===`retort`,o=a||i===`manual`||i===`fireplace`,s=Array.isArray(n.circuits)?n.circuits:null,c=s?s.filter(e=>!!e&&typeof e==`object`).map(e=>({id:typeof e.id==`string`&&e.id?e.id:Dc(),name:typeof e.name==`string`?e.name:``,emitter:Nc(e.emitter,qc,`radiators`),mixing:Nc(e.mixing,Jc,`none`),pump:Nc(e.pump,Lc,`supply`),entities:Object.fromEntries(Object.entries(e.entities&&typeof e.entities==`object`?e.entities:{}).filter(e=>typeof e[1]==`string`&&!!e[1]))})):Mc(t),l=!!(t?.dhw_temp_sensor||t?.dhw_pump_entity),u={};if(n.bindings&&typeof n.bindings==`object`)for(let[e,t]of Object.entries(n.bindings))typeof t==`string`&&t&&(u[e]=t);return{version:1,preset:typeof n.preset==`string`?n.preset:void 0,body:i,feeder_side:Nc(n.feeder_side,Fc,a?`left`:`none`),feeder_kind:Nc(n.feeder_kind,Ic,`screw`),show_blower:typeof n.show_blower==`boolean`?n.show_blower:o||i===`oil`,show_chimney:typeof n.show_chimney==`boolean`?n.show_chimney:i!==`heat_pump`&&i!==`electric`,expansion:Nc(n.expansion,Uc,`closed`),safety_cooling:typeof n.safety_cooling==`boolean`?n.safety_cooling:o,boiler_pump:Nc(n.boiler_pump,Lc,`supply`),return_protection:Nc(n.return_protection,Rc,o?`valve4`:`none`),separation:Nc(n.separation,zc,`none`),buffer_volume_l:typeof n.buffer_volume_l==`number`&&n.buffer_volume_l>0?n.buffer_volume_l:500,buffer_heater:!!n.buffer_heater,secondary_pump:typeof n.secondary_pump!=`boolean`||n.secondary_pump,dhw:Nc(n.dhw,Bc,r||l?`coil_tank`:`none`),dhw_connection:Nc(n.dhw_connection,Vc,`boiler`),dhw_priority:Nc(n.dhw_priority,Hc,`pump`),dhw_circulation:typeof n.dhw_circulation==`boolean`?n.dhw_circulation:!!t?.dhw_circulation_pump_entity,dhw_heater:!!n.dhw_heater,solar:Nc(n.solar,Wc,`none`),second_source:Nc(n.second_source,Gc,`none`),second_target:Nc(n.second_target,Kc,`buffer`),circuits:c,bindings:u}}function Xc(e,t){let n={...e,...t.value,preset:t.id};return t.id===`galmet_glaxia`&&e.circuits.length===0&&(n.circuits=[Oc(),kc()]),n.dhw===`buffer_coil`&&n.separation!==`buffer`&&(n.separation=`buffer`),n}var Zc=e=>e.body===`pellet`||e.body===`retort`,Qc=e=>Zc(e)||e.body===`manual`||e.body===`fireplace`,$c=e=>Qc(e)||e.body===`gas`||e.body===`oil`;T(),k();var J=150,Y=470,el=600,X={boiler:{pl:`Kocioł / sterownik`,en:`Boiler / controller`,domains:[`climate`,`water_heater`,`switch`,`sensor`,`select`]},supply:{pl:`Temp. zasilania kotła`,en:`Boiler supply temp`,domains:[`sensor`]},return:{pl:`Temp. powrotu kotła`,en:`Boiler return temp`,domains:[`sensor`]},flue:{pl:`Temp. spalin (komin)`,en:`Flue gas temp`,domains:[`sensor`]},feeder:{pl:`Podajnik (ślimak)`,en:`Feeder screw`,domains:[`switch`,`binary_sensor`,`sensor`,`input_boolean`]},hopper:{pl:`Zasobnik paliwa – poziom`,en:`Fuel hopper level`,domains:[`sensor`,`number`,`input_number`]},blower:{pl:`Wentylator nadmuchu`,en:`Combustion blower`,domains:[`sensor`,`fan`,`number`,`switch`]},boiler_pump:{pl:`Pompa kotłowa (CO)`,en:`Boiler pump`,domains:[`switch`,`binary_sensor`,`sensor`,`fan`,`input_boolean`]},rp_valve:{pl:`Zawór ochrony powrotu`,en:`Return protection valve`,domains:[`number`,`sensor`,`valve`,`cover`,`input_number`]},rp_pump:{pl:`Pompa przewałowa`,en:`Bypass pump`,domains:[`switch`,`binary_sensor`,`sensor`,`input_boolean`]},sep_top:{pl:`Bufor/sprzęgło – góra`,en:`Buffer/separator top`,domains:[`sensor`]},sep_bottom:{pl:`Bufor/sprzęgło – dół`,en:`Buffer/separator bottom`,domains:[`sensor`]},sep_pump:{pl:`Pompa strony wtórnej`,en:`Secondary pump`,domains:[`switch`,`binary_sensor`,`sensor`,`input_boolean`]},dhw_tank:{pl:`Zasobnik CWU – temp.`,en:`DHW tank temp`,domains:[`sensor`,`water_heater`]},dhw_pump:{pl:`Pompa ładująca CWU`,en:`DHW charging pump`,domains:[`switch`,`binary_sensor`,`sensor`,`input_boolean`]},dhw_diverter:{pl:`Zawór przełączający CWU`,en:`DHW diverter valve`,domains:[`switch`,`binary_sensor`,`valve`,`sensor`]},dhw_circ:{pl:`Pompa cyrkulacji CWU`,en:`DHW circulation pump`,domains:[`switch`,`binary_sensor`,`sensor`,`input_boolean`]},dhw_heater:{pl:`Grzałka CWU`,en:`DHW electric heater`,domains:[`switch`,`binary_sensor`,`sensor`]},buffer_heater:{pl:`Grzałka bufora`,en:`Buffer electric heater`,domains:[`switch`,`binary_sensor`,`sensor`]},solar_temp:{pl:`Kolektor – temp.`,en:`Solar collector temp`,domains:[`sensor`]},solar_pump:{pl:`Pompa solarna`,en:`Solar pump`,domains:[`switch`,`binary_sensor`,`sensor`]},second_temp:{pl:`Drugie źródło – temp.`,en:`Second source temp`,domains:[`sensor`,`climate`,`water_heater`]},second_pump:{pl:`Drugie źródło – pompa`,en:`Second source pump`,domains:[`switch`,`binary_sensor`,`sensor`]},sys_supply:{pl:`Zasilanie instalacji (za zaworem)`,en:`System supply (after valve)`,domains:[`sensor`]},sys_return:{pl:`Powrót z instalacji`,en:`System return`,domains:[`sensor`]},boiler_room:{pl:`Temp. kotłowni`,en:`Boiler room temp`,domains:[`sensor`]}},tl={pump:{pl:`Pompa obiegu`,en:`Circuit pump`,domains:[`switch`,`binary_sensor`,`sensor`,`input_boolean`,`fan`]},valve:{pl:`Zawór mieszający / siłownik`,en:`Mixing valve / actuator`,domains:[`number`,`sensor`,`valve`,`cover`,`input_number`,`climate`]},supply:{pl:`Temp. zasilania obiegu`,en:`Circuit supply temp`,domains:[`sensor`]},return:{pl:`Temp. powrotu obiegu`,en:`Circuit return temp`,domains:[`sensor`]}},nl=new Set([`on`,`heat`,`heating`,`open`,`opening`,`running`,`active`,`auto`,`true`]),rl=[[15,[21,101,192]],[30,[30,136,229]],[40,[92,107,192]],[48,[142,36,170]],[56,[216,27,96]],[64,[244,81,30]],[75,[229,57,53]]];function Z(e,t){if(e==null||Number.isNaN(e))return t;if(e<=rl[0][0])return`rgb(${rl[0][1].join(`,`)})`;for(let t=1;t<rl.length;t++){let[n,r]=rl[t];if(e<=n){let[i,a]=rl[t-1],o=(e-i)/(n-i);return`rgb(${a.map((e,t)=>Math.round(e+(r[t]-e)*o)).join(`,`)})`}}return`rgb(${rl[rl.length-1][1].join(`,`)})`}var il=(e,t=0)=>e==null||Number.isNaN(e)?`--`:e.toFixed(t),al=class extends w{constructor(...e){super(...e),this._editing=!1,this._draft=null,this._selected=null,this._big=!1}get _isPl(){return(this.hass?.language??`en`).toLowerCase().startsWith(`pl`)}_t(e,t){return this._isPl?e:t}get _s(){return this._draft??Yc(this.plant?.schematic,this.plant)}_fallbackEntity(e){let t=this.plant;return{boiler:t.source_entity,supply:t.supply_temp_sensor,return:t.return_temp_sensor,flue:t.flue_temp_sensor,feeder:t.feeder_entity||t.feeder_temp_sensor,hopper:t.hopper_level_sensor,blower:t.blower_sensor,boiler_pump:t.ch_pump_entity,dhw_tank:t.dhw_temp_sensor,dhw_pump:t.dhw_pump_entity,dhw_circ:t.dhw_circulation_pump_entity,boiler_room:t.boiler_room_temp_sensor}[e]??``}_entity(e){return this._s.bindings[e]||this._fallbackEntity(e)}_circEntity(e,t){let n=e.entities?.[t];if(n)return n;if(e.emitter===`ufh`){if(t===`pump`)return this.plant.ufh_pump_entity??``;if(t===`supply`)return this.plant.ufh_supply_temp_sensor??``}return``}_num(e){if(!e)return null;let t=this.hass?.states?.[e];if(!t)return null;let n=t.attributes?.current_temperature,r=parseFloat(typeof n==`number`?String(n):t.state);return Number.isFinite(r)?r:null}_on(e){if(!e)return null;let t=this.hass?.states?.[e];if(!t)return null;let n=String(t.state).toLowerCase();if(nl.has(n))return!0;let r=parseFloat(n);return Number.isFinite(r)?r>0:!1}_circFlow(e,t){let n=this._circEntity(e,`pump`);return this._on(n)??(e.pump===`none`?t:e.emitter===`ufh`&&this.live?.ufh_pump_active!=null?!!this.live.ufh_pump_active:!!this.live?.ch_pump_active)}_computeLive(e){let t=this.live,n=(e,t)=>this._num(this._entity(e))??t??null,r=(e,t)=>this._on(this._entity(e))??t,i=n(`supply`,t?.supply_temp),a=n(`return`,t?.return_temp),o=t?.state??`idle`,s=o===`hold`||!!t?.in_fire_hold,c=!!t?.source_active||o===`heating`||o===`dhw`||o===`heating_and_dhw`||o===`active`,l=e.boiler_pump===`none`?c:r(`boiler_pump`,!!t?.ch_pump_active),u=l,d=r(`rp_pump`,u),f=r(`sep_pump`,u),p=e.circuits.some(e=>this._circFlow(e,!1)),m=e.separation===`none`?u||p:f||p,h=n(`sys_supply`,null)??i,g=n(`sys_return`,null)??a,_=e.separation===`none`?h:n(`sep_top`,null)??h,v=e.separation===`none`?g:n(`sep_bottom`,null)??g,y=!!t?.dhw_pump_active||o===`dhw`||o===`heating_and_dhw`,ee=e.dhw_priority===`diverter`?r(`dhw_diverter`,y):r(`dhw_pump`,y),te=r(`feeder`,!!t?.feeder_active),ne=n(`blower`,t?.blower_pct??null),re=ne==null?c:ne>0;return{supply:i,ret:a,sysSupply:h,sysReturn:g,secSupply:_,secReturn:v,dhw:n(`dhw_tank`,t?.dhw_temp),flue:n(`flue`,t?.flue_temp),feeder:t?.feeder_temp??null,burning:c,hold:s,power:t?.mean_power_pct??(c?60:0),feederOn:te,blowerOn:re,blowerPct:ne,hopperPct:n(`hopper`,t?.hopper_pct??null),hopperKg:t?.fuel_remaining_kg??null,primaryFlow:u,systemFlow:m,secondaryFlow:m,dhwFlow:ee,circFlow:r(`dhw_circ`,!!t?.dhw_circulation_pump_active),solarFlow:r(`solar_pump`,!1),secondFlow:r(`second_pump`,!1),boilerPumpOn:l,rpPumpOn:d,sepPumpOn:f}}_onEl(e){if(this._editing){this._selected=this._selected===e?null:e;return}let t=``;if(e.startsWith(`circ:`)){let[,n,r]=e.split(`:`),i=this._s.circuits.find(e=>e.id===n);i&&(t=this._circEntity(i,r||`pump`)||this._circEntity(i,`supply`)||this._circEntity(i,`pump`)||this._circEntity(i,`valve`))}else t=this._entity(e);t&&Rn(this,t)}_startEdit(){this._draft=structuredClone(Yc(this.plant?.schematic,this.plant)),this._editing=!0,this._selected=null}_cancelEdit(){this._draft=null,this._editing=!1,this._selected=null}_save(){if(!this._draft)return;this.dispatchEvent(new CustomEvent(`schematic-save`,{detail:{plantId:this.plant.id,schematic:this._draft},bubbles:!0,composed:!0})),this._editing=!1,this._selected=null;let e=this._draft;this._draft=null,this.plant={...this.plant,schematic:e}}_upd(e){this._draft&&={...this._draft,...e}}_bind(e,t){if(!this._draft)return;let n={...this._draft.bindings};t?n[e]=t:delete n[e],this._upd({bindings:n})}_updCircuit(e,t){this._draft&&this._upd({circuits:this._draft.circuits.map(n=>n.id===e?{...n,...t}:n)})}_addCircuit(e){if(!this._draft)return;let t={radiators:this._t(`Grzejniki`,`Radiators`),ufh:this._t(`Podłogówka`,`Underfloor`),wall:this._t(`Ogrzewanie ścienne`,`Wall heating`),fancoil:this._t(`Klimakonwektor`,`Fan coil`),air_heater:this._t(`Nagrzewnica`,`Air heater`),pool:this._t(`Basen`,`Pool`),garage:this._t(`Garaż`,`Garage`),other:this._t(`Obieg`,`Circuit`)},n=e===`ufh`||e===`wall`,r={id:Dc(),name:t[e],emitter:e,mixing:n?`valve3_motor`:`none`,pump:`supply`,entities:{}};this._upd({circuits:[...this._draft.circuits,r]}),this._selected=`circ:${r.id}`}_moveCircuit(e,t){if(!this._draft)return;let n=[...this._draft.circuits],r=n.findIndex(t=>t.id===e),i=r+t;r<0||i<0||i>=n.length||([n[r],n[i]]=[n[i],n[r]],this._upd({circuits:n}))}_removeCircuit(e){this._draft&&(this._upd({circuits:this._draft.circuits.filter(t=>t.id!==e)}),this._selected=null)}_pipe(e,t,n,r={}){let i=r.w??7;return S`
+    `]}};I([D({attribute:!1})],Tc.prototype,`hass`,void 0),I([D({type:Object})],Tc.prototype,`rooms`,void 0),I([D({attribute:!1})],Tc.prototype,`heatPlants`,void 0),I([D({attribute:!1})],Tc.prototype,`heatPlantsLive`,void 0),I([D()],Tc.prototype,`initialRoom`,void 0),I([D()],Tc.prototype,`controlMode`,void 0),I([O()],Tc.prototype,`_section`,void 0),I([O()],Tc.prototype,`_selectedRoom`,void 0),I([O()],Tc.prototype,`_rangeStart`,void 0),I([O()],Tc.prototype,`_rangeEnd`,void 0),I([O()],Tc.prototype,`_data`,void 0),I([O()],Tc.prototype,`_boilerData`,void 0),I([O()],Tc.prototype,`_chartAnchor`,void 0),I([O()],Tc.prototype,`_loading`,void 0),I([O()],Tc.prototype,`_boilerLoading`,void 0),I([O()],Tc.prototype,`_activeQuick`,void 0),Tc=I([E(`rs-analytics`)],Tc);var Ec=0;function Dc(){return Ec+=1,`c${Date.now().toString(36)}${Ec}`}var Oc=()=>({id:Dc(),name:`Grzejniki`,emitter:`radiators`,mixing:`none`,pump:`supply`}),kc=()=>({id:Dc(),name:`Podłogówka`,emitter:`ufh`,mixing:`valve3_motor`,pump:`supply`}),Ac=[{id:`galmet_glaxia`,labelPl:`Galmet Glaxia (pellet, podajnik z lewej)`,labelEn:`Galmet Glaxia (pellet, feeder on the left)`,descPl:`Kocioł na pellet z zasobnikiem i podajnikiem ślimakowym po lewej, wentylator, zawór 4D, bojler CWU z pompą ładującą, grzejniki + podłogówka na zaworze 3D.`,descEn:`Pellet boiler with hopper and screw feeder on the left, blower, 4-way valve, DHW tank with charging pump, radiators + UFH on a 3-way valve.`,value:{body:`pellet`,feeder_side:`left`,feeder_kind:`screw`,show_blower:!0,boiler_pump:`supply`,return_protection:`valve4`,separation:`none`,dhw:`coil_tank`,dhw_connection:`boiler`,dhw_priority:`pump`,expansion:`closed`,safety_cooling:!0}},{id:`retort_right`,labelPl:`Ekogroszek retortowy (podajnik z prawej)`,labelEn:`Retort pea-coal boiler (feeder on the right)`,descPl:`Podajnik retortowy z prawej, pompa przewałowa jako ochrona powrotu, układ otwarty.`,descEn:`Retort feeder on the right, bypass pump as return protection, open vented system.`,value:{body:`retort`,feeder_side:`right`,feeder_kind:`screw`,show_blower:!0,boiler_pump:`supply`,return_protection:`bypass_pump`,separation:`none`,expansion:`open`,dhw:`coil_tank`,dhw_connection:`boiler`}},{id:`manual_buffer`,labelPl:`Zasypowy + bufor (Laddomat)`,labelEn:`Manual-fed boiler + buffer (Laddomat)`,descPl:`Kocioł zasypowy, zawór termostatyczny na powrocie, bufor z grzałką, CWU z wężownicy w buforze.`,descEn:`Manually fed boiler, thermostatic return valve, buffer tank with heater, DHW from a coil in the buffer.`,value:{body:`manual`,feeder_side:`none`,show_blower:!0,boiler_pump:`return`,return_protection:`valve3_thermo`,separation:`buffer`,buffer_heater:!0,dhw:`buffer_coil`,expansion:`closed`}},{id:`gas_separator`,labelPl:`Gaz + sprzęgło hydrauliczne`,labelEn:`Gas boiler + hydraulic separator`,descPl:`Kocioł gazowy, sprzęgło, obiegi z własnymi pompami, CWU przez zawór przełączający.`,descEn:`Gas boiler, hydraulic separator, circuits with own pumps, DHW via diverter valve.`,value:{body:`gas`,feeder_side:`none`,show_blower:!1,boiler_pump:`supply`,return_protection:`none`,separation:`hydraulic_separator`,dhw:`coil_tank`,dhw_connection:`boiler`,dhw_priority:`diverter`,expansion:`closed`,safety_cooling:!1}},{id:`heat_pump_buffer`,labelPl:`Pompa ciepła + bufor + solar`,labelEn:`Heat pump + buffer + solar`,descPl:`Pompa ciepła ładująca bufor, kolektory słoneczne na CWU (dwie wężownice).`,descEn:`Heat pump charging a buffer, solar collectors on a dual-coil DHW tank.`,value:{body:`heat_pump`,feeder_side:`none`,show_blower:!1,show_chimney:!1,boiler_pump:`supply`,return_protection:`none`,separation:`buffer`,dhw:`dual_coil_tank`,dhw_connection:`boiler`,dhw_priority:`diverter`,solar:`dhw`,safety_cooling:!1}},{id:`pellet_fireplace`,labelPl:`Pellet + kominek z płaszczem → bufor`,labelEn:`Pellet + water-jacket fireplace → buffer`,descPl:`Kocioł pelletowy z zaworem termostatycznym, kominek z płaszczem dogrzewający bufor.`,descEn:`Pellet boiler with thermostatic valve, water-jacket fireplace feeding the buffer.`,value:{body:`pellet`,feeder_side:`left`,feeder_kind:`screw`,return_protection:`valve3_thermo`,separation:`buffer`,second_source:`fireplace`,second_target:`buffer`,dhw:`coil_tank`,dhw_connection:`header`,dhw_priority:`pump`}}];function jc(e){switch(e?.plant_type){case`pellet_boiler`:return`pellet`;case`coal_boiler`:return`retort`;case`wood_boiler`:return`manual`;case`fireplace`:return`fireplace`;case`gas_boiler`:return`gas`;case`electric_heater`:return`electric`;case`heat_pump`:case`air_heater`:return`heat_pump`;default:return`pellet`}}function Mc(e){let t=[Oc()];return(e?.ufh_pump_entity||e?.ufh_supply_temp_sensor)&&t.push(kc()),t}var Nc=e=>Array.isArray(e)?[...new Set(e.filter(e=>typeof e==`string`&&!!e))]:[],Pc=(e,t,n)=>typeof e==`string`&&t.includes(e)?e:n,Fc=[`pellet`,`retort`,`manual`,`gas`,`oil`,`electric`,`heat_pump`,`fireplace`],Ic=[`left`,`right`,`none`],Lc=[`screw`,`external_tank`,`vacuum`],Rc=[`supply`,`return`,`none`],zc=[`none`,`valve4`,`valve3_thermo`,`valve3_motor`,`bypass_pump`],Bc=[`none`,`hydraulic_separator`,`plate_hx`,`buffer`],Vc=[`none`,`coil_tank`,`dual_coil_tank`,`tank_in_tank`,`plate_instant`,`buffer_coil`,`electric_only`],Hc=[`boiler`,`header`],Uc=[`pump`,`diverter`,`none`],Wc=[`open`,`closed`],Gc=[`none`,`dhw`,`buffer`],Kc=[`none`,`fireplace`,`heat_pump`,`electric`,`gas`],qc=[`buffer`,`separator`,`header`],Jc=[`radiators`,`ufh`,`wall`,`fancoil`,`air_heater`,`pool`,`garage`,`other`],Yc=[`none`,`valve3_motor`,`valve4_motor`,`valve3_thermo`,`manual`];function Xc(e,t){let n=e&&typeof e==`object`?e:{},r=Object.keys(n).length>0,i=Pc(n.body,Fc,jc(t)),a=i===`pellet`||i===`retort`,o=a||i===`manual`||i===`fireplace`,s=Array.isArray(n.circuits)?n.circuits:null,c=s?s.filter(e=>!!e&&typeof e==`object`).map(e=>({id:typeof e.id==`string`&&e.id?e.id:Dc(),name:typeof e.name==`string`?e.name:``,emitter:Pc(e.emitter,Jc,`radiators`),mixing:Pc(e.mixing,Yc,`none`),pump:Pc(e.pump,Rc,`supply`),entities:Object.fromEntries(Object.entries(e.entities&&typeof e.entities==`object`?e.entities:{}).filter(e=>typeof e[1]==`string`&&!!e[1])),rooms:Nc(e.rooms),devices:Nc(e.devices)})):Mc(t),l=!!(t?.dhw_temp_sensor||t?.dhw_pump_entity),u={};if(n.bindings&&typeof n.bindings==`object`)for(let[e,t]of Object.entries(n.bindings))typeof t==`string`&&t&&(u[e]=t);return{version:1,preset:typeof n.preset==`string`?n.preset:void 0,body:i,feeder_side:Pc(n.feeder_side,Ic,a?`left`:`none`),feeder_kind:Pc(n.feeder_kind,Lc,`screw`),show_blower:typeof n.show_blower==`boolean`?n.show_blower:o||i===`oil`,show_chimney:typeof n.show_chimney==`boolean`?n.show_chimney:i!==`heat_pump`&&i!==`electric`,expansion:Pc(n.expansion,Wc,`closed`),safety_cooling:typeof n.safety_cooling==`boolean`?n.safety_cooling:o,boiler_pump:Pc(n.boiler_pump,Rc,`supply`),return_protection:Pc(n.return_protection,zc,o?`valve4`:`none`),separation:Pc(n.separation,Bc,`none`),buffer_volume_l:typeof n.buffer_volume_l==`number`&&n.buffer_volume_l>0?n.buffer_volume_l:500,buffer_heater:!!n.buffer_heater,secondary_pump:typeof n.secondary_pump!=`boolean`||n.secondary_pump,dhw:Pc(n.dhw,Vc,r||l?`coil_tank`:`none`),dhw_connection:Pc(n.dhw_connection,Hc,`boiler`),dhw_priority:Pc(n.dhw_priority,Uc,`pump`),dhw_circulation:typeof n.dhw_circulation==`boolean`?n.dhw_circulation:!!t?.dhw_circulation_pump_entity,dhw_heater:!!n.dhw_heater,solar:Pc(n.solar,Gc,`none`),second_source:Pc(n.second_source,Kc,`none`),second_target:Pc(n.second_target,qc,`buffer`),circuits:c,bindings:u}}function Zc(e,t){let n={...e,...t.value,preset:t.id};return t.id===`galmet_glaxia`&&e.circuits.length===0&&(n.circuits=[Oc(),kc()]),n.dhw===`buffer_coil`&&n.separation!==`buffer`&&(n.separation=`buffer`),n}var Qc=e=>e.body===`pellet`||e.body===`retort`,$c=e=>Qc(e)||e.body===`manual`||e.body===`fireplace`,el=e=>$c(e)||e.body===`gas`||e.body===`oil`;function tl(e){switch(e){case`pellet`:return`pellet_boiler`;case`retort`:return`coal_boiler`;case`manual`:return`wood_boiler`;case`fireplace`:return`fireplace`;case`gas`:case`oil`:return`gas_boiler`;case`electric`:return`electric_heater`;case`heat_pump`:return`heat_pump`}}function nl(e,t,n,r){if(!e.circuits.length||e.circuits.some(e=>(e.rooms?.length??0)>0||(e.devices?.length??0)>0))return e;let i=t?.assigned_rooms??[],a=t?.assigned_devices??[];if(!i.length&&!a.length)return e;let o=e.circuits.findIndex(e=>e.emitter===`ufh`||e.emitter===`wall`),s=Math.max(0,e.circuits.findIndex(e=>e.emitter!==`ufh`&&e.emitter!==`wall`)),c=e.circuits.map(e=>({...e,rooms:[],devices:[]}));for(let e of a){let t=n(e)&&o>=0?o:s;c[t].devices.push(e);let a=r(e);a&&i.includes(a)&&!c[t].rooms.includes(a)&&c[t].rooms.push(a)}for(let e of i)c.some(t=>t.rooms.includes(e))||c[s].rooms.push(e);return{...e,circuits:c}}T(),k();var J=150,Y=470,rl=600,X={boiler:{pl:`Kocioł / sterownik`,en:`Boiler / controller`,domains:[`climate`,`water_heater`,`switch`,`sensor`,`select`]},supply:{pl:`Temp. zasilania kotła`,en:`Boiler supply temp`,domains:[`sensor`]},return:{pl:`Temp. powrotu kotła`,en:`Boiler return temp`,domains:[`sensor`]},flue:{pl:`Temp. spalin (komin)`,en:`Flue gas temp`,domains:[`sensor`]},feeder:{pl:`Podajnik (ślimak)`,en:`Feeder screw`,domains:[`switch`,`binary_sensor`,`sensor`,`input_boolean`]},hopper:{pl:`Zasobnik paliwa – poziom`,en:`Fuel hopper level`,domains:[`sensor`,`number`,`input_number`]},blower:{pl:`Wentylator nadmuchu`,en:`Combustion blower`,domains:[`sensor`,`fan`,`number`,`switch`]},boiler_pump:{pl:`Pompa kotłowa (CO)`,en:`Boiler pump`,domains:[`switch`,`binary_sensor`,`sensor`,`fan`,`input_boolean`]},rp_valve:{pl:`Zawór ochrony powrotu`,en:`Return protection valve`,domains:[`number`,`sensor`,`valve`,`cover`,`input_number`]},rp_pump:{pl:`Pompa przewałowa`,en:`Bypass pump`,domains:[`switch`,`binary_sensor`,`sensor`,`input_boolean`]},sep_top:{pl:`Bufor/sprzęgło – góra`,en:`Buffer/separator top`,domains:[`sensor`]},sep_bottom:{pl:`Bufor/sprzęgło – dół`,en:`Buffer/separator bottom`,domains:[`sensor`]},sep_pump:{pl:`Pompa strony wtórnej`,en:`Secondary pump`,domains:[`switch`,`binary_sensor`,`sensor`,`input_boolean`]},dhw_tank:{pl:`Zasobnik CWU – temp.`,en:`DHW tank temp`,domains:[`sensor`,`water_heater`]},dhw_pump:{pl:`Pompa ładująca CWU`,en:`DHW charging pump`,domains:[`switch`,`binary_sensor`,`sensor`,`input_boolean`]},dhw_diverter:{pl:`Zawór przełączający CWU`,en:`DHW diverter valve`,domains:[`switch`,`binary_sensor`,`valve`,`sensor`]},dhw_circ:{pl:`Pompa cyrkulacji CWU`,en:`DHW circulation pump`,domains:[`switch`,`binary_sensor`,`sensor`,`input_boolean`]},dhw_heater:{pl:`Grzałka CWU`,en:`DHW electric heater`,domains:[`switch`,`binary_sensor`,`sensor`]},buffer_heater:{pl:`Grzałka bufora`,en:`Buffer electric heater`,domains:[`switch`,`binary_sensor`,`sensor`]},solar_temp:{pl:`Kolektor – temp.`,en:`Solar collector temp`,domains:[`sensor`]},solar_pump:{pl:`Pompa solarna`,en:`Solar pump`,domains:[`switch`,`binary_sensor`,`sensor`]},second_temp:{pl:`Drugie źródło – temp.`,en:`Second source temp`,domains:[`sensor`,`climate`,`water_heater`]},second_pump:{pl:`Drugie źródło – pompa`,en:`Second source pump`,domains:[`switch`,`binary_sensor`,`sensor`]},sys_supply:{pl:`Zasilanie instalacji (za zaworem)`,en:`System supply (after valve)`,domains:[`sensor`]},sys_return:{pl:`Powrót z instalacji`,en:`System return`,domains:[`sensor`]},boiler_room:{pl:`Temp. kotłowni`,en:`Boiler room temp`,domains:[`sensor`]}},il={pump:{pl:`Pompa obiegu`,en:`Circuit pump`,domains:[`switch`,`binary_sensor`,`sensor`,`input_boolean`,`fan`]},valve:{pl:`Zawór mieszający / siłownik`,en:`Mixing valve / actuator`,domains:[`number`,`sensor`,`valve`,`cover`,`input_number`,`climate`]},supply:{pl:`Temp. zasilania obiegu`,en:`Circuit supply temp`,domains:[`sensor`]},return:{pl:`Temp. powrotu obiegu`,en:`Circuit return temp`,domains:[`sensor`]}},al={boiler:`source_entity`,supply:`supply_temp_sensor`,return:`return_temp_sensor`,flue:`flue_temp_sensor`,feeder:`feeder_entity`,hopper:`hopper_level_sensor`,blower:`blower_sensor`,boiler_pump:`ch_pump_entity`,dhw_tank:`dhw_temp_sensor`,dhw_pump:`dhw_pump_entity`,dhw_circ:`dhw_circulation_pump_entity`,boiler_room:`boiler_room_temp_sensor`},ol={boiler:{pickers:[{field:`boiler_target_temp_entity`,pl:`Zadana temp. kotła (zapis do sterownika)`,en:`Boiler target temp (writable)`,domains:[`number`,`input_number`,`climate`,`water_heater`]},{field:`dhw_target_temp_entity`,pl:`Zadana temp. CWU (zapis do sterownika)`,en:`DHW target temp (writable)`,domains:[`number`,`input_number`,`water_heater`]}]},supply:{pickers:[{field:`flow_rate_sensor`,pl:`Przepływomierz (l/min)`,en:`Flow meter (l/min)`,domains:[`sensor`]}],numbers:[{field:`flow_rate_l_min`,pl:`Przepływ stały, gdy brak czujnika`,en:`Fixed flow without sensor`,unit:`l/min`,min:0,max:200,step:.5}]},feeder:{pickers:[{field:`feeder_temp_sensor`,pl:`Temp. podajnika`,en:`Feeder temperature`,domains:[`sensor`]},{field:`feeder_work_time_sensor`,pl:`Czas pracy podajnika (s)`,en:`Feeder work time (s)`,domains:[`sensor`,`number`,`input_number`]},{field:`feeder_pause_time_sensor`,pl:`Czas przerwy podajnika (s)`,en:`Feeder pause time (s)`,domains:[`sensor`,`number`,`input_number`]}],numbers:[{field:`feeder_work_time_s`,pl:`Praca podajnika (gdy brak czujnika)`,en:`Feeder work (no sensor)`,unit:`s`,min:0,max:600,step:1},{field:`feeder_pause_time_s`,pl:`Przerwa podajnika (gdy brak czujnika)`,en:`Feeder pause (no sensor)`,unit:`s`,min:0,max:3600,step:1}]},blower:{pickers:[{field:`blower_mode_sensor`,pl:`Tryb nadmuchu`,en:`Blower mode`,domains:[`sensor`,`select`,`input_select`]}]},boiler_pump:{numbers:[{field:`ch_pump_min_supply_temp`,pl:`Start pompy od temp. kotła`,en:`Pump start from boiler temp`,unit:`°C`,min:10,max:80,step:1},{field:`ch_pump_overrun_temp`,pl:`Wymuszenie pompy (przegrzanie) od`,en:`Forced run (overheat) from`,unit:`°C`,min:50,max:99,step:1}]},dhw_tank:{pickers:[{field:`dhw_supply_temp_sensor`,pl:`Temp. zasilania wężownicy CWU`,en:`DHW coil supply temp`,domains:[`sensor`]}],numbers:[{field:`dhw_target_temp`,pl:`Zadana CWU`,en:`DHW target`,unit:`°C`,min:30,max:75,step:1},{field:`dhw_hysteresis`,pl:`Histereza CWU`,en:`DHW hysteresis`,unit:`K`,min:1,max:15,step:.5},{field:`dhw_min_supply_delta`,pl:`Kocioł cieplejszy od CWU o min.`,en:`Boiler above DHW by at least`,unit:`K`,min:0,max:20,step:.5}]}},sl=new Set([`on`,`heat`,`heating`,`open`,`opening`,`running`,`active`,`auto`,`true`]),cl=[[15,[21,101,192]],[30,[30,136,229]],[40,[92,107,192]],[48,[142,36,170]],[56,[216,27,96]],[64,[244,81,30]],[75,[229,57,53]]];function Z(e,t){if(e==null||Number.isNaN(e))return t;if(e<=cl[0][0])return`rgb(${cl[0][1].join(`,`)})`;for(let t=1;t<cl.length;t++){let[n,r]=cl[t];if(e<=n){let[i,a]=cl[t-1],o=(e-i)/(n-i);return`rgb(${a.map((e,t)=>Math.round(e+(r[t]-e)*o)).join(`,`)})`}}return`rgb(${cl[cl.length-1][1].join(`,`)})`}var Q=(e,t=0)=>e==null||Number.isNaN(e)?`--`:e.toFixed(t),ll=class extends w{constructor(...e){super(...e),this.rooms={},this.autoEdit=!1,this._editing=!1,this._draft=null,this._selected=null,this._big=!1,this._plantDraft={}}get _isPl(){return(this.hass?.language??`en`).toLowerCase().startsWith(`pl`)}_t(e,t){return this._isPl?e:t}get _p(){return{...this.plant,...this._plantDraft}}get _s(){return this._draft??this._stored()}_stored(){return nl(Xc(this.plant?.schematic,this.plant),this.plant,e=>this._isUnderfloorDevice(e),e=>this._roomOfDevice(e))}updated(){this.autoEdit&&!this._editing&&this.plant&&(this._startEdit(),this.dispatchEvent(new CustomEvent(`schematic-edit-started`,{bubbles:!0,composed:!0})))}_roomIds(){return Object.entries(this.rooms??{}).filter(([,e])=>!e.is_outdoor).map(([e])=>e)}_roomName(e){return this.rooms?.[e]?.display_name||this.hass?.areas?.[e]?.name||e}_roomDevices(e){let t=this.rooms?.[e];return t?(t.devices?.length?t.devices.filter(e=>e.type!==`ac`).map(e=>e.entity_id):[...t.thermostats??[]]).filter(Boolean):[]}_roomOfDevice(e){for(let[t,n]of Object.entries(this.rooms??{}))if((n.devices?.map(e=>e.entity_id)??[...n.thermostats??[],...n.acs??[]]).includes(e))return t;return``}_isUnderfloorDevice(e){for(let t of Object.values(this.rooms??{})){for(let n of t.devices??[])if(n.entity_id===e)return n.heating_system_type===`underfloor`||t.heating_system_type===`underfloor`;if((t.thermostats??[]).includes(e))return t.heating_system_type===`underfloor`}return!1}_friendly(e){return this.hass?.states?.[e]?.attributes?.friendly_name||e}_isMainUfh(e,t=this._s){return e.emitter===`ufh`&&t.circuits.find(e=>e.emitter===`ufh`)?.id===e.id}_plantField(e){let t=al[e];if(!t)return``;let n=this._p[t];return typeof n==`string`&&n?n:e===`feeder`?this._p.feeder_temp_sensor??``:``}_entity(e){return al[e]?this._plantField(e)||this._s.bindings[e]||``:this._s.bindings[e]||``}_circEntity(e,t){if(this._isMainUfh(e)&&(t===`pump`||t===`supply`)){let e=t===`pump`?this._p.ufh_pump_entity:this._p.ufh_supply_temp_sensor;if(e)return e}return e.entities?.[t]??``}_setCircEntity(e,t,n){let r={...e.entities??{}};this._isMainUfh(e)&&(t===`pump`||t===`supply`)?(this._setPlant(t===`pump`?{ufh_pump_entity:n}:{ufh_supply_temp_sensor:n}),delete r[t]):n?r[t]=n:delete r[t],this._updCircuit(e.id,{entities:r})}_setPlant(e){this._plantDraft={...this._plantDraft,...e}}_num(e){if(!e)return null;let t=this.hass?.states?.[e];if(!t)return null;let n=t.attributes?.current_temperature,r=parseFloat(typeof n==`number`?String(n):t.state);return Number.isFinite(r)?r:null}_on(e){if(!e)return null;let t=this.hass?.states?.[e];if(!t)return null;let n=String(t.state).toLowerCase();if(sl.has(n))return!0;let r=parseFloat(n);return Number.isFinite(r)?r>0:!1}_circFlow(e,t){let n=this._circEntity(e,`pump`);return this._on(n)??(e.pump===`none`?t:e.emitter===`ufh`&&this.live?.ufh_pump_active!=null?!!this.live.ufh_pump_active:!!this.live?.ch_pump_active)}_computeLive(e){let t=this.live,n=(e,t)=>this._num(this._entity(e))??t??null,r=(e,t)=>this._on(this._entity(e))??t,i=n(`supply`,t?.supply_temp),a=n(`return`,t?.return_temp),o=t?.state??`idle`,s=o===`hold`||!!t?.in_fire_hold,c=!!t?.source_active||o===`heating`||o===`dhw`||o===`heating_and_dhw`||o===`active`,l=e.boiler_pump===`none`?c:r(`boiler_pump`,!!t?.ch_pump_active),u=l,d=r(`rp_pump`,u),f=r(`sep_pump`,u),p=e.circuits.some(e=>this._circFlow(e,!1)),m=e.separation===`none`?u||p:f||p,h=n(`sys_supply`,null)??i,g=n(`sys_return`,null)??a,_=e.separation===`none`?h:n(`sep_top`,null)??h,v=e.separation===`none`?g:n(`sep_bottom`,null)??g,y=!!t?.dhw_pump_active||o===`dhw`||o===`heating_and_dhw`,ee=e.dhw_priority===`diverter`?r(`dhw_diverter`,y):r(`dhw_pump`,y),te=r(`feeder`,!!t?.feeder_active),ne=n(`blower`,t?.blower_pct??null),re=ne==null?c:ne>0;return{supply:i,ret:a,sysSupply:h,sysReturn:g,secSupply:_,secReturn:v,dhw:n(`dhw_tank`,t?.dhw_temp),flue:n(`flue`,t?.flue_temp),feeder:t?.feeder_temp??null,burning:c,hold:s,power:t?.mean_power_pct??(c?60:0),feederOn:te,blowerOn:re,blowerPct:ne,hopperPct:n(`hopper`,t?.hopper_pct??null),hopperKg:t?.fuel_remaining_kg??null,primaryFlow:u,systemFlow:m,secondaryFlow:m,dhwFlow:ee,circFlow:r(`dhw_circ`,!!t?.dhw_circulation_pump_active),solarFlow:r(`solar_pump`,!1),secondFlow:r(`second_pump`,!1),boilerPumpOn:l,rpPumpOn:d,sepPumpOn:f}}_onEl(e){if(this._editing){this._selected=this._selected===e?null:e;return}let t=``;if(e.startsWith(`circ:`)){let[,n,r]=e.split(`:`),i=this._s.circuits.find(e=>e.id===n);i&&(t=this._circEntity(i,r||`pump`)||this._circEntity(i,`supply`)||this._circEntity(i,`pump`)||this._circEntity(i,`valve`))}else t=this._entity(e);t&&Rn(this,t)}_startEdit(){this._draft=structuredClone(this._stored()),this._plantDraft={},this._editing=!0,this._selected=null}_cancelEdit(){this._draft=null,this._plantDraft={},this._editing=!1,this._selected=null}_buildPatch(e){let t={...this._plantDraft},n={...e.bindings};for(let[e,r]of Object.entries(al))n[e]&&(r in t||(t[r]=n[e]),delete n[e]);let r=new Set,i=new Set;for(let t of e.circuits)(t.rooms??[]).forEach(e=>r.add(e)),(t.devices??[]).forEach(e=>i.add(e));return t.assigned_rooms=[...r],t.assigned_devices=[...i],t.plant_type=tl(e.body),t.schematic={...e,bindings:n},t}_save(){if(!this._draft)return;let e=this._buildPatch(this._draft);this.dispatchEvent(new CustomEvent(`schematic-save`,{detail:{plantId:this.plant.id,patch:e},bubbles:!0,composed:!0})),this._editing=!1,this._selected=null,this._draft=null,this._plantDraft={},this.plant={...this.plant,...e}}_upd(e){this._draft&&={...this._draft,...e}}_bind(e,t){if(!this._draft)return;let n=al[e];if(n){if(this._setPlant({[n]:t}),this._draft.bindings[e]){let t={...this._draft.bindings};delete t[e],this._upd({bindings:t})}return}let r={...this._draft.bindings};t?r[e]=t:delete r[e],this._upd({bindings:r})}_updCircuit(e,t){this._draft&&this._upd({circuits:this._draft.circuits.map(n=>n.id===e?{...n,...t}:n)})}_addCircuit(e){if(!this._draft)return;let t={radiators:this._t(`Grzejniki`,`Radiators`),ufh:this._t(`Podłogówka`,`Underfloor`),wall:this._t(`Ogrzewanie ścienne`,`Wall heating`),fancoil:this._t(`Klimakonwektor`,`Fan coil`),air_heater:this._t(`Nagrzewnica`,`Air heater`),pool:this._t(`Basen`,`Pool`),garage:this._t(`Garaż`,`Garage`),other:this._t(`Obieg`,`Circuit`)},n=e===`ufh`||e===`wall`,r={id:Dc(),name:t[e],emitter:e,mixing:n?`valve3_motor`:`none`,pump:`supply`,entities:{}};this._upd({circuits:[...this._draft.circuits,r]}),this._selected=`circ:${r.id}`}_moveCircuit(e,t){if(!this._draft)return;let n=[...this._draft.circuits],r=n.findIndex(t=>t.id===e),i=r+t;r<0||i<0||i>=n.length||([n[r],n[i]]=[n[i],n[r]],this._upd({circuits:n}))}_removeCircuit(e){this._draft&&(this._upd({circuits:this._draft.circuits.filter(t=>t.id!==e)}),this._selected=null)}_pipe(e,t,n,r={}){let i=r.w??7;return S`
       ${r.over?S`<path d=${e} class="halo" stroke-width=${i+8}></path>`:C}
       <path d=${e} class="pipe ${r.dashed?`dashed`:``}" stroke=${t} stroke-width=${i}></path>
       ${n?S`<path d=${e} class="flow" stroke-width=${Math.max(2,i-4)}></path>`:C}
@@ -10235,7 +10235,7 @@
     </g>`}_hasEntityFor(e){if(e.startsWith(`circ:`)){let[,t]=e.split(`:`),n=this._s.circuits.find(e=>e.id===t);return!!n&&[`pump`,`valve`,`supply`,`return`].some(e=>!!this._circEntity(n,e))}return!!this._entity(e)}_pill(e,t,n,r=``){let i=Math.max(30,n.length*6.6+12);return S`<g class="pill ${r}">
       <rect x=${e-i/2} y=${t-10} width=${i} height="20" rx="10"></rect>
       <text x=${e} y=${t+4} text-anchor="middle">${n}</text>
-    </g>`}_tempPill(e,t,n,r=``){return n==null?C:this._pill(e,t,`${il(n,+(n<100))}°`,r)}_label(e,t,n,r=`middle`,i=``){return S`<text class="lbl halo-text ${i}" x=${e} y=${t} text-anchor=${r}>${n}</text>`}_pump(e,t,n,r){let i={right:0,down:90,left:180,up:270}[n];return S`<g class="pump ${r?`on`:``}" transform="translate(${e} ${t})">
+    </g>`}_tempPill(e,t,n,r=``){return n==null?C:this._pill(e,t,`${Q(n,+(n<100))}°`,r)}_label(e,t,n,r=`middle`,i=``){return S`<text class="lbl halo-text ${i}" x=${e} y=${t} text-anchor=${r}>${n}</text>`}_pump(e,t,n,r){let i={right:0,down:90,left:180,up:270}[n];return S`<g class="pump ${r?`on`:``}" transform="translate(${e} ${t})">
       <circle r="14" class="pump-body"></circle>
       <g class=${r?`spin`:``}>
         <path d="M0 -9 L0 9 M-9 0 L9 0" class="impeller"></path>
@@ -10249,7 +10249,7 @@
                <circle cx=${d} cy=${f} r="6" class="bulb"></circle>`:i===`manual`?S`<line x1="0" y1="0" x2=${d} y2=${f} class="stem"></line>
                  <line x1=${d-8} y1=${f} x2=${d+8} y2=${f} class="stem" stroke-width="3"></line>`:C}
       ${a==null?C:S`<text x=${n===`h`?0:d+(d>=0?14:-14)} y=${n===`h`?f+(f>0?22:-14):4}
-              class="pos-txt" text-anchor=${n===`h`?`middle`:d>=0?`start`:`end`}>${il(a)}%</text>`}
+              class="pos-txt" text-anchor=${n===`h`?`middle`:d>=0?`start`:`end`}>${Q(a)}%</text>`}
     </g>`}_drawHopper(e,t,n,r,i){let a=i.feeder_kind===`external_tank`?175:150,o=e+12,s=e+(i.feeder_kind===`external_tank`?150:122),c=(o+s)/2,l=`M${o} 250 L${s} 250 L${s} 385 L${c+16} 440 L${c-16} 440 L${o} 385 Z`,u=r.hopperPct,d=u==null?440:440-190*Math.max(0,Math.min(100,u))/100,f=`hop-${this.plant.id}`,p=t===`left`?n+32:n+108,m=t===`left`?c-30:p,h=t===`left`?p:c+30,g=t===`left`?m-28:h,_=``;for(let e=m+4;e<h-4;e+=10)_+=`M${e} 441 L${e+5} 455 `;let v=i.feeder_kind===`vacuum`,y=S`
       <defs><clipPath id=${f}><path d=${l}></path></clipPath></defs>
       <path d=${l} class="hopper"></path>
@@ -10259,25 +10259,25 @@
             </g>`}
       <rect x=${o-4} y=${240} width=${s-o+8} height="10" rx="3" class="lid"></rect>
       ${this._label(c,232,v?this._t(`Zasobnik (ssawa)`,`Hopper (vacuum)`):i.feeder_kind===`external_tank`?this._t(`Zasobnik zewnętrzny`,`External hopper`):this._t(`Zasobnik`,`Hopper`),`middle`,`strong`)}
-      ${this._pill(c,280,u==null?`? %`:`${il(u)}%${r.hopperKg==null?``:` · ${il(r.hopperKg)} kg`}`,`fuel-pill`)}
+      ${this._pill(c,280,u==null?`? %`:`${Q(u)}%${r.hopperKg==null?``:` · ${Q(r.hopperKg)} kg`}`,`fuel-pill`)}
     `,ee=S`
       <rect x=${m} y=${438} width=${h-m} height="20" rx="4" class="tube"></rect>
       <path d=${_} class="screw ${r.feederOn?`turn`:``}"></path>
       <rect x=${g} y=${435} width="28" height="26" rx="4" class="motor ${r.feederOn?`on`:``}"></rect>
       <text x=${g+14} y=${452} text-anchor="middle" class="act-txt">M</text>
-      ${this._label((m+h)/2,492,this._t(`podajnik`,`feeder`),`middle`,`dim`)}
-      ${r.feeder==null?C:this._tempPill((m+h)/2,512,r.feeder,r.feeder>(this.plant.feeder_max_temp??60)?`err`:``)}
+      ${this._label((m+h)/2,492,this.live?.feeder_work_time_s!=null&&this.live?.feeder_pause_time_s!=null?`${this._t(`podajnik`,`feeder`)} ${Q(this.live.feeder_work_time_s)}/${Q(this.live.feeder_pause_time_s)} s`:this._t(`podajnik`,`feeder`),`middle`,`dim`)}
+      ${r.feeder==null?C:this._tempPill((m+h)/2,512,r.feeder,r.feeder>(this._p.feeder_max_temp??60)?`err`:``)}
       ${v?S`<path d="M${c} ${240} C ${c} 150, ${p} 130, ${p} 180" class="hose"></path>`:C}
     `;return{svg:S`
         ${this._el(`hopper`,[o-6,220,s-o+12,222],y,X.hopper[this._isPl?`pl`:`en`])}
         ${this._el(`feeder`,[Math.min(m,g)-2,432,Math.abs(h-m)+32,92],ee,X.feeder[this._isPl?`pl`:`en`])}
-      `,w:a}}_drawBoiler(e,t,n){let r=e,i=e+140,a=Z(t.supply,`#e53935`),o=Z(t.ret,`#1e88e5`),s=`bg-${this.plant.id}`,c=$c(n),l=t.burning,u=.55+Math.min(100,Math.max(0,t.power))/220,d=n.body!==`electric`&&n.body!==`heat_pump`,f=n.feeder_side===`left`,p=C;if(c&&(l||t.hold)){let r=!l&&t.hold;if(n.body===`gas`||n.body===`oil`)p=S`${[0,1,2,3,4].map(t=>S`<path class="flame ${r?`ember`:``}" style="animation-delay:${t*.07}s"
+      `,w:a}}_drawBoiler(e,t,n){let r=e,i=e+140,a=Z(t.supply,`#e53935`),o=Z(t.ret,`#1e88e5`),s=`bg-${this.plant.id}`,c=el(n),l=t.burning,u=.55+Math.min(100,Math.max(0,t.power))/220,d=n.body!==`electric`&&n.body!==`heat_pump`,f=n.feeder_side===`left`,p=C;if(c&&(l||t.hold)){let r=!l&&t.hold;if(n.body===`gas`||n.body===`oil`)p=S`${[0,1,2,3,4].map(t=>S`<path class="flame ${r?`ember`:``}" style="animation-delay:${t*.07}s"
             transform="translate(${e+38+t*16} 482) scale(${r?.3:u*.7})"
-            d="M0 0 C -8 -10, -4 -22, 0 -34 C 4 -22, 8 -10, 0 0 Z"></path>`)}`;else{let t=Zc(n)?n.body===`retort`?e+70:f?e+52:e+88:e+70;p=S`<g transform="translate(${t} ${n.body===`retort`?482:470}) scale(${r?.35:u})">
+            d="M0 0 C -8 -10, -4 -22, 0 -34 C 4 -22, 8 -10, 0 0 Z"></path>`)}`;else{let t=Qc(n)?n.body===`retort`?e+70:f?e+52:e+88:e+70;p=S`<g transform="translate(${t} ${n.body===`retort`?482:470}) scale(${r?.35:u})">
           <path class="flame ${r?`ember`:``}" d="M0 0 C -26 -8, -24 -40, -6 -70 C -4 -50, 8 -48, 6 -78 C 26 -52, 28 -12, 0 0 Z"></path>
           <path class="flame inner ${r?`ember`:``}" d="M0 0 C -12 -6, -12 -24, -2 -40 C 0 -28, 8 -28, 6 -44 C 16 -28, 14 -8, 0 0 Z"></path>
         </g>`}}let m=C;if(n.body===`pellet`){let t=f?e+18:e+82;m=S`<rect x=${t} y="478" width="40" height="14" rx="4" class="burner"></rect>`}else n.body===`retort`?m=S`<path d="M${e+50} 482 L${e+90} 482 L${e+84} 498 L${e+56} 498 Z" class="burner"></path>`:n.body===`manual`||n.body===`fireplace`?m=S`<line x1=${e+22} y1="486" x2=${e+118} y2="486" class="grate"></line>
-        <g class="logs"><rect x=${e+40} y="472" width="60" height="10" rx="5"></rect><rect x=${e+50} y="462" width="44" height="10" rx="5"></rect></g>`:(n.body===`gas`||n.body===`oil`)&&(m=S`<rect x=${e+28} y="484" width="84" height="8" rx="3" class="burner"></rect>`);let h=n.body===`heat_pump`,g=n.body===`electric`,_=this.plant.name||this._t(`Kocioł`,`Boiler`),v=S`
+        <g class="logs"><rect x=${e+40} y="472" width="60" height="10" rx="5"></rect><rect x=${e+50} y="462" width="44" height="10" rx="5"></rect></g>`:(n.body===`gas`||n.body===`oil`)&&(m=S`<rect x=${e+28} y="484" width="84" height="8" rx="3" class="burner"></rect>`);let h=n.body===`heat_pump`,g=n.body===`electric`,_=this._p.name||this._t(`Kocioł`,`Boiler`),v=S`
       <defs>
         <linearGradient id=${s} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stop-color=${a}></stop>
@@ -10290,33 +10290,35 @@
             <rect x=${r+18} y="330" width="104" height="172" rx="6" class="chamber"></rect>
             ${[0,1,2,3,4,5].map(e=>S`<line x1=${r+28+e*17} y1="240" x2=${r+28+e*17} y2="318" class="hx-tube"></line>`)}
             ${m}${p}
-            ${Qc(n)?S`<rect x=${r+30} y="503" width="80" height="10" rx="2" class="ashpan"></rect>`:C}
+            ${$c(n)?S`<rect x=${r+30} y="503" width="80" height="10" rx="2" class="ashpan"></rect>`:C}
             ${n.body===`fireplace`?S`<rect x=${r+18} y="330" width="104" height="172" rx="6" class="glass"></rect>`:C}`:h?S`<circle cx=${e+70} cy="380" r="46" class="hp-fan"></circle>
                 <g class=${l?`spin slow`:``} transform-origin=${`${e+70} 380`}>
                   ${[0,72,144,216,288].map(t=>S`<path d="M${e+70} 380 q 10 -30 0 -42 q -14 12 0 42" class="blade" transform="rotate(${t} ${e+70} 380)"></path>`)}
                 </g>
                 ${this._label(e+70,452,this._t(`sprężarka`,`compressor`),`middle`,`dim`)}`:g?S`<path d=${`M${e+30} 470 `+Array.from({length:8},(t,n)=>`L${e+38+n*10} ${n%2?470:340}`).join(` `)} class="heater ${l?`on`:``}"></path>`:C}
       <rect x=${r+14} y=${194} width="70" height="30" rx="5" class="lcd"></rect>
-      <text x=${r+49} y=${215} text-anchor="middle" class="lcd-txt">${il(t.supply)}°C</text>
+      <text x=${r+49} y=${215} text-anchor="middle" class="lcd-txt">${Q(t.supply)}°C</text>
       <circle cx=${r+104} cy=${209} r="6" class="led ${l?`on`:t.hold?`hold`:``}"></circle>
-      ${n.safety_cooling&&Qc(n)?S`
+      ${n.safety_cooling&&$c(n)?S`
         <path d=${`M${i-30} 214 q 6 -8 12 0 q 6 8 12 0`} class="sts"></path>
         <text x=${i-18} y="234" class="tiny" text-anchor="middle">STS</text>`:C}
       ${this._label(e+70,545,_,`middle`,`strong`)}
       ${this._label(e+70,562,this._bodyLabel(n),`middle`,`dim`)}
-      ${t.power>0&&(l||t.hold)?this._label(e+70,579,`${this._t(`moc`,`power`)} ${il(t.power)}%`,`middle`,`dim`):C}
-    `;return this._el(`boiler`,[r-4,176,148,348],v,X.boiler[this._isPl?`pl`:`en`])}_bodyLabel(e){let t={pellet:[`kocioł na pellet`,`pellet boiler`],retort:[`kocioł retortowy / ekogroszek`,`retort / pea coal`],manual:[`kocioł zasypowy`,`manual-fed boiler`],gas:[`kocioł gazowy`,`gas boiler`],oil:[`kocioł olejowy`,`oil boiler`],electric:[`kocioł elektryczny`,`electric boiler`],heat_pump:[`pompa ciepła`,`heat pump`],fireplace:[`kominek z płaszczem wodnym`,`water-jacket fireplace`]}[e.body];return this._t(t[0],t[1])}_drawChimney(e,t,n){if(!n.show_chimney)return C;let r=e+35,i=t.flue!=null&&t.flue>(this.plant.flue_max_temp??220),a=S`
+      ${t.power>0&&(l||t.hold)?this._label(e+70,579,`${this._t(`moc`,`power`)} ${Q(t.power)}%`,`middle`,`dim`):C}
+    `;return this._el(`boiler`,[r-4,176,148,348],v,X.boiler[this._isPl?`pl`:`en`])}_bodyLabel(e){let t={pellet:[`kocioł na pellet`,`pellet boiler`],retort:[`kocioł retortowy / ekogroszek`,`retort / pea coal`],manual:[`kocioł zasypowy`,`manual-fed boiler`],gas:[`kocioł gazowy`,`gas boiler`],oil:[`kocioł olejowy`,`oil boiler`],electric:[`kocioł elektryczny`,`electric boiler`],heat_pump:[`pompa ciepła`,`heat pump`],fireplace:[`kominek z płaszczem wodnym`,`water-jacket fireplace`]}[e.body];return this._t(t[0],t[1])}_drawChimney(e,t,n){if(!n.show_chimney)return C;let r=e+35,i=t.flue!=null&&t.flue>(this._p.flue_max_temp??220),a=S`
       <rect x=${r-10} y="22" width="20" height="158" class="flue-pipe"></rect>
       <rect x=${r-15} y="14" width="30" height="8" rx="2" class="flue-cap"></rect>
       ${t.burning?S`${[0,1,2].map(e=>S`<circle class="smoke" style="animation-delay:${e}s" cx=${r} cy="8" r=${6+e*2}></circle>`)}`:C}
       ${this._label(r-16,60,this._t(`spaliny`,`flue`),`end`,`dim`)}
       ${this._tempPill(r,100,t.flue,i?`err`:`flue-pill`)}
-    `;return this._el(`flue`,[r-18,0,36,180],a,X.flue[this._isPl?`pl`:`en`])}_drawBlower(e,t,n){if(!n.show_blower||!$c(n)||n.body===`fireplace`)return C;let r=n.feeder_side===`right`?e+142:e-2,i=S`
+      ${this.live?.real_efficiency_pct!=null&&t.flue!=null?this._label(r+16,124,`η ${Q(this.live.real_efficiency_pct)}%${this.live.flue_loss_pct==null?``:` · ${this._t(`strata`,`loss`)} ${Q(this.live.flue_loss_pct)}%`}`,`start`,`dim`):C}
+    `;return this._el(`flue`,[r-18,0,36,180],a,X.flue[this._isPl?`pl`:`en`])}_drawBlower(e,t,n){if(!n.show_blower||!el(n)||n.body===`fireplace`)return C;let r=n.feeder_side===`right`?e+142:e-2,i=S`
       <circle cx=${r} cy=${405} r="15" class="blower"></circle>
       <g class=${t.blowerOn?`spin fast`:``} transform-origin=${`${r} 405`}>
         ${[0,90,180,270].map(e=>S`<path d="M${r} ${405} q 6 -6 0 -12" class="blade" transform="rotate(${e} ${r} ${405})"></path>`)}
       </g>
-      ${t.blowerPct==null?C:S`<text x=${r} y=${385} text-anchor="middle" class="pos-txt">${il(t.blowerPct)}%</text>`}
+      ${t.blowerPct==null?C:S`<text x=${r} y=${385} text-anchor="middle" class="pos-txt">${Q(t.blowerPct)}%</text>`}
+      ${this.live?.blower_mode?S`<text x=${r} y=${433} text-anchor="middle" class="tiny halo-text">${this.live.blower_mode}</text>`:C}
     `;return this._el(`blower`,[r-18,373,36,52],i,X.blower[this._isPl?`pl`:`en`])}_drawExpansion(e,t,n){if(n.expansion===`open`){let t=e+105;return S`
         <path d=${`M${t} ${J} L${t} 88`} class="pipe thin"></path>
         <rect x=${t-26} y="46" width="52" height="42" rx="4" class="vessel-open"></rect>
@@ -10352,7 +10354,8 @@
         `,y=C;h?y=S`<rect x=${r-14} y=${196} width=${i-r+28} height="32" rx="14" class="valve4"></rect>
         <circle cx=${(r+i)/2} cy=${212} r="10" class="rotor"></circle>
         <path d=${`M${(r+i)/2-7} 219 L${(r+i)/2+7} 205`} class="rotor-line"></path>
-        <text x=${(r+i)/2} y=${190} text-anchor="middle" class="tiny">4D${f==null?``:` · ${il(f)}%`}</text>`:t.mixing!==`none`&&(y=this._valve3(r,212,`v`,`right`,t.mixing,f));let ee=this._drawEmitter(t.emitter,e+16,322,118,66,l),te=S`
+        <text x=${(r+i)/2} y=${190} text-anchor="middle" class="tiny">4D${f==null?``:` · ${Q(f)}%`}</text>`:t.mixing!==`none`&&(y=this._valve3(r,212,`v`,`right`,t.mixing,f));let ee=this._drawEmitter(t.emitter,e+16,322,118,66,l),te=t.rooms??[],ne=new Set(this.live?.demanding_rooms??[]),re=new Set(this.live?.active_devices??[]),ie=te.filter(e=>ne.has(e)).length>0||(t.devices??[]).some(e=>re.has(e)),ae=``;if(te.length){let e=te.map(e=>{let t=this.rooms?.[e]?.live?.current_temp;return`${this._roomName(e)}${t==null?``:` ${Q(t,1)}°`}`});ae=e.slice(0,2).join(`, `)+(e.length>2?` +${e.length-2}`:``)}else this._editing&&(ae=this._t(`brak pokoi – kliknij, aby przypisać`,`no rooms – click to assign`));let oe=S`
+      ${ie?S`<rect x=${e+10} y=${316} width="130" height=${78} rx="10" class="emit-hot"></rect>`:C}
       ${v}
       ${y}
       ${t.pump===`none`?C:t.pump===`return`?_?this._pump(g,420,`down`,a):this._pump(i,m,`down`,a):this._pump(r,m,`down`,a)}
@@ -10361,7 +10364,9 @@
       ${_?this._tempPill(g,t.pump===`return`?300:430,s):this._tempPill(i,t.pump===`return`?412:430,s)}
       <text x=${e+75} y="408" text-anchor="middle" class="lbl strong halo-text">${t.name||this._emitterName(t.emitter)}</text>
       <text x=${e+75} y="422" text-anchor="middle" class="lbl dim halo-text">${this._emitterName(t.emitter)}</text>
-    `;return this._el(p,[e+4,162,142,296],te,t.name||this._emitterName(t.emitter))}_drawDhw(e,t,n,r){let i=Z(r?t.supply:t.secSupply,`#e53935`),a=Z(r?t.ret:t.secReturn,`#1e88e5`),o=t.dhwFlow,s=e+18,c=e+34,l=e+48,u=e+128,d=n.dhw!==`plate_instant`,f=n.dhw===`dual_coil_tank`||n.solar===`dhw`,p=f?240:320,m=f?310:420,h=Z(t.dhw,`#ff7043`),g=n.dhw_priority===`diverter`,_=[];n.dhw===`tank_in_tank`?(_.push(this._pipe(`M${s} ${J} L${s} 250 L${l} 250`,i,o)),_.push(this._pipe(`M${l} 420 L${c} 420 L${c} ${Y}`,a,o))):d?(_.push(this._pipe(`M${s} ${J} L${s} ${p} L${l+8} ${p}`,i,o)),_.push(this._pipe(`M${l+8} ${m} L${c} ${m} L${c} ${Y}`,a,o))):(_.push(this._pipe(`M${s} ${J} L${s} 290 L${e+60} 290`,i,o)),_.push(this._pipe(`M${e+60} 370 L${c} 370 L${c} ${Y}`,a,o))),g?_.push(this._el(`dhw_diverter`,[s-22,116,44,52],this._valve3(s,J,`h`,`down`,`motor`,null),X.dhw_diverter[this._isPl?`pl`:`en`])):n.dhw_priority===`pump`&&_.push(this._el(`dhw_pump`,[s-16,236,32,32],this._pump(s,252,`down`,o),X.dhw_pump[this._isPl?`pl`:`en`]));let v;if(d){let e=`M${l+8} ${p}`;for(let t=0;t<=6;t++){let n=p+(m-p)*t/6;e+=` L${t%2?l+8:u-10} ${n}`}e+=` L${l+8} ${m}`,v=S`
+      ${ae?S`<text x=${e+75} y="438" text-anchor="middle" class="lbl rooms halo-text ${ie?`hot`:``} ${te.length?``:`empty`}">
+              ${ie?`🔥 `:``}${ae}<title>${te.map(e=>this._roomName(e)).join(`, `)}</title></text>`:C}
+    `;return this._el(p,[e+4,162,142,296],oe,t.name||this._emitterName(t.emitter))}_drawDhw(e,t,n,r){let i=Z(r?t.supply:t.secSupply,`#e53935`),a=Z(r?t.ret:t.secReturn,`#1e88e5`),o=t.dhwFlow,s=e+18,c=e+34,l=e+48,u=e+128,d=n.dhw!==`plate_instant`,f=n.dhw===`dual_coil_tank`||n.solar===`dhw`,p=f?240:320,m=f?310:420,h=Z(t.dhw,`#ff7043`),g=n.dhw_priority===`diverter`,_=[];n.dhw===`tank_in_tank`?(_.push(this._pipe(`M${s} ${J} L${s} 250 L${l} 250`,i,o)),_.push(this._pipe(`M${l} 420 L${c} 420 L${c} ${Y}`,a,o))):d?(_.push(this._pipe(`M${s} ${J} L${s} ${p} L${l+8} ${p}`,i,o)),_.push(this._pipe(`M${l+8} ${m} L${c} ${m} L${c} ${Y}`,a,o))):(_.push(this._pipe(`M${s} ${J} L${s} 290 L${e+60} 290`,i,o)),_.push(this._pipe(`M${e+60} 370 L${c} 370 L${c} ${Y}`,a,o))),g?_.push(this._el(`dhw_diverter`,[s-22,116,44,52],this._valve3(s,J,`h`,`down`,`motor`,null),X.dhw_diverter[this._isPl?`pl`:`en`])):n.dhw_priority===`pump`&&_.push(this._el(`dhw_pump`,[s-16,236,32,32],this._pump(s,252,`down`,o),X.dhw_pump[this._isPl?`pl`:`en`]));let v;if(d){let e=`M${l+8} ${p}`;for(let t=0;t<=6;t++){let n=p+(m-p)*t/6;e+=` L${t%2?l+8:u-10} ${n}`}e+=` L${l+8} ${m}`,v=S`
         <rect x=${l} y=${222} width=${u-l} height=${218} rx="26" class="tank"></rect>
         <rect x=${l+4} y=${226} width=${u-l-8} height=${210} rx="22" fill=${h} class="tank-water"></rect>
         ${n.dhw===`tank_in_tank`?S`<rect x=${l+18} y=${244} width=${u-l-36} height=${158} rx="16" class="inner-tank"></rect>`:S`<path d=${e} class="coil" stroke=${i}></path>`}
@@ -10425,7 +10430,7 @@
       <rect x=${m} y="118" width=${h-m} height="384" rx="34" class="tank"></rect>
       <rect x=${m+5} y="123" width=${h-m-10} height="374" rx="30" fill="url(#${g})" class="tank-water"></rect>
       <text x=${(m+h)/2} y="232" text-anchor="middle" class="lbl strong halo-text">${this._t(`Bufor`,`Buffer`)}</text>
-      <text x=${(m+h)/2} y="248" text-anchor="middle" class="lbl dim halo-text">${il(n.buffer_volume_l)} l</text>
+      <text x=${(m+h)/2} y="248" text-anchor="middle" class="lbl dim halo-text">${Q(n.buffer_volume_l)} l</text>
       ${this._tempPill((m+h)/2,190,l)}
       ${this._tempPill((m+h)/2,430,u)}
     `;if(_.push(this._pipe(`M${e} ${J} L${m} ${J}`,r,s)),_.push(this._pipe(`M${m} ${Y} L${e} ${Y}`,i,s)),_.push(this._pipe(`M${h} ${J} L${e+f} ${J}`,a,c)),_.push(this._pipe(`M${e+f} ${Y} L${h} ${Y}`,o,c)),_.push(this._el(`sep_top`,[m-4,114,h-m+8,392],v,this._t(`Bufor`,`Buffer`))),n.buffer_heater){let e=this._on(this._entity(`buffer_heater`));_.push(this._el(`buffer_heater`,[m+6,290,h-m-4,24],S`<path d=${`M${h+8} 302 L${m+24} 302`} class="heater ${e?`on`:``}"></path>
@@ -10435,7 +10440,7 @@
         <path d=${`M${r-15} 325 L${r+15} 295`} class="rotor-line"></path>
         <rect x=${r+40} y=${298} width="26" height="24" rx="4" class="actuator"></rect>
         <text x=${r+53} y=${315} text-anchor="middle" class="act-txt">M</text>
-        <text x=${r} y=${254} text-anchor="middle" class="lbl dim halo-text">${this._t(`zawór 4D`,`4-way valve`)}${u==null?``:` · ${il(u)}%`}</text>
+        <text x=${r} y=${254} text-anchor="middle" class="lbl dim halo-text">${this._t(`zawór 4D`,`4-way valve`)}${u==null?``:` · ${Q(u)}%`}</text>
       `;return{w:150,svg:S`
           ${this._pipe(`M${e} ${J} L${r-22} ${J} L${r-22} 262`,i,c)}
           ${this._pipe(`M${r+22} 262 L${r+22} ${J} L${e+150} ${J}`,o,l)}
@@ -10461,7 +10466,7 @@
       `}}_drawStraight(e,t,n,r,i,a){return S`
       ${this._pipe(`M${e} ${J} L${e+t} ${J}`,n,i)}
       ${this._pipe(`M${e+t} ${Y} L${e} ${Y}`,r,a)}
-    `}_drawDiagram(e,t){let n=[],r=[],i=14,a=Z(t.supply,`#e53935`),o=Z(t.ret,`#1e88e5`),s=Zc(e)&&e.feeder_side!==`none`,c=i,l=null;if(s&&e.feeder_side===`left`){let n=this._drawHopper(i,`left`,i+(e.feeder_kind===`external_tank`?175:150),t,e);l=n,c=i+n.w}if(e.show_blower&&e.feeder_side!==`right`&&!l&&(c=Math.max(c,i+20)),n.push(this._drawChimney(c,t,e)),n.push(this._drawBoiler(c,t,e)),n.push(this._drawBlower(c,t,e)),l&&n.push(l.svg),r.push(this._pipe(`M${c+105} 180 L${c+105} ${J}`,a,t.primaryFlow)),n.push(this._el(`supply`,[c+112,124,50,24],this._tempPill(c+136,134,t.supply,`sup-pill`),X.supply[this._isPl?`pl`:`en`])),i=c+140,s&&e.feeder_side===`right`){let s=this._drawHopper(i+10,`right`,c,t,e);n.unshift(s.svg),r.push(this._drawStraight(c+105,i-c-105+s.w+10,a,o,t.primaryFlow,t.primaryFlow)),i+=s.w+10}else r.push(this._pipe(`M${c+105} ${J} L${i} ${J}`,a,t.primaryFlow));if(n.push(this._el(`return`,[i+6,484,50,24],this._tempPill(i+30,496,t.ret,`ret-pill`),X.return[this._isPl?`pl`:`en`])),r.push(this._drawStraight(i,84,a,o,t.primaryFlow,t.primaryFlow)),e.boiler_pump!==`none`){let r=e.boiler_pump===`supply`;n.push(this._el(`boiler_pump`,[i+16,(r?J:Y)-18,40,36],this._pump(i+34,r?J:Y,r?`right`:`left`,t.boilerPumpOn),X.boiler_pump[this._isPl?`pl`:`en`])),n.push(this._label(i+34,r?182:446,this._t(`pompa CO`,`CH pump`),`middle`,`dim`))}else n.push(this._label(i+34,178,this._t(`grawitacja`,`gravity`),`middle`,`dim`));n.push(this._drawExpansion(c,i,e)),i+=84;let u=e.dhw!==`none`&&e.dhw!==`buffer_coil`&&e.dhw!==`electric_only`;if(u&&e.dhw_connection===`boiler`){let s=this._drawDhw(i,t,e,!0);r.push(this._drawStraight(i,s.w,a,o,t.primaryFlow||t.dhwFlow,t.primaryFlow||t.dhwFlow)),n.push(s.svg),i+=s.w}if(e.return_protection!==`none`){let r=this._drawReturnProtection(i,t,e);n.push(r.svg),i+=r.w}if(e.separation!==`none`){let a=this._drawSeparation(i,t,e);n.push(a.svg),i+=a.w,e.secondary_pump&&e.separation!==`buffer`&&(r.push(this._drawStraight(i,64,Z(t.secSupply,`#e53935`),Z(t.secReturn,`#1e88e5`),t.secondaryFlow,t.secondaryFlow)),n.push(this._el(`sep_pump`,[i+12,132,40,36],this._pump(i+32,J,`right`,t.sepPumpOn),X.sep_pump[this._isPl?`pl`:`en`])),i+=64)}if(e.second_source!==`none`&&(e.second_target===`header`||e.second_target===`separator`&&e.separation!==`hydraulic_separator`||e.second_target===`buffer`&&e.separation!==`buffer`)&&(r.push(this._drawStraight(i,110,Z(t.secSupply,`#e53935`),Z(t.secReturn,`#1e88e5`),t.systemFlow,t.systemFlow)),n.push(this._drawSecondSource(i+10,e,t,i+70,J,i+40,Y)),i+=110),e.dhw===`electric_only`){let e=i+14;r.push(this._drawStraight(i,90,Z(t.secSupply,`#e53935`),Z(t.secReturn,`#1e88e5`),t.systemFlow,t.systemFlow)),n.push(this._el(`dhw_tank`,[e,230,70,200],S`
+    `}_drawDiagram(e,t){let n=[],r=[],i=14,a=Z(t.supply,`#e53935`),o=Z(t.ret,`#1e88e5`),s=Qc(e)&&e.feeder_side!==`none`,c=i,l=null;if(s&&e.feeder_side===`left`){let n=this._drawHopper(i,`left`,i+(e.feeder_kind===`external_tank`?175:150),t,e);l=n,c=i+n.w}if(e.show_blower&&e.feeder_side!==`right`&&!l&&(c=Math.max(c,i+20)),n.push(this._drawChimney(c,t,e)),n.push(this._drawBoiler(c,t,e)),n.push(this._drawBlower(c,t,e)),l&&n.push(l.svg),r.push(this._pipe(`M${c+105} 180 L${c+105} ${J}`,a,t.primaryFlow)),n.push(this._el(`supply`,[c+112,124,50,24],this._tempPill(c+136,134,t.supply,`sup-pill`),X.supply[this._isPl?`pl`:`en`])),i=c+140,s&&e.feeder_side===`right`){let s=this._drawHopper(i+10,`right`,c,t,e);n.unshift(s.svg),r.push(this._drawStraight(c+105,i-c-105+s.w+10,a,o,t.primaryFlow,t.primaryFlow)),i+=s.w+10}else r.push(this._pipe(`M${c+105} ${J} L${i} ${J}`,a,t.primaryFlow));if(n.push(this._el(`return`,[i+6,484,50,24],this._tempPill(i+30,496,t.ret,`ret-pill`),X.return[this._isPl?`pl`:`en`])),r.push(this._drawStraight(i,84,a,o,t.primaryFlow,t.primaryFlow)),e.boiler_pump!==`none`){let r=e.boiler_pump===`supply`;n.push(this._el(`boiler_pump`,[i+16,(r?J:Y)-18,40,36],this._pump(i+34,r?J:Y,r?`right`:`left`,t.boilerPumpOn),X.boiler_pump[this._isPl?`pl`:`en`])),n.push(this._label(i+34,r?182:446,this.live?.ch_pump_blocked_cold?this._t(`pompa CO · czeka do ${Q(this._p.ch_pump_min_supply_temp)}°`,`CH pump · waits for ${Q(this._p.ch_pump_min_supply_temp)}°`):this._t(`pompa CO`,`CH pump`),`middle`,`dim`))}else n.push(this._label(i+34,178,this._t(`grawitacja`,`gravity`),`middle`,`dim`));n.push(this._drawExpansion(c,i,e)),i+=84;let u=e.dhw!==`none`&&e.dhw!==`buffer_coil`&&e.dhw!==`electric_only`;if(u&&e.dhw_connection===`boiler`){let s=this._drawDhw(i,t,e,!0);r.push(this._drawStraight(i,s.w,a,o,t.primaryFlow||t.dhwFlow,t.primaryFlow||t.dhwFlow)),n.push(s.svg),i+=s.w}if(e.return_protection!==`none`){let r=this._drawReturnProtection(i,t,e);n.push(r.svg),i+=r.w}if(e.separation!==`none`){let a=this._drawSeparation(i,t,e);n.push(a.svg),i+=a.w,e.secondary_pump&&e.separation!==`buffer`&&(r.push(this._drawStraight(i,64,Z(t.secSupply,`#e53935`),Z(t.secReturn,`#1e88e5`),t.secondaryFlow,t.secondaryFlow)),n.push(this._el(`sep_pump`,[i+12,132,40,36],this._pump(i+32,J,`right`,t.sepPumpOn),X.sep_pump[this._isPl?`pl`:`en`])),i+=64)}if(e.second_source!==`none`&&(e.second_target===`header`||e.second_target===`separator`&&e.separation!==`hydraulic_separator`||e.second_target===`buffer`&&e.separation!==`buffer`)&&(r.push(this._drawStraight(i,110,Z(t.secSupply,`#e53935`),Z(t.secReturn,`#1e88e5`),t.systemFlow,t.systemFlow)),n.push(this._drawSecondSource(i+10,e,t,i+70,J,i+40,Y)),i+=110),e.dhw===`electric_only`){let e=i+14;r.push(this._drawStraight(i,90,Z(t.secSupply,`#e53935`),Z(t.secReturn,`#1e88e5`),t.systemFlow,t.systemFlow)),n.push(this._el(`dhw_tank`,[e,230,70,200],S`
         <rect x=${e} y="236" width="60" height="180" rx="22" class="tank"></rect>
         <rect x=${e+4} y="240" width="52" height="172" rx="18" class="tank-water" fill=${Z(t.dhw,`#ff7043`)}></rect>
         <path d=${`M${e+12} 380 L${e+48} 380`} class="heater on"></path>
@@ -10472,14 +10477,14 @@
       <line x1="0" y1=${Y} x2=${m} y2=${Y} class="guide"></line>
     `,g=this._num(this._entity(`boiler_room`));return x`<svg
       class="diagram"
-      viewBox="0 0 ${m} ${el}"
+      viewBox="0 0 ${m} ${rl}"
       style="min-width:${Math.min(m,900)}px"
       role="img"
       aria-label=${this._t(`Schemat kotłowni`,`Boiler room schematic`)}
       @click=${()=>this._editing&&(this._selected=null)}
     >
       ${h} ${r} ${n}
-      ${g==null?C:this._el(`boiler_room`,[m-120,4,116,26],S`${this._pill(m-62,16,`${this._t(`kotłownia`,`room`)} ${il(g,1)}°`)}`,X.boiler_room[this._isPl?`pl`:`en`])}
+      ${g==null?C:this._el(`boiler_room`,[m-120,4,116,26],S`${this._pill(m-62,16,`${this._t(`kotłownia`,`room`)} ${Q(g,1)}°`)}`,X.boiler_room[this._isPl?`pl`:`en`])}
     </svg>`}_select(e,t,n,r){return x`<label class="fld">
       <span>${e}</span>
       <select
@@ -10505,7 +10510,54 @@
         @value-changed=${e=>r(e.detail?.value??``)}
       ></ha-entity-picker>
       ${!t&&i?x`<div class="hint">${this._t(`domyślnie z konfiguracji źródła`,`default from source config`)}: <code>${i}</code></div>`:C}
-    </div>`}_renderSelected(e){let t=this._selected;if(!t)return x`<div class="sel-box empty">
+    </div>`}_numField(e){let t=this._p[e.field];return x`<label class="fld"
+      ><span>${this._t(e.pl,e.en)} [${e.unit}]</span>
+      <input
+        type="number"
+        min=${e.min}
+        max=${e.max}
+        step=${e.step}
+        .value=${t==null?``:String(t)}
+        @change=${t=>{let n=t.target.value;if(n===``)return;let r=Math.min(e.max,Math.max(e.min,Number(n)));Number.isFinite(r)&&this._setPlant({[e.field]:r})}}
+    /></label>`}_renderExtras(e){let t=ol[e];return t?x`
+      ${(t.pickers??[]).map(e=>this._picker(this._t(e.pl,e.en),this._p[e.field]??``,e.domains,t=>this._setPlant({[e.field]:t})))}
+      ${t.numbers?.length?x`<div class="row2">${t.numbers.map(e=>this._numField(e))}</div>`:C}
+    `:C}_renderCircuitRooms(e){let t=e.rooms??[],n=e.devices??[],r=this._roomIds(),i=t=>this._s.circuits.filter(n=>n.id!==e.id&&(n.rooms??[]).includes(t)).map(e=>e.name),a=(r,i)=>{let a=i?[...new Set([...t,r])]:t.filter(e=>e!==r),o=this._roomDevices(r),s=i?[...new Set([...n,...o.filter(t=>this._fitsCircuit(t,e))])]:n.filter(e=>!o.includes(e));this._updCircuit(e.id,{rooms:a,devices:s})},o=(t,r)=>this._updCircuit(e.id,{devices:r?[...new Set([...n,t])]:n.filter(e=>e!==t)}),s=[...new Set([...t.flatMap(e=>this._roomDevices(e)),...n])];return x`<div class="rooms-box">
+      <div class="sub-title">
+        <ha-icon icon="mdi:home-thermometer-outline"></ha-icon>
+        ${this._t(`Pomieszczenia zasilane z tego obiegu`,`Rooms fed by this circuit`)}
+      </div>
+      ${r.length===0?x`<div class="hint">
+              ${this._t(`Brak pomieszczeń w RoomMind – dodaj je w zakładce Pokoje.`,`No RoomMind rooms yet – add them on the Rooms tab.`)}
+            </div>`:x`<div class="room-chips">
+              ${r.map(e=>{let n=t.includes(e),r=i(e);return x`<label
+                  class="room-chip ${n?`on`:``}"
+                  title=${r.length?`${this._t(`także`,`also`)}: ${r.join(`, `)}`:``}
+                >
+                  <input
+                    type="checkbox"
+                    .checked=${n}
+                    @change=${t=>a(e,t.target.checked)}
+                  />
+                  ${this._roomName(e)}${r.length?x`<small> · ${r.join(`, `)}</small>`:C}
+                </label>`})}
+            </div>`}
+      ${s.length?x`<div class="sub-title">
+                <ha-icon icon="mdi:radiator"></ha-icon>
+                ${this._t(`Odbiorniki na tym obiegu (głowice, termostaty)`,`Receivers on this circuit (TRVs, thermostats)`)}
+              </div>
+              <div class="room-chips">
+                ${s.map(e=>{let t=this._roomOfDevice(e);return x`<label class="room-chip dev ${n.includes(e)?`on`:``}">
+                    <input
+                      type="checkbox"
+                      .checked=${n.includes(e)}
+                      @change=${t=>o(e,t.target.checked)}
+                    />
+                    ${this._friendly(e)}${t?x`<small> · ${this._roomName(t)}</small>`:C}
+                  </label>`})}
+              </div>`:C}
+      ${this._picker(this._t(`Dodaj inny odbiornik (climate.*)`,`Add another receiver (climate.*)`),``,[`climate`],e=>{e&&o(e,!0)})}
+    </div>`}_fitsCircuit(e,t){let n=t.emitter===`ufh`||t.emitter===`wall`,r=this._isUnderfloorDevice(e);return!(this.rooms&&Object.values(this.rooms).some(t=>(t.devices??[]).some(t=>t.entity_id===e)))||r===n}_renderSelected(e){let t=this._selected;if(!t)return x`<div class="sel-box empty">
         <ha-icon icon="mdi:gesture-tap"></ha-icon>
         ${this._t(`Kliknij element na rysunku (pompę, zawór, zasobnik, obieg…), aby przypisać mu encję lub zmienić jego ustawienia.`,`Click an element in the drawing (pump, valve, hopper, circuit…) to bind an entity or change its settings.`)}
       </div>`;let n=this._isPl?`pl`:`en`;if(t.startsWith(`circ:`)){let r=t.split(`:`)[1],i=e.circuits.findIndex(e=>e.id===r),a=e.circuits[i];return a?x`<div class="sel-box">
@@ -10550,12 +10602,18 @@
           ${this._select(this._t(`Mieszanie`,`Mixing`),a.mixing,this._mixingOptions(),e=>this._updCircuit(a.id,{mixing:e}))}
         </div>
         ${this._select(this._t(`Pompa obiegu`,`Circuit pump`),a.pump,this._pumpOptions(),e=>this._updCircuit(a.id,{pump:e}))}
-        ${[`pump`,`valve`,`supply`,`return`].filter(e=>e===`valve`?a.mixing!==`none`:e!==`pump`||a.pump!==`none`).map(e=>this._picker(tl[e][n],a.entities?.[e]??``,tl[e].domains,t=>{let n={...a.entities??{}};t?n[e]=t:delete n[e],this._updCircuit(a.id,{entities:n})},a.emitter===`ufh`&&(e===`pump`||e===`supply`)?(e===`pump`?this.plant.ufh_pump_entity:this.plant.ufh_supply_temp_sensor)??``:``))}
+        ${[`pump`,`valve`,`supply`,`return`].filter(e=>e===`valve`?a.mixing!==`none`:e!==`pump`||a.pump!==`none`).map(e=>this._picker(il[e][n],this._circEntity(a,e),il[e].domains,t=>this._setCircEntity(a,e,t)))}
+        ${this._isMainUfh(a,e)?x`<div class="row2">
+                ${this._numField({field:`ufh_min_supply_temp`,pl:`Min. zasilanie podłogówki`,en:`UFH min supply`,unit:`°C`,min:15,max:45,step:1})}
+                ${this._numField({field:`ufh_max_supply_temp`,pl:`Maks. (wyłączenie pompy)`,en:`Max (pump cut-off)`,unit:`°C`,min:25,max:60,step:1})}
+              </div>`:C}
+        ${this._renderCircuitRooms(a)}
       </div>`:C}let r=t,i=X[r];if(!i)return C;let a=r===`sep_top`?[`sep_bottom`]:r===`rp_valve`?[`sys_supply`,`sys_return`]:r===`solar_temp`?[`solar_pump`]:r===`second_temp`?[`second_pump`]:[];return x`<div class="sel-box">
       <div class="sel-head">
         <ha-icon icon="mdi:link-variant"></ha-icon><strong>${i[n]}</strong>
       </div>
-      ${[r,...a].map(t=>this._picker(X[t][n],e.bindings[t]??``,X[t].domains,e=>this._bind(t,e),this._fallbackEntity(t)))}
+      ${[r,...a].map(e=>this._picker(X[e][n],this._entity(e),X[e].domains,t=>this._bind(e,t)))}
+      ${this._renderExtras(r===`dhw_pump`||r===`dhw_diverter`?`dhw_tank`:r)}
       ${this._elementOptions(r,e)}
     </div>`}_elementOptions(e,t){switch(e){case`hopper`:case`feeder`:return x`<div class="row2">
           ${this._select(this._t(`Strona podajnika`,`Feeder side`),t.feeder_side,this._feederSideOptions(),e=>this._upd({feeder_side:e}))}
@@ -10563,7 +10621,7 @@
         </div>`;case`boiler_pump`:return this._select(this._t(`Położenie pompy`,`Pump position`),t.boiler_pump,this._pumpOptions(),e=>this._upd({boiler_pump:e}));case`rp_valve`:case`rp_pump`:return this._select(this._t(`Ochrona powrotu`,`Return protection`),t.return_protection,this._rpOptions(),e=>this._upd({return_protection:e}));case`dhw_tank`:case`dhw_pump`:case`dhw_diverter`:return x`<div class="row2">
           ${this._select(this._t(`Typ CWU`,`DHW type`),t.dhw,this._dhwOptions(),e=>this._upd({dhw:e}))}
           ${this._select(this._t(`Priorytet`,`Priority`),t.dhw_priority,this._dhwPrioOptions(),e=>this._upd({dhw_priority:e}))}
-        </div>`;case`sep_top`:case`sep_bottom`:case`sep_pump`:return this._select(this._t(`Rozdzielenie`,`Separation`),t.separation,this._sepOptions(),e=>this._upd({separation:e}));default:return C}}_emitterOptions(){return[`radiators`,`ufh`,`wall`,`fancoil`,`air_heater`,`pool`,`garage`,`other`].map(e=>[e,this._emitterName(e)])}_mixingOptions(){return[[`none`,this._t(`bez mieszania (bezpośrednio)`,`none (direct)`)],[`valve3_motor`,this._t(`zawór 3D z siłownikiem`,`3-way + actuator`)],[`valve4_motor`,this._t(`zawór 4D z siłownikiem`,`4-way + actuator`)],[`valve3_thermo`,this._t(`zawór termostatyczny (stała temp.)`,`thermostatic (fixed temp)`)],[`manual`,this._t(`zawór mieszający ręczny`,`manual mixing valve`)]]}_pumpOptions(){return[[`supply`,this._t(`na zasilaniu`,`on supply`)],[`return`,this._t(`na powrocie`,`on return`)],[`none`,this._t(`brak pompy`,`no pump`)]]}_feederSideOptions(){return[[`left`,this._t(`z lewej`,`left`)],[`right`,this._t(`z prawej`,`right`)],[`none`,this._t(`brak podajnika`,`no feeder`)]]}_feederKindOptions(){return[[`screw`,this._t(`zasobnik + ślimak`,`hopper + screw`)],[`external_tank`,this._t(`duży zasobnik zewnętrzny`,`large external hopper`)],[`vacuum`,this._t(`podawanie pneumatyczne (ssawa)`,`vacuum feed`)]]}_rpOptions(){return[[`none`,this._t(`brak`,`none`)],[`valve4`,this._t(`zawór czterodrogowy (4D)`,`4-way valve`)],[`valve3_thermo`,this._t(`zawór termostatyczny 3D / Laddomat`,`thermostatic 3-way / Laddomat`)],[`valve3_motor`,this._t(`zawór 3D z siłownikiem`,`3-way + actuator`)],[`bypass_pump`,this._t(`pompa przewałowa (bypass)`,`bypass pump`)]]}_sepOptions(){return[[`none`,this._t(`brak (układ bezpośredni)`,`none (direct)`)],[`hydraulic_separator`,this._t(`sprzęgło hydrauliczne`,`hydraulic separator`)],[`plate_hx`,this._t(`wymiennik płytowy (otwarty/zamknięty)`,`plate heat exchanger`)],[`buffer`,this._t(`bufor ciepła`,`buffer tank`)]]}_dhwOptions(){return[[`none`,this._t(`brak CWU`,`no DHW`)],[`coil_tank`,this._t(`bojler z wężownicą`,`coil tank`)],[`dual_coil_tank`,this._t(`bojler z dwiema wężownicami`,`dual-coil tank`)],[`tank_in_tank`,this._t(`zbiornik w zbiorniku`,`tank-in-tank`)],[`plate_instant`,this._t(`przepływowo (wymiennik płytowy)`,`instant (plate HX)`)],[`buffer_coil`,this._t(`wężownica w buforze`,`coil in buffer`)],[`electric_only`,this._t(`osobny bojler elektryczny`,`separate electric tank`)]]}_dhwPrioOptions(){return[[`pump`,this._t(`pompa ładująca`,`charging pump`)],[`diverter`,this._t(`zawór przełączający 3D`,`3-way diverter`)],[`none`,this._t(`brak (grawitacja)`,`none (gravity)`)]]}_renderEditor(e){let t=Zc(e);return x`<aside class="editor">
+        </div>`;case`sep_top`:case`sep_bottom`:case`sep_pump`:return this._select(this._t(`Rozdzielenie`,`Separation`),t.separation,this._sepOptions(),e=>this._upd({separation:e}));default:return C}}_emitterOptions(){return[`radiators`,`ufh`,`wall`,`fancoil`,`air_heater`,`pool`,`garage`,`other`].map(e=>[e,this._emitterName(e)])}_mixingOptions(){return[[`none`,this._t(`bez mieszania (bezpośrednio)`,`none (direct)`)],[`valve3_motor`,this._t(`zawór 3D z siłownikiem`,`3-way + actuator`)],[`valve4_motor`,this._t(`zawór 4D z siłownikiem`,`4-way + actuator`)],[`valve3_thermo`,this._t(`zawór termostatyczny (stała temp.)`,`thermostatic (fixed temp)`)],[`manual`,this._t(`zawór mieszający ręczny`,`manual mixing valve`)]]}_pumpOptions(){return[[`supply`,this._t(`na zasilaniu`,`on supply`)],[`return`,this._t(`na powrocie`,`on return`)],[`none`,this._t(`brak pompy`,`no pump`)]]}_feederSideOptions(){return[[`left`,this._t(`z lewej`,`left`)],[`right`,this._t(`z prawej`,`right`)],[`none`,this._t(`brak podajnika`,`no feeder`)]]}_feederKindOptions(){return[[`screw`,this._t(`zasobnik + ślimak`,`hopper + screw`)],[`external_tank`,this._t(`duży zasobnik zewnętrzny`,`large external hopper`)],[`vacuum`,this._t(`podawanie pneumatyczne (ssawa)`,`vacuum feed`)]]}_rpOptions(){return[[`none`,this._t(`brak`,`none`)],[`valve4`,this._t(`zawór czterodrogowy (4D)`,`4-way valve`)],[`valve3_thermo`,this._t(`zawór termostatyczny 3D / Laddomat`,`thermostatic 3-way / Laddomat`)],[`valve3_motor`,this._t(`zawór 3D z siłownikiem`,`3-way + actuator`)],[`bypass_pump`,this._t(`pompa przewałowa (bypass)`,`bypass pump`)]]}_sepOptions(){return[[`none`,this._t(`brak (układ bezpośredni)`,`none (direct)`)],[`hydraulic_separator`,this._t(`sprzęgło hydrauliczne`,`hydraulic separator`)],[`plate_hx`,this._t(`wymiennik płytowy (otwarty/zamknięty)`,`plate heat exchanger`)],[`buffer`,this._t(`bufor ciepła`,`buffer tank`)]]}_dhwOptions(){return[[`none`,this._t(`brak CWU`,`no DHW`)],[`coil_tank`,this._t(`bojler z wężownicą`,`coil tank`)],[`dual_coil_tank`,this._t(`bojler z dwiema wężownicami`,`dual-coil tank`)],[`tank_in_tank`,this._t(`zbiornik w zbiorniku`,`tank-in-tank`)],[`plate_instant`,this._t(`przepływowo (wymiennik płytowy)`,`instant (plate HX)`)],[`buffer_coil`,this._t(`wężownica w buforze`,`coil in buffer`)],[`electric_only`,this._t(`osobny bojler elektryczny`,`separate electric tank`)]]}_dhwPrioOptions(){return[[`pump`,this._t(`pompa ładująca`,`charging pump`)],[`diverter`,this._t(`zawór przełączający 3D`,`3-way diverter`)],[`none`,this._t(`brak (grawitacja)`,`none (gravity)`)]]}_renderEditor(e){let t=Qc(e);return x`<aside class="editor">
       ${this._renderSelected(e)}
 
       <details open>
@@ -10572,7 +10630,7 @@
           ${Ac.map(t=>x`<button
                 class="preset ${e.preset===t.id?`active`:``}"
                 title=${this._t(t.descPl,t.descEn)}
-                @click=${()=>this._draft&&=Xc(this._draft,t)}
+                @click=${()=>this._draft&&=Zc(this._draft,t)}
               >
                 ${this._t(t.labelPl,t.labelEn)}
               </button>`)}
@@ -10581,7 +10639,7 @@
 
       <details open>
         <summary>${this._t(`Kocioł`,`Boiler`)}</summary>
-        ${this._select(this._t(`Typ źródła`,`Source type`),e.body,[[`pellet`,this._t(`kocioł na pellet`,`pellet boiler`)],[`retort`,this._t(`retortowy / ekogroszek`,`retort / pea coal`)],[`manual`,this._t(`zasypowy (drewno/węgiel)`,`manual-fed (wood/coal)`)],[`gas`,this._t(`gazowy`,`gas`)],[`oil`,this._t(`olejowy`,`oil`)],[`electric`,this._t(`elektryczny`,`electric`)],[`heat_pump`,this._t(`pompa ciepła`,`heat pump`)],[`fireplace`,this._t(`kominek z płaszczem`,`water-jacket fireplace`)]],t=>this._upd({body:t,feeder_side:t===`pellet`||t===`retort`?e.feeder_side===`none`?`left`:e.feeder_side:`none`}))}
+        ${this._select(this._t(`Typ źródła`,`Source type`),e.body,[[`pellet`,this._t(`kocioł na pellet`,`pellet boiler`)],[`retort`,this._t(`retortowy / ekogroszek`,`retort / pea coal`)],[`manual`,this._t(`zasypowy (drewno/węgiel)`,`manual-fed (wood/coal)`)],[`gas`,this._t(`gazowy`,`gas`)],[`electric`,this._t(`elektryczny`,`electric`)],[`heat_pump`,this._t(`pompa ciepła`,`heat pump`)],[`fireplace`,this._t(`kominek z płaszczem`,`water-jacket fireplace`)]],t=>this._upd({body:t,feeder_side:t===`pellet`||t===`retort`?e.feeder_side===`none`?`left`:e.feeder_side:`none`}))}
         ${t?x`<div class="row2">
                 ${this._select(this._t(`Podajnik`,`Feeder`),e.feeder_side,this._feederSideOptions(),e=>this._upd({feeder_side:e}))}
                 ${this._select(this._t(`Typ podawania`,`Feed type`),e.feeder_kind,this._feederKindOptions(),e=>this._upd({feeder_kind:e}))}
@@ -10651,6 +10709,9 @@
                   >${this._emitterName(e.emitter)} ·
                   ${this._mixingOptions().find(([t])=>t===e.mixing)?.[1]}</span
                 >
+                <span class="circ-rooms"
+                  >${(e.rooms??[]).length?(e.rooms??[]).map(e=>this._roomName(e)).join(`, `):this._t(`brak przypisanych pokoi`,`no rooms assigned`)}</span
+                >
               </button>`)}
         </div>
         <div class="add-row">
@@ -10665,10 +10726,14 @@
           <span class="chip ${t.burning?`on`:t.hold?`hold`:``}"
             ><span class="dot"></span>${n}</span
           >
-          ${t.power>0&&t.burning?x`<span class="chip">${this._t(`moc`,`power`)} ${il(t.power)}%</span>`:C}
-          ${this.live?.current_thermal_kw?x`<span class="chip">${il(this.live.current_thermal_kw,1)} kW</span>`:C}
-          ${t.supply==null?C:x`<span class="chip">▲ ${il(t.supply,1)}° / ▼ ${il(t.ret,1)}°</span>`}
-          ${t.dhw!=null&&e.dhw!==`none`?x`<span class="chip">${this._t(`CWU`,`DHW`)} ${il(t.dhw,1)}°</span>`:C}
+          ${t.power>0&&t.burning?x`<span class="chip">${this._t(`moc`,`power`)} ${Q(t.power)}%</span>`:C}
+          ${this.live?.current_thermal_kw?x`<span class="chip">${Q(this.live.current_thermal_kw,1)} kW</span>`:C}
+          ${t.supply==null?C:x`<span class="chip">▲ ${Q(t.supply,1)}° / ▼ ${Q(t.ret,1)}°</span>`}
+          ${this.live?.delta_t==null?C:x`<span class="chip ${this.live.low_return_warning?`warn`:``}">ΔT ${Q(this.live.delta_t,1)} K</span>`}
+          ${this.live?.flow_rate_l_min?x`<span class="chip">${Q(this.live.flow_rate_l_min,1)} l/min</span>`:C}
+          ${this.live?.feeder_duty_pct==null?C:x`<span class="chip">${this._t(`podajnik`,`feeder`)} ${Q(this.live.feeder_duty_pct)}%</span>`}
+          ${(this.live?.demanding_rooms?.length??0)>0?x`<span class="chip on"><span class="dot"></span>${this._t(`grzeje pokoi`,`rooms heating`)}: ${this.live.demanding_rooms.length}</span>`:C}
+          ${t.dhw!=null&&e.dhw!==`none`?x`<span class="chip">${this._t(`CWU`,`DHW`)} ${Q(t.dhw,1)}°</span>`:C}
           <span class="spacer"></span>
           ${this._editing?x`<button class="btn" @click=${this._cancelEdit}>
                     ${this._t(`Anuluj`,`Cancel`)}
@@ -11480,6 +11545,70 @@
       .cap {
         fill: var(--sch-dim);
       }
+      .emit-hot {
+        fill: rgba(255, 112, 67, 0.12);
+        stroke: #ff7043;
+        stroke-width: 2;
+        stroke-dasharray: 5 4;
+      }
+      .lbl.rooms {
+        font-size: 11px;
+        fill: var(--sch-ink);
+      }
+      .lbl.rooms.hot {
+        fill: #e64a19;
+        font-weight: 600;
+      }
+      .lbl.rooms.empty {
+        fill: var(--primary-color);
+        font-style: italic;
+      }
+      .chip.warn {
+        background: rgba(255, 152, 0, 0.18);
+      }
+      .rooms-box {
+        border-top: 1px solid var(--divider-color);
+        padding-top: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .sub-title {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 500;
+        font-size: 12px;
+      }
+      .sub-title ha-icon {
+        --mdc-icon-size: 16px;
+        color: var(--secondary-text-color);
+      }
+      .room-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      .room-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 8px 3px 4px;
+        border: 1px solid var(--divider-color);
+        border-radius: 999px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .room-chip.on {
+        border-color: var(--primary-color);
+        background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.1);
+      }
+      .room-chip input {
+        margin: 0;
+      }
+      .room-chip small {
+        color: var(--secondary-text-color);
+      }
       .tee {
         stroke: var(--sch-bg);
         stroke-width: 1.5;
@@ -11494,7 +11623,7 @@
           animation: none !important;
         }
       }
-    `]}};I([D({attribute:!1})],al.prototype,`hass`,void 0),I([D({attribute:!1})],al.prototype,`plant`,void 0),I([D({attribute:!1})],al.prototype,`live`,void 0),I([O()],al.prototype,`_editing`,void 0),I([O()],al.prototype,`_draft`,void 0),I([O()],al.prototype,`_selected`,void 0),I([O()],al.prototype,`_big`,void 0),al=I([E(`rs-boiler-schematic`)],al),T(),k();var ol=[{id:`anthracite`,labelPl:`Węgiel kamienny wysokiej jakości (28 MJ/kg)`,labelEn:`High-grade hard coal (28 MJ/kg)`,fuelType:`coal`,mjKg:28,efficiency:84,ashPct:6},{id:`ekogroszek`,labelPl:`Ekogroszek (26 MJ/kg)`,labelEn:`Ekogroszek pea coal (26 MJ/kg)`,fuelType:`coal`,mjKg:26,efficiency:86,ashPct:7},{id:`coal_standard`,labelPl:`Węgiel kamienny standard (24 MJ/kg)`,labelEn:`Standard hard coal (24 MJ/kg)`,fuelType:`coal`,mjKg:24,efficiency:80,ashPct:9},{id:`coal_fine`,labelPl:`Miał węglowy (21 MJ/kg)`,labelEn:`Coal fines (21 MJ/kg)`,fuelType:`coal`,mjKg:21,efficiency:76,ashPct:12},{id:`pellet`,labelPl:`Pellet drzewny A1 (18 MJ/kg)`,labelEn:`Wood pellet A1 (18 MJ/kg)`,fuelType:`pellet`,mjKg:18,efficiency:90,ashPct:.7},{id:`wood`,labelPl:`Drewno opałowe sezonowane (14.5 MJ/kg)`,labelEn:`Seasoned firewood (14.5 MJ/kg)`,fuelType:`wood`,mjKg:14.5,efficiency:78,ashPct:1.5}],sl=class extends w{constructor(...e){super(...e),this.rooms={},this.heatPlants=[],this.heatPlantsLive={},this._editingId=null,this._draft=null,this._fuelInputKg={},this._fuelInputBags={},this._fuelFilledFull={},this._newRadSensor=``,this._newRadReturnSensor=``,this._newRadName=``,this._newRadPipeLen=10,this._closeDialog=()=>{this._editingId=null,this._draft=null}}static{this.styles=[F,vn,Kn,fi,l`
+    `]}};I([D({attribute:!1})],ll.prototype,`hass`,void 0),I([D({attribute:!1})],ll.prototype,`plant`,void 0),I([D({attribute:!1})],ll.prototype,`live`,void 0),I([D({attribute:!1})],ll.prototype,`rooms`,void 0),I([D({type:Boolean})],ll.prototype,`autoEdit`,void 0),I([O()],ll.prototype,`_editing`,void 0),I([O()],ll.prototype,`_draft`,void 0),I([O()],ll.prototype,`_selected`,void 0),I([O()],ll.prototype,`_big`,void 0),I([O()],ll.prototype,`_plantDraft`,void 0),ll=I([E(`rs-boiler-schematic`)],ll),T(),k();var ul=[{id:`anthracite`,labelPl:`Węgiel kamienny wysokiej jakości (28 MJ/kg)`,labelEn:`High-grade hard coal (28 MJ/kg)`,fuelType:`coal`,mjKg:28,efficiency:84,ashPct:6},{id:`ekogroszek`,labelPl:`Ekogroszek (26 MJ/kg)`,labelEn:`Ekogroszek pea coal (26 MJ/kg)`,fuelType:`coal`,mjKg:26,efficiency:86,ashPct:7},{id:`coal_standard`,labelPl:`Węgiel kamienny standard (24 MJ/kg)`,labelEn:`Standard hard coal (24 MJ/kg)`,fuelType:`coal`,mjKg:24,efficiency:80,ashPct:9},{id:`coal_fine`,labelPl:`Miał węglowy (21 MJ/kg)`,labelEn:`Coal fines (21 MJ/kg)`,fuelType:`coal`,mjKg:21,efficiency:76,ashPct:12},{id:`pellet`,labelPl:`Pellet drzewny A1 (18 MJ/kg)`,labelEn:`Wood pellet A1 (18 MJ/kg)`,fuelType:`pellet`,mjKg:18,efficiency:90,ashPct:.7},{id:`wood`,labelPl:`Drewno opałowe sezonowane (14.5 MJ/kg)`,labelEn:`Seasoned firewood (14.5 MJ/kg)`,fuelType:`wood`,mjKg:14.5,efficiency:78,ashPct:1.5}],dl=class extends w{constructor(...e){super(...e),this.rooms={},this.heatPlants=[],this.heatPlantsLive={},this._editingId=null,this._draft=null,this._fuelInputKg={},this._fuelInputBags={},this._fuelFilledFull={},this._newRadSensor=``,this._newRadReturnSensor=``,this._newRadName=``,this._newRadPipeLen=10,this._autoEditId=null,this._closeDialog=()=>{this._editingId=null,this._draft=null}}static{this.styles=[F,vn,Kn,fi,l`
       :host {
         display: block;
       }
@@ -12110,41 +12239,13 @@
         <div class="header-title">
           <h2>${this._t(`Źródła ciepła i kotłownia`,`Heat Sources & Boiler Room`)}</h2>
           <p>
-            ${this._t(`Obsługa źródeł zasilania cieplnego (piec na ekogroszek, kominek, kocioł gazowy, pompa ciepła) napędzających odbiorniki w pokojach (kaloryfery i ogrzewanie podłogowe), trybu podtrzymania ognia, spalania w kg oraz powiadomień konserwacyjnych.`,`Manage heat sources (coal boiler, fireplace, gas boiler, heat pump) driving room heat receivers (radiators and underfloor heating), fire-hold mode, kg fuel consumption, and maintenance notifications.`)}
+            ${this._t(`Każde źródło ma swój schemat kotłowni: typ kotła, pompy, zawory, bufor, CWU i obiegi grzewcze z przypisanymi pokojami. Wszystko ustawisz w „Edytuj schemat”.`,`Each source has its own boiler-room schematic: boiler type, pumps, valves, buffer, DHW and heating circuits with assigned rooms. Set it all up in “Edit schematic”.`)}
           </p>
         </div>
         <div class="quick-add-bar">
-          <button
-            type="button"
-            class="quick-add-btn primary"
-            @click=${()=>this._onAddPlant(`coal_boiler`)}
-          >
-            <ha-icon icon="mdi:fire"></ha-icon>
-            + ${this._t(`Piec ekogroszek`,`Coal boiler`)}
-          </button>
-          <button
-            type="button"
-            class="quick-add-btn"
-            @click=${()=>this._onAddPlant(`fireplace`)}
-          >
-            <ha-icon icon="mdi:fireplace"></ha-icon>
-            + ${this._t(`Kominek`,`Fireplace`)}
-          </button>
-          <button
-            type="button"
-            class="quick-add-btn"
-            @click=${()=>this._onAddPlant(`gas_boiler`)}
-          >
-            <ha-icon icon="mdi:water-boiler"></ha-icon>
-            + ${this._t(`Kocioł gazowy`,`Gas boiler`)}
-          </button>
-          <button
-            type="button"
-            class="quick-add-btn"
-            @click=${()=>this._onAddPlant(`heat_pump`)}
-          >
+          <button type="button" class="quick-add-btn primary" @click=${()=>this._onAddPlant()}>
             <ha-icon icon="mdi:plus"></ha-icon>
-            ${this._t(`Inne źródło`,`Other source`)}
+            ${this._t(`Dodaj źródło ciepła`,`Add heat source`)}
           </button>
         </div>
       </div>
@@ -12153,32 +12254,12 @@
               <ha-icon icon="mdi:water-boiler"></ha-icon>
               <h3>${this._t(`Brak skonfigurowanych źródeł ciepła`,`No heat sources configured`)}</h3>
               <p>
-                ${this._t(`Dodaj piec na ekogroszek, kominek, kocioł na pellet/drewno/gaz lub pompę ciepła, które zasilają Twoje odbiorniki ciepła (kaloryfery oraz ogrzewanie podłogowe).`,`Add a coal boiler, fireplace, pellet/wood/gas boiler, or heat pump that powers your heat receivers (radiators and underfloor heating).`)}
+                ${this._t(`Dodaj źródło, a potem na schemacie wybierz typ kotła (pellet, ekogroszek, gaz, pompa ciepła…), hydraulikę i pokoje zasilane z każdego obiegu.`,`Add a source, then pick the boiler type (pellet, coal, gas, heat pump…), hydraulics and the rooms fed by each circuit on the schematic.`)}
               </p>
               <div class="quick-add-bar" style="justify-content: center; margin-top: 14px">
-                <button
-                  type="button"
-                  class="quick-add-btn primary"
-                  @click=${()=>this._onAddPlant(`coal_boiler`)}
-                >
-                  <ha-icon icon="mdi:fire"></ha-icon>
-                  + ${this._t(`Dodaj piec ekogroszek`,`Add coal boiler`)}
-                </button>
-                <button
-                  type="button"
-                  class="quick-add-btn"
-                  @click=${()=>this._onAddPlant(`fireplace`)}
-                >
-                  <ha-icon icon="mdi:fireplace"></ha-icon>
-                  + ${this._t(`Dodaj kominek`,`Add fireplace`)}
-                </button>
-                <button
-                  type="button"
-                  class="quick-add-btn"
-                  @click=${()=>this._onAddPlant(`gas_boiler`)}
-                >
-                  <ha-icon icon="mdi:water-boiler"></ha-icon>
-                  + ${this._t(`Dodaj kocioł gazowy`,`Add gas boiler`)}
+                <button type="button" class="quick-add-btn primary" @click=${()=>this._onAddPlant()}>
+                  <ha-icon icon="mdi:plus"></ha-icon>
+                  ${this._t(`Dodaj źródło ciepła`,`Add heat source`)}
                 </button>
               </div>
             </ha-card>`:x`<div class="plants-grid">
@@ -12214,18 +12295,12 @@
           </div>
         </div>
         <rs-icon-button
-          icon="mdi:pencil-outline"
-          .label=${this._t(`Edytuj źródło ciepła`,`Edit heat source`)}
+          icon="mdi:cog-outline"
+          .label=${this._t(`Ustawienia: paliwo, koszty, konserwacja, alarmy`,`Settings: fuel, costs, maintenance, alarms`)}
           @click=${()=>this._onEditPlant(e)}
         ></rs-icon-button>
       </div>
 
-      <rs-boiler-schematic
-        .hass=${this.hass}
-        .plant=${e}
-        .live=${t}
-        @schematic-save=${e=>this._onSchematicSave(e.detail.plantId,e.detail.schematic)}
-      ></rs-boiler-schematic>
 
       ${m.length>0?x`<div class="warnings-banner">
               ${m.map(e=>x`
@@ -12240,6 +12315,17 @@
                   </div>
                 `)}
             </div>`:C}
+
+      <!-- Drawn boiler room: type, hydraulics, sensors, pumps and rooms per heat receiver -->
+      <rs-boiler-schematic
+        .hass=${this.hass}
+        .plant=${e}
+        .live=${t}
+        .rooms=${this.rooms}
+        .autoEdit=${this._autoEditId===e.id}
+        @schematic-save=${e=>this._onSchematicSave(e.detail.plantId,e.detail.patch)}
+        @schematic-edit-started=${()=>this._autoEditId=null}
+      ></rs-boiler-schematic>
 
       <!-- Quick Boiler Temperature & Mode Control Bar -->
       <div class="temp-control-bar">
@@ -12323,191 +12409,6 @@
                 MPC: ${P(t.recommended_supply_temp,this.hass,0,1)}${n}
               </button>`:C}
       </div>
-
-      <!-- Info Kocioł (Galmet eLider / Boiler Telemetry) -->
-      <div class="metrics-grid">
-        <div
-          class="metric-tile ${e.supply_temp_sensor?`clickable`:``} ${t?.overheat_protect?`err`:t?.fire_out_warning?`warn`:``}"
-          @click=${()=>e.supply_temp_sensor&&Rn(this,e.supply_temp_sensor)}
-        >
-          <span class="metric-label">
-            <ha-icon icon="mdi:thermometer-chevron-up"></ha-icon>
-            ${this._t(`Kocioł (Zasilanie C.O.)`,`Boiler (Supply Temp)`)}
-          </span>
-          <span class="metric-val">${r(t?.supply_temp)}</span>
-          <span class="metric-sub">
-            ${this._t(`Zadana`,`Target`)}: ${r(e.target_supply_temp)}
-            ${e.cannot_extinguish?` · ${this._t(`Podtrzym.`,`Hold`)}: ${r(e.idle_supply_temp)}`:``}
-          </span>
-        </div>
-
-        <div
-          class="metric-tile ${e.return_temp_sensor?`clickable`:``} ${t?.low_return_warning?`warn`:``}"
-          @click=${()=>e.return_temp_sensor&&Rn(this,e.return_temp_sensor)}
-        >
-          <span class="metric-label">
-            <ha-icon icon="mdi:thermometer-chevron-down"></ha-icon>
-            ${this._t(`Powrót C.O.`,`Return Temp`)}
-          </span>
-          <span class="metric-val">${r(t?.return_temp)}</span>
-          <span class="metric-sub">
-            ${t?.delta_t==null?this._t(`ΔT niedostępne`,`ΔT unavailable`):`ΔT: ${j(t.delta_t,this.hass,1)} K`}
-            ${t?.low_return_warning?` · ${this._t(`Zimny powrót!`,`Cold return!`)}`:``}
-          </span>
-        </div>
-
-        ${c||e.feeder_temp_sensor||t?.feeder_temp!=null?x`<div
-                class="metric-tile ${e.feeder_temp_sensor?`clickable`:``} ${t?.feeder_overheat_warning?`err`:``}"
-                @click=${()=>e.feeder_temp_sensor&&Rn(this,e.feeder_temp_sensor)}
-              >
-                <span class="metric-label">
-                  <ha-icon icon="mdi:screw-machine-flat-top"></ha-icon>
-                  ${this._t(`Temp. podajnika`,`Feeder Temp`)}
-                </span>
-                <span class="metric-val">${r(t?.feeder_temp)}</span>
-                <span class="metric-sub">
-                  ${t?.feeder_overheat_warning?this._t(`ALARM: COFNIĘCIE ŻARU!`,`ALARM: BURN-BACK!`):`${this._t(`Limit bezp.`,`Safety limit`)}: ${e.feeder_max_temp??60}${n}`}
-                </span>
-              </div>`:C}
-
-        ${c||t?.feeder_work_time_s!=null||t?.feeder_pause_time_s!=null||e.feeder_work_time_sensor||e.feeder_pause_time_sensor?x`<div class="metric-tile">
-                <span class="metric-label">
-                  <ha-icon icon="mdi:cog-transfer-outline"></ha-icon>
-                  ${this._t(`Podajnik (praca / przerwa)`,`Feeder (work / pause)`)}
-                </span>
-                <span class="metric-val">
-                  ${t?.feeder_work_time_s!=null||t?.feeder_pause_time_s!=null?`${j(t?.feeder_work_time_s??0,this.hass,1)}s / ${j(t?.feeder_pause_time_s??0,this.hass,1)}s`:t?.feeder_active?this._t(`Podaje opał`,`Feeding`):`--`}
-                </span>
-                <span class="metric-sub">
-                  ${t?.feeder_duty_pct==null?`${this._t(`Wydajność`,`Rate`)}: ${e.feeder_kg_per_hour??12} kg/h`:`${this._t(`Wypełnienie`,`Duty`)}: ${j(t.feeder_duty_pct,this.hass,2)}%`}
-                </span>
-              </div>`:C}
-
-        ${c||e.blower_sensor||t?.blower_pct!=null?x`<div
-                class="metric-tile ${e.blower_sensor?`clickable`:``}"
-                @click=${()=>e.blower_sensor&&Rn(this,e.blower_sensor)}
-              >
-                <span class="metric-label">
-                  <ha-icon icon="mdi:fan"></ha-icon>
-                  ${this._t(`Nadmuch / dmuchawa`,`Blower / Fan`)}
-                </span>
-                <span class="metric-val">
-                  ${t?.blower_pct==null?`--`:`${t.blower_mode?`${t.blower_mode} `:``}${j(t.blower_pct,this.hass,0)}%`}
-                </span>
-                <span class="metric-sub">
-                  ${t?.blower_mode?`${this._t(`Tryb`,`Mode`)}: ${t.blower_mode}`:e.blower_sensor?this._entityFriendlyName(e.blower_sensor):this._t(`Dodaj czujnik nadmuchu`,`Add blower sensor`)}
-                </span>
-              </div>`:C}
-
-        ${e.flue_temp_sensor||t?.flue_temp!=null?x`<div
-                class="metric-tile ${e.flue_temp_sensor?`clickable`:``} ${t?.flue_high_warning?`warn`:``}"
-                @click=${()=>e.flue_temp_sensor&&Rn(this,e.flue_temp_sensor)}
-              >
-                <span class="metric-label">
-                  <ha-icon icon="mdi:smoke"></ha-icon>
-                  ${this._t(`Spaliny / Sprawność`,`Flue / Efficiency`)}
-                </span>
-                <span class="metric-val">${r(t?.flue_temp)}</span>
-                <span class="metric-sub">
-                  ${this._t(`Sprawność`,`Eff.`)}: ${j(u,this.hass,1)}%
-                  ${t?.flue_loss_pct==null?``:` · ${this._t(`strata`,`loss`)} ${j(t.flue_loss_pct,this.hass,1)}%`}
-                </span>
-              </div>`:C}
-
-        <div class="metric-tile">
-          <span class="metric-label">
-            <ha-icon icon="mdi:pump"></ha-icon>
-            ${this._t(`Pompa obiegowa C.O.`,`C.O. Pump`)}
-          </span>
-          <span class="metric-val">
-            ${e.ch_pump_entity?t?.ch_pump_active?this._t(`Włączona`,`Running`):this._t(`Wyłączona`,`Off`):`--`}
-          </span>
-          <span class="metric-sub">
-            ${t?.ch_pump_blocked_cold?this._t(`Czeka > ${e.ch_pump_min_supply_temp}°C`,`Waiting > ${e.ch_pump_min_supply_temp}°C`):`${this._t(`Start od`,`Start >`)} ${e.ch_pump_min_supply_temp}°C`}
-          </span>
-        </div>
-
-        ${e.ufh_pump_entity||e.ufh_supply_temp_sensor?x`<div class="metric-tile ${t?.ufh_overheat_protect?`err`:``}">
-                <span class="metric-label">
-                  <ha-icon icon="mdi:waves"></ha-icon>
-                  ${this._t(`Obieg podłogówki`,`Underfloor Circuit`)}
-                </span>
-                <span class="metric-val">
-                  ${t?.ufh_overheat_protect?this._t(`Zatrzymana (przegrzanie!)`,`Stopped (overheat!)`):e.ufh_pump_entity?t?.ufh_pump_active?this._t(`Pompa włączona`,`Pump running`):this._t(`Pompa wyłączona`,`Pump off`):r(t?.ufh_supply_temp)}
-                </span>
-                <span class="metric-sub">
-                  ${t?.ufh_supply_temp==null?``:`${this._t(`Zasilanie`,`Supply`)}: ${r(t.ufh_supply_temp)} · `}${this._t(`Maks.`,`Max`)} ${e.ufh_max_supply_temp??48}°C
-                </span>
-              </div>`:C}
-      </div>
-
-      <!-- Info CWU (DHW Tank, DHW Supply, Charging & Circulation Pumps) -->
-      ${e.dhw_temp_sensor||e.dhw_supply_temp_sensor||e.dhw_pump_entity||e.dhw_circulation_pump_entity?x`<div class="section-box">
-              <div class="section-title">
-                <span>${this._t(`Info CWU — Ciepła woda użytkowa i cyrkulacja`,`DHW Info — Domestic Hot Water & Circulation`)}</span>
-                <span>
-                  ${h===`summer_dhw_only`?this._t(`Tryb LATO (tylko CWU)`,`SUMMER (DHW only)`):this._t(`Tryb ZIMA (C.O. + CWU)`,`WINTER (CH + DHW)`)}
-                </span>
-              </div>
-              <div class="metrics-grid">
-                <div
-                  class="metric-tile ${e.dhw_temp_sensor?`clickable`:``}"
-                  @click=${()=>e.dhw_temp_sensor&&Rn(this,e.dhw_temp_sensor)}
-                >
-                  <span class="metric-label">
-                    <ha-icon icon="mdi:water-boiler"></ha-icon>
-                    ${this._t(`Zasobnik CWU`,`DHW Tank`)}
-                  </span>
-                  <span class="metric-val">${r(t?.dhw_temp)}</span>
-                  <span class="metric-sub">
-                    ${this._t(`Zadana`,`Target`)}: ${r(e.dhw_target_temp)} (±${e.dhw_hysteresis} K)
-                  </span>
-                </div>
-
-                ${e.dhw_supply_temp_sensor||t?.dhw_supply_temp!=null?x`<div
-                        class="metric-tile ${e.dhw_supply_temp_sensor?`clickable`:``}"
-                        @click=${()=>e.dhw_supply_temp_sensor&&Rn(this,e.dhw_supply_temp_sensor)}
-                      >
-                        <span class="metric-label">
-                          <ha-icon icon="mdi:thermometer-water"></ha-icon>
-                          ${this._t(`Zasilanie wężownicy CWU`,`DHW Supply / Coil`)}
-                        </span>
-                        <span class="metric-val">${r(t?.dhw_supply_temp)}</span>
-                        <span class="metric-sub">
-                          ${this._t(`Min. przewyższenie`,`Min delta`)}: +${e.dhw_min_supply_delta} K
-                        </span>
-                      </div>`:C}
-
-                ${e.dhw_pump_entity?x`<div class="metric-tile">
-                        <span class="metric-label">
-                          <ha-icon icon="mdi:pump"></ha-icon>
-                          ${this._t(`Pompa ładująca CWU`,`DHW Charging Pump`)}
-                        </span>
-                        <span class="metric-val">
-                          ${t?.dhw_pump_active?this._t(`Włączona`,`Running`):this._t(`Wyłączona`,`Off`)}
-                        </span>
-                        <span class="metric-sub">
-                          ${t?.dhw_pump_blocked_cold?this._t(`Zasilanie zimniejsze niż CWU`,`Supply colder than DHW`):this._entityFriendlyName(e.dhw_pump_entity)}
-                        </span>
-                      </div>`:C}
-
-                ${e.dhw_circulation_pump_entity?x`<div
-                        class="metric-tile clickable"
-                        @click=${()=>Rn(this,e.dhw_circulation_pump_entity)}
-                      >
-                        <span class="metric-label">
-                          <ha-icon icon="mdi:water-sync"></ha-icon>
-                          ${this._t(`Pompa cyrkulacji CWU`,`DHW Circulation Pump`)}
-                        </span>
-                        <span class="metric-val">
-                          ${t?.dhw_circulation_pump_active?this._t(`Aktywna`,`Running`):this._t(`Wyłączona`,`Off`)}
-                        </span>
-                        <span class="metric-sub">
-                          ${this._entityFriendlyName(e.dhw_circulation_pump_entity)}
-                        </span>
-                      </div>`:C}
-              </div>
-            </div>`:C}
 
       <!-- Energy, Auto-calculated Fuel & Distribution Losses -->
       <div class="section-box">
@@ -12618,18 +12519,6 @@
         ${c?this._renderFuelLogAndMaintenance(e,t):C}
       </div>
 
-      <!-- Assigned Heat Receivers: Radiators & Underfloor Heating -->
-      <div class="section-box">
-        <div class="section-title">
-          <span>
-            ${this._t(`Zasilane odbiorniki ciepła (kaloryfery, podłogówka i pokoje)`,`Driven Heat Receivers (Radiators, Underfloor & Rooms)`)}
-          </span>
-          <span>
-            ${t?.demanding_rooms?.length?this._t(`Aktywne pokoje: ${t.demanding_rooms.length}`,`Active rooms: ${t.demanding_rooms.length}`):this._t(`Brak żądania grzania`,`No heating demand`)}
-          </span>
-        </div>
-        ${this._renderAssignedRadiators(e,t)}
-      </div>
     </ha-card>`}_renderFuelLogAndMaintenance(e,t){let n=t?.hopper_pct??100,r=t?.fuel_remaining_kg??e.hopper_capacity_kg??100,i=t?.ash_fill_pct??0,a=t?.chimney_wear_pct??0,o=e.bag_weight_kg&&e.bag_weight_kg>0?e.bag_weight_kg:25,s=this._fuelInputBags[e.id]??1,c=this._fuelInputKg[e.id]??Math.round(s*o*10)/10,l=this._fuelFilledFull[e.id]??!0;return x`
       <div class="fuel-log-row">
         <span>
@@ -12788,27 +12677,7 @@
           </div>
         </div>
       </div>
-    `}_renderAssignedRadiators(e,t){let n=new Set(t?.active_devices??[]),r=new Set(t?.demanding_rooms??[]),i=[];for(let t of e.assigned_devices){let e=n.has(t),r=this._findRoomNameForDevice(t),a=this._isDeviceUnderfloor(t);i.push(x`
-        <span
-          class="dev-chip ${e?`heating`:``}"
-          @click=${()=>Rn(this,t)}
-          style="cursor: pointer"
-        >
-          <ha-icon
-            icon=${a?`mdi:waves`:e?`mdi:radiator`:`mdi:radiator-disabled`}
-          ></ha-icon>
-          <span>${this._entityFriendlyName(t)}</span>
-          ${r?x`<small>(${r} · ${a?this._t(`Podłogówka`,`Underfloor`):this._t(`Kaloryfer`,`Radiator`)})</small>`:C}
-        </span>
-      `)}for(let t of e.assigned_rooms){let e=r.has(t),n=this.rooms[t],a=n?.display_name||this.hass.areas?.[t]?.name||t,o=n?.live?.heating_power;i.push(x`
-        <span class="dev-chip ${e?`heating`:``}">
-          <ha-icon icon="mdi:home-thermometer-outline"></ha-icon>
-          <span>${a}</span>
-          ${e&&o?x`<small>${o}%</small>`:C}
-        </span>
-      `)}return i.length===0?x`<p class="plant-sub">
-        ${this._t(`Nie przypisano jeszcze żadnych kaloryferów ani pokoi. Kliknij ikonę edycji, aby wybrać obsługiwane grzejniki, podłogówkę i pokoje.`,`No radiators or rooms assigned yet. Click the edit button to choose served radiators, underfloor loops, and rooms.`)}
-      </p>`:x`<div class="chips-row">${i}</div>`}_renderEditDialog(e){let t=e.fuel_type===`coal`||e.fuel_type===`pellet`||e.fuel_type===`wood`,n=(e.calorific_value_mj_kg/3.6).toFixed(2),r=(e.calorific_value_mj_kg/3.6*(e.efficiency_pct/100)).toFixed(2),i=this._collectAllRoomHeatingDevices(),a=this.heatPlants.filter(t=>t.id!==e.id);return x`<rs-edit-dialog
+    `}_renderEditDialog(e){let t=e.fuel_type===`coal`||e.fuel_type===`pellet`||e.fuel_type===`wood`,n=(e.calorific_value_mj_kg/3.6).toFixed(2),r=(e.calorific_value_mj_kg/3.6*(e.efficiency_pct/100)).toFixed(2),i=this.heatPlants.filter(t=>t.id!==e.id);return x`<rs-edit-dialog
       open
       icon=${this._plantIcon(e.plant_type)}
       .heading=${e.name||this._t(`Konfiguracja źródła ciepła`,`Heat Source Configuration`)}
@@ -12835,17 +12704,8 @@
             ></rs-number-field>
           </div>
 
-          <rs-field .label=${this._t(`Typ urządzenia`,`Plant type`)}>
-            <rs-segmented
-              wrap
-              .label=${this._t(`Typ urządzenia`,`Plant type`)}
-              .options=${[{value:`coal_boiler`,label:this._t(`Piec ekogroszek`,`Coal boiler`)},{value:`fireplace`,label:this._t(`Kominek`,`Fireplace`)},{value:`pellet_boiler`,label:this._t(`Pellet`,`Pellet`)},{value:`wood_boiler`,label:this._t(`Kocioł drzewny`,`Wood boiler`)},{value:`gas_boiler`,label:this._t(`Gazowy`,`Gas`)},{value:`heat_pump`,label:this._t(`Pompa ciepła`,`Heat pump`)},{value:`electric_heater`,label:this._t(`Elektr.`,`Electric`)},{value:`air_heater`,label:this._t(`Nagrzewnica`,`Air heater`)}]}
-              .value=${e.plant_type}
-              @value-changed=${e=>this._onPlantTypeChanged(e.detail.value)}
-            ></rs-segmented>
-          </rs-field>
 
-          ${a.length>0?x`<rs-field
+          ${i.length>0?x`<rs-field
                   .label=${this._t(`Źródło nadrzędne (np. podłogówka zasilana z pieca na ekogroszek)`,`Parent heat source (e.g. underfloor fed by main boiler)`)}
                 >
                   <select
@@ -12854,7 +12714,7 @@
                     @change=${e=>this._updateDraft({parent_plant_id:e.target.value})}
                   >
                     <option value="">${this._t(`Brak (niezależne źródło)`,`None (independent)`)}</option>
-                    ${a.map(t=>x`<option value=${t.id} ?selected=${e.parent_plant_id===t.id}>
+                    ${i.map(t=>x`<option value=${t.id} ?selected=${e.parent_plant_id===t.id}>
                         ${t.name}
                       </option>`)}
                   </select>
@@ -12896,46 +12756,6 @@
           </div>
         </section>
 
-        <!-- Assigned heat receivers: radiators & underfloor heating -->
-        <section class="group">
-          <h4 class="group-title">
-            ${this._t(`Odbiorniki ciepła napędzane tym źródłem (kaloryfery, podłogówka i pokoje)`,`Heat Receivers Driven by This Source (Radiators, Underfloor & Rooms)`)}
-          </h4>
-          <p class="note">
-            ${this._t(`Kaloryfery (TRV) i ogrzewanie podłogowe to odbiorniki ciepła napędzane przez piec/źródło. Wybierz, które grzejniki, pętle podłogówki lub całe pokoje są zasilane z tego źródła.`,`Radiators (TRVs) and underfloor heating are heat receivers powered by this heat source. Select which radiators, underfloor loops, or rooms are fed by this source.`)}
-          </p>
-          <div class="radiator-list">
-            ${i.map(t=>{let n=e.assigned_devices.includes(t.entityId);return x`<label class="radiator-item">
-                <input
-                  type="checkbox"
-                  .checked=${n}
-                  @change=${e=>this._toggleAssignedDevice(t.entityId,e.target.checked)}
-                />
-                <ha-icon
-                  icon=${t.isUnderfloor?`mdi:waves`:t.type===`ac`?`mdi:heat-pump-outline`:`mdi:radiator`}
-                ></ha-icon>
-                <span>${t.name}</span>
-                <span class="radiator-room">${t.roomName} · ${t.systemLabel}</span>
-              </label>`})}
-            ${Object.entries(this.rooms).filter(([,e])=>!e.is_outdoor).map(([t,n])=>{let r=n.display_name||this.hass.areas?.[t]?.name||t,i=e.assigned_rooms.includes(t);return x`<label class="radiator-item">
-                  <input
-                    type="checkbox"
-                    .checked=${i}
-                    @change=${e=>this._toggleAssignedRoom(t,e.target.checked)}
-                  />
-                  <ha-icon icon="mdi:home-thermometer-outline"></ha-icon>
-                  <span>${this._t(`Cały pokój`,`Whole room`)}: ${r}</span>
-                  <span class="radiator-room">${t}</span>
-                </label>`})}
-          </div>
-          <ha-entity-picker
-            .hass=${this.hass}
-            .includeDomains=${[`climate`]}
-            .label=${this._t(`Dodaj inny odbiornik ciepła: kaloryfer / termostat podłogówki (climate.*)`,`Add another heat receiver: radiator / underfloor thermostat (climate.*)`)}
-            .value=${``}
-            @value-changed=${t=>{let n=t.detail?.value;t.target.value=``,n&&!e.assigned_devices.includes(n)&&this._updateDraft({assigned_devices:[...e.assigned_devices,n]})}}
-          ></ha-entity-picker>
-        </section>
 
         <!-- Main Heat Source Entity & Supply Target -->
         <!-- Main Heat Source Entity & Supply Target -->
@@ -12997,82 +12817,14 @@
           </div>
         </section>
 
-        <!-- Thermometers & Controller Telemetry (Galmet eLider, CWU, Feeder, Blower, Flow) -->
+
+
+        <!-- Fuel, kg Counting, Feeder Screw & Costs -->
         <section class="group">
           <h4 class="group-title">
-            ${this._t(`Czujniki sterownika kotła (Zasilanie, Powrót, CWU, Podajnik, Nadmuch, Spaliny)`,`Boiler Controller Sensors (Supply, Return, DHW, Feeder, Blower, Flue)`)}
+            ${this._t(`Paliwo, liczenie spalonego opału (kg) i koszty energii`,`Fuel, Burned Fuel Counting (kg) & Energy Costs`)}
           </h4>
           <div class="pair">
-            <ha-entity-picker
-              .hass=${this.hass}
-              .includeDomains=${[`sensor`,`input_number`]}
-              .label=${this._t(`Termometr zasilania C.O. (kocioł)`,`Supply temperature sensor`)}
-              .value=${e.supply_temp_sensor}
-              @value-changed=${e=>this._updateDraft({supply_temp_sensor:e.detail?.value??``})}
-            ></ha-entity-picker>
-            <ha-entity-picker
-              .hass=${this.hass}
-              .includeDomains=${[`sensor`,`input_number`]}
-              .label=${this._t(`Termometr powrotu C.O.`,`Return temperature sensor`)}
-              .value=${e.return_temp_sensor}
-              @value-changed=${e=>this._updateDraft({return_temp_sensor:e.detail?.value??``})}
-            ></ha-entity-picker>
-            <ha-entity-picker
-              .hass=${this.hass}
-              .includeDomains=${[`sensor`,`input_number`]}
-              .label=${this._t(`Termometr CWU (zasobnik)`,`DHW (CWU) tank sensor`)}
-              .value=${e.dhw_temp_sensor}
-              @value-changed=${e=>this._updateDraft({dhw_temp_sensor:e.detail?.value??``})}
-            ></ha-entity-picker>
-            <ha-entity-picker
-              .hass=${this.hass}
-              .includeDomains=${[`sensor`,`input_number`]}
-              .label=${this._t(`Termometr zasilania CWU (wężownica)`,`DHW supply / coil temp sensor`)}
-              .value=${e.dhw_supply_temp_sensor??``}
-              @value-changed=${e=>this._updateDraft({dhw_supply_temp_sensor:e.detail?.value??``})}
-            ></ha-entity-picker>
-            <ha-entity-picker
-              .hass=${this.hass}
-              .includeDomains=${[`sensor`,`input_number`]}
-              .label=${this._t(`Termometr spalin / bufora`,`Flue / buffer temp sensor`)}
-              .value=${e.flue_temp_sensor}
-              @value-changed=${e=>this._updateDraft({flue_temp_sensor:e.detail?.value??``})}
-            ></ha-entity-picker>
-            <ha-entity-picker
-              .hass=${this.hass}
-              .includeDomains=${[`sensor`,`input_number`]}
-              .label=${this._t(`Termometr podajnika (ochrona cofnięcia żaru)`,`Feeder tube temp sensor (burn-back)`)}
-              .value=${e.feeder_temp_sensor??``}
-              @value-changed=${e=>this._updateDraft({feeder_temp_sensor:e.detail?.value??``})}
-            ></ha-entity-picker>
-            <ha-entity-picker
-              .hass=${this.hass}
-              .includeDomains=${[`sensor`,`input_number`,`fan`]}
-              .label=${this._t(`Nadmuch / dmuchawa (%)`,`Blower / fan speed (%)`)}
-              .value=${e.blower_sensor??``}
-              @value-changed=${e=>this._updateDraft({blower_sensor:e.detail?.value??``})}
-            ></ha-entity-picker>
-            <ha-entity-picker
-              .hass=${this.hass}
-              .includeDomains=${[`sensor`,`input_text`,`select`]}
-              .label=${this._t(`Tryb dmuchawy (np. CNF / PID)`,`Blower mode entity (e.g. CNF)`)}
-              .value=${e.blower_mode_sensor??``}
-              @value-changed=${e=>this._updateDraft({blower_mode_sensor:e.detail?.value??``})}
-            ></ha-entity-picker>
-            <ha-entity-picker
-              .hass=${this.hass}
-              .includeDomains=${[`sensor`,`input_number`,`number`]}
-              .label=${this._t(`Czas pracy podajnika (s)`,`Feeder work time sensor (s)`)}
-              .value=${e.feeder_work_time_sensor??``}
-              @value-changed=${e=>this._updateDraft({feeder_work_time_sensor:e.detail?.value??``})}
-            ></ha-entity-picker>
-            <ha-entity-picker
-              .hass=${this.hass}
-              .includeDomains=${[`sensor`,`input_number`,`number`]}
-              .label=${this._t(`Czas przerwy podajnika (s)`,`Feeder pause time sensor (s)`)}
-              .value=${e.feeder_pause_time_sensor??``}
-              @value-changed=${e=>this._updateDraft({feeder_pause_time_sensor:e.detail?.value??``})}
-            ></ha-entity-picker>
             <ha-entity-picker
               .hass=${this.hass}
               .includeDomains=${[`sensor`,`input_number`]}
@@ -13080,56 +12832,6 @@
               .value=${e.daily_fuel_sensor??``}
               @value-changed=${e=>this._updateDraft({daily_fuel_sensor:e.detail?.value??``})}
             ></ha-entity-picker>
-            <ha-entity-picker
-              .hass=${this.hass}
-              .includeDomains=${[`switch`,`binary_sensor`,`input_boolean`,`fan`]}
-              .label=${this._t(`Pompa cyrkulacji CWU (pętla do kranów)`,`DHW circulation pump entity`)}
-              .value=${e.dhw_circulation_pump_entity??``}
-              @value-changed=${e=>this._updateDraft({dhw_circulation_pump_entity:e.detail?.value??``})}
-            ></ha-entity-picker>
-            <ha-entity-picker
-              .hass=${this.hass}
-              .includeDomains=${[`sensor`,`input_number`]}
-              .label=${this._t(`Czujnik temp. kotłowni (do Siegerta)`,`Boiler room temp sensor`)}
-              .value=${e.boiler_room_temp_sensor??``}
-              @value-changed=${e=>this._updateDraft({boiler_room_temp_sensor:e.detail?.value??``})}
-            ></ha-entity-picker>
-            <ha-entity-picker
-              .hass=${this.hass}
-              .includeDomains=${[`sensor`,`input_number`]}
-              .label=${this._t(`Czujnik przepływu C.O. (L/min, opcjonalnie)`,`Hydraulic flow sensor (L/min, optional)`)}
-              .value=${e.flow_rate_sensor??``}
-              @value-changed=${e=>this._updateDraft({flow_rate_sensor:e.detail?.value??``})}
-            ></ha-entity-picker>
-          </div>
-          <div class="pair">
-            <rs-number-field
-              .label=${this._t(`Ręczny czas pracy podajnika (gdy brak sensora)`,`Manual feeder work time (s)`)}
-              suffix="s"
-              .min=${0}
-              .max=${300}
-              .step=${1}
-              .value=${e.feeder_work_time_s??0}
-              @value-changed=${e=>this._updateDraft({feeder_work_time_s:e.detail.value})}
-            ></rs-number-field>
-            <rs-number-field
-              .label=${this._t(`Ręczny czas przerwy podajnika (gdy brak sensora)`,`Manual feeder pause time (s)`)}
-              suffix="s"
-              .min=${0}
-              .max=${3600}
-              .step=${5}
-              .value=${e.feeder_pause_time_s??0}
-              @value-changed=${e=>this._updateDraft({feeder_pause_time_s:e.detail.value})}
-            ></rs-number-field>
-            <rs-number-field
-              .label=${this._t(`Przepływ pompy C.O. (L/min — dokładne ΔT → kW)`,`C.O. hydraulic flow rate (L/min)`)}
-              suffix="L/min"
-              .min=${0}
-              .max=${120}
-              .step=${.5}
-              .value=${e.flow_rate_l_min??0}
-              @value-changed=${e=>this._updateDraft({flow_rate_l_min:e.detail.value})}
-            ></rs-number-field>
             <rs-number-field
               .label=${this._t(`Waga 1 worka opału (do szybkich zasypów)`,`Weight per fuel bag`)}
               suffix="kg"
@@ -13140,111 +12842,6 @@
               @value-changed=${e=>this._updateDraft({bag_weight_kg:e.detail.value})}
             ></rs-number-field>
           </div>
-        </section>
-
-        <!-- Circulation Pumps: C.O. (radiators), Underfloor receiver circuit & CWU -->
-        <section class="group">
-          <h4 class="group-title">
-            ${this._t(`Pompy obiegowe odbiorników (C.O. kaloryfery, obieg podłogówki) oraz CWU`,`Receiver Circulation Pumps (C.O. Radiators, Underfloor Circuit) & DHW`)}
-          </h4>
-          <div class="pair">
-            <ha-entity-picker
-              .hass=${this.hass}
-              .includeDomains=${[`switch`,`input_boolean`,`fan`]}
-              .label=${this._t(`Encja pompy obiegowej C.O. (kaloryfery)`,`C.O. circulation pump entity (radiators)`)}
-              .value=${e.ch_pump_entity}
-              @value-changed=${e=>this._updateDraft({ch_pump_entity:e.detail?.value??``})}
-            ></ha-entity-picker>
-            <ha-entity-picker
-              .hass=${this.hass}
-              .includeDomains=${[`switch`,`input_boolean`,`fan`]}
-              .label=${this._t(`Encja pompy ładującej CWU`,`DHW (CWU) loading pump entity`)}
-              .value=${e.dhw_pump_entity}
-              @value-changed=${e=>this._updateDraft({dhw_pump_entity:e.detail?.value??``})}
-            ></ha-entity-picker>
-          </div>
-          <div class="pair">
-            <rs-number-field
-              .label=${this._t(`Start pompy C.O. powyżej temp. zasilania`,`Start C.O. pump above supply temp`)}
-              suffix="°C"
-              .min=${0}
-              .max=${80}
-              .step=${1}
-              .value=${e.ch_pump_min_supply_temp}
-              @value-changed=${e=>this._updateDraft({ch_pump_min_supply_temp:e.detail.value})}
-            ></rs-number-field>
-            <rs-number-field
-              .label=${this._t(`Awaryjny start pompy C.O. (przegrzanie kotła)`,`Overheat emergency C.O. pump temp`)}
-              suffix="°C"
-              .min=${45}
-              .max=${99}
-              .step=${1}
-              .value=${e.ch_pump_overrun_temp}
-              @value-changed=${e=>this._updateDraft({ch_pump_overrun_temp:e.detail.value})}
-            ></rs-number-field>
-            <rs-number-field
-              .label=${this._t(`Zadana temperatura CWU`,`Target DHW (CWU) temperature`)}
-              suffix="°C"
-              .min=${30}
-              .max=${75}
-              .step=${1}
-              .value=${e.dhw_target_temp}
-              @value-changed=${e=>this._updateDraft({dhw_target_temp:e.detail.value})}
-            ></rs-number-field>
-            <rs-number-field
-              .label=${this._t(`Histereza CWU`,`DHW hysteresis`)}
-              suffix="K"
-              .min=${1}
-              .max=${15}
-              .step=${.5}
-              .value=${e.dhw_hysteresis}
-              @value-changed=${e=>this._updateDraft({dhw_hysteresis:e.detail.value})}
-            ></rs-number-field>
-          </div>
-
-          <div class="pair">
-            <ha-entity-picker
-              .hass=${this.hass}
-              .includeDomains=${[`switch`,`input_boolean`,`fan`]}
-              .label=${this._t(`Pompa obiegu podłogówki (opcjonalny odbiornik tego pieca)`,`Underfloor circuit pump (optional receiver driven by this boiler)`)}
-              .value=${e.ufh_pump_entity??``}
-              @value-changed=${e=>this._updateDraft({ufh_pump_entity:e.detail?.value??``})}
-            ></ha-entity-picker>
-            <ha-entity-picker
-              .hass=${this.hass}
-              .includeDomains=${[`sensor`,`input_number`]}
-              .label=${this._t(`Termometr zasilania za mieszaczem podłogówki (opcjonalnie)`,`Underfloor mixer supply temp sensor (optional)`)}
-              .value=${e.ufh_supply_temp_sensor??``}
-              @value-changed=${e=>this._updateDraft({ufh_supply_temp_sensor:e.detail?.value??``})}
-            ></ha-entity-picker>
-          </div>
-          ${e.ufh_pump_entity||e.ufh_supply_temp_sensor?x`<div class="pair">
-                  <rs-number-field
-                    .label=${this._t(`Start pompy podłogówki powyżej temp.`,`Start UFH pump above supply temp`)}
-                    suffix="°C"
-                    .min=${15}
-                    .max=${50}
-                    .step=${1}
-                    .value=${e.ufh_min_supply_temp??25}
-                    @value-changed=${e=>this._updateDraft({ufh_min_supply_temp:e.detail.value})}
-                  ></rs-number-field>
-                  <rs-number-field
-                    .label=${this._t(`Maks. bezpieczna temp. podłogówki (wyłącza pompę!)`,`Max safe UFH supply temp (stops UFH pump!)`)}
-                    suffix="°C"
-                    .min=${35}
-                    .max=${65}
-                    .step=${1}
-                    .value=${e.ufh_max_supply_temp??48}
-                    @value-changed=${e=>this._updateDraft({ufh_max_supply_temp:e.detail.value})}
-                  ></rs-number-field>
-                </div>`:C}
-        </section>
-
-        <!-- Fuel, kg Counting, Feeder Screw & Costs -->
-        <section class="group">
-          <h4 class="group-title">
-            ${this._t(`Paliwo, liczenie spalonego opału (kg) i koszty energii`,`Fuel, Burned Fuel Counting (kg) & Energy Costs`)}
-          </h4>
           <rs-field .label=${this._t(`Rodzaj paliwa / energii`,`Fuel / energy type`)}>
             <rs-segmented
               wrap
@@ -13261,7 +12858,7 @@
                       ${this._t(`Szybki wybór kaloryczności opału:`,`Quick fuel calorific presets:`)}
                     </div>
                     <div class="preset-bar">
-                      ${ol.map(e=>x`
+                      ${ul.map(e=>x`
                           <button
                             type="button"
                             class="preset-btn"
@@ -13641,7 +13238,7 @@
           </ha-button>
         </div>
       </div>
-    </rs-edit-dialog>`}_collectAllRoomHeatingDevices(){let e=[],t=new Set;for(let[n,r]of Object.entries(this.rooms)){if(r.is_outdoor)continue;let i=r.display_name||this.hass.areas?.[n]?.name||n,a=r.devices?.length?r.devices:[...(r.thermostats??[]).map(e=>({entity_id:e,type:`trv`,role:`auto`,heating_system_type:r.heating_system_type??``})),...(r.acs??[]).map(e=>({entity_id:e,type:`ac`,role:`auto`,heating_system_type:``}))];for(let n of a){if(!n.entity_id||t.has(n.entity_id))continue;t.add(n.entity_id);let a=n.heating_system_type===`underfloor`||r.heating_system_type===`underfloor`,o=a?this._t(`Odbiornik: Podłogówka`,`Receiver: Underfloor`):n.type===`ac`?this._t(`Klimatyzator / PC`,`AC / Heat pump`):this._t(`Odbiornik: Kaloryfer (TRV)`,`Receiver: Radiator (TRV)`);e.push({entityId:n.entity_id,name:this._entityFriendlyName(n.entity_id),roomName:i,type:n.type,isUnderfloor:a,systemLabel:o})}}return e}_findRoomNameForDevice(e){for(let[t,n]of Object.entries(this.rooms))if((n.devices?.map(e=>e.entity_id)??[...n.thermostats??[],...n.acs??[]]).includes(e))return n.display_name||this.hass.areas?.[t]?.name||t;return``}_isDeviceUnderfloor(e){for(let t of Object.values(this.rooms)){for(let n of t.devices??[])if(n.entity_id===e)return n.heating_system_type===`underfloor`||t.heating_system_type===`underfloor`;if((t.thermostats??[]).includes(e)&&t.heating_system_type===`underfloor`)return!0}return!1}_entityFriendlyName(e){return this.hass.states[e]?.attributes?.friendly_name||e}_onAddPlant(e=`coal_boiler`){let t=`plant_${Date.now().toString(36)}`,n=this._collectAllRoomHeatingDevices().filter(e=>e.type===`trv`).map(e=>e.entityId),r=e===`fireplace`,i=e===`gas_boiler`,a=e===`coal_boiler`,o=a||r||e===`wood_boiler`,s={id:t,name:r?this._t(`Kominek`,`Fireplace`):i?this._t(`Kocioł gazowy`,`Gas Boiler`):a?this._t(`Piec Ekogroszek`,`Coal Boiler`):this._t(`Źródło ciepła`,`Heat Source`),plant_type:e,enabled:!0,priority:r?1:this.heatPlants.length+1,parent_plant_id:``,cannot_extinguish:o,min_power_pct:o?12:0,assigned_devices:a||i?n:[],assigned_rooms:[],source_entity:``,target_supply_temp:r?60:i?50:55,idle_supply_temp:o?42:30,off_mode:o?`temperature`:`off`,min_rooms_demand:1,supply_temp_sensor:``,return_temp_sensor:``,dhw_temp_sensor:``,flue_temp_sensor:``,ch_pump_entity:``,ch_pump_min_supply_temp:e===`heat_pump`?20:i?30:40,ch_pump_overrun_temp:80,ufh_pump_entity:``,ufh_supply_temp_sensor:``,ufh_min_supply_temp:25,ufh_max_supply_temp:48,dhw_pump_entity:``,dhw_target_temp:50,dhw_hysteresis:3,dhw_min_supply_delta:3,fuel_type:r?`wood`:i?`gas`:e===`heat_pump`?`electricity`:`coal`,calorific_value_mj_kg:r?14.5:26,calorific_value_kwh_m3:10.5,efficiency_pct:r?75:i?96:85,cop:3.5,nominal_power_kw:r?12:15,fuel_price:r?600:i?3.5:e===`heat_pump`?1.1:1500,currency:`PLN`,energy_sensor:``,fuel_consumption_sensor:``,feeder_entity:``,feeder_kg_per_hour:12,hopper_capacity_kg:r?20:100,hopper_level_sensor:``,ash_content_pct:r?1.5:7,notify_refill_enabled:a||r,refill_alert_kg:r?5:20,refill_alert_pct:20,notify_ash_enabled:a||r,ash_clean_interval_kg:r?50:150,ash_clean_interval_days:7,notify_chimney_enabled:a||r,chimney_clean_interval_kg:r?500:1e3,chimney_clean_interval_days:90,boiler_mode:`auto`,bag_weight_kg:25,radiator_sensors:[],notify_warnings_enabled:!0,feeder_max_temp:60,flue_max_temp:220,return_min_temp:45,min_boiler_temp_alert:35,distribution_loss_alert_pct:20},c=[...this.heatPlants,s];this._editingId=t,this._draft={...s},this._savePlants(c)}_onEditPlant(e){this._editingId=e.id,this._draft={...e,assigned_devices:[...e.assigned_devices??[]],assigned_rooms:[...e.assigned_rooms??[]],radiator_sensors:(e.radiator_sensors??[]).map(e=>({...e}))}}_onPlantTypeChanged(e){if(!this._draft)return;let t={coal_boiler:{fuel:`coal`,mj:26,eff:85,price:1500,cannotExt:!0,ashPct:7,supply:55,idle:42,pumpMin:40,overrun:80},pellet_boiler:{fuel:`pellet`,mj:18,eff:90,price:1400,cannotExt:!1,ashPct:.7,supply:55,idle:38,pumpMin:40,overrun:80},wood_boiler:{fuel:`wood`,mj:14.5,eff:78,price:600,cannotExt:!0,ashPct:1.5,supply:60,idle:45,pumpMin:45,overrun:85},fireplace:{fuel:`wood`,mj:14.5,eff:75,price:600,cannotExt:!0,ashPct:1.5,supply:60,idle:45,pumpMin:40,overrun:85},gas_boiler:{fuel:`gas`,mj:26,eff:96,price:3.5,cannotExt:!1,ashPct:0,supply:50,idle:30,pumpMin:30,overrun:80},electric_heater:{fuel:`electricity`,mj:26,eff:99,price:1.1,cannotExt:!1,ashPct:0,supply:50,idle:30,pumpMin:25,overrun:80},air_heater:{fuel:`electricity`,mj:26,eff:95,price:1.1,cannotExt:!1,ashPct:0,supply:45,idle:25,pumpMin:20,overrun:80},heat_pump:{fuel:`electricity`,mj:26,eff:100,price:1.1,cannotExt:!1,ashPct:0,supply:40,idle:25,pumpMin:20,overrun:65}}[e];this._updateDraft({plant_type:e,fuel_type:t.fuel,calorific_value_mj_kg:t.mj,efficiency_pct:t.eff,fuel_price:t.price,cannot_extinguish:t.cannotExt,off_mode:t.cannotExt?`temperature`:`off`,ash_content_pct:t.ashPct,target_supply_temp:t.supply,idle_supply_temp:t.idle,ch_pump_min_supply_temp:t.pumpMin,ch_pump_overrun_temp:t.overrun})}_toggleAssignedDevice(e,t){if(!this._draft)return;let n=new Set(this._draft.assigned_devices);t?n.add(e):n.delete(e),this._updateDraft({assigned_devices:[...n]})}_toggleAssignedRoom(e,t){if(!this._draft)return;let n=new Set(this._draft.assigned_rooms);t?n.add(e):n.delete(e),this._updateDraft({assigned_rooms:[...n]})}_updateDraft(e){if(!this._draft)return;this._draft={...this._draft,...e};let t=this.heatPlants.map(e=>e.id===this._draft.id?this._draft:e);this._savePlants(t)}_onDeletePlant(e){let t=this.heatPlants.filter(t=>t.id!==e);this._closeDialog(),this._savePlants(t)}_addRadiatorSensor(){if(!this._draft||!this._newRadSensor)return;let e={entity_id:this._newRadSensor,name:this._newRadName.trim()||this._entityFriendlyName(this._newRadSensor),return_entity_id:this._newRadReturnSensor||void 0,pipe_length_m:this._newRadPipeLen>0?this._newRadPipeLen:void 0},t=[...this._draft.radiator_sensors??[],e];this._newRadSensor=``,this._newRadReturnSensor=``,this._newRadName=``,this._updateDraft({radiator_sensors:t})}_removeRadiatorSensor(e){if(!this._draft)return;let t=(this._draft.radiator_sensors??[]).filter((t,n)=>n!==e);this._updateDraft({radiator_sensors:t})}async _onSetTemperatures(e,t){L(this,`saving`),this.heatPlants=this.heatPlants.map(n=>n.id===e?{...n,...t}:n);try{await this.hass.callWS({type:`roommind/heat_plants/set_temperatures`,plant_id:e,...t}),L(this,`saved`),this.dispatchEvent(new CustomEvent(`heat-plants-updated`,{bubbles:!0,composed:!0}))}catch{L(this,`error`)}}async _onLogRefill(e,t,n,r){L(this,`saving`);try{await this.hass.callWS({type:`roommind/heat_plants/log_fuel`,plant_id:e,kg:t,bags:n,filled_to_full:r,mode:`refill`}),L(this,`saved`),this.dispatchEvent(new CustomEvent(`heat-plants-updated`,{bubbles:!0,composed:!0}))}catch{L(this,`error`)}}async _onMaintenance(e,t){L(this,`saving`);try{await this.hass.callWS({type:`roommind/heat_plants/maintenance`,plant_id:e,action:t}),L(this,`saved`),this.dispatchEvent(new CustomEvent(`heat-plants-updated`,{bubbles:!0,composed:!0}))}catch{L(this,`error`)}}async _onResetStats(e){L(this,`saving`);try{await this.hass.callWS({type:`roommind/heat_plants/reset_stats`,plant_id:e}),L(this,`saved`),this.dispatchEvent(new CustomEvent(`heat-plants-updated`,{bubbles:!0,composed:!0}))}catch{L(this,`error`)}}_onSchematicSave(e,t){let n=this.heatPlants.map(n=>n.id===e?{...n,schematic:t}:n);this._savePlants(n)}async _savePlants(e){this.heatPlants=e,L(this,`saving`);try{await this.hass.callWS({type:`roommind/settings/save`,heat_plants:e}),L(this,`saved`),this.dispatchEvent(new CustomEvent(`heat-plants-updated`,{bubbles:!0,composed:!0}))}catch{L(this,`error`)}}};I([D({attribute:!1})],sl.prototype,`hass`,void 0),I([D({attribute:!1})],sl.prototype,`rooms`,void 0),I([D({attribute:!1})],sl.prototype,`heatPlants`,void 0),I([D({attribute:!1})],sl.prototype,`heatPlantsLive`,void 0),I([O()],sl.prototype,`_editingId`,void 0),I([O()],sl.prototype,`_draft`,void 0),I([O()],sl.prototype,`_fuelInputKg`,void 0),I([O()],sl.prototype,`_fuelInputBags`,void 0),I([O()],sl.prototype,`_fuelFilledFull`,void 0),I([O()],sl.prototype,`_newRadSensor`,void 0),I([O()],sl.prototype,`_newRadReturnSensor`,void 0),I([O()],sl.prototype,`_newRadName`,void 0),I([O()],sl.prototype,`_newRadPipeLen`,void 0),sl=I([E(`rs-heat-plants`)],sl),Ke();var{I:cl}=We,ll=e=>e,ul=()=>document.createComment(``),dl=(e,t,n)=>{let r=e._$AA.parentNode,i=t===void 0?e._$AB:t._$AA;if(n===void 0)n=new cl(r.insertBefore(ul(),i),r.insertBefore(ul(),i),e,e.options);else{let t=n._$AB.nextSibling,a=n._$AM,o=a!==e;if(o){let t;n._$AQ?.(e),n._$AM=e,n._$AP!==void 0&&(t=e._$AU)!==a._$AU&&n._$AP(t)}if(t!==i||o){let e=n._$AA;for(;e!==t;){let t=ll(e).nextSibling;ll(r).insertBefore(e,i),e=t}}}return n},fl=(e,t,n=e)=>(e._$AI(t,n),e),pl={},ml=(e,t=pl)=>e._$AH=t,hl=e=>e._$AH,gl=e=>{e._$AR(),e._$AA.remove()};Ke();var _l=(e,t,n)=>{let r=new Map;for(let i=t;i<=n;i++)r.set(e[i],i);return r},vl=Zi(class extends Qi{constructor(e){if(super(e),e.type!==Xi.CHILD)throw Error(`repeat() can only be used in text expressions`)}dt(e,t,n){let r;n===void 0?n=t:t!==void 0&&(r=t);let i=[],a=[],o=0;for(let t of e)i[o]=r?r(t,o):o,a[o]=n(t,o),o++;return{values:a,keys:i}}render(e,t,n){return this.dt(e,t,n).values}update(e,[t,n,r]){let i=hl(e),{values:a,keys:o}=this.dt(t,n,r);if(!Array.isArray(i))return this.ut=o,a;let s=this.ut??=[],c=[],l,u,d=0,f=i.length-1,p=0,m=a.length-1;for(;d<=f&&p<=m;)if(i[d]===null)d++;else if(i[f]===null)f--;else if(s[d]===o[p])c[p]=fl(i[d],a[p]),d++,p++;else if(s[f]===o[m])c[m]=fl(i[f],a[m]),f--,m--;else if(s[d]===o[m])c[m]=fl(i[d],a[m]),dl(e,c[m+1],i[d]),d++,m--;else if(s[f]===o[p])c[p]=fl(i[f],a[p]),dl(e,i[d],i[f]),f--,p++;else if(l===void 0&&(l=_l(o,p,m),u=_l(s,d,f)),l.has(s[d])){if(l.has(s[f])){let t=u.get(o[p]),n=t===void 0?null:i[t];if(n===null){let t=dl(e,i[d]);fl(t,a[p]),c[p]=t}else c[p]=fl(n,a[p]),dl(e,i[d],n),i[t]=null;p++}else gl(i[f]),f--}else gl(i[d]),d++;for(;p<=m;){let t=dl(e,c[m+1]);fl(t,a[p]),c[p++]=t}for(;d<=f;){let e=i[d++];e!==null&&gl(e)}return this.ut=o,ml(e,c),Me}});T();var yl=l`
+    </rs-edit-dialog>`}_entityFriendlyName(e){return this.hass.states[e]?.attributes?.friendly_name||e}_onAddPlant(e=`pellet_boiler`){let t=`plant_${Date.now().toString(36)}`,n=e===`fireplace`,r=e===`gas_boiler`,i=e===`coal_boiler`,a=i||n||e===`wood_boiler`,o={id:t,name:n?this._t(`Kominek`,`Fireplace`):r?this._t(`Kocioł gazowy`,`Gas Boiler`):i?this._t(`Piec Ekogroszek`,`Coal Boiler`):e===`pellet_boiler`?this._t(`Kocioł na pellet`,`Pellet boiler`):this._t(`Źródło ciepła`,`Heat Source`),plant_type:e,enabled:!0,priority:n?1:this.heatPlants.length+1,parent_plant_id:``,cannot_extinguish:a,min_power_pct:a?12:0,assigned_devices:[],assigned_rooms:[],source_entity:``,target_supply_temp:n?60:r?50:55,idle_supply_temp:a?42:30,off_mode:a?`temperature`:`off`,min_rooms_demand:1,supply_temp_sensor:``,return_temp_sensor:``,dhw_temp_sensor:``,flue_temp_sensor:``,ch_pump_entity:``,ch_pump_min_supply_temp:e===`heat_pump`?20:r?30:40,ch_pump_overrun_temp:80,ufh_pump_entity:``,ufh_supply_temp_sensor:``,ufh_min_supply_temp:25,ufh_max_supply_temp:48,dhw_pump_entity:``,dhw_target_temp:50,dhw_hysteresis:3,dhw_min_supply_delta:3,fuel_type:n?`wood`:r?`gas`:e===`heat_pump`?`electricity`:`coal`,calorific_value_mj_kg:n?14.5:26,calorific_value_kwh_m3:10.5,efficiency_pct:n?75:r?96:85,cop:3.5,nominal_power_kw:n?12:15,fuel_price:n?600:r?3.5:e===`heat_pump`?1.1:1500,currency:`PLN`,energy_sensor:``,fuel_consumption_sensor:``,feeder_entity:``,feeder_kg_per_hour:12,hopper_capacity_kg:n?20:100,hopper_level_sensor:``,ash_content_pct:n?1.5:7,notify_refill_enabled:i||n,refill_alert_kg:n?5:20,refill_alert_pct:20,notify_ash_enabled:i||n,ash_clean_interval_kg:n?50:150,ash_clean_interval_days:7,notify_chimney_enabled:i||n,chimney_clean_interval_kg:n?500:1e3,chimney_clean_interval_days:90,boiler_mode:`auto`,bag_weight_kg:25,radiator_sensors:[],notify_warnings_enabled:!0,feeder_max_temp:60,flue_max_temp:220,return_min_temp:45,min_boiler_temp_alert:35,distribution_loss_alert_pct:20},s=[...this.heatPlants,o];this._autoEditId=t,this._savePlants(s)}_onEditPlant(e){this._editingId=e.id,this._draft={...e,assigned_devices:[...e.assigned_devices??[]],assigned_rooms:[...e.assigned_rooms??[]],radiator_sensors:(e.radiator_sensors??[]).map(e=>({...e}))}}_typeDefaults(e){let t={coal_boiler:{fuel:`coal`,mj:26,eff:85,price:1500,cannotExt:!0,ashPct:7,supply:55,idle:42,pumpMin:40,overrun:80},pellet_boiler:{fuel:`pellet`,mj:18,eff:90,price:1400,cannotExt:!1,ashPct:.7,supply:55,idle:38,pumpMin:40,overrun:80},wood_boiler:{fuel:`wood`,mj:14.5,eff:78,price:600,cannotExt:!0,ashPct:1.5,supply:60,idle:45,pumpMin:45,overrun:85},fireplace:{fuel:`wood`,mj:14.5,eff:75,price:600,cannotExt:!0,ashPct:1.5,supply:60,idle:45,pumpMin:40,overrun:85},gas_boiler:{fuel:`gas`,mj:26,eff:96,price:3.5,cannotExt:!1,ashPct:0,supply:50,idle:30,pumpMin:30,overrun:80},electric_heater:{fuel:`electricity`,mj:26,eff:99,price:1.1,cannotExt:!1,ashPct:0,supply:50,idle:30,pumpMin:25,overrun:80},air_heater:{fuel:`electricity`,mj:26,eff:95,price:1.1,cannotExt:!1,ashPct:0,supply:45,idle:25,pumpMin:20,overrun:80},heat_pump:{fuel:`electricity`,mj:26,eff:100,price:1.1,cannotExt:!1,ashPct:0,supply:40,idle:25,pumpMin:20,overrun:65}},n=t[e]??t.coal_boiler;return{plant_type:e,fuel_type:n.fuel,calorific_value_mj_kg:n.mj,efficiency_pct:n.eff,fuel_price:n.price,cannot_extinguish:n.cannotExt,off_mode:n.cannotExt?`temperature`:`off`,ash_content_pct:n.ashPct,target_supply_temp:n.supply,idle_supply_temp:n.idle,ch_pump_min_supply_temp:n.pumpMin,ch_pump_overrun_temp:n.overrun}}_updateDraft(e){if(!this._draft)return;this._draft={...this._draft,...e};let t=this.heatPlants.map(e=>e.id===this._draft.id?this._draft:e);this._savePlants(t)}_onDeletePlant(e){let t=this.heatPlants.filter(t=>t.id!==e);this._closeDialog(),this._savePlants(t)}_addRadiatorSensor(){if(!this._draft||!this._newRadSensor)return;let e={entity_id:this._newRadSensor,name:this._newRadName.trim()||this._entityFriendlyName(this._newRadSensor),return_entity_id:this._newRadReturnSensor||void 0,pipe_length_m:this._newRadPipeLen>0?this._newRadPipeLen:void 0},t=[...this._draft.radiator_sensors??[],e];this._newRadSensor=``,this._newRadReturnSensor=``,this._newRadName=``,this._updateDraft({radiator_sensors:t})}_removeRadiatorSensor(e){if(!this._draft)return;let t=(this._draft.radiator_sensors??[]).filter((t,n)=>n!==e);this._updateDraft({radiator_sensors:t})}async _onSetTemperatures(e,t){L(this,`saving`),this.heatPlants=this.heatPlants.map(n=>n.id===e?{...n,...t}:n);try{await this.hass.callWS({type:`roommind/heat_plants/set_temperatures`,plant_id:e,...t}),L(this,`saved`),this.dispatchEvent(new CustomEvent(`heat-plants-updated`,{bubbles:!0,composed:!0}))}catch{L(this,`error`)}}async _onLogRefill(e,t,n,r){L(this,`saving`);try{await this.hass.callWS({type:`roommind/heat_plants/log_fuel`,plant_id:e,kg:t,bags:n,filled_to_full:r,mode:`refill`}),L(this,`saved`),this.dispatchEvent(new CustomEvent(`heat-plants-updated`,{bubbles:!0,composed:!0}))}catch{L(this,`error`)}}async _onMaintenance(e,t){L(this,`saving`);try{await this.hass.callWS({type:`roommind/heat_plants/maintenance`,plant_id:e,action:t}),L(this,`saved`),this.dispatchEvent(new CustomEvent(`heat-plants-updated`,{bubbles:!0,composed:!0}))}catch{L(this,`error`)}}async _onResetStats(e){L(this,`saving`);try{await this.hass.callWS({type:`roommind/heat_plants/reset_stats`,plant_id:e}),L(this,`saved`),this.dispatchEvent(new CustomEvent(`heat-plants-updated`,{bubbles:!0,composed:!0}))}catch{L(this,`error`)}}_onSchematicSave(e,t){let n=this.heatPlants.map(n=>{if(n.id!==e)return n;let r=!!t.plant_type&&t.plant_type!==n.plant_type;return{...n,...r?this._typeDefaults(t.plant_type):{},...t}});this._savePlants(n)}async _savePlants(e){this.heatPlants=e,L(this,`saving`);try{await this.hass.callWS({type:`roommind/settings/save`,heat_plants:e}),L(this,`saved`),this.dispatchEvent(new CustomEvent(`heat-plants-updated`,{bubbles:!0,composed:!0}))}catch{L(this,`error`)}}};I([D({attribute:!1})],dl.prototype,`hass`,void 0),I([D({attribute:!1})],dl.prototype,`rooms`,void 0),I([D({attribute:!1})],dl.prototype,`heatPlants`,void 0),I([D({attribute:!1})],dl.prototype,`heatPlantsLive`,void 0),I([O()],dl.prototype,`_editingId`,void 0),I([O()],dl.prototype,`_draft`,void 0),I([O()],dl.prototype,`_fuelInputKg`,void 0),I([O()],dl.prototype,`_fuelInputBags`,void 0),I([O()],dl.prototype,`_fuelFilledFull`,void 0),I([O()],dl.prototype,`_newRadSensor`,void 0),I([O()],dl.prototype,`_newRadReturnSensor`,void 0),I([O()],dl.prototype,`_newRadName`,void 0),I([O()],dl.prototype,`_newRadPipeLen`,void 0),I([O()],dl.prototype,`_autoEditId`,void 0),dl=I([E(`rs-heat-plants`)],dl),Ke();var{I:fl}=We,pl=e=>e,ml=()=>document.createComment(``),hl=(e,t,n)=>{let r=e._$AA.parentNode,i=t===void 0?e._$AB:t._$AA;if(n===void 0)n=new fl(r.insertBefore(ml(),i),r.insertBefore(ml(),i),e,e.options);else{let t=n._$AB.nextSibling,a=n._$AM,o=a!==e;if(o){let t;n._$AQ?.(e),n._$AM=e,n._$AP!==void 0&&(t=e._$AU)!==a._$AU&&n._$AP(t)}if(t!==i||o){let e=n._$AA;for(;e!==t;){let t=pl(e).nextSibling;pl(r).insertBefore(e,i),e=t}}}return n},gl=(e,t,n=e)=>(e._$AI(t,n),e),_l={},vl=(e,t=_l)=>e._$AH=t,yl=e=>e._$AH,bl=e=>{e._$AR(),e._$AA.remove()};Ke();var xl=(e,t,n)=>{let r=new Map;for(let i=t;i<=n;i++)r.set(e[i],i);return r},Sl=Zi(class extends Qi{constructor(e){if(super(e),e.type!==Xi.CHILD)throw Error(`repeat() can only be used in text expressions`)}dt(e,t,n){let r;n===void 0?n=t:t!==void 0&&(r=t);let i=[],a=[],o=0;for(let t of e)i[o]=r?r(t,o):o,a[o]=n(t,o),o++;return{values:a,keys:i}}render(e,t,n){return this.dt(e,t,n).values}update(e,[t,n,r]){let i=yl(e),{values:a,keys:o}=this.dt(t,n,r);if(!Array.isArray(i))return this.ut=o,a;let s=this.ut??=[],c=[],l,u,d=0,f=i.length-1,p=0,m=a.length-1;for(;d<=f&&p<=m;)if(i[d]===null)d++;else if(i[f]===null)f--;else if(s[d]===o[p])c[p]=gl(i[d],a[p]),d++,p++;else if(s[f]===o[m])c[m]=gl(i[f],a[m]),f--,m--;else if(s[d]===o[m])c[m]=gl(i[d],a[m]),hl(e,c[m+1],i[d]),d++,m--;else if(s[f]===o[p])c[p]=gl(i[f],a[p]),hl(e,i[d],i[f]),f--,p++;else if(l===void 0&&(l=xl(o,p,m),u=xl(s,d,f)),l.has(s[d])){if(l.has(s[f])){let t=u.get(o[p]),n=t===void 0?null:i[t];if(n===null){let t=hl(e,i[d]);gl(t,a[p]),c[p]=t}else c[p]=gl(n,a[p]),hl(e,i[d],n),i[t]=null;p++}else bl(i[f]),f--}else bl(i[d]),d++;for(;p<=m;){let t=hl(e,c[m+1]);gl(t,a[p]),c[p++]=t}for(;d<=f;){let e=i[d++];e!==null&&bl(e)}return this.ut=o,vl(e,c),Me}});T();var Cl=l`
   :host {
     display: block;
   }
@@ -13949,7 +13546,7 @@
     max-width: 400px;
     line-height: 1.5;
   }
-`;T(),k();var bl=300,xl=120,Sl=4,Cl=15e3,wl=6e3,Tl=class extends w{constructor(...e){super(...e),this.config=null,this.climateEntityCount=0,this.tempSensorCount=0,this.controlMode=`mpc`,this.climateControlActive=!0,this.preview=!1,this._pending=null,this._error=``,this._spark=null}static{this.styles=[F,_n,l`
+`;T(),k();var wl=300,Tl=120,El=4,Dl=15e3,Ol=6e3,kl=class extends w{constructor(...e){super(...e),this.config=null,this.climateEntityCount=0,this.tempSensorCount=0,this.controlMode=`mpc`,this.climateControlActive=!0,this.preview=!1,this._pending=null,this._error=``,this._spark=null}static{this.styles=[F,_n,l`
       :host {
         display: block;
         min-width: 0;
@@ -14302,7 +13899,7 @@
         color: var(--secondary-text-color);
         margin-top: 2px;
       }
-    `]}disconnectedCallback(){super.disconnectedCallback(),clearTimeout(this._errorTimer)}willUpdate(e){e.has(`config`)&&this._pending&&(un(this.config?.live)===this._pending.value||Date.now()-this._pending.since>Cl)&&(this._pending=null)}get _lang(){return this.hass.language}_kind(){return jt(this.config,this.climateEntityCount)}render(){if(!this.hass||!this.area)return C;let e=this._kind(),t=this.config?.display_name||this.area.name,n=this.area.icon||`mdi:texture-box`;if(e===`unconfigured`||e===`empty`)return x`<ha-card ?inert=${this.preview}>
+    `]}disconnectedCallback(){super.disconnectedCallback(),clearTimeout(this._errorTimer)}willUpdate(e){e.has(`config`)&&this._pending&&(un(this.config?.live)===this._pending.value||Date.now()-this._pending.since>Dl)&&(this._pending=null)}get _lang(){return this.hass.language}_kind(){return jt(this.config,this.climateEntityCount)}render(){if(!this.hass||!this.area)return C;let e=this._kind(),t=this.config?.display_name||this.area.name,n=this.area.icon||`mdi:texture-box`;if(e===`unconfigured`||e===`empty`)return x`<ha-card ?inert=${this.preview}>
         <div class="inner">
           <div class="head">
             <ha-icon class="ricon" .icon=${n}></ha-icon>
@@ -14333,9 +13930,9 @@
       href="/roommind/room/${encodeURIComponent(this.area.area_id)}"
       @click=${this._onOpen}
       >${e}</a
-    >`}_renderCurve(e){let t=this.config?.live?.recent_temps;t!==this._sparkFor&&(this._sparkFor=t,this._spark=nn(t,{width:bl,height:xl,padK:1.2}));let n=this._spark;return n?x`<svg
+    >`}_renderCurve(e){let t=this.config?.live?.recent_temps;t!==this._sparkFor&&(this._sparkFor=t,this._spark=nn(t,{width:wl,height:Tl,padK:1.2}));let n=this._spark;return n?x`<svg
       class="bg"
-      viewBox="0 0 ${bl} ${xl}"
+      viewBox="0 0 ${wl} ${Tl}"
       preserveAspectRatio="none"
       aria-hidden="true"
     >
@@ -14366,7 +13963,7 @@
       ${e===`controlled`?this._renderTarget(t):C}
     </div>`}_renderTarget(e){if(e.target_temp==null&&e.heat_target==null)return C;let t=this.config?.climate_mode??`auto`,n=N(this.hass),r=e=>P(e,this.hass,0,1),i=t===`auto`&&e.heat_target!=null&&e.cool_target!=null&&e.heat_target!==e.cool_target?`${r(e.heat_target)}–${r(e.cool_target)}\u00a0${n}`:`${r(e.target_temp??e.heat_target)}\u00a0${n}`;return x`<span class="target">
       <span>${A(`card.target`,this._lang)}</span><b>${i}</b>
-    </span>`}_hints(e){return Lt(this.config,e,{climateControlActive:this.climateControlActive,controlMode:this.controlMode,language:this._lang,displayDelta:e=>Zt(e,this.hass),formatTemp:e=>P(e,this.hass,0,1),unit:N(this.hass)}).filter(e=>e.id!==`not_controlled`)}_renderSlot(e){let t=this._lang,n=this._hints(e).map(e=>({icon:e.icon,text:Ht(e,t),variant:e.severity===`info`?`default`:e.severity}));if(this._error&&n.unshift({icon:`mdi:alert-circle-outline`,text:this._error,variant:`error`}),!n.length)return x`<div class="slot">${this._renderCalm(e)}</div>`;let[r,...i]=n,a=i.length>Sl?i.slice(0,3):i,o=i.slice(a.length);return x`<div class="slot">
+    </span>`}_hints(e){return Lt(this.config,e,{climateControlActive:this.climateControlActive,controlMode:this.controlMode,language:this._lang,displayDelta:e=>Zt(e,this.hass),formatTemp:e=>P(e,this.hass,0,1),unit:N(this.hass)}).filter(e=>e.id!==`not_controlled`)}_renderSlot(e){let t=this._lang,n=this._hints(e).map(e=>({icon:e.icon,text:Ht(e,t),variant:e.severity===`info`?`default`:e.severity}));if(this._error&&n.unshift({icon:`mdi:alert-circle-outline`,text:this._error,variant:`error`}),!n.length)return x`<div class="slot">${this._renderCalm(e)}</div>`;let[r,...i]=n,a=i.length>El?i.slice(0,3):i,o=i.slice(a.length);return x`<div class="slot">
       <rs-hint-chip
         .icon=${r.icon}
         .text=${r.text}
@@ -14410,7 +14007,7 @@
         <div class="emptysub">${i}</div>
       </div>
       ${this._setupButton()}
-    </div>`}_onOpen(e){e.ctrlKey||e.metaKey||e.shiftKey||e.button===1||(e.preventDefault(),e.stopPropagation(),this.dispatchEvent(new CustomEvent(`area-selected`,{detail:{areaId:this.area.area_id},bubbles:!0,composed:!0})))}async _onQuick(e){e.stopPropagation();let t=e.detail.value,n=this.config;if(n){this._pending={value:t,since:Date.now()},this._setError(``);try{await this.hass.callWS(fn(n,t)),this.dispatchEvent(new CustomEvent(`room-updated`,{bubbles:!0,composed:!0}))}catch(e){this._pending=null;let n=t===`schedule`?`override.error_clear`:`override.error_set`;this._setError(zr(e,A(n,this._lang),this._lang))}}}_setError(e){clearTimeout(this._errorTimer),this._error=e,e&&(this._errorTimer=setTimeout(()=>{this._error=``},wl))}};I([D({attribute:!1})],Tl.prototype,`hass`,void 0),I([D({attribute:!1})],Tl.prototype,`area`,void 0),I([D({attribute:!1})],Tl.prototype,`config`,void 0),I([D({type:Number})],Tl.prototype,`climateEntityCount`,void 0),I([D({type:Number})],Tl.prototype,`tempSensorCount`,void 0),I([D({type:String})],Tl.prototype,`controlMode`,void 0),I([D({type:Boolean})],Tl.prototype,`climateControlActive`,void 0),I([D({type:Boolean,reflect:!0})],Tl.prototype,`preview`,void 0),I([O()],Tl.prototype,`_pending`,void 0),I([O()],Tl.prototype,`_error`,void 0),Tl=I([E(`rs-room-card`)],Tl),T(),k();var El=class extends w{constructor(...e){super(...e),this.icon=``,this.tone=`default`}static{this.styles=[F,l`
+    </div>`}_onOpen(e){e.ctrlKey||e.metaKey||e.shiftKey||e.button===1||(e.preventDefault(),e.stopPropagation(),this.dispatchEvent(new CustomEvent(`area-selected`,{detail:{areaId:this.area.area_id},bubbles:!0,composed:!0})))}async _onQuick(e){e.stopPropagation();let t=e.detail.value,n=this.config;if(n){this._pending={value:t,since:Date.now()},this._setError(``);try{await this.hass.callWS(fn(n,t)),this.dispatchEvent(new CustomEvent(`room-updated`,{bubbles:!0,composed:!0}))}catch(e){this._pending=null;let n=t===`schedule`?`override.error_clear`:`override.error_set`;this._setError(zr(e,A(n,this._lang),this._lang))}}}_setError(e){clearTimeout(this._errorTimer),this._error=e,e&&(this._errorTimer=setTimeout(()=>{this._error=``},Ol))}};I([D({attribute:!1})],kl.prototype,`hass`,void 0),I([D({attribute:!1})],kl.prototype,`area`,void 0),I([D({attribute:!1})],kl.prototype,`config`,void 0),I([D({type:Number})],kl.prototype,`climateEntityCount`,void 0),I([D({type:Number})],kl.prototype,`tempSensorCount`,void 0),I([D({type:String})],kl.prototype,`controlMode`,void 0),I([D({type:Boolean})],kl.prototype,`climateControlActive`,void 0),I([D({type:Boolean,reflect:!0})],kl.prototype,`preview`,void 0),I([O()],kl.prototype,`_pending`,void 0),I([O()],kl.prototype,`_error`,void 0),kl=I([E(`rs-room-card`)],kl),T(),k();var Al=class extends w{constructor(...e){super(...e),this.icon=``,this.tone=`default`}static{this.styles=[F,l`
       :host {
         display: inline-flex;
         flex: none;
@@ -14475,7 +14072,7 @@
       }
     `]}render(){return x`<span class="pill"
       ><ha-icon .icon=${this.icon} aria-hidden="true"></ha-icon><slot></slot
-    ></span>`}};I([D({type:String})],El.prototype,`icon`,void 0),I([D({type:String,reflect:!0})],El.prototype,`tone`,void 0),El=I([E(`rs-pill`)],El),T(),k();var Dl={cheap:`settings.price_level_cheap`,normal:`settings.price_level_normal`,expensive:`settings.price_level_expensive`},Ol=class extends w{constructor(...e){super(...e),this.infos=[],this.hiddenRooms=[],this.groupByFloor=!1,this.floorOrder={ha:[],own:[]},this.controlMode=`mpc`,this.climateControlActive=!0,this.heatPlants=[],this.heatPlantsLive={},this._openHeatPlants=()=>{this.dispatchEvent(new CustomEvent(`open-heat-plants`,{bubbles:!0,composed:!0}))}}static{this.styles=[F,yl]}get _isPl(){return(this.hass?.language??`pl`).toLowerCase().startsWith(`pl`)}_t(e,t){return this._isPl?e:t}render(){let e=this.hass.language;if(this.infos.length===0)return x`<div class="placeholder">
+    ></span>`}};I([D({type:String})],Al.prototype,`icon`,void 0),I([D({type:String,reflect:!0})],Al.prototype,`tone`,void 0),Al=I([E(`rs-pill`)],Al),T(),k();var jl={cheap:`settings.price_level_cheap`,normal:`settings.price_level_normal`,expensive:`settings.price_level_expensive`},Ml=class extends w{constructor(...e){super(...e),this.infos=[],this.hiddenRooms=[],this.groupByFloor=!1,this.floorOrder={ha:[],own:[]},this.controlMode=`mpc`,this.climateControlActive=!0,this.heatPlants=[],this.heatPlantsLive={},this._openHeatPlants=()=>{this.dispatchEvent(new CustomEvent(`open-heat-plants`,{bubbles:!0,composed:!0}))}}static{this.styles=[F,Cl]}get _isPl(){return(this.hass?.language??`pl`).toLowerCase().startsWith(`pl`)}_t(e,t){return this._isPl?e:t}render(){let e=this.hass.language;if(this.infos.length===0)return x`<div class="placeholder">
         <ha-icon icon="mdi:home"></ha-icon>
         <p>${A(`panel.no_areas`,e)}<br />${A(`panel.no_areas_hint`,e)}</p>
       </div>`;let t=new Set(this.hiddenRooms),n=this.infos.filter(e=>!t.has(e.area.area_id));if(n.length===0)return x`${this._renderPills(n)}
@@ -14490,7 +14087,7 @@
       ${r.map(e=>x`
           ${e.name?x`<h2 class="floor">${e.name} <span class="count">${e.items.length}</span></h2>`:C}
           <div class="grid">
-            ${vl(e.items,e=>e.area.area_id,e=>x`<rs-room-card
+            ${Sl(e.items,e=>e.area.area_id,e=>x`<rs-room-card
                   .hass=${this.hass}
                   .area=${e.area}
                   .config=${e.config}
@@ -14520,7 +14117,7 @@
             icon="mdi:cash-clock"
             .tone=${p===`cheap`?`ok`:p===`expensive`?`warn`:`default`}
             >${A(`panel.pill.price`,t)}
-            <b>${A(Dl[p],t)}</b></rs-pill
+            <b>${A(jl[p],t)}</b></rs-pill
           >`:C,n.vacationActive?x`<rs-pill icon="mdi:airplane" tone="ok"
             >${m?A(`panel.pill.vacation_until`,t,{date:m}):A(`panel.stat.vacation`,t)}</rs-pill
           >`:C,n.presenceEnabled&&!n.anyoneHome?x`<rs-pill icon="mdi:home-export-outline">${A(`panel.pill.away`,t)}</rs-pill>`:C,d?x`<rs-pill icon="mdi:water-alert" tone="warn"
@@ -14635,9 +14232,9 @@
                       >`:C}
                 </div>`:C}
         </button>`})}
-    </div>`}_openArea(e){this.dispatchEvent(new CustomEvent(`area-selected`,{detail:{areaId:e},bubbles:!0,composed:!0}))}_requestEdit(){this.dispatchEvent(new CustomEvent(`edit-requested`,{bubbles:!0,composed:!0}))}};I([D({attribute:!1})],Ol.prototype,`hass`,void 0),I([D({attribute:!1})],Ol.prototype,`infos`,void 0),I([D({attribute:!1})],Ol.prototype,`hiddenRooms`,void 0),I([D({type:Boolean})],Ol.prototype,`groupByFloor`,void 0),I([D({attribute:!1})],Ol.prototype,`floorOrder`,void 0),I([D({type:String})],Ol.prototype,`controlMode`,void 0),I([D({type:Boolean})],Ol.prototype,`climateControlActive`,void 0),I([D({attribute:!1})],Ol.prototype,`summary`,void 0),I([D({attribute:!1})],Ol.prototype,`heatPlants`,void 0),I([D({attribute:!1})],Ol.prototype,`heatPlantsLive`,void 0),Ol=I([E(`rs-dashboard`)],Ol);var kl=5,Al=80,jl=18,Ml=160,Nl=`button, a, input, select, textarea, rs-menu, rs-icon-button, [data-no-drag]`,Pl=class{constructor(e,t){this.dragging=null,this.announcement=``,this._pending=null,this._active=null,this._preview=null,this._x=0,this._y=0,this._raf=0,this._scroller=null,this._rects=new Map,this._rectsScroll=0,this._flipBefore=null,this._refocusId=null,this._onPointerDown=e=>{if(e.button!==0||!e.isPrimary||this._active)return;let t=e.composedPath(),n=null;for(let e of t)if(e instanceof HTMLElement){if(e.hasAttribute(`data-drag-handle`)){n=e;break}if(e.matches(Nl))return}if(!n||n.getAttribute(`data-drag-handle`)===`mouse`&&e.pointerType!==`mouse`)return;let r=n.closest(`[data-drag-id]`);r&&(this._pending={id:r.dataset.dragId,group:r.dataset.dragGroup??``,pointerId:e.pointerId,startX:e.clientX,startY:e.clientY,item:r},e.pointerType===`mouse`&&e.preventDefault(),window.addEventListener(`pointermove`,this._onPointerMove,!0),window.addEventListener(`pointerup`,this._onPointerUp,!0),window.addEventListener(`pointercancel`,this._onPointerCancel,!0),window.addEventListener(`keydown`,this._onDragKey,!0))},this._onPointerMove=e=>{let t=this._pending;if(!t||e.pointerId!==t.pointerId)return;if(this._x=e.clientX,this._y=e.clientY,!this._active){if(Math.hypot(e.clientX-t.startX,e.clientY-t.startY)<kl)return;this._start(t)}e.preventDefault();let n=this._root().querySelector(`[data-drag-ghost]`);n&&this._placeGhost(n),this._hitTest()},this._onPointerUp=e=>{if(!this._pending||e.pointerId!==this._pending.pointerId)return;let t=this._active;if(this._endListeners(),this._pending=null,!t)return;let n=e=>{e.stopPropagation(),e.preventDefault()};window.addEventListener(`click`,n,{capture:!0,once:!0}),setTimeout(()=>window.removeEventListener(`click`,n,!0),0),this._finish(!0)},this._onPointerCancel=e=>{this._pending&&e.pointerId===this._pending.pointerId&&this.cancel()},this._onDragKey=e=>{e.key===`Escape`&&this._active&&(e.preventDefault(),e.stopPropagation(),this.cancel())},this._autoScroll=()=>{if(!this._active)return;let e=this._scroller&&this._scroller!==document.scrollingElement?this._scroller.getBoundingClientRect():{top:0,bottom:window.innerHeight},t=0;if(this._y<e.top+Al?t=-((e.top+Al-this._y)/Al):this._y>e.bottom-Al&&(t=(this._y-(e.bottom-Al))/Al),t){let e=Math.round(Math.max(-1,Math.min(1,t))*jl),n=this._scroller??document.scrollingElement;n&&(n.scrollTop+=e),this._hitTest()}this._raf=requestAnimationFrame(this._autoScroll)},this._onKeyDown=e=>{if(this._active)return;let t=e.composedPath()[0];if(!t?.hasAttribute?.(`data-drag-key`))return;let n=e.key===`ArrowUp`||e.key===`ArrowLeft`?-1:+(e.key===`ArrowDown`||e.key===`ArrowRight`);if(!n)return;let r=t.closest(`[data-drag-id]`);if(!r)return;e.preventDefault();let i=r.dataset.dragId;this.moveBy(r.dataset.dragGroup??``,i,n)&&(this._refocusId=i)},this._host=e,this._opts=t,e.addController(this)}hostConnected(){this._host.addEventListener(`pointerdown`,this._onPointerDown),this._host.addEventListener(`keydown`,this._onKeyDown)}hostDisconnected(){this._host.removeEventListener(`pointerdown`,this._onPointerDown),this._host.removeEventListener(`keydown`,this._onKeyDown),this._endListeners(),this._pending=null,this._active=null,this.dragging=null,this._preview=null}order(e,t){if(!this._active||this._active.group!==e||!this._preview)return t;let n=new Set(t),r=this._preview.filter(e=>n.has(e));return[...r,...t.filter(e=>!r.includes(e))]}isPlaceholder(e){return this.dragging?.id===e}moveBy(e,t,n){let r=this._opts.groupIds(e),i=r.indexOf(t),a=i+n;if(i===-1||a<0||a>=r.length)return!1;let o=[...r];return o.splice(i,1),o.splice(a,0,t),this.animateNextUpdate(),this._opts.onReorder(e,o,t),this._announce(t,a+1,o.length),!0}animateNextUpdate(){this._flipBefore=this._measure()}hostUpdated(){let e=this._root().querySelector(`[data-drag-ghost]`);if(e&&this._active&&this._placeGhost(e),this._active&&this._cacheRects(),this._flipBefore){let e=this._flipBefore;this._flipBefore=null,this._animateFrom(e)}if(this._refocusId){let e=this._refocusId;this._refocusId=null,this._item(e)?.querySelector(`[data-drag-key]`)?.focus(),this._item(e)?.matches(`[data-drag-key]`)&&this._item(e)?.focus()}}cancel(){this._endListeners(),this._pending=null,this._active&&this._finish(!1)}_start(e){let t=e.item.getBoundingClientRect(),n=this._opts.groupIds(e.group);this._active={id:e.id,group:e.group,original:n,offsetX:e.startX-t.left,offsetY:e.startY-t.top,width:t.width,height:t.height},this._preview=[...n],this.dragging={id:e.id,group:e.group,width:t.width,height:t.height},this._scroller=Fl(this._host),this._host.requestUpdate(),this._raf=requestAnimationFrame(this._autoScroll)}_finish(e){let t=this._active,n=this._preview??t.original;cancelAnimationFrame(this._raf),this.animateNextUpdate(),this._active=null,this._preview=null,this.dragging=null;let r=n.join(`
+    </div>`}_openArea(e){this.dispatchEvent(new CustomEvent(`area-selected`,{detail:{areaId:e},bubbles:!0,composed:!0}))}_requestEdit(){this.dispatchEvent(new CustomEvent(`edit-requested`,{bubbles:!0,composed:!0}))}};I([D({attribute:!1})],Ml.prototype,`hass`,void 0),I([D({attribute:!1})],Ml.prototype,`infos`,void 0),I([D({attribute:!1})],Ml.prototype,`hiddenRooms`,void 0),I([D({type:Boolean})],Ml.prototype,`groupByFloor`,void 0),I([D({attribute:!1})],Ml.prototype,`floorOrder`,void 0),I([D({type:String})],Ml.prototype,`controlMode`,void 0),I([D({type:Boolean})],Ml.prototype,`climateControlActive`,void 0),I([D({attribute:!1})],Ml.prototype,`summary`,void 0),I([D({attribute:!1})],Ml.prototype,`heatPlants`,void 0),I([D({attribute:!1})],Ml.prototype,`heatPlantsLive`,void 0),Ml=I([E(`rs-dashboard`)],Ml);var Nl=5,Pl=80,Fl=18,Il=160,Ll=`button, a, input, select, textarea, rs-menu, rs-icon-button, [data-no-drag]`,Rl=class{constructor(e,t){this.dragging=null,this.announcement=``,this._pending=null,this._active=null,this._preview=null,this._x=0,this._y=0,this._raf=0,this._scroller=null,this._rects=new Map,this._rectsScroll=0,this._flipBefore=null,this._refocusId=null,this._onPointerDown=e=>{if(e.button!==0||!e.isPrimary||this._active)return;let t=e.composedPath(),n=null;for(let e of t)if(e instanceof HTMLElement){if(e.hasAttribute(`data-drag-handle`)){n=e;break}if(e.matches(Ll))return}if(!n||n.getAttribute(`data-drag-handle`)===`mouse`&&e.pointerType!==`mouse`)return;let r=n.closest(`[data-drag-id]`);r&&(this._pending={id:r.dataset.dragId,group:r.dataset.dragGroup??``,pointerId:e.pointerId,startX:e.clientX,startY:e.clientY,item:r},e.pointerType===`mouse`&&e.preventDefault(),window.addEventListener(`pointermove`,this._onPointerMove,!0),window.addEventListener(`pointerup`,this._onPointerUp,!0),window.addEventListener(`pointercancel`,this._onPointerCancel,!0),window.addEventListener(`keydown`,this._onDragKey,!0))},this._onPointerMove=e=>{let t=this._pending;if(!t||e.pointerId!==t.pointerId)return;if(this._x=e.clientX,this._y=e.clientY,!this._active){if(Math.hypot(e.clientX-t.startX,e.clientY-t.startY)<Nl)return;this._start(t)}e.preventDefault();let n=this._root().querySelector(`[data-drag-ghost]`);n&&this._placeGhost(n),this._hitTest()},this._onPointerUp=e=>{if(!this._pending||e.pointerId!==this._pending.pointerId)return;let t=this._active;if(this._endListeners(),this._pending=null,!t)return;let n=e=>{e.stopPropagation(),e.preventDefault()};window.addEventListener(`click`,n,{capture:!0,once:!0}),setTimeout(()=>window.removeEventListener(`click`,n,!0),0),this._finish(!0)},this._onPointerCancel=e=>{this._pending&&e.pointerId===this._pending.pointerId&&this.cancel()},this._onDragKey=e=>{e.key===`Escape`&&this._active&&(e.preventDefault(),e.stopPropagation(),this.cancel())},this._autoScroll=()=>{if(!this._active)return;let e=this._scroller&&this._scroller!==document.scrollingElement?this._scroller.getBoundingClientRect():{top:0,bottom:window.innerHeight},t=0;if(this._y<e.top+Pl?t=-((e.top+Pl-this._y)/Pl):this._y>e.bottom-Pl&&(t=(this._y-(e.bottom-Pl))/Pl),t){let e=Math.round(Math.max(-1,Math.min(1,t))*Fl),n=this._scroller??document.scrollingElement;n&&(n.scrollTop+=e),this._hitTest()}this._raf=requestAnimationFrame(this._autoScroll)},this._onKeyDown=e=>{if(this._active)return;let t=e.composedPath()[0];if(!t?.hasAttribute?.(`data-drag-key`))return;let n=e.key===`ArrowUp`||e.key===`ArrowLeft`?-1:+(e.key===`ArrowDown`||e.key===`ArrowRight`);if(!n)return;let r=t.closest(`[data-drag-id]`);if(!r)return;e.preventDefault();let i=r.dataset.dragId;this.moveBy(r.dataset.dragGroup??``,i,n)&&(this._refocusId=i)},this._host=e,this._opts=t,e.addController(this)}hostConnected(){this._host.addEventListener(`pointerdown`,this._onPointerDown),this._host.addEventListener(`keydown`,this._onKeyDown)}hostDisconnected(){this._host.removeEventListener(`pointerdown`,this._onPointerDown),this._host.removeEventListener(`keydown`,this._onKeyDown),this._endListeners(),this._pending=null,this._active=null,this.dragging=null,this._preview=null}order(e,t){if(!this._active||this._active.group!==e||!this._preview)return t;let n=new Set(t),r=this._preview.filter(e=>n.has(e));return[...r,...t.filter(e=>!r.includes(e))]}isPlaceholder(e){return this.dragging?.id===e}moveBy(e,t,n){let r=this._opts.groupIds(e),i=r.indexOf(t),a=i+n;if(i===-1||a<0||a>=r.length)return!1;let o=[...r];return o.splice(i,1),o.splice(a,0,t),this.animateNextUpdate(),this._opts.onReorder(e,o,t),this._announce(t,a+1,o.length),!0}animateNextUpdate(){this._flipBefore=this._measure()}hostUpdated(){let e=this._root().querySelector(`[data-drag-ghost]`);if(e&&this._active&&this._placeGhost(e),this._active&&this._cacheRects(),this._flipBefore){let e=this._flipBefore;this._flipBefore=null,this._animateFrom(e)}if(this._refocusId){let e=this._refocusId;this._refocusId=null,this._item(e)?.querySelector(`[data-drag-key]`)?.focus(),this._item(e)?.matches(`[data-drag-key]`)&&this._item(e)?.focus()}}cancel(){this._endListeners(),this._pending=null,this._active&&this._finish(!1)}_start(e){let t=e.item.getBoundingClientRect(),n=this._opts.groupIds(e.group);this._active={id:e.id,group:e.group,original:n,offsetX:e.startX-t.left,offsetY:e.startY-t.top,width:t.width,height:t.height},this._preview=[...n],this.dragging={id:e.id,group:e.group,width:t.width,height:t.height},this._scroller=zl(this._host),this._host.requestUpdate(),this._raf=requestAnimationFrame(this._autoScroll)}_finish(e){let t=this._active,n=this._preview??t.original;cancelAnimationFrame(this._raf),this.animateNextUpdate(),this._active=null,this._preview=null,this.dragging=null;let r=n.join(`
 `)!==t.original.join(`
-`);e&&r&&(this._opts.onReorder(t.group,n,t.id),this._announce(t.id,n.indexOf(t.id)+1,n.length)),this._host.requestUpdate()}_hitTest(){let e=this._active;if(!e||!this._preview)return;let t=this._scrollTop()-this._rectsScroll,n=null;for(let[e,r]of this._rects){let i=r.top-t;if(this._x>=r.left&&this._x<=r.right&&this._y>=i&&this._y<=i+r.height){n=e;break}}if(!n||n===e.id)return;let r=this._preview.indexOf(e.id),i=this._preview.indexOf(n);if(r===-1||i===-1)return;let a=[...this._preview];a.splice(r,1),a.splice(i,0,e.id),this.animateNextUpdate(),this._preview=a,this._host.requestUpdate()}_endListeners(){window.removeEventListener(`pointermove`,this._onPointerMove,!0),window.removeEventListener(`pointerup`,this._onPointerUp,!0),window.removeEventListener(`pointercancel`,this._onPointerCancel,!0),window.removeEventListener(`keydown`,this._onDragKey,!0),cancelAnimationFrame(this._raf)}_root(){return this._host.renderRoot??this._host}_item(e){return this._root().querySelector(`[data-drag-id="${CSS.escape(e)}"]`)}_measure(){let e=new Map;for(let t of this._root().querySelectorAll(`[data-drag-id]`))t.closest(`[data-drag-ghost]`)||e.set(t.dataset.dragId,t.getBoundingClientRect());return e}_cacheRects(){let e=this._active;if(this._rects.clear(),e){for(let t of this._root().querySelectorAll(`[data-drag-id]`))t.closest(`[data-drag-ghost]`)||(t.dataset.dragGroup??``)!==e.group||this._rects.set(t.dataset.dragId,t.getBoundingClientRect());this._rectsScroll=this._scrollTop()}}_scrollTop(){return(this._scroller??document.scrollingElement)?.scrollTop??0}_placeGhost(e){let t=this._active;e.style.width=`${t.width}px`,e.style.height=`${t.height}px`,e.style.transform=`translate(${Math.round(this._x-t.offsetX)}px, ${Math.round(this._y-t.offsetY)}px)`}_animateFrom(e){if(!window.matchMedia?.(`(prefers-reduced-motion: reduce)`).matches)for(let t of this._root().querySelectorAll(`[data-drag-id]`)){if(t.closest(`[data-drag-ghost]`))continue;let n=t.dataset.dragId;if(this.dragging?.id===n)continue;let r=e.get(n);if(!r)continue;let i=t.getBoundingClientRect(),a=r.left-i.left,o=r.top-i.top;Math.abs(a)<1&&Math.abs(o)<1||t.animate([{transform:`translate(${a}px, ${o}px)`},{transform:`none`}],{duration:Ml,easing:`ease-out`})}}_announce(e,t,n){this.announcement=this._opts.announce(e,t,n),this._host.requestUpdate()}};function Fl(e){let t=e;for(;t;){if(t instanceof Element){let e=getComputedStyle(t);if(/(auto|scroll|overlay)/.test(e.overflowY)&&t.scrollHeight>t.clientHeight)return t}t=t.parentNode??(t instanceof ShadowRoot?t.host:null)}return document.scrollingElement}T(),k();var Il=`(max-width: 599px)`,Ll=`__none__`,Rl=e=>e===null?Ll:e,zl=class extends w{constructor(...e){super(...e),this.infos=[],this.hiddenRooms=[],this.groupByFloor=!1,this.floorOrder={ha:[],own:[]},this.controlMode=`mpc`,this.climateControlActive=!0,this._narrow=window.matchMedia(Il).matches,this._mq=window.matchMedia(Il),this._refocusFloor=null,this._groups=[],this._drag=new Pl(this,{groupIds:e=>this._groups.find(t=>Rl(t.key)===e)?.items.map(e=>e.area.area_id)??[],onReorder:(e,t)=>{let n=e===Ll?null:e;this._fire(`room-order-changed`,{order:Na(this._groups,n,t)})},announce:(e,t,n)=>A(`panel.edit.moved`,this.hass.language,{name:this._name(e),position:t,total:n})}),this._onMq=()=>{this._drag.cancel(),this._narrow=this._mq.matches}}static{this.styles=[F,_n,yl,l`
+`);e&&r&&(this._opts.onReorder(t.group,n,t.id),this._announce(t.id,n.indexOf(t.id)+1,n.length)),this._host.requestUpdate()}_hitTest(){let e=this._active;if(!e||!this._preview)return;let t=this._scrollTop()-this._rectsScroll,n=null;for(let[e,r]of this._rects){let i=r.top-t;if(this._x>=r.left&&this._x<=r.right&&this._y>=i&&this._y<=i+r.height){n=e;break}}if(!n||n===e.id)return;let r=this._preview.indexOf(e.id),i=this._preview.indexOf(n);if(r===-1||i===-1)return;let a=[...this._preview];a.splice(r,1),a.splice(i,0,e.id),this.animateNextUpdate(),this._preview=a,this._host.requestUpdate()}_endListeners(){window.removeEventListener(`pointermove`,this._onPointerMove,!0),window.removeEventListener(`pointerup`,this._onPointerUp,!0),window.removeEventListener(`pointercancel`,this._onPointerCancel,!0),window.removeEventListener(`keydown`,this._onDragKey,!0),cancelAnimationFrame(this._raf)}_root(){return this._host.renderRoot??this._host}_item(e){return this._root().querySelector(`[data-drag-id="${CSS.escape(e)}"]`)}_measure(){let e=new Map;for(let t of this._root().querySelectorAll(`[data-drag-id]`))t.closest(`[data-drag-ghost]`)||e.set(t.dataset.dragId,t.getBoundingClientRect());return e}_cacheRects(){let e=this._active;if(this._rects.clear(),e){for(let t of this._root().querySelectorAll(`[data-drag-id]`))t.closest(`[data-drag-ghost]`)||(t.dataset.dragGroup??``)!==e.group||this._rects.set(t.dataset.dragId,t.getBoundingClientRect());this._rectsScroll=this._scrollTop()}}_scrollTop(){return(this._scroller??document.scrollingElement)?.scrollTop??0}_placeGhost(e){let t=this._active;e.style.width=`${t.width}px`,e.style.height=`${t.height}px`,e.style.transform=`translate(${Math.round(this._x-t.offsetX)}px, ${Math.round(this._y-t.offsetY)}px)`}_animateFrom(e){if(!window.matchMedia?.(`(prefers-reduced-motion: reduce)`).matches)for(let t of this._root().querySelectorAll(`[data-drag-id]`)){if(t.closest(`[data-drag-ghost]`))continue;let n=t.dataset.dragId;if(this.dragging?.id===n)continue;let r=e.get(n);if(!r)continue;let i=t.getBoundingClientRect(),a=r.left-i.left,o=r.top-i.top;Math.abs(a)<1&&Math.abs(o)<1||t.animate([{transform:`translate(${a}px, ${o}px)`},{transform:`none`}],{duration:Il,easing:`ease-out`})}}_announce(e,t,n){this.announcement=this._opts.announce(e,t,n),this._host.requestUpdate()}};function zl(e){let t=e;for(;t;){if(t instanceof Element){let e=getComputedStyle(t);if(/(auto|scroll|overlay)/.test(e.overflowY)&&t.scrollHeight>t.clientHeight)return t}t=t.parentNode??(t instanceof ShadowRoot?t.host:null)}return document.scrollingElement}T(),k();var Bl=`(max-width: 599px)`,Vl=`__none__`,Hl=e=>e===null?Vl:e,Ul=class extends w{constructor(...e){super(...e),this.infos=[],this.hiddenRooms=[],this.groupByFloor=!1,this.floorOrder={ha:[],own:[]},this.controlMode=`mpc`,this.climateControlActive=!0,this._narrow=window.matchMedia(Bl).matches,this._mq=window.matchMedia(Bl),this._refocusFloor=null,this._groups=[],this._drag=new Rl(this,{groupIds:e=>this._groups.find(t=>Hl(t.key)===e)?.items.map(e=>e.area.area_id)??[],onReorder:(e,t)=>{let n=e===Vl?null:e;this._fire(`room-order-changed`,{order:Na(this._groups,n,t)})},announce:(e,t,n)=>A(`panel.edit.moved`,this.hass.language,{name:this._name(e),position:t,total:n})}),this._onMq=()=>{this._drag.cancel(),this._narrow=this._mq.matches}}static{this.styles=[F,_n,Cl,l`
       .intro {
         display: flex;
         align-items: center;
@@ -14949,10 +14546,10 @@
                 @toggle-changed=${e=>this._fire(`group-by-floor-changed`,{value:e.detail})}
               ></rs-list-row>`:C}
       </ha-card>
-      ${vl(this._groups,e=>Rl(e.key),(e,t)=>{let n=Rl(e.key),r=new Map(e.items.map(e=>[e.area.area_id,e])),i=this._drag.order(n,e.items.map(e=>e.area.area_id)).map(e=>r.get(e)).filter(Boolean);return x`
+      ${Sl(this._groups,e=>Hl(e.key),(e,t)=>{let n=Hl(e.key),r=new Map(e.items.map(e=>[e.area.area_id,e])),i=this._drag.order(n,e.items.map(e=>e.area.area_id)).map(e=>r.get(e)).filter(Boolean);return x`
             ${e.name?this._renderFloorHead(e,t):C}
             <div class=${this._narrow?`egrid`:`grid`}>
-              ${vl(i,e=>e.area.area_id,(e,t)=>this._narrow?this._renderTile(e,n,t,i.length):this._renderEditCard(e,n,t,i.length))}
+              ${Sl(i,e=>e.area.area_id,(e,t)=>this._narrow?this._renderTile(e,n,t,i.length):this._renderEditCard(e,n,t,i.length))}
             </div>
           `})}
       <div class="edit-foot">
@@ -14963,7 +14560,7 @@
       ${n&&r?x`<div class="ghost" data-drag-ghost aria-hidden="true">
               ${this._narrow?this._renderTile(r,``,0,0,!0):this._renderEditCard(r,``,0,0,!0)}
             </div>`:C}
-    `}_renderFloorHead(e,t){let n=this.hass.language,r=this._groups.filter(e=>e.key),i=r.indexOf(e),a=e.key!==null&&r.length>1;return x`<div class="floorhead ${t===0?`first`:``}" data-floor=${Rl(e.key)}>
+    `}_renderFloorHead(e,t){let n=this.hass.language,r=this._groups.filter(e=>e.key),i=r.indexOf(e),a=e.key!==null&&r.length>1;return x`<div class="floorhead ${t===0?`first`:``}" data-floor=${Hl(e.key)}>
       <h2 class="floor">${e.name} <span class="count">${e.items.length}</span></h2>
       ${a?x`<span class="fctl">
               <rs-icon-button
@@ -14981,7 +14578,7 @@
                 @click=${()=>this._moveFloor(e,1,`mdi:arrow-down`)}
               ></rs-icon-button>
             </span>`:C}
-    </div>`}_moveFloor(e,t,n){if(!e.key)return;let r=Fa(this._groups,this.hass,this.floorOrder,e.key,t);if(!r)return;let i=this._groups.filter(e=>e.key).length,a=r.filter(e=>this._groups.some(t=>t.key===e)).indexOf(e.key)+1;this._drag.announcement=A(`panel.edit.floor_moved`,this.hass.language,{name:e.name,position:a,total:i}),this._refocusFloor={group:Rl(e.key),icon:n},this._fire(`floor-order-changed`,{order:r}),this.requestUpdate()}updated(e){if(!this._refocusFloor||!e.has(`floorOrder`))return;let{group:t,icon:n}=this._refocusFloor,r=this.renderRoot.querySelector(`.floorhead[data-floor="${CSS.escape(t)}"] rs-icon-button[icon="${n}"]`);r&&(this._refocusFloor=null,r.matches(`:focus-within`)||r.focus())}_name(e){let t=this.infos.find(t=>t.area.area_id===e);return t?.config?.display_name||t?.area.name||e}_menuItems(e,t,n){let r=this.hass.language;return[{value:`earlier`,label:A(`panel.edit.move_earlier`,r),icon:`mdi:arrow-up`,disabled:t===0},{value:`later`,label:A(`panel.edit.move_later`,r),icon:`mdi:arrow-down`,disabled:t>=n-1},{value:`open`,label:A(`panel.edit.open_room`,r),icon:`mdi:arrow-right`}]}_controls(e,t,n,r){let i=this.hass.language,a=e.area.area_id,o=this._name(a),s=this.hiddenRooms.includes(a);return x`
+    </div>`}_moveFloor(e,t,n){if(!e.key)return;let r=Fa(this._groups,this.hass,this.floorOrder,e.key,t);if(!r)return;let i=this._groups.filter(e=>e.key).length,a=r.filter(e=>this._groups.some(t=>t.key===e)).indexOf(e.key)+1;this._drag.announcement=A(`panel.edit.floor_moved`,this.hass.language,{name:e.name,position:a,total:i}),this._refocusFloor={group:Hl(e.key),icon:n},this._fire(`floor-order-changed`,{order:r}),this.requestUpdate()}updated(e){if(!this._refocusFloor||!e.has(`floorOrder`))return;let{group:t,icon:n}=this._refocusFloor,r=this.renderRoot.querySelector(`.floorhead[data-floor="${CSS.escape(t)}"] rs-icon-button[icon="${n}"]`);r&&(this._refocusFloor=null,r.matches(`:focus-within`)||r.focus())}_name(e){let t=this.infos.find(t=>t.area.area_id===e);return t?.config?.display_name||t?.area.name||e}_menuItems(e,t,n){let r=this.hass.language;return[{value:`earlier`,label:A(`panel.edit.move_earlier`,r),icon:`mdi:arrow-up`,disabled:t===0},{value:`later`,label:A(`panel.edit.move_later`,r),icon:`mdi:arrow-down`,disabled:t>=n-1},{value:`open`,label:A(`panel.edit.open_room`,r),icon:`mdi:arrow-right`}]}_controls(e,t,n,r){let i=this.hass.language,a=e.area.area_id,o=this._name(a),s=this.hiddenRooms.includes(a);return x`
       <rs-icon-button
         size="sm"
         .icon=${s?`mdi:eye-off-outline`:`mdi:eye-outline`}
@@ -15047,7 +14644,7 @@
         <div class="sec">${p.join(` · `)}</div>
       </span>
       ${i?C:this._controls(e,t,n,r)}
-    </div>`}_onMenu(e,t,n){e===`open`?this._fire(`area-selected`,{areaId:n}):this._drag.moveBy(t,n,e===`earlier`?-1:1)}_fire(e,t){this.dispatchEvent(new CustomEvent(e,{detail:t,bubbles:!0,composed:!0}))}};I([D({attribute:!1})],zl.prototype,`hass`,void 0),I([D({attribute:!1})],zl.prototype,`infos`,void 0),I([D({attribute:!1})],zl.prototype,`hiddenRooms`,void 0),I([D({type:Boolean})],zl.prototype,`groupByFloor`,void 0),I([D({attribute:!1})],zl.prototype,`floorOrder`,void 0),I([D({type:String})],zl.prototype,`controlMode`,void 0),I([D({type:Boolean})],zl.prototype,`climateControlActive`,void 0),I([O()],zl.prototype,`_narrow`,void 0),zl=I([E(`rs-dashboard-edit`)],zl),T(),k();var Bl=4,Vl=[0,3,6,9,12,15,18,21,24],Hl=class extends w{constructor(...e){super(...e),this.week=[],this.editable=!1,this.nowDay=-1,this.nowMinute=-1,this.dayNames=[],this.dayShort=[],this.selected=null,this._preview=null,this._announce=``,this._drag=null,this._suppressClick=!1}static{this.styles=[F,_n,l`
+    </div>`}_onMenu(e,t,n){e===`open`?this._fire(`area-selected`,{areaId:n}):this._drag.moveBy(t,n,e===`earlier`?-1:1)}_fire(e,t){this.dispatchEvent(new CustomEvent(e,{detail:t,bubbles:!0,composed:!0}))}};I([D({attribute:!1})],Ul.prototype,`hass`,void 0),I([D({attribute:!1})],Ul.prototype,`infos`,void 0),I([D({attribute:!1})],Ul.prototype,`hiddenRooms`,void 0),I([D({type:Boolean})],Ul.prototype,`groupByFloor`,void 0),I([D({attribute:!1})],Ul.prototype,`floorOrder`,void 0),I([D({type:String})],Ul.prototype,`controlMode`,void 0),I([D({type:Boolean})],Ul.prototype,`climateControlActive`,void 0),I([O()],Ul.prototype,`_narrow`,void 0),Ul=I([E(`rs-dashboard-edit`)],Ul),T(),k();var Wl=4,Gl=[0,3,6,9,12,15,18,21,24],Kl=class extends w{constructor(...e){super(...e),this.week=[],this.editable=!1,this.nowDay=-1,this.nowMinute=-1,this.dayNames=[],this.dayShort=[],this.selected=null,this._preview=null,this._announce=``,this._drag=null,this._suppressClick=!1}static{this.styles=[F,_n,l`
       :host {
         display: block;
       }
@@ -15226,7 +14823,7 @@
     `]}blockElement(e,t){return this.renderRoot.querySelector(`.block[data-day="${e}"][data-index="${t}"]`)}render(){let e=this.hass.language,t=this._preview??this.week,n=n=>[{value:`add`,label:A(`schedule_editor.add_block`,e),icon:`mdi:plus`},{value:`copy`,label:A(`schedule_editor.copy_day`,e),icon:`mdi:content-copy`,disabled:t[n].length===0},{value:`clear`,label:A(`schedule_editor.clear_day`,e),icon:`mdi:eraser`,disabled:t[n].length===0}],r=this.nowDay>=0&&this.nowMinute>=0,i=this.nowMinute/Qn*100,a=e=>r&&Math.abs(e*60-this.nowMinute)<75;return x`
       <div class="grid ${this._drag?.moved?`dragging`:``}">
         <div class="axis" aria-hidden="true">
-          ${Vl.map(e=>x`<span
+          ${Gl.map(e=>x`<span
                 class=${e===24?`last`:``}
                 style="left:${e/24*100}%"
                 ?hidden=${a(e)}
@@ -15289,7 +14886,7 @@
         data-index=${n}
       >
         <span class="text">${a}</span>
-      </div>`}_minuteAt(e,t){let n=e.getBoundingClientRect(),r=(t-n.left)/Math.max(1,n.width);return Math.max(0,Math.min(Qn,r*Qn))}_onPointerDown(e){if(!this.editable||e.button!==0||this._drag)return;this._suppressClick=!1;let t=e.currentTarget,n=Number(t.dataset.day),r=e.composedPath()[0],i=r.closest(`.block`),a=this._minuteAt(t,e.clientX),o=`create`,s=-1,c=0;i&&(s=Number(i.dataset.index),c=this.week[n][s]?.start??0,o=r.dataset.edge??`move`),this._drag={mode:o,day:n,index:s,pointerId:e.pointerId,originX:e.clientX,originMinute:a,blockStart:c,track:t,moved:!1}}_onPointerMove(e){let t=this._drag;if(!t||e.pointerId!==t.pointerId||!t.moved&&Math.abs(e.clientX-t.originX)<Bl)return;t.moved||=(t.track.setPointerCapture(e.pointerId),!0);let n=this._minuteAt(t.track,e.clientX),{day:r,index:i}=t,a=null;if(t.mode===`move`)a=pr(this.week,r,i,lr(t.blockStart+n-t.originMinute));else if(t.mode===`start`||t.mode===`end`)a=mr(this.week,r,i,t.mode,lr(n));else{let e=Math.floor(t.originMinute/15)*15;a=gr(this.week,r,e,lr(n))?.week??null}this._preview=a}_onPointerUp(e){let t=this._drag;if(!t||e.pointerId!==t.pointerId)return;this._drag=null;let n=this._preview;if(this._preview=null,!t.moved||(this._suppressClick=t.mode!==`create`,!n||cr(n,this.week)))return;let r=t.index;if(t.mode===`create`)r=n[t.day].findIndex(e=>!this.week[t.day].some(t=>t.start===e.start&&t.end===e.end));else{let e=n[t.day].find(e=>!this.week[t.day].some(t=>t.start===e.start&&t.end===e.end));r=e?n[t.day].indexOf(e):r}this._fire(`week-change`,{week:n,day:t.day,index:r,created:t.mode===`create`});let i=n[t.day][r];i&&(this._announce=`${this.dayNames[t.day]} ${rr(i.start)}–${rr(i.end)}`)}_onPointerCancel(){this._drag=null,this._preview=null}_onBlockClick(e,t,n){e.stopPropagation(),this._suppressClick?this._suppressClick=!1:this._fire(`block-open`,{day:t,index:n,anchor:e.currentTarget})}_onBlockKey(e,t,n){let r=this.week[t][n];if(!r)return;if(e.key===`Delete`||e.key===`Backspace`){e.preventDefault(),this._fire(`block-delete`,{day:t,index:n});return}if(e.key!==`ArrowLeft`&&e.key!==`ArrowRight`)return;e.preventDefault();let i=e.key===`ArrowRight`?15:-15,a=e.shiftKey?mr(this.week,t,n,`end`,r.end+i):pr(this.week,t,n,r.start+i);if(a===this.week)return;let o=a[t][n];this._announce=`${this.dayNames[t]} ${rr(o.start)}–${rr(o.end)}`,this._fire(`week-change`,{week:a,day:t,index:n,created:!1})}_fire(e,t){this.dispatchEvent(new CustomEvent(e,{detail:t,bubbles:!0}))}};I([D({attribute:!1})],Hl.prototype,`hass`,void 0),I([D({attribute:!1})],Hl.prototype,`week`,void 0),I([D({type:Boolean})],Hl.prototype,`editable`,void 0),I([D({type:Number})],Hl.prototype,`nowDay`,void 0),I([D({type:Number})],Hl.prototype,`nowMinute`,void 0),I([D({attribute:!1})],Hl.prototype,`look`,void 0),I([D({attribute:!1})],Hl.prototype,`dayNames`,void 0),I([D({attribute:!1})],Hl.prototype,`dayShort`,void 0),I([D({attribute:!1})],Hl.prototype,`selected`,void 0),I([O()],Hl.prototype,`_preview`,void 0),I([O()],Hl.prototype,`_announce`,void 0),Hl=I([E(`rs-week-grid`)],Hl),T(),k();var Ul=class extends w{constructor(...e){super(...e),this.others=[],this.sides={heat:!0,cool:!0},this.defaults={heat:21,cool:24},this.comfortText=``,this.nextDayName=``,this.blockKey=``,this.cover=!1,this.scheduleKind=``,this.gateOnly=!1,this._start=0,this._end=60,this._own=!1,this._heat=21,this._cool=24,this._humMode=`comfort`,this._humidify=45,this._position=0}static{this.styles=[F,ni,l`
+      </div>`}_minuteAt(e,t){let n=e.getBoundingClientRect(),r=(t-n.left)/Math.max(1,n.width);return Math.max(0,Math.min(Qn,r*Qn))}_onPointerDown(e){if(!this.editable||e.button!==0||this._drag)return;this._suppressClick=!1;let t=e.currentTarget,n=Number(t.dataset.day),r=e.composedPath()[0],i=r.closest(`.block`),a=this._minuteAt(t,e.clientX),o=`create`,s=-1,c=0;i&&(s=Number(i.dataset.index),c=this.week[n][s]?.start??0,o=r.dataset.edge??`move`),this._drag={mode:o,day:n,index:s,pointerId:e.pointerId,originX:e.clientX,originMinute:a,blockStart:c,track:t,moved:!1}}_onPointerMove(e){let t=this._drag;if(!t||e.pointerId!==t.pointerId||!t.moved&&Math.abs(e.clientX-t.originX)<Wl)return;t.moved||=(t.track.setPointerCapture(e.pointerId),!0);let n=this._minuteAt(t.track,e.clientX),{day:r,index:i}=t,a=null;if(t.mode===`move`)a=pr(this.week,r,i,lr(t.blockStart+n-t.originMinute));else if(t.mode===`start`||t.mode===`end`)a=mr(this.week,r,i,t.mode,lr(n));else{let e=Math.floor(t.originMinute/15)*15;a=gr(this.week,r,e,lr(n))?.week??null}this._preview=a}_onPointerUp(e){let t=this._drag;if(!t||e.pointerId!==t.pointerId)return;this._drag=null;let n=this._preview;if(this._preview=null,!t.moved||(this._suppressClick=t.mode!==`create`,!n||cr(n,this.week)))return;let r=t.index;if(t.mode===`create`)r=n[t.day].findIndex(e=>!this.week[t.day].some(t=>t.start===e.start&&t.end===e.end));else{let e=n[t.day].find(e=>!this.week[t.day].some(t=>t.start===e.start&&t.end===e.end));r=e?n[t.day].indexOf(e):r}this._fire(`week-change`,{week:n,day:t.day,index:r,created:t.mode===`create`});let i=n[t.day][r];i&&(this._announce=`${this.dayNames[t.day]} ${rr(i.start)}–${rr(i.end)}`)}_onPointerCancel(){this._drag=null,this._preview=null}_onBlockClick(e,t,n){e.stopPropagation(),this._suppressClick?this._suppressClick=!1:this._fire(`block-open`,{day:t,index:n,anchor:e.currentTarget})}_onBlockKey(e,t,n){let r=this.week[t][n];if(!r)return;if(e.key===`Delete`||e.key===`Backspace`){e.preventDefault(),this._fire(`block-delete`,{day:t,index:n});return}if(e.key!==`ArrowLeft`&&e.key!==`ArrowRight`)return;e.preventDefault();let i=e.key===`ArrowRight`?15:-15,a=e.shiftKey?mr(this.week,t,n,`end`,r.end+i):pr(this.week,t,n,r.start+i);if(a===this.week)return;let o=a[t][n];this._announce=`${this.dayNames[t]} ${rr(o.start)}–${rr(o.end)}`,this._fire(`week-change`,{week:a,day:t,index:n,created:!1})}_fire(e,t){this.dispatchEvent(new CustomEvent(e,{detail:t,bubbles:!0}))}};I([D({attribute:!1})],Kl.prototype,`hass`,void 0),I([D({attribute:!1})],Kl.prototype,`week`,void 0),I([D({type:Boolean})],Kl.prototype,`editable`,void 0),I([D({type:Number})],Kl.prototype,`nowDay`,void 0),I([D({type:Number})],Kl.prototype,`nowMinute`,void 0),I([D({attribute:!1})],Kl.prototype,`look`,void 0),I([D({attribute:!1})],Kl.prototype,`dayNames`,void 0),I([D({attribute:!1})],Kl.prototype,`dayShort`,void 0),I([D({attribute:!1})],Kl.prototype,`selected`,void 0),I([O()],Kl.prototype,`_preview`,void 0),I([O()],Kl.prototype,`_announce`,void 0),Kl=I([E(`rs-week-grid`)],Kl),T(),k();var ql=class extends w{constructor(...e){super(...e),this.others=[],this.sides={heat:!0,cool:!0},this.defaults={heat:21,cool:24},this.comfortText=``,this.nextDayName=``,this.blockKey=``,this.cover=!1,this.scheduleKind=``,this.gateOnly=!1,this._start=0,this._end=60,this._own=!1,this._heat=21,this._cool=24,this._humMode=`comfort`,this._humidify=45,this._position=0}static{this.styles=[F,ni,l`
       :host {
         display: block;
       }
@@ -15502,7 +15099,7 @@
                 @value-changed=${e=>this._onTemp(`cool`,e.detail.value)}
               ></rs-stepper>
             </div>`:C}
-    `}_comfortHint(){let e=this.hass.language;return this.comfortText?A(`schedule_editor.comfort_hint`,e,{rooms:this.comfortText}):A(`schedule_editor.comfort_hint_plain`,e)}_options(e,t,n){let r=[];for(let n=e;n<=t;n+=15)r.push(n);return r.includes(n)||r.push(n),r.sort((e,t)=>e-t),r.map(e=>x`<option value=${String(e)} ?selected=${e===n}>${rr(e)}</option>`)}_timeError(){let e=this.hass.language;if(this._end<this._start)return A(`schedule_editor.error_before_start_midnight`,e,{day:this.nextDayName});if(this._end===this._start)return A(`schedule_editor.error_empty`,e);let t=this.others.find(e=>e.start<this._end&&this._start<e.end);return t?A(`schedule_editor.error_overlap`,e,{range:`${rr(t.start)}–${rr(t.end)}`}):``}_onTime(e,t){let n=Number(t.target.value);e===`start`?this._start=n:this._end=n,this._timeError()||this._fire(`block-times`,{start:this._start,end:this._end})}_onSplit(){this._fire(`block-split`,{start:this._start,endNextDay:this._end})}_onKind(e){this._own=e.detail.value===`own`,this._fire(`block-temps`,{temps:this._own?{...this.sides.heat?{heat:this._heat}:{},...this.sides.cool?{cool:this._cool}:{}}:null})}_onHumKind(e){let t=e.detail.value;this._humMode=t;let n=t===`comfort`?null:t===`off`?0:this._humidify;this._fire(`block-temps`,{temps:{humidify:n}})}_onHumValue(e){this._humidify=e,this._fire(`block-temps`,{temps:{humidify:e}})}_onTemp(e,t){let n={};e===`heat`?(this._heat=n.heat=t,this.sides.cool&&this._cool<t&&(this._cool=n.cool=t)):(this._cool=n.cool=t,this.sides.heat&&this._heat>t&&(this._heat=n.heat=t)),this._fire(`block-temps`,{temps:n})}_onPosition(e){e.detail.value!=null&&(this._position=e.detail.value,this._fire(`block-position`,{position:this._position}))}_onDelete(){this._fire(`block-delete`,{})}_onDone(){this._fire(`block-done`,{})}_fire(e,t){this.dispatchEvent(new CustomEvent(e,{detail:t,bubbles:!0}))}};I([D({attribute:!1})],Ul.prototype,`hass`,void 0),I([D({attribute:!1})],Ul.prototype,`block`,void 0),I([D({attribute:!1})],Ul.prototype,`others`,void 0),I([D({attribute:!1})],Ul.prototype,`sides`,void 0),I([D({attribute:!1})],Ul.prototype,`defaults`,void 0),I([D({type:String})],Ul.prototype,`comfortText`,void 0),I([D({type:String})],Ul.prototype,`nextDayName`,void 0),I([D({type:String})],Ul.prototype,`blockKey`,void 0),I([D({type:Boolean})],Ul.prototype,`cover`,void 0),I([D({type:String})],Ul.prototype,`scheduleKind`,void 0),I([D({type:Boolean})],Ul.prototype,`gateOnly`,void 0),I([O()],Ul.prototype,`_start`,void 0),I([O()],Ul.prototype,`_end`,void 0),I([O()],Ul.prototype,`_own`,void 0),I([O()],Ul.prototype,`_heat`,void 0),I([O()],Ul.prototype,`_cool`,void 0),I([O()],Ul.prototype,`_humMode`,void 0),I([O()],Ul.prototype,`_humidify`,void 0),I([O()],Ul.prototype,`_position`,void 0),Ul=I([E(`rs-block-form`)],Ul),T(),k();var Wl=800,Gl=600,Kl={heat:!0,cool:!0},Q=class extends w{constructor(...e){super(...e),this.entityId=``,this.roomId=``,this.rooms={},this.kind=``,this.scheduleOffAction=`eco`,this._loaded=null,this._loadError=``,this._missing=!1,this._week=er(),this._savedName=``,this._name=``,this._mobile=!1,this._open=null,this._dialog=null,this._now={day:-1,minute:-1},this._saveError=``,this._conflict=!1,this._busy=!1,this._dialogError=``,this._freshRooms=null,this._savedJson=``,this._remoteSnapshot=``,this._saving=null,this._deleting=!1,this._host=null,this._loadToken=0,this._openSeq=0,this._returnFocus=null,this._focusedKey=``,this._onDocPointer=e=>{let t=this.renderRoot.querySelector(`.pop`),n=e.composedPath();if(t&&n.includes(t))return;let r=this._open?this._grid?.blockElement(this._open.day,this._open.index):null;r&&n.includes(r)||this._closeBlock(!1)},this._onViewport=e=>{let t=this.renderRoot.querySelector(`.pop`);if(!t||!this._open||e.type===`scroll`&&e.composedPath().includes(t))return;let n=this._grid?.blockElement(this._open.day,this._open.index);n&&En(n,t)},this._removeFromRoom=async()=>{this._busy=!0,this._dialogError=``;try{let e=await this._flush();if(e){this._dialogError=e;return}let t=(await this._fetchRooms())[this.roomId];t&&await this._dropFromRoom(t,[this._cover?`cover`:`climate`]),this._dialog=null,this._closed()}catch(e){this._dialogError=zr(e,A(`error.unknown`,this.hass.language),this.hass.language)}finally{this._busy=!1}}}static{this.styles=[F,yn,Kn,l`
+    `}_comfortHint(){let e=this.hass.language;return this.comfortText?A(`schedule_editor.comfort_hint`,e,{rooms:this.comfortText}):A(`schedule_editor.comfort_hint_plain`,e)}_options(e,t,n){let r=[];for(let n=e;n<=t;n+=15)r.push(n);return r.includes(n)||r.push(n),r.sort((e,t)=>e-t),r.map(e=>x`<option value=${String(e)} ?selected=${e===n}>${rr(e)}</option>`)}_timeError(){let e=this.hass.language;if(this._end<this._start)return A(`schedule_editor.error_before_start_midnight`,e,{day:this.nextDayName});if(this._end===this._start)return A(`schedule_editor.error_empty`,e);let t=this.others.find(e=>e.start<this._end&&this._start<e.end);return t?A(`schedule_editor.error_overlap`,e,{range:`${rr(t.start)}–${rr(t.end)}`}):``}_onTime(e,t){let n=Number(t.target.value);e===`start`?this._start=n:this._end=n,this._timeError()||this._fire(`block-times`,{start:this._start,end:this._end})}_onSplit(){this._fire(`block-split`,{start:this._start,endNextDay:this._end})}_onKind(e){this._own=e.detail.value===`own`,this._fire(`block-temps`,{temps:this._own?{...this.sides.heat?{heat:this._heat}:{},...this.sides.cool?{cool:this._cool}:{}}:null})}_onHumKind(e){let t=e.detail.value;this._humMode=t;let n=t===`comfort`?null:t===`off`?0:this._humidify;this._fire(`block-temps`,{temps:{humidify:n}})}_onHumValue(e){this._humidify=e,this._fire(`block-temps`,{temps:{humidify:e}})}_onTemp(e,t){let n={};e===`heat`?(this._heat=n.heat=t,this.sides.cool&&this._cool<t&&(this._cool=n.cool=t)):(this._cool=n.cool=t,this.sides.heat&&this._heat>t&&(this._heat=n.heat=t)),this._fire(`block-temps`,{temps:n})}_onPosition(e){e.detail.value!=null&&(this._position=e.detail.value,this._fire(`block-position`,{position:this._position}))}_onDelete(){this._fire(`block-delete`,{})}_onDone(){this._fire(`block-done`,{})}_fire(e,t){this.dispatchEvent(new CustomEvent(e,{detail:t,bubbles:!0}))}};I([D({attribute:!1})],ql.prototype,`hass`,void 0),I([D({attribute:!1})],ql.prototype,`block`,void 0),I([D({attribute:!1})],ql.prototype,`others`,void 0),I([D({attribute:!1})],ql.prototype,`sides`,void 0),I([D({attribute:!1})],ql.prototype,`defaults`,void 0),I([D({type:String})],ql.prototype,`comfortText`,void 0),I([D({type:String})],ql.prototype,`nextDayName`,void 0),I([D({type:String})],ql.prototype,`blockKey`,void 0),I([D({type:Boolean})],ql.prototype,`cover`,void 0),I([D({type:String})],ql.prototype,`scheduleKind`,void 0),I([D({type:Boolean})],ql.prototype,`gateOnly`,void 0),I([O()],ql.prototype,`_start`,void 0),I([O()],ql.prototype,`_end`,void 0),I([O()],ql.prototype,`_own`,void 0),I([O()],ql.prototype,`_heat`,void 0),I([O()],ql.prototype,`_cool`,void 0),I([O()],ql.prototype,`_humMode`,void 0),I([O()],ql.prototype,`_humidify`,void 0),I([O()],ql.prototype,`_position`,void 0),ql=I([E(`rs-block-form`)],ql),T(),k();var Jl=800,Yl=600,Xl={heat:!0,cool:!0},Zl=class extends w{constructor(...e){super(...e),this.entityId=``,this.roomId=``,this.rooms={},this.kind=``,this.scheduleOffAction=`eco`,this._loaded=null,this._loadError=``,this._missing=!1,this._week=er(),this._savedName=``,this._name=``,this._mobile=!1,this._open=null,this._dialog=null,this._now={day:-1,minute:-1},this._saveError=``,this._conflict=!1,this._busy=!1,this._dialogError=``,this._freshRooms=null,this._savedJson=``,this._remoteSnapshot=``,this._saving=null,this._deleting=!1,this._host=null,this._loadToken=0,this._openSeq=0,this._returnFocus=null,this._focusedKey=``,this._onDocPointer=e=>{let t=this.renderRoot.querySelector(`.pop`),n=e.composedPath();if(t&&n.includes(t))return;let r=this._open?this._grid?.blockElement(this._open.day,this._open.index):null;r&&n.includes(r)||this._closeBlock(!1)},this._onViewport=e=>{let t=this.renderRoot.querySelector(`.pop`);if(!t||!this._open||e.type===`scroll`&&e.composedPath().includes(t))return;let n=this._grid?.blockElement(this._open.day,this._open.index);n&&En(n,t)},this._removeFromRoom=async()=>{this._busy=!0,this._dialogError=``;try{let e=await this._flush();if(e){this._dialogError=e;return}let t=(await this._fetchRooms())[this.roomId];t&&await this._dropFromRoom(t,[this._cover?`cover`:`climate`]),this._dialog=null,this._closed()}catch(e){this._dialogError=zr(e,A(`error.unknown`,this.hass.language),this.hass.language)}finally{this._busy=!1}}}static{this.styles=[F,yn,Kn,l`
       :host {
         display: flex;
         flex-direction: column;
@@ -15828,7 +15425,7 @@
           display: none;
         }
       }
-    `]}connectedCallback(){super.connectedCallback();let e=this.getRootNode();this._host=e instanceof ShadowRoot?e.host:null,this._tick(),this._clock=setInterval(()=>this._tick(),3e4),this._resize??=new ResizeObserver(e=>{let t=e[0]?.contentRect.width??0;t>0&&(this._mobile=t<=Gl)}),this._resize.observe(this)}disconnectedCallback(){super.disconnectedCallback(),this._clock&&clearInterval(this._clock),this._resize?.disconnect(),this._removePopListeners(),(this._timer||this._saving)&&this._flush().then(e=>{let t=this._host?.isConnected?this._host:document.querySelector(`home-assistant`);e&&t&&pa(t,e,this.hass.language)})}flush(){return this._flush()}willUpdate(e){e.has(`rooms`)&&(this._freshRooms=null),(e.has(`entityId`)&&this.entityId||this._missing&&e.has(`hass`)&&this.hass.states[this.entityId])&&this._load()}updated(e){(e.has(`_open`)||e.has(`_mobile`))&&this._placePopover()}_tick(){this._now=Ir(this.hass?.config?.time_zone)}async _load(){let e=++this._loadToken;if(this._loaded=null,this._loadError=``,this._open=null,this._missing=!this.hass.states[this.entityId],!this._missing)try{this._fetchRooms().catch(()=>void 0);let t=await Wr(this.hass,this.entityId);if(e!==this._loadToken)return;this._loaded=t,this._week=t.week,this._name=t.name,this._savedName=t.name,this._savedJson=this._payloadJson(),this._remoteSnapshot=t.snapshot}catch(t){if(e!==this._loadToken)return;this._loadError=zr(t,A(`error.unknown`,this.hass.language),this.hass.language)}}get _canEdit(){return!!this._loaded?.itemId&&Vr(this.hass)}get _effectiveName(){return this._name.trim()||this._savedName}_payloadJson(){return JSON.stringify({name:this._effectiveName,week:sr(this._week)})}_change(e){this._week=this._cover||this._coverUsers().length?kr(e):e,this._open&&!this._week[this._open.day]?.[this._open.index]&&this._closeBlock(),this._scheduleSave()}_scheduleSave(){this._timer&&clearTimeout(this._timer),this._timer=setTimeout(()=>void this._flush(),Wl)}async _flush(){for(this._timer&&clearTimeout(this._timer),this._timer=void 0;;){if(this._saving){let e=await this._saving;if(e)return e;continue}let e=this._loaded;if(this._deleting||!e?.itemId||!this._canEdit||!this._effectiveName)return``;let t=this._payloadJson();if(t===this._savedJson)return``;this._saving=this._save(e,t).finally(()=>{this._saving=null})}}async _save(e,t){let n=this.hass.language,r=e.itemId,{name:i,week:a}=JSON.parse(t);this._status(`saving`);try{let o=await Kr(this.hass,r);if(!o)return this._missing=!0,this._status(`error`),A(`schedule_editor.not_found`,n,{entity:this.entityId});if(Gr(o)!==this._remoteSnapshot)return this._applyRemote(e,o),this._conflict=!0,this._status(`error`),A(`schedule_editor.conflict`,n);let s=await qr(this.hass,r,i,e.icon,or(a));return this._remoteSnapshot=Gr(s??{name:i,icon:e.icon,...a}),this._savedJson=t,this._savedName=i,this._saveError=``,this._conflict=!1,this._status(`saved`),``}catch(e){return this._saveError=zr(e,A(`error.unknown`,n),n),this._status(`error`),A(`schedule_editor.save_error`,n,{error:this._saveError})}}_applyRemote(e,t){this._open&&this._closeBlock(!1),this._loaded={...e,name:t.name,icon:t.icon},this._week=or(t),this._name=t.name,this._savedName=t.name,this._savedJson=this._payloadJson(),this._remoteSnapshot=Gr(t)}_status(e){let t=this.isConnected?this:this._host;t&&L(t,e)}get _rooms(){return this._freshRooms??this.rooms}async _fetchRooms(){let e=await this.hass.callWS({type:`roommind/rooms/list`});return this._freshRooms=e.rooms,e.rooms}_roomName(e){return this._rooms[e]?.display_name||this.hass.areas?.[e]?.name||e}_uses(e){return(e??[]).some(e=>e.entity_id===this.entityId)}get _cover(){if(this.kind)return this.kind===`cover`;let e=Object.values(this._rooms),t=e.some(e=>this._uses(e.schedules));return e.some(e=>this._uses(e.cover_schedules))?!t:!t&&Ar(this._week)}_using(e){return{id:e.area_id,name:this._roomName(e.area_id),icon:this.hass.areas?.[e.area_id]?.icon||`mdi:texture-box`,mode:e.climate_mode??`auto`,config:e}}_climateUsers(e=this._rooms){return Object.values(e).filter(e=>this._uses(e.schedules)).map(e=>this._using(e))}_coverUsers(e=this._rooms){return Object.values(e).filter(e=>this._uses(e.cover_schedules)).map(e=>({...this._using(e),coverMode:(e.cover_schedules??[]).find(e=>e.entity_id===this.entityId)?.mode??`force`}))}_users(e=this._rooms){return this._cover?this._coverUsers(e):this._climateUsers(e)}_modeRooms(e){if(e.length)return e.map(e=>e.config);let t=this._rooms[this.roomId];return t?[t]:[]}_band(e,t){let n=t===`comfort`?e.comfort_heat??e.comfort_temp??21:e.eco_heat??e.eco_temp??17,r=t===`comfort`?e.comfort_cool??24:e.eco_cool??27,i=e=>P(e,this.hass,0,1),a=N(this.hass);return e.climate_mode===`heat_only`?`${i(n)}\u00a0${a}`:e.climate_mode===`cool_only`?`${i(r)}\u00a0${a}`:`${i(n)}–${i(r)}\u00a0${a}`}_bandList(e,t){return e.length===1?this._band(e[0],t):e.map(e=>`${this._roomName(e.area_id)} ${this._band(e,t)}`).join(`, `)}_dayNames(e){let t=new Intl.DateTimeFormat(this.hass.language,{weekday:e,timeZone:`UTC`});return[0,1,2,3,4,5,6].map(e=>t.format(new Date(Date.UTC(2024,0,1+e))))}_temp(e){return j(e,this.hass,0,1)}_tempText(e,t){let n=this.hass.language;if(wr(e))return A(`override.comfort`,n);let r=Cr(e),i=t?`\u00a0${N(this.hass)}`:`°`;if(r.heat!==void 0&&r.cool!==void 0)return`${this._temp(r.heat)}–${this._temp(r.cool)}${i}`;let a=r.heat??r.cool??r.single;return a===void 0?A(`override.comfort`,n):`${this._temp(a)}${i}`}_positionText(e){let t=this.hass.language,n=Dr(e)??0;return n<=0?A(`schedule_editor.cover_closed`,t):n>=100?A(`schedule_editor.cover_open`,t):M(n,this.hass)}_coverLook(){let e=this._dayNames(`long`);return(t,n)=>{let r=Dr(t)??0,i=this._positionText(t);return{label:i,short:i,description:`${e[n]} ${rr(t.start)}–${rr(t.end)}, ${i}`,color:`var(--primary-color)`,tint:Math.round(14+(100-r)/100*30)}}}_lookFactory(e){if(this._cover)return this._coverLook();let t=e.length>0&&e.every(e=>e.climate_mode===`cool_only`),n=e[0],r=Yt(n?.comfort_heat??n?.comfort_temp??21,this.hass),i=Yt(n?.comfort_cool??24,this.hass),a=Jt(this.hass)?5/9*7:7,o=this._dayNames(`long`);return(e,n)=>{let s=Cr(e),c=wr(e),l=t?`var(--rs-cool)`:`var(--rs-heat)`,u=22;return c||(s.heat!==void 0||s.single!==void 0?u=22+((s.heat??s.single)-r)*a:s.cool!==void 0&&(l=`var(--rs-cool)`,u=22+(i-s.cool)*a)),{label:this._tempText(e,!1),short:c?``:this._tempText(e,!1),description:`${o[n]} ${rr(e.start)}–${rr(e.end)}, ${this._tempText(e,!0)}`,color:l,tint:Math.round(Math.max(10,Math.min(45,u)))}}}render(){let e=this.hass.language;if(this._missing)return x`<div class="notice" role="status">
+    `]}connectedCallback(){super.connectedCallback();let e=this.getRootNode();this._host=e instanceof ShadowRoot?e.host:null,this._tick(),this._clock=setInterval(()=>this._tick(),3e4),this._resize??=new ResizeObserver(e=>{let t=e[0]?.contentRect.width??0;t>0&&(this._mobile=t<=Yl)}),this._resize.observe(this)}disconnectedCallback(){super.disconnectedCallback(),this._clock&&clearInterval(this._clock),this._resize?.disconnect(),this._removePopListeners(),(this._timer||this._saving)&&this._flush().then(e=>{let t=this._host?.isConnected?this._host:document.querySelector(`home-assistant`);e&&t&&pa(t,e,this.hass.language)})}flush(){return this._flush()}willUpdate(e){e.has(`rooms`)&&(this._freshRooms=null),(e.has(`entityId`)&&this.entityId||this._missing&&e.has(`hass`)&&this.hass.states[this.entityId])&&this._load()}updated(e){(e.has(`_open`)||e.has(`_mobile`))&&this._placePopover()}_tick(){this._now=Ir(this.hass?.config?.time_zone)}async _load(){let e=++this._loadToken;if(this._loaded=null,this._loadError=``,this._open=null,this._missing=!this.hass.states[this.entityId],!this._missing)try{this._fetchRooms().catch(()=>void 0);let t=await Wr(this.hass,this.entityId);if(e!==this._loadToken)return;this._loaded=t,this._week=t.week,this._name=t.name,this._savedName=t.name,this._savedJson=this._payloadJson(),this._remoteSnapshot=t.snapshot}catch(t){if(e!==this._loadToken)return;this._loadError=zr(t,A(`error.unknown`,this.hass.language),this.hass.language)}}get _canEdit(){return!!this._loaded?.itemId&&Vr(this.hass)}get _effectiveName(){return this._name.trim()||this._savedName}_payloadJson(){return JSON.stringify({name:this._effectiveName,week:sr(this._week)})}_change(e){this._week=this._cover||this._coverUsers().length?kr(e):e,this._open&&!this._week[this._open.day]?.[this._open.index]&&this._closeBlock(),this._scheduleSave()}_scheduleSave(){this._timer&&clearTimeout(this._timer),this._timer=setTimeout(()=>void this._flush(),Jl)}async _flush(){for(this._timer&&clearTimeout(this._timer),this._timer=void 0;;){if(this._saving){let e=await this._saving;if(e)return e;continue}let e=this._loaded;if(this._deleting||!e?.itemId||!this._canEdit||!this._effectiveName)return``;let t=this._payloadJson();if(t===this._savedJson)return``;this._saving=this._save(e,t).finally(()=>{this._saving=null})}}async _save(e,t){let n=this.hass.language,r=e.itemId,{name:i,week:a}=JSON.parse(t);this._status(`saving`);try{let o=await Kr(this.hass,r);if(!o)return this._missing=!0,this._status(`error`),A(`schedule_editor.not_found`,n,{entity:this.entityId});if(Gr(o)!==this._remoteSnapshot)return this._applyRemote(e,o),this._conflict=!0,this._status(`error`),A(`schedule_editor.conflict`,n);let s=await qr(this.hass,r,i,e.icon,or(a));return this._remoteSnapshot=Gr(s??{name:i,icon:e.icon,...a}),this._savedJson=t,this._savedName=i,this._saveError=``,this._conflict=!1,this._status(`saved`),``}catch(e){return this._saveError=zr(e,A(`error.unknown`,n),n),this._status(`error`),A(`schedule_editor.save_error`,n,{error:this._saveError})}}_applyRemote(e,t){this._open&&this._closeBlock(!1),this._loaded={...e,name:t.name,icon:t.icon},this._week=or(t),this._name=t.name,this._savedName=t.name,this._savedJson=this._payloadJson(),this._remoteSnapshot=Gr(t)}_status(e){let t=this.isConnected?this:this._host;t&&L(t,e)}get _rooms(){return this._freshRooms??this.rooms}async _fetchRooms(){let e=await this.hass.callWS({type:`roommind/rooms/list`});return this._freshRooms=e.rooms,e.rooms}_roomName(e){return this._rooms[e]?.display_name||this.hass.areas?.[e]?.name||e}_uses(e){return(e??[]).some(e=>e.entity_id===this.entityId)}get _cover(){if(this.kind)return this.kind===`cover`;let e=Object.values(this._rooms),t=e.some(e=>this._uses(e.schedules));return e.some(e=>this._uses(e.cover_schedules))?!t:!t&&Ar(this._week)}_using(e){return{id:e.area_id,name:this._roomName(e.area_id),icon:this.hass.areas?.[e.area_id]?.icon||`mdi:texture-box`,mode:e.climate_mode??`auto`,config:e}}_climateUsers(e=this._rooms){return Object.values(e).filter(e=>this._uses(e.schedules)).map(e=>this._using(e))}_coverUsers(e=this._rooms){return Object.values(e).filter(e=>this._uses(e.cover_schedules)).map(e=>({...this._using(e),coverMode:(e.cover_schedules??[]).find(e=>e.entity_id===this.entityId)?.mode??`force`}))}_users(e=this._rooms){return this._cover?this._coverUsers(e):this._climateUsers(e)}_modeRooms(e){if(e.length)return e.map(e=>e.config);let t=this._rooms[this.roomId];return t?[t]:[]}_band(e,t){let n=t===`comfort`?e.comfort_heat??e.comfort_temp??21:e.eco_heat??e.eco_temp??17,r=t===`comfort`?e.comfort_cool??24:e.eco_cool??27,i=e=>P(e,this.hass,0,1),a=N(this.hass);return e.climate_mode===`heat_only`?`${i(n)}\u00a0${a}`:e.climate_mode===`cool_only`?`${i(r)}\u00a0${a}`:`${i(n)}–${i(r)}\u00a0${a}`}_bandList(e,t){return e.length===1?this._band(e[0],t):e.map(e=>`${this._roomName(e.area_id)} ${this._band(e,t)}`).join(`, `)}_dayNames(e){let t=new Intl.DateTimeFormat(this.hass.language,{weekday:e,timeZone:`UTC`});return[0,1,2,3,4,5,6].map(e=>t.format(new Date(Date.UTC(2024,0,1+e))))}_temp(e){return j(e,this.hass,0,1)}_tempText(e,t){let n=this.hass.language;if(wr(e))return A(`override.comfort`,n);let r=Cr(e),i=t?`\u00a0${N(this.hass)}`:`°`;if(r.heat!==void 0&&r.cool!==void 0)return`${this._temp(r.heat)}–${this._temp(r.cool)}${i}`;let a=r.heat??r.cool??r.single;return a===void 0?A(`override.comfort`,n):`${this._temp(a)}${i}`}_positionText(e){let t=this.hass.language,n=Dr(e)??0;return n<=0?A(`schedule_editor.cover_closed`,t):n>=100?A(`schedule_editor.cover_open`,t):M(n,this.hass)}_coverLook(){let e=this._dayNames(`long`);return(t,n)=>{let r=Dr(t)??0,i=this._positionText(t);return{label:i,short:i,description:`${e[n]} ${rr(t.start)}–${rr(t.end)}, ${i}`,color:`var(--primary-color)`,tint:Math.round(14+(100-r)/100*30)}}}_lookFactory(e){if(this._cover)return this._coverLook();let t=e.length>0&&e.every(e=>e.climate_mode===`cool_only`),n=e[0],r=Yt(n?.comfort_heat??n?.comfort_temp??21,this.hass),i=Yt(n?.comfort_cool??24,this.hass),a=Jt(this.hass)?5/9*7:7,o=this._dayNames(`long`);return(e,n)=>{let s=Cr(e),c=wr(e),l=t?`var(--rs-cool)`:`var(--rs-heat)`,u=22;return c||(s.heat!==void 0||s.single!==void 0?u=22+((s.heat??s.single)-r)*a:s.cool!==void 0&&(l=`var(--rs-cool)`,u=22+(i-s.cool)*a)),{label:this._tempText(e,!1),short:c?``:this._tempText(e,!1),description:`${o[n]} ${rr(e.start)}–${rr(e.end)}, ${this._tempText(e,!0)}`,color:l,tint:Math.round(Math.max(10,Math.min(45,u)))}}}render(){let e=this.hass.language;if(this._missing)return x`<div class="notice" role="status">
         <ha-icon icon="mdi:calendar-remove-outline" aria-hidden="true"></ha-icon>
         <span>${A(`schedule_editor.not_found`,e,{entity:this.entityId})}</span>
       </div>`;if(this._loadError)return x`<div class="notice error" role="alert">
@@ -16004,7 +15601,7 @@
       .hass=${this.hass}
       .block=${r}
       .others=${this._week[n.day].filter((e,t)=>t!==n.index)}
-      .sides=${Kl}
+      .sides=${Xl}
       .defaults=${c}
       .comfortText=${l}
       .nextDayName=${a[(n.day+1)%7]}
@@ -16043,7 +15640,7 @@
         ></rs-icon-button>
       </div>
       ${u}
-    </div>`}_placePopover(){let e=this.renderRoot.querySelector(`.pop`);if(!e||!this._open){this._removePopListeners();return}let t=this._grid?.blockElement(this._open.day,this._open.index);if(t&&(e.style.visibility=`hidden`,wn(e),En(t,e),document.addEventListener(`pointerdown`,this._onDocPointer,!0),this._popResize??=new ResizeObserver(()=>this._onViewport(new Event(`resize`))),this._popResize.disconnect(),this._popResize.observe(e),window.addEventListener(`resize`,this._onViewport),document.addEventListener(`scroll`,this._onViewport,!0),this._focusedKey!==this._open.key)){this._focusedKey=this._open.key;let t=e.querySelector(`rs-block-form`);t?.updateComplete.then(()=>t.shadowRoot?.querySelector(`select`)?.focus())}}_removePopListeners(){document.removeEventListener(`pointerdown`,this._onDocPointer,!0),this._popResize?.disconnect(),window.removeEventListener(`resize`,this._onViewport),document.removeEventListener(`scroll`,this._onViewport,!0)}_onPopKey(e){e.key===`Escape`&&(e.preventDefault(),e.stopPropagation(),this._closeBlock())}_openBlock(e,t,n){this._returnFocus=n??null,this._open={day:e,index:t,key:`${e}:${t}:${++this._openSeq}`}}_closeBlock(e=!0){let t=this._open,n=this.renderRoot.querySelector(`.pop`);if(hi(n),Tn(n),this._removePopListeners(),this._open=null,!e||!t)return;let r=this._grid?.blockElement(t.day,t.index)??(this._returnFocus?.isConnected?this._returnFocus:null);this._returnFocus=null,this.updateComplete.then(()=>r?.focus())}_onName(e){this._name=e.target.value,this._scheduleSave()}_onGridChange(e){this._open&&(this._open.day!==e.detail.day||this._open.index!==e.detail.index)&&this._closeBlock(!1),this._change(e.detail.week),e.detail.created&&this.updateComplete.then(()=>this._grid?.blockElement(e.detail.day,e.detail.index)?.focus())}_onBlockOpen(e){let{day:t,index:n,anchor:r}=e.detail;this._open?.day===t&&this._open.index===n?this._closeBlock():this._openBlock(t,n,r)}_onFormTimes(e){let t=this._open;if(!t)return;let n=hr(this._week,t.day,t.index,e.detail.start,e.detail.end);if(!n)return;let r=n[t.day].findIndex(t=>t.start===e.detail.start&&t.end===e.detail.end);this._open={...t,index:r},this._change(n)}_onFormSplit(e){let t=this._open;if(!t)return;let n=this.hass.language,r=this._dayNames(`long`),i=xr(this._week,t.day,t.index,e.detail.start,e.detail.endNextDay);i?(this._closeBlock(),this._withUndo(A(`schedule_editor.split_done`,n,{day:r[t.day],next:r[(t.day+1)%7]}),i,[t.day,(t.day+1)%7])):this._toast(A(`schedule_editor.split_blocked`,n,{day:r[(t.day+1)%7]}))}_onFormPosition(e){let t=this._open;if(!t)return;let n=this._week[t.day][t.index];if(!n)return;let r={start:n.start,end:n.end,data:Or(n.data,e.detail.position)};this._change(this._week.map((e,n)=>n===t.day?e.map((e,n)=>n===t.index?r:e):e))}_onFormTemps(e){let t=this._open;if(!t)return;let n=this._week[t.day][t.index];if(!n)return;let r=Tr(n.data,e.detail.temps,Kl),i={start:n.start,end:n.end};r&&(i.data=r),this._change(this._week.map((e,n)=>n===t.day?e.map((e,n)=>n===t.index?i:e):e))}_deleteBlock(e,t){let n=this._week[e]?.[t];if(!n)return;let r=this.hass.language,i=this._dayNames(`short`),a=!!this._open;this._open=null,this._removePopListeners(),this._withUndo(A(`schedule_editor.block_deleted`,r,{day:i[e],range:`${rr(n.start)}–${rr(n.end)}`}),vr(this._week,e,t),[e]),this.updateComplete.then(()=>{let n=this._grid?.blockElement(e,Math.min(t,this._week[e].length-1))??null;n?n.focus():a&&this._returnFocus?.focus()})}_addBlock(e,t){let n=_r(this._week[e]);if(!n){this._toast(A(`schedule_editor.day_full`,this.hass.language));return}let r=gr(this._week,e,n.start,n.end);r&&(this._change(r.week),this.updateComplete.then(()=>{let n=this._grid?.blockElement(e,r.index)??t??null;this._openBlock(e,r.index,n)}))}_onDayAction(e,t){let n=this.hass.language,r=this._dayNames(`long`);t===`add`?this._addBlock(e):t===`copy`?this._dialog={kind:`copy`,day:e,targets:[]}:t===`clear`&&this._withUndo(A(`schedule_editor.day_cleared`,n,{day:r[e]}),yr(this._week,e),[e])}_withUndo(e,t,n){let r=this._week;this._change(t);let i=this._week,a=(e,t)=>JSON.stringify(e??[])===JSON.stringify(t??[]);this._toast(e,()=>{this.isConnected&&(n.every(e=>a(this._week[e],i[e]))?this._change(this._week.map((e,t)=>n.includes(t)?r[t]:e)):this._toast(A(`schedule_editor.undo_stale`,this.hass.language)))})}_toast(e,t){pa(this,e,this.hass.language,t)}_renderDialog(e,t){let n=this._dialog;return n?n.kind===`copy`?this._renderCopyDialog(n,t):this._renderDeleteDialog(e):C}_renderCopyDialog(e,t){let n=this.hass.language,r=this._dayNames(`long`),i=t=>{this._dialog={...e,targets:t.filter(t=>t!==e.day)}},a=(t,n)=>i(n?[...e.targets,t]:e.targets.filter(e=>e!==t)),o=e.targets.length;return x`<rs-edit-dialog
+    </div>`}_placePopover(){let e=this.renderRoot.querySelector(`.pop`);if(!e||!this._open){this._removePopListeners();return}let t=this._grid?.blockElement(this._open.day,this._open.index);if(t&&(e.style.visibility=`hidden`,wn(e),En(t,e),document.addEventListener(`pointerdown`,this._onDocPointer,!0),this._popResize??=new ResizeObserver(()=>this._onViewport(new Event(`resize`))),this._popResize.disconnect(),this._popResize.observe(e),window.addEventListener(`resize`,this._onViewport),document.addEventListener(`scroll`,this._onViewport,!0),this._focusedKey!==this._open.key)){this._focusedKey=this._open.key;let t=e.querySelector(`rs-block-form`);t?.updateComplete.then(()=>t.shadowRoot?.querySelector(`select`)?.focus())}}_removePopListeners(){document.removeEventListener(`pointerdown`,this._onDocPointer,!0),this._popResize?.disconnect(),window.removeEventListener(`resize`,this._onViewport),document.removeEventListener(`scroll`,this._onViewport,!0)}_onPopKey(e){e.key===`Escape`&&(e.preventDefault(),e.stopPropagation(),this._closeBlock())}_openBlock(e,t,n){this._returnFocus=n??null,this._open={day:e,index:t,key:`${e}:${t}:${++this._openSeq}`}}_closeBlock(e=!0){let t=this._open,n=this.renderRoot.querySelector(`.pop`);if(hi(n),Tn(n),this._removePopListeners(),this._open=null,!e||!t)return;let r=this._grid?.blockElement(t.day,t.index)??(this._returnFocus?.isConnected?this._returnFocus:null);this._returnFocus=null,this.updateComplete.then(()=>r?.focus())}_onName(e){this._name=e.target.value,this._scheduleSave()}_onGridChange(e){this._open&&(this._open.day!==e.detail.day||this._open.index!==e.detail.index)&&this._closeBlock(!1),this._change(e.detail.week),e.detail.created&&this.updateComplete.then(()=>this._grid?.blockElement(e.detail.day,e.detail.index)?.focus())}_onBlockOpen(e){let{day:t,index:n,anchor:r}=e.detail;this._open?.day===t&&this._open.index===n?this._closeBlock():this._openBlock(t,n,r)}_onFormTimes(e){let t=this._open;if(!t)return;let n=hr(this._week,t.day,t.index,e.detail.start,e.detail.end);if(!n)return;let r=n[t.day].findIndex(t=>t.start===e.detail.start&&t.end===e.detail.end);this._open={...t,index:r},this._change(n)}_onFormSplit(e){let t=this._open;if(!t)return;let n=this.hass.language,r=this._dayNames(`long`),i=xr(this._week,t.day,t.index,e.detail.start,e.detail.endNextDay);i?(this._closeBlock(),this._withUndo(A(`schedule_editor.split_done`,n,{day:r[t.day],next:r[(t.day+1)%7]}),i,[t.day,(t.day+1)%7])):this._toast(A(`schedule_editor.split_blocked`,n,{day:r[(t.day+1)%7]}))}_onFormPosition(e){let t=this._open;if(!t)return;let n=this._week[t.day][t.index];if(!n)return;let r={start:n.start,end:n.end,data:Or(n.data,e.detail.position)};this._change(this._week.map((e,n)=>n===t.day?e.map((e,n)=>n===t.index?r:e):e))}_onFormTemps(e){let t=this._open;if(!t)return;let n=this._week[t.day][t.index];if(!n)return;let r=Tr(n.data,e.detail.temps,Xl),i={start:n.start,end:n.end};r&&(i.data=r),this._change(this._week.map((e,n)=>n===t.day?e.map((e,n)=>n===t.index?i:e):e))}_deleteBlock(e,t){let n=this._week[e]?.[t];if(!n)return;let r=this.hass.language,i=this._dayNames(`short`),a=!!this._open;this._open=null,this._removePopListeners(),this._withUndo(A(`schedule_editor.block_deleted`,r,{day:i[e],range:`${rr(n.start)}–${rr(n.end)}`}),vr(this._week,e,t),[e]),this.updateComplete.then(()=>{let n=this._grid?.blockElement(e,Math.min(t,this._week[e].length-1))??null;n?n.focus():a&&this._returnFocus?.focus()})}_addBlock(e,t){let n=_r(this._week[e]);if(!n){this._toast(A(`schedule_editor.day_full`,this.hass.language));return}let r=gr(this._week,e,n.start,n.end);r&&(this._change(r.week),this.updateComplete.then(()=>{let n=this._grid?.blockElement(e,r.index)??t??null;this._openBlock(e,r.index,n)}))}_onDayAction(e,t){let n=this.hass.language,r=this._dayNames(`long`);t===`add`?this._addBlock(e):t===`copy`?this._dialog={kind:`copy`,day:e,targets:[]}:t===`clear`&&this._withUndo(A(`schedule_editor.day_cleared`,n,{day:r[e]}),yr(this._week,e),[e])}_withUndo(e,t,n){let r=this._week;this._change(t);let i=this._week,a=(e,t)=>JSON.stringify(e??[])===JSON.stringify(t??[]);this._toast(e,()=>{this.isConnected&&(n.every(e=>a(this._week[e],i[e]))?this._change(this._week.map((e,t)=>n.includes(t)?r[t]:e)):this._toast(A(`schedule_editor.undo_stale`,this.hass.language)))})}_toast(e,t){pa(this,e,this.hass.language,t)}_renderDialog(e,t){let n=this._dialog;return n?n.kind===`copy`?this._renderCopyDialog(n,t):this._renderDeleteDialog(e):C}_renderCopyDialog(e,t){let n=this.hass.language,r=this._dayNames(`long`),i=t=>{this._dialog={...e,targets:t.filter(t=>t!==e.day)}},a=(t,n)=>i(n?[...e.targets,t]:e.targets.filter(e=>e!==t)),o=e.targets.length;return x`<rs-edit-dialog
       open
       icon="mdi:content-copy"
       .heading=${A(`schedule_editor.copy_title`,n,{day:r[e.day]})}
@@ -16125,7 +15722,7 @@
               @click=${this._removeFromRoom}
               >${A(`schedule_editor.remove_here`,t,{room:n.name})}</ha-button
             >`:C}
-    </rs-confirm-dialog>`}async _dropFromRoom(e,t=[`climate`,`cover`]){let n={};t.includes(`climate`)&&this._uses(e.schedules)&&(n.schedules=(e.schedules??[]).filter(e=>e.entity_id!==this.entityId)),t.includes(`cover`)&&this._uses(e.cover_schedules)&&(n.cover_schedules=(e.cover_schedules??[]).filter(e=>e.entity_id!==this.entityId)),Object.keys(n).length&&await this.hass.callWS({type:`roommind/rooms/save`,area_id:e.area_id,...n})}async _delete(){let e=this._loaded?.itemId;if(e){this._busy=!0,this._dialogError=``,this._deleting=!0,this._timer&&clearTimeout(this._timer),this._timer=void 0;try{for(;this._saving;)await this._saving;let t=await this._fetchRooms();for(let e of Object.values(t))await this._dropFromRoom(e);await Yr(this.hass,e),this._savedJson=this._payloadJson(),this._dialog=null,this._closed()}catch(e){this._deleting=!1,this._scheduleSave(),this._dialogError=zr(e,A(`error.unknown`,this.hass.language),this.hass.language)}finally{this._busy=!1}}}_closed(){this.dispatchEvent(new CustomEvent(`schedule-closed`,{bubbles:!0,composed:!0}))}};I([D({attribute:!1})],Q.prototype,`hass`,void 0),I([D({type:String})],Q.prototype,`entityId`,void 0),I([D({type:String})],Q.prototype,`roomId`,void 0),I([D({attribute:!1})],Q.prototype,`rooms`,void 0),I([D({type:String})],Q.prototype,`kind`,void 0),I([D({type:String})],Q.prototype,`scheduleOffAction`,void 0),I([O()],Q.prototype,`_loaded`,void 0),I([O()],Q.prototype,`_loadError`,void 0),I([O()],Q.prototype,`_missing`,void 0),I([O()],Q.prototype,`_week`,void 0),I([O()],Q.prototype,`_name`,void 0),I([O()],Q.prototype,`_mobile`,void 0),I([O()],Q.prototype,`_open`,void 0),I([O()],Q.prototype,`_dialog`,void 0),I([O()],Q.prototype,`_now`,void 0),I([O()],Q.prototype,`_saveError`,void 0),I([O()],Q.prototype,`_conflict`,void 0),I([O()],Q.prototype,`_busy`,void 0),I([O()],Q.prototype,`_dialogError`,void 0),I([rt(`rs-week-grid`)],Q.prototype,`_grid`,void 0),I([O()],Q.prototype,`_freshRooms`,void 0),Q=I([E(`rs-schedule-editor`)],Q),T(),k();var ql={climate:`mdi:calendar-clock`,ac:`mdi:snowflake`,humidity:`mdi:air-humidifier`,ventilation:`mdi:fan`,cover:`mdi:blinds`},Jl=class extends w{constructor(...e){super(...e),this.rooms={},this._creating=!1,this._createKind=`climate`}get _isPl(){return(this.hass?.language??`en`).toLowerCase().startsWith(`pl`)}_t(e,t){return this._isPl?e:t}_items(){let e=this.hass.language,t=e=>this.rooms[e]?.display_name||this.hass.areas?.[e]?.name||e;return Object.keys(this.hass.states).filter(e=>e.startsWith(`schedule.`)).map(e=>{let n=t=>(t??[]).some(t=>t.entity_id===e),r=Object.values(this.rooms);return{entityId:e,name:this.hass.states[e].attributes?.friendly_name||e,rooms:r.filter(e=>n(e.schedules)).map(e=>t(e.area_id)),acRooms:r.filter(e=>n(e.ac_schedules)).map(e=>t(e.area_id)),humidityRooms:r.filter(e=>n(e.humidity_schedules)).map(e=>t(e.area_id)),ventilationRooms:r.filter(e=>n(e.ventilation_schedules)).map(e=>t(e.area_id)),coverRooms:r.filter(e=>n(e.cover_schedules)).map(e=>t(e.area_id))}}).sort((t,n)=>t.name.localeCompare(n.name,e))}render(){let e=this.hass.language,t=this._items(),n=t.filter(e=>e.acRooms.length&&!e.rooms.length),r=t.filter(e=>e.humidityRooms.length&&!e.rooms.length&&!n.includes(e)),i=t.filter(e=>e.ventilationRooms.length&&!e.rooms.length&&!n.includes(e)&&!r.includes(e)),a=t.filter(e=>e.coverRooms.length&&!e.rooms.length&&!n.includes(e)&&!r.includes(e)&&!i.includes(e)),o=new Set([...n,...r,...i,...a]),s=t.filter(e=>!o.has(e));return x`
+    </rs-confirm-dialog>`}async _dropFromRoom(e,t=[`climate`,`cover`]){let n={};t.includes(`climate`)&&this._uses(e.schedules)&&(n.schedules=(e.schedules??[]).filter(e=>e.entity_id!==this.entityId)),t.includes(`cover`)&&this._uses(e.cover_schedules)&&(n.cover_schedules=(e.cover_schedules??[]).filter(e=>e.entity_id!==this.entityId)),Object.keys(n).length&&await this.hass.callWS({type:`roommind/rooms/save`,area_id:e.area_id,...n})}async _delete(){let e=this._loaded?.itemId;if(e){this._busy=!0,this._dialogError=``,this._deleting=!0,this._timer&&clearTimeout(this._timer),this._timer=void 0;try{for(;this._saving;)await this._saving;let t=await this._fetchRooms();for(let e of Object.values(t))await this._dropFromRoom(e);await Yr(this.hass,e),this._savedJson=this._payloadJson(),this._dialog=null,this._closed()}catch(e){this._deleting=!1,this._scheduleSave(),this._dialogError=zr(e,A(`error.unknown`,this.hass.language),this.hass.language)}finally{this._busy=!1}}}_closed(){this.dispatchEvent(new CustomEvent(`schedule-closed`,{bubbles:!0,composed:!0}))}};I([D({attribute:!1})],Zl.prototype,`hass`,void 0),I([D({type:String})],Zl.prototype,`entityId`,void 0),I([D({type:String})],Zl.prototype,`roomId`,void 0),I([D({attribute:!1})],Zl.prototype,`rooms`,void 0),I([D({type:String})],Zl.prototype,`kind`,void 0),I([D({type:String})],Zl.prototype,`scheduleOffAction`,void 0),I([O()],Zl.prototype,`_loaded`,void 0),I([O()],Zl.prototype,`_loadError`,void 0),I([O()],Zl.prototype,`_missing`,void 0),I([O()],Zl.prototype,`_week`,void 0),I([O()],Zl.prototype,`_name`,void 0),I([O()],Zl.prototype,`_mobile`,void 0),I([O()],Zl.prototype,`_open`,void 0),I([O()],Zl.prototype,`_dialog`,void 0),I([O()],Zl.prototype,`_now`,void 0),I([O()],Zl.prototype,`_saveError`,void 0),I([O()],Zl.prototype,`_conflict`,void 0),I([O()],Zl.prototype,`_busy`,void 0),I([O()],Zl.prototype,`_dialogError`,void 0),I([rt(`rs-week-grid`)],Zl.prototype,`_grid`,void 0),I([O()],Zl.prototype,`_freshRooms`,void 0),Zl=I([E(`rs-schedule-editor`)],Zl),T(),k();var Ql={climate:`mdi:calendar-clock`,ac:`mdi:snowflake`,humidity:`mdi:air-humidifier`,ventilation:`mdi:fan`,cover:`mdi:blinds`},$l=class extends w{constructor(...e){super(...e),this.rooms={},this._creating=!1,this._createKind=`climate`}get _isPl(){return(this.hass?.language??`en`).toLowerCase().startsWith(`pl`)}_t(e,t){return this._isPl?e:t}_items(){let e=this.hass.language,t=e=>this.rooms[e]?.display_name||this.hass.areas?.[e]?.name||e;return Object.keys(this.hass.states).filter(e=>e.startsWith(`schedule.`)).map(e=>{let n=t=>(t??[]).some(t=>t.entity_id===e),r=Object.values(this.rooms);return{entityId:e,name:this.hass.states[e].attributes?.friendly_name||e,rooms:r.filter(e=>n(e.schedules)).map(e=>t(e.area_id)),acRooms:r.filter(e=>n(e.ac_schedules)).map(e=>t(e.area_id)),humidityRooms:r.filter(e=>n(e.humidity_schedules)).map(e=>t(e.area_id)),ventilationRooms:r.filter(e=>n(e.ventilation_schedules)).map(e=>t(e.area_id)),coverRooms:r.filter(e=>n(e.cover_schedules)).map(e=>t(e.area_id))}}).sort((t,n)=>t.name.localeCompare(n.name,e))}render(){let e=this.hass.language,t=this._items(),n=t.filter(e=>e.acRooms.length&&!e.rooms.length),r=t.filter(e=>e.humidityRooms.length&&!e.rooms.length&&!n.includes(e)),i=t.filter(e=>e.ventilationRooms.length&&!e.rooms.length&&!n.includes(e)&&!r.includes(e)),a=t.filter(e=>e.coverRooms.length&&!e.rooms.length&&!n.includes(e)&&!r.includes(e)&&!i.includes(e)),o=new Set([...n,...r,...i,...a]),s=t.filter(e=>!o.has(e));return x`
       <rs-list-card .heading=${A(`schedules.rooms_title`,e)}>
         ${s.length?s.map(e=>this._renderRow(e,`climate`)):x`<p class="empty">${A(`schedules.empty`,e)}</p>`}
         ${Vr(this.hass)?this._renderCreate():C}
@@ -16147,7 +15744,7 @@
       clickable
       chevron
       wrap
-      icon=${ql[t]}
+      icon=${Ql[t]}
       icon-label=${A(`detail.more_info`,n)}
       .iconColor=${i?`var(--primary-color)`:``}
       .heading=${e.name}
@@ -16207,7 +15804,7 @@
         line-height: 1.5;
         color: var(--secondary-text-color);
       }
-    `]}};I([D({attribute:!1})],Jl.prototype,`hass`,void 0),I([D({attribute:!1})],Jl.prototype,`rooms`,void 0),I([O()],Jl.prototype,`_creating`,void 0),I([O()],Jl.prototype,`_createKind`,void 0),Jl=I([E(`rs-schedule-overview`)],Jl),T(),k();var Yl=900,Xl=new Set([`INPUT`,`TEXTAREA`,`SELECT`,`HA-SELECT`,`HA-COMBO-BOX`,`HA-ENTITY-PICKER`,`HA-TEXTFIELD`,`VAADIN-COMBO-BOX`,`VAADIN-COMBO-BOX-OVERLAY`,`MWC-LIST`,`HA-LIST-ITEM`]),$=class extends w{constructor(...e){super(...e),this.narrow=!1,this.route={path:``},this.panel={},this._activeTab=`areas`,this._rooms={},this._roomsWithoutArea=[],this._heatPlants=[],this._heatPlantsLive={},this._roomsLoaded=!1,this._roomsError=``,this._selectedAreaId=null,this._scheduleEntity=null,this._scheduleRoom=``,this._scheduleKind=``,this._scheduleOffAction=`eco`,this._roomFromAnalytics=!1,this._analyticsRoom=``,this._vacationActive=!1,this._vacationTemp=null,this._vacationUntil=null,this._hiddenRooms=[],this._outdoorTemp=null,this._controlMode=`mpc`,this._climateControlActive=!0,this._presenceEnabled=!1,this._priceEntity=``,this._priceStatus=null,this._valveProtectionEnabled=!1,this._coilDryEnabled=!1,this._coilDryMinutes=20,this._coilDryMode=`fan_only`,this._coilDryFanMode=`low`,this._anyoneHome=!0,this._presencePersons=[],this._presenceAwayAction=`eco`,this._saveStatus=`idle`,this._roomOrder=[],this._groupByFloor=!1,this._floorOrder=[],this._haFloorOrder=[],this._editing=!1,this._elementsLoaded=!1,this._settingsCategory=``,this._wide=window.innerWidth>=Yl,this._roomsFetchId=0,this._roomsAppliedId=0,this._routeApplied=!1,this._areaInfosCache=[],this._layoutEpoch=0,this._layoutSaves=0,this._onBackFromSettingsPage=()=>{this._settingsCategory=``,this._navigateBack(`/settings`)},this._onSettingsKey=e=>{e.key===`Escape`&&!e.defaultPrevented&&this._settingsSubpage()&&(e.composedPath().some(e=>e instanceof HTMLElement&&(Xl.has(e.tagName)||e.getAttribute(`role`)===`combobox`||e.getAttribute(`role`)===`listbox`))||this._onBackFromSettingsPage())},this._onBackFromSchedule=async()=>{let e=await this.renderRoot.querySelector(`rs-schedule-editor`)?.flush();e&&pa(this,e,this.hass.language),await this._onScheduleClosed()},this._onScheduleClosed=async()=>{let e=this._scheduleRoom;await this._loadRooms(),this._scheduleEntity=null,this._scheduleRoom=``,e&&this.hass?.areas?.[e]?(this._activeTab=`areas`,this._selectedAreaId=e,this._navigateBack(`/room/${e}`)):(this._activeTab=`schedules`,this._navigateBack(`/schedules`))},this._startEditing=()=>{this._editing=!0,window.addEventListener(`keydown`,this._onEditKey)},this._stopEditing=()=>{this._editing=!1,window.removeEventListener(`keydown`,this._onEditKey)},this._onEditKey=e=>{e.key===`Escape`&&this._isEditing()&&!e.defaultPrevented&&this._stopEditing()},this._onSaveStatus=e=>{e.stopPropagation(),this._saveStatusTimeout&&clearTimeout(this._saveStatusTimeout),this._saveStatus=e.detail.status,e.detail.status===`saved`&&(this._saveStatusTimeout=setTimeout(()=>{this._saveStatus=`idle`},2e3))}}static{this.styles=[F,l`
+    `]}};I([D({attribute:!1})],$l.prototype,`hass`,void 0),I([D({attribute:!1})],$l.prototype,`rooms`,void 0),I([O()],$l.prototype,`_creating`,void 0),I([O()],$l.prototype,`_createKind`,void 0),$l=I([E(`rs-schedule-overview`)],$l),T(),k();var eu=900,tu=new Set([`INPUT`,`TEXTAREA`,`SELECT`,`HA-SELECT`,`HA-COMBO-BOX`,`HA-ENTITY-PICKER`,`HA-TEXTFIELD`,`VAADIN-COMBO-BOX`,`VAADIN-COMBO-BOX-OVERLAY`,`MWC-LIST`,`HA-LIST-ITEM`]),$=class extends w{constructor(...e){super(...e),this.narrow=!1,this.route={path:``},this.panel={},this._activeTab=`areas`,this._rooms={},this._roomsWithoutArea=[],this._heatPlants=[],this._heatPlantsLive={},this._roomsLoaded=!1,this._roomsError=``,this._selectedAreaId=null,this._scheduleEntity=null,this._scheduleRoom=``,this._scheduleKind=``,this._scheduleOffAction=`eco`,this._roomFromAnalytics=!1,this._analyticsRoom=``,this._vacationActive=!1,this._vacationTemp=null,this._vacationUntil=null,this._hiddenRooms=[],this._outdoorTemp=null,this._controlMode=`mpc`,this._climateControlActive=!0,this._presenceEnabled=!1,this._priceEntity=``,this._priceStatus=null,this._valveProtectionEnabled=!1,this._coilDryEnabled=!1,this._coilDryMinutes=20,this._coilDryMode=`fan_only`,this._coilDryFanMode=`low`,this._anyoneHome=!0,this._presencePersons=[],this._presenceAwayAction=`eco`,this._saveStatus=`idle`,this._roomOrder=[],this._groupByFloor=!1,this._floorOrder=[],this._haFloorOrder=[],this._editing=!1,this._elementsLoaded=!1,this._settingsCategory=``,this._wide=window.innerWidth>=eu,this._roomsFetchId=0,this._roomsAppliedId=0,this._routeApplied=!1,this._areaInfosCache=[],this._layoutEpoch=0,this._layoutSaves=0,this._onBackFromSettingsPage=()=>{this._settingsCategory=``,this._navigateBack(`/settings`)},this._onSettingsKey=e=>{e.key===`Escape`&&!e.defaultPrevented&&this._settingsSubpage()&&(e.composedPath().some(e=>e instanceof HTMLElement&&(tu.has(e.tagName)||e.getAttribute(`role`)===`combobox`||e.getAttribute(`role`)===`listbox`))||this._onBackFromSettingsPage())},this._onBackFromSchedule=async()=>{let e=await this.renderRoot.querySelector(`rs-schedule-editor`)?.flush();e&&pa(this,e,this.hass.language),await this._onScheduleClosed()},this._onScheduleClosed=async()=>{let e=this._scheduleRoom;await this._loadRooms(),this._scheduleEntity=null,this._scheduleRoom=``,e&&this.hass?.areas?.[e]?(this._activeTab=`areas`,this._selectedAreaId=e,this._navigateBack(`/room/${e}`)):(this._activeTab=`schedules`,this._navigateBack(`/schedules`))},this._startEditing=()=>{this._editing=!0,window.addEventListener(`keydown`,this._onEditKey)},this._stopEditing=()=>{this._editing=!1,window.removeEventListener(`keydown`,this._onEditKey)},this._onEditKey=e=>{e.key===`Escape`&&this._isEditing()&&!e.defaultPrevented&&this._stopEditing()},this._onSaveStatus=e=>{e.stopPropagation(),this._saveStatusTimeout&&clearTimeout(this._saveStatusTimeout),this._saveStatus=e.detail.status,e.detail.status===`saved`&&(this._saveStatusTimeout=setTimeout(()=>{this._saveStatus=`idle`},2e3))}}static{this.styles=[F,l`
       :host {
         display: block;
         font-family: var(--primary-font-family, Roboto, sans-serif);
@@ -16382,7 +15979,7 @@
       .load-error p {
         margin: 0;
       }
-    `]}connectedCallback(){super.connectedCallback(),Ta().then(()=>{this._elementsLoaded=!0}),this._loadRooms(),this._refreshInterval=setInterval(()=>this._loadRooms(),5e3),this.addEventListener(`save-status`,this._onSaveStatus),window.addEventListener(`keydown`,this._onSettingsKey),this._editing&&window.addEventListener(`keydown`,this._onEditKey),this._resizeObserver??=new ResizeObserver(e=>{let t=e[0]?.contentRect.width??0;t>0&&(this._wide=t>=Yl)}),this._resizeObserver.observe(this),this._routeApplied||=(this._applyRoute(),!0),this._boundVisibilityHandler||(this._boundVisibilityHandler=()=>{document.hidden||(this.isConnected?(this._loadRooms(),this.requestUpdate()):window.location.reload())},document.addEventListener(`visibilitychange`,this._boundVisibilityHandler))}disconnectedCallback(){super.disconnectedCallback(),this._refreshInterval&&=(clearInterval(this._refreshInterval),void 0),this._saveStatusTimeout&&clearTimeout(this._saveStatusTimeout),this.removeEventListener(`save-status`,this._onSaveStatus),window.removeEventListener(`keydown`,this._onEditKey),window.removeEventListener(`keydown`,this._onSettingsKey),this._resizeObserver?.disconnect(),this._boundConnectionReady&&=(this.hass?.connection?.removeEventListener(`ready`,this._boundConnectionReady),void 0)}render(){if(!this._elementsLoaded||!this.hass)return x``;let e=this.hass.language,t=!!this._scheduleEntity,n=!!this._selectedAreaId||t,r=n?this.hass?.areas?.[this._selectedAreaId]:null,i={areas:A(`panel.tab.rooms`,e),heat_plants:e.toLowerCase().startsWith(`pl`)?`Źródła ciepła`:`Heat Sources`,analytics:A(`tabs.analytics`,e),schedules:A(`panel.tab.schedules`,e),settings:A(`panel.tab.settings`,e)};if(this._isEditing())return x`
+    `]}connectedCallback(){super.connectedCallback(),Ta().then(()=>{this._elementsLoaded=!0}),this._loadRooms(),this._refreshInterval=setInterval(()=>this._loadRooms(),5e3),this.addEventListener(`save-status`,this._onSaveStatus),window.addEventListener(`keydown`,this._onSettingsKey),this._editing&&window.addEventListener(`keydown`,this._onEditKey),this._resizeObserver??=new ResizeObserver(e=>{let t=e[0]?.contentRect.width??0;t>0&&(this._wide=t>=eu)}),this._resizeObserver.observe(this),this._routeApplied||=(this._applyRoute(),!0),this._boundVisibilityHandler||(this._boundVisibilityHandler=()=>{document.hidden||(this.isConnected?(this._loadRooms(),this.requestUpdate()):window.location.reload())},document.addEventListener(`visibilitychange`,this._boundVisibilityHandler))}disconnectedCallback(){super.disconnectedCallback(),this._refreshInterval&&=(clearInterval(this._refreshInterval),void 0),this._saveStatusTimeout&&clearTimeout(this._saveStatusTimeout),this.removeEventListener(`save-status`,this._onSaveStatus),window.removeEventListener(`keydown`,this._onEditKey),window.removeEventListener(`keydown`,this._onSettingsKey),this._resizeObserver?.disconnect(),this._boundConnectionReady&&=(this.hass?.connection?.removeEventListener(`ready`,this._boundConnectionReady),void 0)}render(){if(!this._elementsLoaded||!this.hass)return x``;let e=this.hass.language,t=!!this._scheduleEntity,n=!!this._selectedAreaId||t,r=n?this.hass?.areas?.[this._selectedAreaId]:null,i={areas:A(`panel.tab.rooms`,e),heat_plants:e.toLowerCase().startsWith(`pl`)?`Źródła ciepła`:`Heat Sources`,analytics:A(`tabs.analytics`,e),schedules:A(`panel.tab.schedules`,e),settings:A(`panel.tab.settings`,e)};if(this._isEditing())return x`
         <div class="toolbar editing">
           <rs-icon-button
             icon="mdi:close"
