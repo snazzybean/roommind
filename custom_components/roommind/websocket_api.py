@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from typing import TYPE_CHECKING
@@ -414,6 +415,23 @@ def _validate_no_duplicate_devices(config: dict) -> str | None:
 # List rooms
 # ---------------------------------------------------------------------------
 
+
+
+_SCHEMATIC_MAX_BYTES = 32_000
+
+
+def _validate_schematic(value: dict) -> dict:
+    """Keep the stored schematic small and JSON-plain (it is only drawn by the panel)."""
+    try:
+        encoded = json.dumps(value)
+    except (TypeError, ValueError) as err:
+        raise vol.Invalid("schematic must be JSON serialisable") from err
+    if len(encoded) > _SCHEMATIC_MAX_BYTES:
+        raise vol.Invalid("schematic too large")
+    circuits = value.get("circuits")
+    if circuits is not None and (not isinstance(circuits, list) or len(circuits) > 24):
+        raise vol.Invalid("schematic.circuits must be a list of at most 24 circuits")
+    return value
 
 @websocket_api.websocket_command({vol.Required("type"): "roommind/rooms/list"})
 @websocket_api.async_response
@@ -1298,6 +1316,8 @@ async def websocket_get_settings(
                 vol.Optional("chimney_clean_interval_days", default=90): vol.All(
                     vol.Coerce(int), vol.Range(min=0, max=365)
                 ),
+                # Drawn boiler-room schematic (frontend-only layout + entity bindings)
+                vol.Optional("schematic"): vol.All(dict, _validate_schematic),
             }
         ],
     }

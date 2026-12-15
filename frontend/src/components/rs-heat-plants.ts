@@ -40,6 +40,7 @@ import "./shared/rs-number-field";
 import "./shared/rs-field";
 import "./shared/rs-segmented";
 import "./shared/rs-badge";
+import "./boiler-room/rs-boiler-schematic";
 
 interface CalorificPreset {
   id: string;
@@ -988,6 +989,14 @@ export class RsHeatPlants extends LitElement {
           @click=${() => this._onEditPlant(plant)}
         ></rs-icon-button>
       </div>
+
+      <rs-boiler-schematic
+        .hass=${this.hass}
+        .plant=${plant}
+        .live=${live}
+        @schematic-save=${(e: CustomEvent<{ plantId: string; schematic: Record<string, unknown> }>) =>
+          this._onSchematicSave(e.detail.plantId, e.detail.schematic)}
+      ></rs-boiler-schematic>
 
       ${
         warnings.length > 0
@@ -3399,6 +3408,11 @@ export class RsHeatPlants extends LitElement {
     } catch {
       fireSaveStatus(this, "error");
     }
+  }
+
+  private _onSchematicSave(plantId: string, schematic: Record<string, unknown>) {
+    const next = this.heatPlants.map((p) => (p.id === plantId ? { ...p, schematic } : p));
+    void this._savePlants(next);
   }
 
   private async _savePlants(next: HeatPlantConfig[]) {

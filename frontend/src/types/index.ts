@@ -367,6 +367,8 @@ export interface HeatPlantConfig {
   notify_chimney_enabled?: boolean;
   chimney_clean_interval_kg?: number;
   chimney_clean_interval_days?: number;
+  /** Drawn boiler-room schematic (see components/boiler-room/schematic-model.ts). */
+  schematic?: Record<string, unknown>;
 }
 
 export interface HeatPlantLive {
