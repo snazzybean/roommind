@@ -100,6 +100,8 @@ export interface Schematic {
   bindings: Record<string, string>;
   /** Parametry zależne od typu źródła (tylko rysunek i ostrzeżenia), patrz TYPE_SETTINGS. */
   type_settings: Record<string, number | boolean>;
+  /** Answers of the setup quiz, so it can be run again with them filled in. */
+  quiz?: Record<string, unknown>;
 }
 
 export interface TypeSetting {
@@ -705,6 +707,9 @@ export function normalizeSchematic(raw: unknown, plant?: Partial<HeatPlantConfig
           typeof e[1] === "number" || typeof e[1] === "boolean",
       ),
     ),
+    ...(r.quiz && typeof r.quiz === "object" && !Array.isArray(r.quiz)
+      ? { quiz: { ...(r.quiz as Record<string, unknown>) } }
+      : {}),
   };
 }
 

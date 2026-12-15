@@ -4,8 +4,14 @@
 
 ## Szybki poradnik
 
-1. **Źródła ciepła → Dodaj źródło ciepła.** Okno pyta o gotowy układ albo *Pusty schemat* (sam kocioł
-   wybranego typu po lewej). Po dodaniu pierwszego źródła przycisk znika – jedna kotłownia wystarcza.
+1. **Źródła ciepła → Dodaj źródło ciepła.** Szybki kreator zadaje pytania po kolei, tylko te, które
+   mają sens dla wybranego kotła: czym grzejesz → paliwo / strona podajnika → moc → instalacja otwarta czy
+   zamknięta → zabezpieczenie przed przegrzaniem → pompa przy kotle → ochrona powrotu → bufor / sprzęgło /
+   wymiennik (i pojemność bufora) → ciepła woda → ładowanie bojlera i dodatki → solary → drugie źródło →
+   obiegi → zawory mieszające → cena paliwa. Na końcu widać podgląd schematu. Odpowiedzi zapisują się w
+   konfiguracji, a ikona różdżki na karcie uruchamia kreator ponownie z nimi (pokoje, encje i nazwy obiegów
+   zostają). „Pomiń” prowadzi do gotowych układów albo *Pustego schematu* (sam kocioł po lewej). Po dodaniu
+   pierwszego źródła przycisk znika – jedna kotłownia wystarcza.
 2. **Dodaj do schematu.** Klikasz po kolei to, co masz: podajnik, komin, wentylator, naczynie, STS, pompę CO,
    ochronę powrotu, bufor / sprzęgło / wymiennik, bojler (z wężownicą lub elektryczny), cyrkulację, grzałki,
    solary, drugie źródło i obiegi. Element, który czegoś wymaga, dodaje to sam (solary → bojler z dwiema
