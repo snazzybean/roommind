@@ -32,6 +32,7 @@ import "./analytics/rs-analytics-rhythm";
 import "./analytics/rs-analytics-model";
 import "./analytics/rs-analytics-humidity-model";
 import "./analytics/rs-analytics-heat-plants";
+import { tr } from "../utils/i18n";
 
 /** What a room can show: the summary, rhythm, chart and model cards use the same flags. */
 function roomFlags(room: RoomConfig | undefined) {
@@ -117,7 +118,7 @@ export class RsAnalytics extends LitElement {
   }
 
   private _t(pl: string, en: string): string {
-    return this._isPl ? pl : en;
+    return tr(this.hass?.language, pl, en);
   }
 
   connectedCallback() {
@@ -246,7 +247,7 @@ export class RsAnalytics extends LitElement {
                 class="range-chip ${this._activeQuick === r.key ? "active" : ""}"
                 @click=${() => this._selectBoilerQuick(r.key)}
               >
-                ${this._isPl ? r.labelPl : r.labelEn}
+                ${this._t(r.labelPl, r.labelEn)}
               </button>
             `,
           )}

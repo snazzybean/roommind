@@ -41,6 +41,7 @@ import "./shared/rs-field";
 import "./shared/rs-segmented";
 import "./shared/rs-badge";
 import "./boiler-room/rs-boiler-schematic";
+import { tr } from "../utils/i18n";
 
 interface CalorificPreset {
   id: string;
@@ -189,6 +190,57 @@ export class RsHeatPlants extends LitElement {
       .quick-add-btn.primary {
         border-color: var(--primary-color);
         color: var(--primary-color);
+      }
+
+      .guide {
+        border: 1px solid var(--divider-color);
+        border-radius: 12px;
+        padding: 8px 14px;
+        margin-bottom: var(--rs-space-4);
+        background: var(--card-background-color);
+      }
+      .guide summary {
+        cursor: pointer;
+        font-weight: 500;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .guide summary ha-icon {
+        color: var(--primary-color);
+        --mdc-icon-size: 20px;
+      }
+      .guide ol {
+        list-style: none;
+        padding: 0;
+        margin: 10px 0 0;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 10px;
+      }
+      .guide li {
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+        font-size: 13px;
+      }
+      .guide li ha-icon {
+        color: var(--primary-color);
+        --mdc-icon-size: 22px;
+        flex-shrink: 0;
+      }
+      .guide li div {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .guide li span {
+        color: var(--secondary-text-color);
+      }
+      .guide-legend {
+        font-size: 12px;
+        color: var(--secondary-text-color);
+        margin: 10px 0 4px;
       }
 
       .plants-grid {
@@ -752,7 +804,7 @@ export class RsHeatPlants extends LitElement {
   }
 
   private _t(pl: string, en: string): string {
-    return this._isPl ? pl : en;
+    return tr(this.hass?.language, pl, en);
   }
 
   private _plantTypeLabel(type: HeatPlantType): string {
@@ -831,6 +883,7 @@ export class RsHeatPlants extends LitElement {
           </button>
         </div>
       </div>
+      ${this._renderGuide()}
 
       ${
         this.heatPlants.length === 0
@@ -859,6 +912,72 @@ export class RsHeatPlants extends LitElement {
 
       ${this._draft ? this._renderEditDialog(this._draft) : nothing}
     `;
+  }
+
+  /** Short how-to, folded by default (opened automatically while nothing is set up). */
+  private _renderGuide() {
+    const steps: Array<[string, string, string]> = [
+      [
+        "mdi:plus-circle-outline",
+        this._t("Dodaj źródło ciepła", "Add a heat source"),
+        this._t(
+          "Przycisk „Dodaj źródło ciepła” tworzy kotłownię i od razu otwiera edytor schematu.",
+          "“Add heat source” creates a boiler room and opens the schematic editor right away.",
+        ),
+      ],
+      [
+        "mdi:shape-outline",
+        this._t("Wybierz układ", "Pick a layout"),
+        this._t(
+          "W „Gotowe układy” wybierz najbliższy Twojej kotłowni, potem popraw typ kotła, stronę podajnika, ochronę powrotu, bufor/sprzęgło i CWU.",
+          "Under “Presets” pick the closest layout, then adjust the boiler type, feeder side, return protection, buffer/separator and DHW.",
+        ),
+      ],
+      [
+        "mdi:gesture-tap",
+        this._t("Klikaj elementy i przypisuj encje", "Click elements, bind entities"),
+        this._t(
+          "Kliknij element na rysunku (kocioł, pompę, zawór, zasobnik, bojler) – po prawej przypiszesz czujnik lub przełącznik z Home Assistant i ustawisz jego parametry.",
+          "Click an element in the drawing (boiler, pump, valve, hopper, tank) – on the right bind a sensor or switch from Home Assistant and set its parameters.",
+        ),
+      ],
+      [
+        "mdi:radiator",
+        this._t("Dodaj obiegi i pokoje", "Add circuits and rooms"),
+        this._t(
+          "„+ Grzejniki”, „+ Podłogówka”… dodaje obieg w najprostszej postaci. Pompę, zawór mieszający i czujniki dodajesz tylko tam, gdzie naprawdę są. Zaznacz pokoje zasilane z obiegu.",
+          "“+ Radiators”, “+ Underfloor”… adds a circuit in its simplest form. Add a pump, mixing valve or sensors only where there really is one. Tick the rooms the circuit feeds.",
+        ),
+      ],
+      [
+        "mdi:content-save-outline",
+        this._t("Zapisz i obserwuj", "Save and watch"),
+        this._t(
+          "Po zapisaniu schemat działa na żywo: kolor rur to temperatura, ruch to przepływ (szybszy przy mocniejszej pracy pompy), pulsowanie to alarm. Paliwo, koszty i alarmy ustawisz pod ikoną trybika.",
+          "After saving, the schematic is live: pipe colour is temperature, movement is flow (faster with a stronger pump), pulsing is an alarm. Fuel, costs and alarms are under the gear icon.",
+        ),
+      ],
+    ];
+    return html`<details class="guide" ?open=${this.heatPlants.length === 0}>
+      <summary>
+        <ha-icon icon="mdi:help-circle-outline"></ha-icon>
+        ${this._t("Szybki poradnik", "Quick guide")}
+      </summary>
+      <ol>
+        ${steps.map(
+          ([icon, title, text]) => html`<li>
+            <ha-icon .icon=${icon}></ha-icon>
+            <div><strong>${title}</strong><span>${text}</span></div>
+          </li>`,
+        )}
+      </ol>
+      <p class="guide-legend">
+        ${this._t(
+          "Legenda: czerwony – gorąco, fioletowy – ciepło, niebieski – zimno; zielona pompa pracuje, czerwony krzyżyk – pompa zatrzymana przez zabezpieczenie; pulsujące czerwone obramowanie – przegrzanie, niebieskie – zimny powrót lub mróz.",
+          "Legend: red – hot, purple – warm, blue – cold; a green pump runs, a red cross – a pump stopped by a safety; pulsing red outline – overheating, blue – cold return or frost.",
+        )}
+      </p>
+    </details>`;
   }
 
   private _renderPlantCard(plant: HeatPlantConfig, live?: HeatPlantLive) {
@@ -1705,7 +1824,7 @@ export class RsHeatPlants extends LitElement {
                                 ash_content_pct: p.ashPct,
                               })}
                           >
-                            ${this._isPl ? p.labelPl : p.labelEn}
+                            ${this._t(p.labelPl, p.labelEn)}
                           </button>
                         `,
                       )}
@@ -2276,6 +2395,37 @@ export class RsHeatPlants extends LitElement {
     this._draft = null;
   };
 
+  /** A fuel that the drawn boiler cannot burn switches the drawing to a fitting boiler type. */
+  private _syncSchematicWithFuel(plant: HeatPlantConfig): HeatPlantConfig {
+    const sch = plant.schematic as { body?: string } | undefined;
+    const fits: Record<string, string[]> = {
+      coal: ["retort", "manual"],
+      pellet: ["pellet", "retort", "manual"],
+      wood: ["manual", "fireplace"],
+      gas: ["gas", "oil"],
+      electricity: ["electric", "heat_pump"],
+    };
+    const ok = fits[plant.fuel_type] ?? [];
+    if (!sch?.body || !ok.length || ok.includes(sch.body)) return plant;
+    const body = ok[0];
+    const plantType: Record<string, HeatPlantType> = {
+      retort: "coal_boiler",
+      manual: "wood_boiler",
+      pellet: "pellet_boiler",
+      gas: "gas_boiler",
+      electric: "electric_heater",
+    };
+    return {
+      ...plant,
+      plant_type: plantType[body] ?? plant.plant_type,
+      schematic: {
+        ...sch,
+        body,
+        feeder_side: body === "pellet" || body === "retort" ? "left" : "none",
+      },
+    };
+  }
+
   /** Fuel, efficiency and setpoint defaults that go with a heat source type. */
   private _typeDefaults(plantType: HeatPlantType): Partial<HeatPlantConfig> {
     const fuelDefaults: Record<
@@ -2410,6 +2560,8 @@ export class RsHeatPlants extends LitElement {
   private _updateDraft(changes: Partial<HeatPlantConfig>) {
     if (!this._draft) return;
     this._draft = { ...this._draft, ...changes };
+    // fuel picked in the settings dialog: keep the drawn boiler type in step
+    if (changes.fuel_type) this._draft = this._syncSchematicWithFuel(this._draft);
     const next = this.heatPlants.map((p) => (p.id === this._draft!.id ? this._draft! : p));
     void this._savePlants(next);
   }

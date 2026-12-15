@@ -20,6 +20,7 @@ import "./shared/rs-list-row";
 import "./shared/rs-info-icon";
 import "./schedule/rs-schedule-create";
 import "./schedule/rs-day-timeline";
+import { trUi } from "../utils/i18n";
 
 /** Mirrors _WEEKDAYS in the backend's schedule_utils.py. */
 const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
@@ -209,7 +210,6 @@ export class RsScheduleSettings extends RsScheduleBase {
       this.climateMode === "auto"
         ? `${fmt(heat)}–${fmt(cool)}\u00a0${unit}`
         : `${fmt(this.climateMode === "cool_only" ? cool : heat)}\u00a0${unit}`;
-    const isPl = (l ?? "pl").toLowerCase().startsWith("pl");
     const showHum = this.hasHumidifier || this.comfortHumidify != null || this.ecoHumidify != null;
     const showDehum =
       this.hasDehumidifier || this.comfortDehumidify != null || this.ecoDehumidify != null;
@@ -223,7 +223,7 @@ export class RsScheduleSettings extends RsScheduleBase {
           parts.push(
             this.ecoHumidify != null && this.ecoHumidify > 0
               ? `💧 ${this.ecoHumidify}%`
-              : `💧 ${isPl ? "Wył." : "Off"}`,
+              : `💧 ${trUi("Wył.", "Off")}`,
           );
         }
       }
@@ -316,18 +316,12 @@ export class RsScheduleSettings extends RsScheduleBase {
                   : "mdi:air-humidifier-off"
               }
               .heading=${
-                isPl
-                  ? "Nawilżacz w nocy / w trybie Eco (poza harmonogramem)"
-                  : "Humidifier at night / during Eco (when schedule is off)"
+                trUi("Nawilżacz w nocy / w trybie Eco (poza harmonogramem)", "Humidifier at night / during Eco (when schedule is off)")
               }
               .secondary=${
                 this.ecoHumidify != null && this.ecoHumidify > 0
-                  ? isPl
-                    ? `Włączony również w nocy / Eco (utrzymuje min. ${this.ecoHumidify}%)`
-                    : `Enabled at night / during Eco (keeps at least ${this.ecoHumidify}%)`
-                  : isPl
-                    ? "Wyłączony w nocy i poza harmonogramem — nawilża tylko w godzinach Komfortu"
-                    : "Disabled at night / outside schedule blocks — humidifies during Comfort only"
+                  ? trUi(`Włączony również w nocy / Eco (utrzymuje min. ${this.ecoHumidify}%)`, `Enabled at night / during Eco (keeps at least ${this.ecoHumidify}%)`)
+                  : trUi("Wyłączony w nocy i poza harmonogramem — nawilża tylko w godzinach Komfortu", "Disabled at night / outside schedule blocks — humidifies during Comfort only")
               }
               .checked=${this.ecoHumidify != null && this.ecoHumidify > 0}
               @toggle-changed=${(e: CustomEvent<boolean>) =>

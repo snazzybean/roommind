@@ -1,5 +1,6 @@
 import type { RoomConfig } from "../types";
 import { localize } from "./localize";
+import { tr } from "./i18n";
 
 export type ScheduleKind = "climate" | "ac" | "humidity" | "ventilation" | "cover";
 
@@ -21,18 +22,17 @@ export function scheduleUsage(
 }
 
 function kindPrefix(kind: ScheduleKind, language: string): string {
-  const isPl = (language ?? "en").toLowerCase().startsWith("pl");
   switch (kind) {
     case "climate":
-      return isPl ? "Ogrzewanie" : "Heating";
+      return tr(language, "Ogrzewanie", "Heating");
     case "ac":
-      return isPl ? "Klimatyzacja" : "AC";
+      return tr(language, "Klimatyzacja", "AC");
     case "humidity":
-      return isPl ? "Nawilżanie" : "Humidity";
+      return tr(language, "Nawilżanie", "Humidity");
     case "ventilation":
-      return isPl ? "Wentylacja" : "Ventilation";
+      return tr(language, "Wentylacja", "Ventilation");
     case "cover":
-      return isPl ? "Rolety" : "Covers";
+      return tr(language, "Rolety", "Covers");
   }
 }
 

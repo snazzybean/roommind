@@ -26,7 +26,7 @@ export type PumpPos = "supply" | "return" | "none";
 export type ReturnProtection =
   | "none"
   | "valve4" // zawór czterodrogowy (z siłownikiem lub ręczny)
-  | "valve3_thermo" // zawór termostatyczny 3D (ESBE VTC / Laddomat)
+  | "valve3_thermo" // zawór termostatyczny 3D / zespół ochrony powrotu z pompą
   | "valve3_motor" // zawór 3D z siłownikiem sterowany ze sterownika
   | "bypass_pump"; // pompa przewałowa / mieszająca (bypass kotła)
 /** Rozdzielenie obiegu kotłowego od instalacji. */
@@ -98,6 +98,235 @@ export interface Schematic {
   circuits: SchematicCircuit[];
   /** Encje przypisane do elementów rysunku (klucz = ElementKey). */
   bindings: Record<string, string>;
+  /** Parametry zależne od typu źródła (tylko rysunek i ostrzeżenia), patrz TYPE_SETTINGS. */
+  type_settings: Record<string, number | boolean>;
+}
+
+export interface TypeSetting {
+  key: string;
+  pl: string;
+  en: string;
+  kind: "number" | "bool";
+  unit?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  def: number | boolean;
+}
+
+/** Extra settings per boiler type that the heat source config has no field for. */
+export const TYPE_SETTINGS: Partial<Record<BoilerBody, TypeSetting[]>> = {
+  pellet: [
+    {
+      key: "auto_ignition",
+      pl: "Automatyczne rozpalanie (zapalarka)",
+      en: "Automatic ignition",
+      kind: "bool",
+      def: true,
+    },
+    {
+      key: "max_supply_temp",
+      pl: "Maks. temperatura kotła",
+      en: "Max boiler temperature",
+      kind: "number",
+      unit: "°C",
+      min: 60,
+      max: 95,
+      step: 1,
+      def: 85,
+    },
+  ],
+  retort: [
+    {
+      key: "max_supply_temp",
+      pl: "Maks. temperatura kotła",
+      en: "Max boiler temperature",
+      kind: "number",
+      unit: "°C",
+      min: 60,
+      max: 95,
+      step: 1,
+      def: 85,
+    },
+  ],
+  manual: [
+    {
+      key: "load_kg",
+      pl: "Jednorazowy załadunek",
+      en: "Single fuel load",
+      kind: "number",
+      unit: "kg",
+      min: 1,
+      max: 200,
+      step: 1,
+      def: 20,
+    },
+    {
+      key: "burn_time_h",
+      pl: "Czas spalania załadunku",
+      en: "Burn time per load",
+      kind: "number",
+      unit: "h",
+      min: 1,
+      max: 48,
+      step: 0.5,
+      def: 6,
+    },
+    {
+      key: "max_supply_temp",
+      pl: "Maks. temperatura kotła",
+      en: "Max boiler temperature",
+      kind: "number",
+      unit: "°C",
+      min: 60,
+      max: 95,
+      step: 1,
+      def: 90,
+    },
+  ],
+  fireplace: [
+    {
+      key: "water_share_pct",
+      pl: "Udział mocy do wody (płaszcz)",
+      en: "Share of output to water",
+      kind: "number",
+      unit: "%",
+      min: 10,
+      max: 95,
+      step: 5,
+      def: 70,
+    },
+    {
+      key: "max_supply_temp",
+      pl: "Maks. temperatura płaszcza",
+      en: "Max jacket temperature",
+      kind: "number",
+      unit: "°C",
+      min: 60,
+      max: 95,
+      step: 1,
+      def: 90,
+    },
+  ],
+  gas: [
+    {
+      key: "condensing",
+      pl: "Kocioł kondensacyjny",
+      en: "Condensing boiler",
+      kind: "bool",
+      def: true,
+    },
+    {
+      key: "condensing_return_max",
+      pl: "Kondensacja do temp. powrotu",
+      en: "Condenses below return temp",
+      kind: "number",
+      unit: "°C",
+      min: 40,
+      max: 60,
+      step: 1,
+      def: 55,
+    },
+    {
+      key: "max_supply_temp",
+      pl: "Maks. temperatura zasilania",
+      en: "Max supply temperature",
+      kind: "number",
+      unit: "°C",
+      min: 50,
+      max: 90,
+      step: 1,
+      def: 80,
+    },
+  ],
+  oil: [
+    {
+      key: "max_supply_temp",
+      pl: "Maks. temperatura zasilania",
+      en: "Max supply temperature",
+      kind: "number",
+      unit: "°C",
+      min: 50,
+      max: 90,
+      step: 1,
+      def: 80,
+    },
+  ],
+  electric: [
+    {
+      key: "stages",
+      pl: "Liczba stopni grzałek",
+      en: "Heater stages",
+      kind: "number",
+      min: 1,
+      max: 6,
+      step: 1,
+      def: 3,
+    },
+    {
+      key: "stage_kw",
+      pl: "Moc jednego stopnia",
+      en: "Power per stage",
+      kind: "number",
+      unit: "kW",
+      min: 0.5,
+      max: 12,
+      step: 0.5,
+      def: 2,
+    },
+    {
+      key: "max_supply_temp",
+      pl: "Maks. temperatura zasilania",
+      en: "Max supply temperature",
+      kind: "number",
+      unit: "°C",
+      min: 40,
+      max: 85,
+      step: 1,
+      def: 75,
+    },
+  ],
+  heat_pump: [
+    {
+      key: "max_flow_temp",
+      pl: "Maks. temperatura zasilania pompy",
+      en: "Max flow temperature",
+      kind: "number",
+      unit: "°C",
+      min: 35,
+      max: 75,
+      step: 1,
+      def: 55,
+    },
+    {
+      key: "bivalent_temp",
+      pl: "Punkt biwalentny (temp. zewn.)",
+      en: "Bivalent point (outdoor)",
+      kind: "number",
+      unit: "°C",
+      min: -25,
+      max: 10,
+      step: 1,
+      def: -7,
+    },
+    {
+      key: "min_flow_l_min",
+      pl: "Min. przepływ wymagany przez pompę",
+      en: "Min flow required",
+      kind: "number",
+      unit: "l/min",
+      min: 0,
+      max: 60,
+      step: 1,
+      def: 12,
+    },
+  ],
+};
+
+/** Current value of a type setting (stored or default). */
+export function typeSetting(s: Schematic, key: string): number | boolean | undefined {
+  if (key in s.type_settings) return s.type_settings[key];
+  return TYPE_SETTINGS[s.body]?.find((t) => t.key === key)?.def;
 }
 
 /** Keys of drawn elements that can be bound to an entity. */
@@ -127,6 +356,8 @@ export type ElementKey =
   | "second_pump"
   | "sys_supply"
   | "sys_return"
+  | "hp_compressor"
+  | "hp_defrost"
   | "boiler_room";
 
 let _idCounter = 0;
@@ -160,6 +391,7 @@ export const DEFAULT_SCHEMATIC: Schematic = {
   second_target: "buffer",
   circuits: [],
   bindings: {},
+  type_settings: {},
 };
 
 export interface SchematicPreset {
@@ -176,7 +408,8 @@ const radiators = (): SchematicCircuit => ({
   name: "Grzejniki",
   emitter: "radiators",
   mixing: "none",
-  pump: "supply",
+  // fed straight by the boiler pump; a pump of its own is added only when the user wants one
+  pump: "none",
 });
 const ufh = (): SchematicCircuit => ({
   id: newCircuitId(),
@@ -188,9 +421,9 @@ const ufh = (): SchematicCircuit => ({
 
 export const SCHEMATIC_PRESETS: SchematicPreset[] = [
   {
-    id: "galmet_glaxia",
-    labelPl: "Galmet Glaxia (pellet, podajnik z lewej)",
-    labelEn: "Galmet Glaxia (pellet, feeder on the left)",
+    id: "pellet_left",
+    labelPl: "Kocioł na pellet, podajnik z lewej",
+    labelEn: "Pellet boiler, feeder on the left",
     descPl:
       "Kocioł na pellet z zasobnikiem i podajnikiem ślimakowym po lewej, wentylator, zawór 4D, bojler CWU z pompą ładującą, grzejniki + podłogówka na zaworze 3D.",
     descEn:
@@ -231,8 +464,8 @@ export const SCHEMATIC_PRESETS: SchematicPreset[] = [
   },
   {
     id: "manual_buffer",
-    labelPl: "Zasypowy + bufor (Laddomat)",
-    labelEn: "Manual-fed boiler + buffer (Laddomat)",
+    labelPl: "Zasypowy + bufor (zawór termostatyczny)",
+    labelEn: "Manual-fed boiler + buffer (thermostatic valve)",
     descPl:
       "Kocioł zasypowy, zawór termostatyczny na powrocie, bufor z grzałką, CWU z wężownicy w buforze.",
     descEn:
@@ -310,6 +543,9 @@ export const SCHEMATIC_PRESETS: SchematicPreset[] = [
     },
   },
 ];
+
+/** Preset ids renamed in later versions (stored schematics keep working). */
+const LEGACY_PRESET_IDS: Record<string, string> = { galmet_glaxia: "pellet_left" };
 
 function bodyFromPlant(plant?: Partial<HeatPlantConfig>): BoilerBody {
   switch (plant?.plant_type) {
@@ -425,7 +661,7 @@ export function normalizeSchematic(raw: unknown, plant?: Partial<HeatPlantConfig
   }
   return {
     version: 1,
-    preset: typeof r.preset === "string" ? r.preset : undefined,
+    preset: typeof r.preset === "string" ? (LEGACY_PRESET_IDS[r.preset] ?? r.preset) : undefined,
     body,
     feeder_side: pick(r.feeder_side, FEEDER_SIDES, autoFeed ? "left" : "none"),
     feeder_kind: pick(r.feeder_kind, FEEDER_KINDS, "screw"),
@@ -456,13 +692,23 @@ export function normalizeSchematic(raw: unknown, plant?: Partial<HeatPlantConfig
     second_target: pick(r.second_target, SECOND_T, "buffer"),
     circuits,
     bindings,
+    type_settings: Object.fromEntries(
+      Object.entries(
+        r.type_settings && typeof r.type_settings === "object"
+          ? (r.type_settings as Record<string, unknown>)
+          : {},
+      ).filter(
+        (e): e is [string, number | boolean] =>
+          typeof e[1] === "number" || typeof e[1] === "boolean",
+      ),
+    ),
   };
 }
 
 /** Apply a preset on top of the current schematic (keeps circuits & entity bindings). */
 export function applyPreset(current: Schematic, preset: SchematicPreset): Schematic {
   const next: Schematic = { ...current, ...preset.value, preset: preset.id } as Schematic;
-  if (preset.id === "galmet_glaxia" && current.circuits.length === 0) {
+  if (preset.id === "pellet_left" && current.circuits.length === 0) {
     next.circuits = [radiators(), ufh()];
   }
   if (next.dhw === "buffer_coil" && next.separation !== "buffer") next.separation = "buffer";

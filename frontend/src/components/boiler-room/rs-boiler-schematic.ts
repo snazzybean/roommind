@@ -3,7 +3,7 @@
  *
  * Everything is drawn from a `Schematic` config: boiler body, hopper + screw feeder on the left
  * or right, chimney, blower, expansion vessel, boiler pump (supply/return), return protection
- * (4-way, thermostatic 3-way / Laddomat, motorised 3-way, bypass pump), separation (hydraulic
+ * (4-way, thermostatic 3-way, motorised 3-way, bypass pump), separation (hydraulic
  * separator, plate heat exchanger, buffer tank), DHW (coil tank, dual coil, tank-in-tank,
  * fresh-water module, coil in buffer) with pump or diverter priority, circulation, electric
  * heaters, solar, a second heat source and any number of heating circuits, each with its own
@@ -38,10 +38,14 @@ import {
   migrateRooms,
   newCircuitId,
   plantTypeForBody,
+  TYPE_SETTINGS,
+  typeSetting,
+  type TypeSetting,
   isAutoFeed,
   isSolid,
   hasFlame,
 } from "./schematic-model";
+import { tr } from "../../utils/i18n";
 
 const YS = 150; // supply header
 const YR = 470; // return header
@@ -78,7 +82,41 @@ interface Live {
   boilerPumpOn: boolean;
   rpPumpOn: boolean;
   sepPumpOn: boolean;
+  /** Animation durations [s]: shorter = faster (pump speed, power, temperature). */
+  primarySpeed: number;
+  systemSpeed: number;
+  dhwSpeed: number;
+  flameSpeed: number;
+  smokeSpeed: number;
+  blowerSpeed: number;
+  /** Safety states. */
+  overheat: boolean;
+  lowReturn: boolean;
+  burnback: boolean;
+  flueHigh: boolean;
+  fireOut: boolean;
+  ufhOverheat: boolean;
+  frost: boolean;
+  defrost: boolean;
+  compressorPct: number | null;
 }
+
+interface Warn {
+  sev: "critical" | "warning" | "info";
+  text: string;
+  key?: string;
+}
+
+const SECTIONS = [
+  "presets",
+  "boiler",
+  "hydraulics",
+  "dhw",
+  "extra",
+  "circuits",
+  "warnings",
+] as const;
+type SectionId = (typeof SECTIONS)[number];
 
 /** Element metadata: label + which entity domains make sense. */
 const ELEMENTS: Record<ElementKey, { pl: string; en: string; domains: string[] }> = {
@@ -180,6 +218,12 @@ const ELEMENTS: Record<ElementKey, { pl: string; en: string; domains: string[] }
   },
   sys_return: { pl: "Powrót z instalacji", en: "System return", domains: ["sensor"] },
   boiler_room: { pl: "Temp. kotłowni", en: "Boiler room temp", domains: ["sensor"] },
+  hp_compressor: {
+    pl: "Sprężarka (moc / częstotliwość %)",
+    en: "Compressor (power / frequency %)",
+    domains: ["sensor", "number"],
+  },
+  hp_defrost: { pl: "Odszranianie", en: "Defrost", domains: ["binary_sensor", "sensor", "switch"] },
 };
 
 const CIRC_ELEMENTS: Record<CircKey, { pl: string; en: string; domains: string[] }> = {
@@ -442,12 +486,26 @@ export class RsBoilerSchematic extends LitElement {
   @state() private _big = false;
   /** Heat source fields changed in the editor (entities, settings), saved with the schematic. */
   @state() private _plantDraft: Partial<HeatPlantConfig> = {};
+  /** The whole schematic folded to its status bar (remembered per heat source). */
+  @state() private _collapsed = false;
+  @state() private _sections: Partial<Record<SectionId, boolean>> = {};
+  /** Circuit parts the user asked to add (shown before they have a value). */
+  @state() private _reveal = new Set<string>();
+  /** Element that was just added: highlighted for a moment. */
+  @state() private _flash: string | null = null;
+  @state() private _warnOpen = false;
+  private _flashTimer?: ReturnType<typeof setTimeout>;
+  private _collapsedLoadedFor = "";
 
   private get _isPl(): boolean {
     return (this.hass?.language ?? "en").toLowerCase().startsWith("pl");
   }
+  private _lbl(m: { pl: string; en: string }): string {
+    return this._t(m.pl, m.en);
+  }
+
   private _t(pl: string, en: string) {
-    return this._isPl ? pl : en;
+    return tr(this.hass?.language, pl, en);
   }
 
   /** The heat source as it will be saved (config + unsaved edits). */
@@ -468,8 +526,38 @@ export class RsBoilerSchematic extends LitElement {
     );
   }
 
+  private get _storeKey(): string {
+    return `roommind.schematic.collapsed.${this.plant?.id ?? ""}`;
+  }
+
+  protected willUpdate(): void {
+    if (this.plant && this._collapsedLoadedFor !== this.plant.id) {
+      this._collapsedLoadedFor = this.plant.id;
+      try {
+        this._collapsed = window.localStorage.getItem(this._storeKey) === "1";
+      } catch {
+        this._collapsed = false;
+      }
+    }
+  }
+
+  private _toggleCollapsed() {
+    this._collapsed = !this._collapsed;
+    try {
+      window.localStorage.setItem(this._storeKey, this._collapsed ? "1" : "0");
+    } catch {
+      /* storage unavailable: only for this view */
+    }
+  }
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    if (this._flashTimer) clearTimeout(this._flashTimer);
+  }
+
   protected updated(): void {
     if (this.autoEdit && !this._editing && this.plant) {
+      this._collapsed = false;
       this._startEdit();
       this.dispatchEvent(
         new CustomEvent("schematic-edit-started", { bubbles: true, composed: true }),
@@ -588,6 +676,31 @@ export class RsBoilerSchematic extends LitElement {
     return false;
   }
 
+  /** Pump speed 0–100 % from a numeric state or a percentage attribute, null if unknown. */
+  private _pct(id: string): number | null {
+    if (!id) return null;
+    const st = this.hass?.states?.[id];
+    if (!st) return null;
+    const a = st.attributes ?? {};
+    for (const k of ["percentage", "speed_pct", "power_pct", "level"]) {
+      const v = a[k];
+      if (typeof v === "number") return Math.max(0, Math.min(100, v));
+    }
+    const n = parseFloat(String(st.state));
+    if (Number.isFinite(n)) return Math.max(0, Math.min(100, n));
+    return null;
+  }
+
+  /** Flow animation duration for a pump speed: 1.7 s (slow) … 0.4 s (full speed). */
+  private _dur(pct: number | null, fallback = 0.9): number {
+    if (pct == null) return fallback;
+    return +(1.7 - 1.3 * (pct / 100)).toFixed(2);
+  }
+
+  private _circSpeed(c: SchematicCircuit, fallback: number): number {
+    return this._dur(this._pct(this._circEntity(c, "pump")), fallback);
+  }
+
   private _circFlow(c: SchematicCircuit, systemFlow: boolean): boolean {
     const id = this._circEntity(c, "pump");
     const v = this._on(id);
@@ -615,7 +728,7 @@ export class RsBoilerSchematic extends LitElement {
       state === "active";
     const boilerPumpOn =
       s.boiler_pump === "none" ? burning : on("boiler_pump", !!l?.ch_pump_active);
-    const primaryFlow = boilerPumpOn;
+    const primaryFlow = boilerPumpOn || !!l?.overheat_protect;
     const rpPumpOn = on("rp_pump", primaryFlow);
     const sepPumpOn = on("sep_pump", primaryFlow);
     const anyCirc = s.circuits.some((c) => this._circFlow(c, false));
@@ -658,6 +771,64 @@ export class RsBoilerSchematic extends LitElement {
       boilerPumpOn,
       rpPumpOn,
       sepPumpOn,
+      ...this._speedsAndSafety(s, {
+        supply,
+        ret,
+        burning,
+        flue: num("flue", l?.flue_temp),
+        blowerPct,
+      }),
+    };
+  }
+
+  private _speedsAndSafety(
+    s: Schematic,
+    v: {
+      supply: number | null;
+      ret: number | null;
+      burning: boolean;
+      flue: number | null;
+      blowerPct: number | null;
+    },
+  ) {
+    const l = this.live;
+    const p = this._p;
+    // pump speed if the entity reports one, else the measured flow, else a normal pace
+    const flow = l?.flow_rate_l_min ?? null;
+    const flowPct = flow != null && flow > 0 ? Math.min(100, flow * 4) : null;
+    const primarySpeed = this._dur(this._pct(this._entity("boiler_pump")) ?? flowPct);
+    const systemSpeed = this._dur(this._pct(this._entity("sep_pump")), primarySpeed);
+    const dhwSpeed = this._dur(this._pct(this._entity("dhw_pump")), primarySpeed);
+    const power = l?.mean_power_pct ?? (v.burning ? 60 : 0);
+    const flameSpeed = +(0.55 - 0.35 * (Math.min(100, power) / 100)).toFixed(2);
+    const smokeSpeed = v.flue != null ? +Math.max(1.2, 4 - (v.flue / 250) * 2.8).toFixed(2) : 3;
+    const blowerSpeed =
+      v.blowerPct != null && v.blowerPct > 0 ? +(1.6 - 1.3 * (v.blowerPct / 100)).toFixed(2) : 0.5;
+    const solid = isSolid(s);
+    const feederT = l?.feeder_temp ?? null;
+    const ufhT = this._num(this._p.ufh_supply_temp_sensor ?? "") ?? l?.ufh_supply_temp ?? null;
+    const compressorPct = s.body === "heat_pump" ? this._pct(this._entity("hp_compressor")) : null;
+    return {
+      primarySpeed,
+      systemSpeed,
+      dhwSpeed,
+      flameSpeed,
+      smokeSpeed,
+      blowerSpeed,
+      overheat:
+        !!l?.overheat_protect || (v.supply != null && v.supply >= (p.ch_pump_overrun_temp ?? 90)),
+      lowReturn:
+        !!l?.low_return_warning ||
+        (solid && v.burning && v.ret != null && v.ret < (p.return_min_temp ?? 45)),
+      burnback:
+        !!l?.feeder_overheat_warning || (feederT != null && feederT > (p.feeder_max_temp ?? 60)),
+      flueHigh: !!l?.flue_high_warning || (v.flue != null && v.flue > (p.flue_max_temp ?? 220)),
+      fireOut: !!l?.fire_out_warning,
+      ufhOverheat:
+        !!l?.ufh_overheat_protect || (ufhT != null && ufhT > (p.ufh_max_supply_temp ?? 48) + 2),
+      frost: v.supply != null && v.supply < 5,
+      defrost: s.body === "heat_pump" && !!this._on(this._entity("hp_defrost")),
+      compressorPct,
     };
   }
 
@@ -741,6 +912,48 @@ export class RsBoilerSchematic extends LitElement {
     this.plant = { ...this.plant, ...patch };
   }
 
+  private _sec(id: SectionId, def: boolean): boolean {
+    return this._sections[id] ?? def;
+  }
+
+  private _onToggle(id: SectionId, e: Event) {
+    const open = (e.target as HTMLDetailsElement).open;
+    if (this._sections[id] !== open) this._sections = { ...this._sections, [id]: open };
+  }
+
+  /**
+   * A newly added element: fold the editor sections, open the element's own small box and bring
+   * it to the middle of the drawing, so its entities can be added one by one.
+   */
+  private async _focus(key: string) {
+    this._selected = key;
+    this._sections = Object.fromEntries(SECTIONS.map((id) => [id, false]));
+    this._flash = key;
+    if (this._flashTimer) clearTimeout(this._flashTimer);
+    this._flashTimer = setTimeout(() => (this._flash = null), 2600);
+    await this.updateComplete;
+    const canvas = this.renderRoot.querySelector<HTMLElement>(".canvas");
+    const el = this.renderRoot.querySelector(`g.el[data-key="${CSS.escape(key)}"]`);
+    if (canvas && el) {
+      const er = el.getBoundingClientRect();
+      const cr = canvas.getBoundingClientRect();
+      canvas.scrollBy({
+        left: er.left + er.width / 2 - (cr.left + cr.width / 2),
+        behavior: "smooth",
+      });
+    }
+    this.renderRoot.querySelector<HTMLElement>(".editor")?.scrollTo({ top: 0, behavior: "smooth" });
+    this.renderRoot
+      .querySelector<HTMLElement>(".body")
+      ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+
+  /** Apply a change; when it adds something to the drawing, focus that element. */
+  private _updFocus(patch: Partial<Schematic>, key: string, added: boolean) {
+    this._upd(patch);
+    if (added) void this._focus(key);
+  }
+
   private _upd(patch: Partial<Schematic>) {
     if (!this._draft) return;
     this._draft = { ...this._draft, ...patch };
@@ -783,17 +996,19 @@ export class RsBoilerSchematic extends LitElement {
       garage: this._t("Garaż", "Garage"),
       other: this._t("Obieg", "Circuit"),
     };
-    const lowTemp = emitter === "ufh" || emitter === "wall";
+    // the smallest working circuit: no own pump, no valve, no sensors – added one by one
     const c: SchematicCircuit = {
       id: newCircuitId(),
       name: names[emitter],
       emitter,
-      mixing: lowTemp ? "valve3_motor" : "none",
-      pump: "supply",
+      mixing: "none",
+      pump: "none",
       entities: {},
+      rooms: [],
+      devices: [],
     };
     this._upd({ circuits: [...this._draft.circuits, c] });
-    this._selected = `circ:${c.id}`;
+    void this._focus(`circ:${c.id}`);
   }
 
   private _moveCircuit(id: string, dir: -1 | 1) {
@@ -812,6 +1027,252 @@ export class RsBoilerSchematic extends LitElement {
     this._selected = null;
   }
 
+  // ───────────────────────────── warnings ─────────────────────────────
+
+  /** Hydraulic and setup checks of the drawn boiler room. */
+  private _configWarnings(s: Schematic): Warn[] {
+    const w: Warn[] = [];
+    const p = this._p;
+    const t = (pl: string, en: string) => this._t(pl, en);
+    const solid = isSolid(s);
+    const dhwDrawn = s.dhw !== "none" && s.dhw !== "buffer_coil" && s.dhw !== "electric_only";
+    if (solid && s.expansion === "closed" && !s.safety_cooling)
+      w.push({
+        sev: "critical",
+        key: "boiler",
+        text: t(
+          "Układ zamknięty z kotłem na paliwo stałe wymaga zabezpieczenia przed przegrzaniem (wężownica schładzająca / zawór STS).",
+          "A closed system with a solid-fuel boiler needs overheat protection (cooling coil / thermal discharge valve).",
+        ),
+      });
+    if (solid && s.return_protection === "none" && s.separation !== "buffer")
+      w.push({
+        sev: "warning",
+        key: "boiler",
+        text: t(
+          "Kocioł na paliwo stałe bez ochrony powrotu: zimny powrót daje kondensację i smołę. Dodaj zawór 4D, zawór termostatyczny lub pompę przewałową.",
+          "Solid-fuel boiler without return protection: a cold return causes condensation and tar. Add a 4-way valve, a thermostatic valve or a bypass pump.",
+        ),
+      });
+    if (isAutoFeed(s) && s.feeder_side === "none")
+      w.push({
+        sev: "info",
+        key: "boiler",
+        text: t(
+          "Kocioł z podajnikiem, ale podajnik nie jest narysowany.",
+          "Auto-fed boiler, but no feeder is drawn.",
+        ),
+      });
+    const maxT = Number(
+      typeSetting(s, s.body === "heat_pump" ? "max_flow_temp" : "max_supply_temp") ?? 0,
+    );
+    if (maxT && p.target_supply_temp > maxT)
+      w.push({
+        sev: "warning",
+        key: "boiler",
+        text: t(
+          `Zadana temperatura kotła ${fmt(p.target_supply_temp)}° jest wyższa niż dopuszczalna ${fmt(maxT)}° dla tego źródła.`,
+          `Boiler target ${fmt(p.target_supply_temp)}° is above the ${fmt(maxT)}° this source allows.`,
+        ),
+      });
+    for (const c of s.circuits) {
+      const key = `circ:${c.id}`;
+      const name = c.name || this._emitterName(c.emitter);
+      const lowTemp = c.emitter === "ufh" || c.emitter === "wall";
+      if (
+        lowTemp &&
+        c.mixing === "none" &&
+        p.target_supply_temp > (p.ufh_max_supply_temp ?? 48) &&
+        s.separation !== "plate_hx"
+      )
+        w.push({
+          sev: "critical",
+          key,
+          text: t(
+            `${name}: ogrzewanie niskotemperaturowe bez zaworu mieszającego, a kocioł grzeje do ${fmt(p.target_supply_temp)}°. Dodaj zawór mieszający.`,
+            `${name}: low-temperature heating without a mixing valve while the boiler heats to ${fmt(p.target_supply_temp)}°. Add a mixing valve.`,
+          ),
+        });
+      if (c.mixing !== "none" && c.pump === "none")
+        w.push({
+          sev: "warning",
+          key,
+          text: t(
+            `${name}: zawór mieszający bez własnej pompy – za zaworem zwykle potrzebna jest pompa obiegu.`,
+            `${name}: mixing valve without its own pump – a circuit pump after the valve is usually needed.`,
+          ),
+        });
+      if (!(c.rooms ?? []).length)
+        w.push({
+          sev: "info",
+          key,
+          text: t(`${name}: brak przypisanych pokoi.`, `${name}: no rooms assigned.`),
+        });
+    }
+    if (
+      (s.separation === "hydraulic_separator" || s.separation === "plate_hx") &&
+      !s.secondary_pump &&
+      s.circuits.every((c) => c.pump === "none")
+    )
+      w.push({
+        sev: "warning",
+        key: "sep_top",
+        text: t(
+          "Za sprzęgłem / wymiennikiem nie ma żadnej pompy – obiegi nie dostaną wody.",
+          "There is no pump after the separator / exchanger – the circuits get no water.",
+        ),
+      });
+    if (s.body === "heat_pump" && s.separation === "none")
+      w.push({
+        sev: "info",
+        key: "boiler",
+        text: t(
+          `Pompa ciepła bez bufora/sprzęgła: zapewnij min. przepływ ${fmt(Number(typeSetting(s, "min_flow_l_min") ?? 0))} l/min (np. obieg bez zaworów termostatycznych).`,
+          `Heat pump without buffer/separator: keep the minimum flow of ${fmt(Number(typeSetting(s, "min_flow_l_min") ?? 0))} l/min (e.g. one circuit without thermostatic valves).`,
+        ),
+      });
+    if (s.body === "gas" && typeSetting(s, "condensing") && p.target_supply_temp > 60)
+      w.push({
+        sev: "info",
+        key: "boiler",
+        text: t(
+          "Kocioł kondensacyjny przy zasilaniu powyżej 60° rzadko kondensuje – niższa temperatura to mniejsze zużycie gazu.",
+          "A condensing boiler above 60° supply rarely condenses – a lower temperature saves gas.",
+        ),
+      });
+    if (!this._entity("supply"))
+      w.push({
+        sev: "info",
+        key: "supply",
+        text: t(
+          "Przypisz czujnik temperatury kotła (zasilanie).",
+          "Assign the boiler supply temperature sensor.",
+        ),
+      });
+    if (s.boiler_pump !== "none" && !this._entity("boiler_pump"))
+      w.push({
+        sev: "info",
+        key: "boiler_pump",
+        text: t("Przypisz encję pompy CO.", "Assign the CH pump entity."),
+      });
+    if (dhwDrawn && s.dhw_priority === "pump" && !this._entity("dhw_pump"))
+      w.push({
+        sev: "info",
+        key: "dhw_pump",
+        text: t("Przypisz encję pompy ładującej CWU.", "Assign the DHW charging pump entity."),
+      });
+    if (s.solar !== "none" && !this._entity("solar_temp"))
+      w.push({
+        sev: "info",
+        key: "solar_temp",
+        text: t("Przypisz czujnik temperatury kolektora.", "Assign the solar collector sensor."),
+      });
+    return w;
+  }
+
+  /** Warnings the heat source reports right now. */
+  private _liveWarnings(): Warn[] {
+    return (this.live?.warnings ?? []).map((w) => ({
+      sev: w.severity,
+      text: `${w.title}${w.detail ? ` – ${w.detail}` : ""}`,
+    }));
+  }
+
+  /** Safety states drawn as alarms (pulsing). */
+  private _alarms(lv: Live): Array<{ cls: "hot" | "cold" | "info"; text: string; key: string }> {
+    const a: Array<{ cls: "hot" | "cold" | "info"; text: string; key: string }> = [];
+    const t = (pl: string, en: string) => this._t(pl, en);
+    if (lv.overheat)
+      a.push({
+        cls: "hot",
+        key: "boiler",
+        text: t(
+          "Przegrzanie kotła – pompy wymuszone, schładzanie awaryjne",
+          "Boiler overheating – pumps forced, emergency cooling",
+        ),
+      });
+    if (lv.burnback)
+      a.push({
+        cls: "hot",
+        key: "feeder",
+        text: t("Cofnięcie żaru do podajnika!", "Burn-back into the feeder!"),
+      });
+    if (lv.flueHigh)
+      a.push({
+        cls: "hot",
+        key: "flue",
+        text: t("Za wysoka temperatura spalin", "Flue gas too hot"),
+      });
+    if (lv.ufhOverheat)
+      a.push({
+        cls: "hot",
+        key: "boiler",
+        text: t("Podłogówka za gorąca – pompa zatrzymana", "Underfloor too hot – pump stopped"),
+      });
+    if (lv.lowReturn)
+      a.push({
+        cls: "cold",
+        key: "return",
+        text: t(
+          "Zimny powrót – ryzyko kondensacji i smoły",
+          "Cold return – risk of condensation and tar",
+        ),
+      });
+    if (lv.frost)
+      a.push({
+        cls: "cold",
+        key: "boiler",
+        text: t("Ryzyko zamarznięcia instalacji", "Risk of the system freezing"),
+      });
+    if (lv.fireOut)
+      a.push({ cls: "cold", key: "boiler", text: t("Kocioł wygasł", "Fire went out") });
+    if (lv.defrost)
+      a.push({
+        cls: "info",
+        key: "boiler",
+        text: t("Pompa ciepła odszrania parownik", "Heat pump is defrosting"),
+      });
+    return a;
+  }
+
+  private _onWarn(key?: string) {
+    if (!key) return;
+    if (this._editing) void this._focus(key);
+    else {
+      this._flash = key;
+      if (this._flashTimer) clearTimeout(this._flashTimer);
+      this._flashTimer = setTimeout(() => (this._flash = null), 2600);
+      void this.updateComplete.then(() => {
+        const canvas = this.renderRoot.querySelector<HTMLElement>(".canvas");
+        const el = this.renderRoot.querySelector(`g.el[data-key="${CSS.escape(key)}"]`);
+        if (canvas && el) {
+          const er = el.getBoundingClientRect();
+          const cr = canvas.getBoundingClientRect();
+          canvas.scrollBy({
+            left: er.left + er.width / 2 - (cr.left + cr.width / 2),
+            behavior: "smooth",
+          });
+        }
+      });
+    }
+  }
+
+  private _renderWarnList(list: Warn[]): TemplateResult {
+    const icon = {
+      critical: "mdi:alert-octagon",
+      warning: "mdi:alert-outline",
+      info: "mdi:information-outline",
+    };
+    return html`<ul class="warn-list">
+      ${list.map(
+        (w) =>
+          html`<li class="warn ${w.sev} ${w.key ? "link" : ""}" @click=${() => this._onWarn(w.key)}>
+            <ha-icon icon=${icon[w.sev]}></ha-icon><span>${w.text}</span>
+          </li>`,
+      )}
+    </ul>`;
+  }
+
   // ───────────────────────────── svg primitives ─────────────────────────────
 
   /** A pipe: coloured line + animated flow overlay; `over` draws a gap where it crosses others. */
@@ -819,13 +1280,24 @@ export class RsBoilerSchematic extends LitElement {
     d: string,
     color: string,
     flowing: boolean,
-    opts: { w?: number; over?: boolean; dashed?: boolean } = {},
+    opts: {
+      w?: number;
+      over?: boolean;
+      dashed?: boolean;
+      speed?: number;
+      alarm?: "hot" | "cold";
+    } = {},
   ): Svg {
     const w = opts.w ?? 7;
     return svg`
       ${opts.over ? svg`<path d=${d} class="halo" stroke-width=${w + 8}></path>` : nothing}
+      ${opts.alarm ? svg`<path d=${d} class="alarm-line ${opts.alarm}" stroke-width=${w + 8}></path>` : nothing}
       <path d=${d} class="pipe ${opts.dashed ? "dashed" : ""}" stroke=${color} stroke-width=${w}></path>
-      ${flowing ? svg`<path d=${d} class="flow" stroke-width=${Math.max(2, w - 4)}></path>` : nothing}
+      ${
+        flowing
+          ? svg`<path d=${d} class="flow" style=${`animation-duration:${opts.speed ?? 0.9}s`} stroke-width=${Math.max(2, w - 4)}></path>`
+          : nothing
+      }
     `;
   }
 
@@ -839,7 +1311,7 @@ export class RsBoilerSchematic extends LitElement {
     const [x, y, w, h] = box;
     const sel = this._editing && this._selected === key;
     const bound = !this._editing && this._hasEntityFor(key);
-    return svg`<g class="el ${sel ? "sel" : ""} ${this._editing || bound ? "click" : ""}" @click=${(
+    return svg`<g data-key=${key} class="el ${sel ? "sel" : ""} ${this._flash === key ? "flash" : ""} ${this._editing || bound ? "click" : ""}" @click=${(
       e: Event,
     ) => {
       e.stopPropagation();
@@ -892,11 +1364,14 @@ export class RsBoilerSchematic extends LitElement {
     cy: number,
     dir: "right" | "left" | "down" | "up",
     active: boolean,
+    speed = 0.9,
+    blocked = false,
   ): Svg {
     const rot = { right: 0, down: 90, left: 180, up: 270 }[dir];
-    return svg`<g class="pump ${active ? "on" : ""}" transform="translate(${cx} ${cy})">
+    return svg`<g class="pump ${active && !blocked ? "on" : ""} ${blocked ? "blocked" : ""}" transform="translate(${cx} ${cy})">
       <circle r="14" class="pump-body"></circle>
-      <g class=${active ? "spin" : ""}>
+      ${blocked ? svg`<path d="M-10 -10 L10 10 M10 -10 L-10 10" class="pump-x"></path>` : nothing}
+      <g class=${active && !blocked ? "spin" : ""} style=${`animation-duration:${(speed * 1.3).toFixed(2)}s`}>
         <path d="M0 -9 L0 9 M-9 0 L9 0" class="impeller"></path>
       </g>
       <path d="M-8 -9 L10 0 L-8 9" class="pump-tri" transform="rotate(${rot})"></path>
@@ -991,7 +1466,16 @@ export class RsBoilerSchematic extends LitElement {
       ${this._pill(neck, top + 30, pct != null ? `${fmt(pct)}%${lv.hopperKg != null ? ` · ${fmt(lv.hopperKg)} kg` : ""}` : "? %", "fuel-pill")}
     `;
     const feederSvg = svg`
+      ${lv.burnback ? svg`<rect x=${tubeX1 - 6} y=${tubeY - 16} width=${tubeX2 - tubeX1 + 12} height="32" rx="8" class="alarm-glow hot"></rect>` : nothing}
       <rect x=${tubeX1} y=${tubeY - 10} width=${tubeX2 - tubeX1} height="20" rx="4" class="tube"></rect>
+      ${
+        lv.burnback
+          ? svg`<g class="burnback ${side === "left" ? "to-left" : "to-right"}" style=${`--dist:${Math.abs(tubeX2 - tubeX1) - 20}px`}>
+              <path transform=${`translate(${side === "left" ? tubeX2 - 10 : tubeX1 + 10} ${tubeY + 6}) scale(0.28)`} class="flame" d="M0 0 C -26 -8, -24 -40, -6 -70 C -4 -50, 8 -48, 6 -78 C 26 -52, 28 -12, 0 0 Z"></path>
+            </g>
+            <text x=${side === "left" ? tubeX1 + 56 : tubeX2 - 56} y=${tubeY - 20} text-anchor="middle" class="lbl strong alarm-txt halo-text">${this._t("cofnięcie żaru!", "burn-back!")}</text>`
+          : nothing
+      }
       <path d=${screw} class="screw ${lv.feederOn ? "turn" : ""}"></path>
       <rect x=${motorX} y=${tubeY - 13} width="28" height="26" rx="4" class="motor ${lv.feederOn ? "on" : ""}"></rect>
       <text x=${motorX + 14} y=${tubeY + 4} text-anchor="middle" class="act-txt">M</text>
@@ -1013,8 +1497,8 @@ export class RsBoilerSchematic extends LitElement {
     `;
     return {
       svg: svg`
-        ${this._el("hopper", [hx1 - 6, top - 30, hx2 - hx1 + 12, bottom - top + 32], body, ELEMENTS.hopper[this._isPl ? "pl" : "en"])}
-        ${this._el("feeder", [Math.min(tubeX1, motorX) - 2, tubeY - 16, Math.abs(tubeX2 - tubeX1) + 32, 92], feederSvg, ELEMENTS.feeder[this._isPl ? "pl" : "en"])}
+        ${this._el("hopper", [hx1 - 6, top - 30, hx2 - hx1 + 12, bottom - top + 32], body, this._lbl(ELEMENTS.hopper))}
+        ${this._el("feeder", [Math.min(tubeX1, motorX) - 2, tubeY - 16, Math.abs(tubeX2 - tubeX1) + 32, 92], feederSvg, this._lbl(ELEMENTS.feeder))}
       `,
       w,
     };
@@ -1035,13 +1519,14 @@ export class RsBoilerSchematic extends LitElement {
     const feederLeft = s.feeder_side === "left";
 
     let fire: Svg = nothing;
-    if (flame && (burn || lv.hold)) {
+    const fs = `animation-duration:${lv.flameSpeed}s`;
+    if (flame && (burn || lv.hold) && !lv.fireOut) {
       const ember = !burn && lv.hold;
       if (s.body === "gas" || s.body === "oil") {
         fire = svg`${[0, 1, 2, 3, 4].map(
           (
             i,
-          ) => svg`<path class="flame ${ember ? "ember" : ""}" style="animation-delay:${i * 0.07}s"
+          ) => svg`<path class="flame ${ember ? "ember" : ""}" style=${`animation-delay:${i * 0.07}s;${fs}`}
             transform="translate(${bx + 38 + i * 16} 482) scale(${ember ? 0.3 : scale * 0.7})"
             d="M0 0 C -8 -10, -4 -22, 0 -34 C 4 -22, 8 -10, 0 0 Z"></path>`,
         )}`;
@@ -1054,8 +1539,8 @@ export class RsBoilerSchematic extends LitElement {
               : bx + 88
           : bx + 70;
         fire = svg`<g transform="translate(${fx} ${s.body === "retort" ? 482 : 470}) scale(${ember ? 0.35 : scale})">
-          <path class="flame ${ember ? "ember" : ""}" d="M0 0 C -26 -8, -24 -40, -6 -70 C -4 -50, 8 -48, 6 -78 C 26 -52, 28 -12, 0 0 Z"></path>
-          <path class="flame inner ${ember ? "ember" : ""}" d="M0 0 C -12 -6, -12 -24, -2 -40 C 0 -28, 8 -28, 6 -44 C 16 -28, 14 -8, 0 0 Z"></path>
+          <path class="flame ${ember ? "ember" : ""}" style=${fs} d="M0 0 C -26 -8, -24 -40, -6 -70 C -4 -50, 8 -48, 6 -78 C 26 -52, 28 -12, 0 0 Z"></path>
+          <path class="flame inner ${ember ? "ember" : ""}" style=${fs} d="M0 0 C -12 -6, -12 -24, -2 -40 C 0 -28, 8 -28, 6 -44 C 16 -28, 14 -8, 0 0 Z"></path>
         </g>`;
       }
     }
@@ -1084,6 +1569,7 @@ export class RsBoilerSchematic extends LitElement {
           <stop offset="1" stop-color=${retC}></stop>
         </linearGradient>
       </defs>
+      ${lv.overheat || lv.frost ? svg`<rect x=${x1 - 6} y=${y1 - 6} width="152" height=${y2 - y1 + 12} rx="14" class="alarm-glow ${lv.overheat ? "hot" : "cold"}"></rect>` : nothing}
       <rect x=${x1} y=${y1} width="140" height=${y2 - y1} rx="10" class="boiler-shell"></rect>
       <rect x=${x1 + 6} y=${y1 + 6} width="128" height=${y2 - y1 - 12} rx="7" fill="url(#${grad})" class="jacket"></rect>
       ${
@@ -1095,13 +1581,22 @@ export class RsBoilerSchematic extends LitElement {
             ${isSolid(s) ? svg`<rect x=${x1 + 30} y="503" width="80" height="10" rx="2" class="ashpan"></rect>` : nothing}
             ${s.body === "fireplace" ? svg`<rect x=${x1 + 18} y="330" width="104" height="172" rx="6" class="glass"></rect>` : nothing}`
           : isHp
-            ? svg`<circle cx=${bx + 70} cy="380" r="46" class="hp-fan"></circle>
-                <g class=${burn ? "spin slow" : ""} transform-origin=${`${bx + 70} 380`}>
+            ? svg`<circle cx=${bx + 70} cy="380" r="46" class="hp-fan ${lv.defrost ? "frosty" : ""}"></circle>
+                <g class=${burn || lv.defrost ? `spin ${lv.defrost ? "reverse" : ""}` : ""} style=${`animation-duration:${lv.compressorPct != null ? (3.2 - 2.6 * (lv.compressorPct / 100)).toFixed(2) : 2.4}s`} transform-origin=${`${bx + 70} 380`}>
                   ${[0, 72, 144, 216, 288].map((r) => svg`<path d="M${bx + 70} 380 q 10 -30 0 -42 q -14 12 0 42" class="blade" transform="rotate(${r} ${bx + 70} 380)"></path>`)}
                 </g>
-                ${this._label(bx + 70, 452, this._t("sprężarka", "compressor"), "middle", "dim")}`
+                ${this._label(
+                  bx + 70,
+                  452,
+                  lv.defrost
+                    ? this._t("❄ odszranianie", "❄ defrosting")
+                    : `${this._t("sprężarka", "compressor")}${lv.compressorPct != null ? ` ${fmt(lv.compressorPct)}%` : ""}`,
+                  "middle",
+                  lv.defrost ? "cold-txt" : "dim",
+                )}
+                ${this._p.cop ? this._label(bx + 70, 468, `COP ${fmt(this._p.cop, 1)}`, "middle", "dim") : nothing}`
             : isEl
-              ? svg`<path d=${`M${bx + 30} 470 ` + Array.from({ length: 8 }, (_, i) => `L${bx + 38 + i * 10} ${i % 2 ? 470 : 340}`).join(" ")} class="heater ${burn ? "on" : ""}"></path>`
+              ? this._drawElectricStages(bx, lv, s)
               : nothing
       }
       <rect x=${x1 + 14} y=${y1 + 14} width="70" height="30" rx="5" class="lcd"></rect>
@@ -1110,10 +1605,24 @@ export class RsBoilerSchematic extends LitElement {
       ${
         s.safety_cooling && isSolid(s)
           ? svg`
-        <path d=${`M${x2 - 30} 214 q 6 -8 12 0 q 6 8 12 0`} class="sts"></path>
-        <text x=${x2 - 18} y="234" class="tiny" text-anchor="middle">STS</text>`
+        <path d=${`M${x2 - 30} 214 q 6 -8 12 0 q 6 8 12 0`} class="sts ${lv.overheat ? "open" : ""}"></path>
+        <text x=${x2 - 18} y="234" class="tiny" text-anchor="middle">STS</text>
+        ${
+          lv.overheat
+            ? svg`<path d=${`M${x2 + 2} 150 L${x2 + 2} 206 L${x2 - 30} 206`} class="sts-water"></path>
+               <path d=${`M${x2 - 6} 222 L${x2 + 14} 222 L${x2 + 14} 300`} class="sts-water out"></path>
+               ${[0, 1, 2].map((i) => svg`<circle class="drop" style=${`animation-delay:${i * 0.33}s`} cx=${x2 + 14} cy="306" r="2.5"></circle>`)}
+               <text x=${x2 + 20} y="292" class="tiny alarm-txt">${this._t("zrzut", "dump")}</text>`
+            : nothing
+        }`
           : nothing
       }
+      ${
+        lv.fireOut && hasFlame(s) && chamber
+          ? svg`<text x=${bx + 70} y="440" text-anchor="middle" class="lbl strong alarm-txt halo-text">${this._t("wygasł", "fire out")}</text>`
+          : nothing
+      }
+      ${this._condensingLabel(bx, lv, s)}
       ${this._label(bx + 70, 545, lbl, "middle", "strong")}
       ${this._label(bx + 70, 562, this._bodyLabel(s), "middle", "dim")}
       ${lv.power > 0 && (burn || lv.hold) ? this._label(bx + 70, 579, `${this._t("moc", "power")} ${fmt(lv.power)}%`, "middle", "dim") : nothing}
@@ -1122,7 +1631,41 @@ export class RsBoilerSchematic extends LitElement {
       "boiler",
       [x1 - 4, y1 - 4, 148, y2 - y1 + 8],
       bodySvg,
-      ELEMENTS.boiler[this._isPl ? "pl" : "en"],
+      this._lbl(ELEMENTS.boiler),
+    );
+  }
+
+  private _drawElectricStages(bx: number, lv: Live, s: Schematic): Svg {
+    const stages = Math.max(1, Math.min(6, Number(typeSetting(s, "stages") ?? 3)));
+    const lit = lv.burning ? Math.max(1, Math.ceil((Math.min(100, lv.power) / 100) * stages)) : 0;
+    const w = 104 / stages;
+    return svg`${Array.from({ length: stages }, (_, i) => {
+      const x0 = bx + 18 + i * w;
+      const d =
+        `M${x0 + 4} 470 ` +
+        Array.from(
+          { length: 5 },
+          (_, k) => `L${x0 + 4 + ((k + 1) * (w - 8)) / 5} ${k % 2 ? 470 : 340}`,
+        ).join(" ");
+      return svg`<path d=${d} class="heater ${i < lit ? "on" : ""}"></path>`;
+    })}
+    ${this._label(bx + 70, 330, `${lit}/${stages} ${this._t("stopni", "stages")}`, "middle", "dim")}`;
+  }
+
+  /** Condensing gas boiler: shows whether the return is cold enough to condense. */
+  private _condensingLabel(bx: number, lv: Live, s: Schematic): Svg {
+    if (s.body !== "gas" || !typeSetting(s, "condensing") || lv.ret == null || !lv.burning)
+      return nothing;
+    const lim = Number(typeSetting(s, "condensing_return_max") ?? 55);
+    const ok = lv.ret <= lim;
+    return this._label(
+      bx + 70,
+      322,
+      ok
+        ? this._t("✓ kondensuje", "✓ condensing")
+        : this._t(`brak kondensacji (powrót > ${lim}°)`, `not condensing (return > ${lim}°)`),
+      "middle",
+      ok ? "ok-txt" : "warn-txt",
     );
   }
 
@@ -1146,11 +1689,12 @@ export class RsBoilerSchematic extends LitElement {
     const cx = bx + 35;
     const hot = lv.flue != null && lv.flue > (this._p.flue_max_temp ?? 220);
     const body = svg`
+      ${lv.flueHigh ? svg`<rect x=${cx - 16} y="16" width="32" height="166" rx="6" class="alarm-glow hot"></rect>` : nothing}
       <rect x=${cx - 10} y="22" width="20" height="158" class="flue-pipe"></rect>
       <rect x=${cx - 15} y="14" width="30" height="8" rx="2" class="flue-cap"></rect>
       ${
         lv.burning
-          ? svg`${[0, 1, 2].map((i) => svg`<circle class="smoke" style="animation-delay:${i}s" cx=${cx} cy="8" r=${6 + i * 2}></circle>`)}`
+          ? svg`${[0, 1, 2].map((i) => svg`<circle class="smoke" style=${`animation-delay:${(i * lv.smokeSpeed) / 3}s;animation-duration:${lv.smokeSpeed}s`} cx=${cx} cy="8" r=${6 + i * 2}></circle>`)}`
           : nothing
       }
       ${this._label(cx - 16, 60, this._t("spaliny", "flue"), "end", "dim")}
@@ -1167,7 +1711,7 @@ export class RsBoilerSchematic extends LitElement {
           : nothing
       }
     `;
-    return this._el("flue", [cx - 18, 0, 36, 180], body, ELEMENTS.flue[this._isPl ? "pl" : "en"]);
+    return this._el("flue", [cx - 18, 0, 36, 180], body, this._lbl(ELEMENTS.flue));
   }
 
   private _drawBlower(bx: number, lv: Live, s: Schematic): Svg {
@@ -1177,18 +1721,13 @@ export class RsBoilerSchematic extends LitElement {
     const cy = 405;
     const body = svg`
       <circle cx=${cx} cy=${cy} r="15" class="blower"></circle>
-      <g class=${lv.blowerOn ? "spin fast" : ""} transform-origin=${`${cx} ${cy}`}>
+      <g class=${lv.blowerOn ? "spin" : ""} style=${`animation-duration:${lv.blowerSpeed}s`} transform-origin=${`${cx} ${cy}`}>
         ${[0, 90, 180, 270].map((r) => svg`<path d="M${cx} ${cy} q 6 -6 0 -12" class="blade" transform="rotate(${r} ${cx} ${cy})"></path>`)}
       </g>
       ${lv.blowerPct != null ? svg`<text x=${cx} y=${cy - 20} text-anchor="middle" class="pos-txt">${fmt(lv.blowerPct)}%</text>` : nothing}
       ${this.live?.blower_mode ? svg`<text x=${cx} y=${cy + 28} text-anchor="middle" class="tiny halo-text">${this.live.blower_mode}</text>` : nothing}
     `;
-    return this._el(
-      "blower",
-      [cx - 18, cy - 32, 36, 52],
-      body,
-      ELEMENTS.blower[this._isPl ? "pl" : "en"],
-    );
+    return this._el("blower", [cx - 18, cy - 32, 36, 52], body, this._lbl(ELEMENTS.blower));
   }
 
   /** Expansion vessel (open above the boiler, closed hanging from the return). */
@@ -1285,6 +1824,9 @@ export class RsBoilerSchematic extends LitElement {
     const xs = x0 + 40;
     const xr = x0 + 110;
     const flowing = this._circFlow(c, lv.systemFlow);
+    const cs = this._circSpeed(c, lv.systemSpeed);
+    // underfloor safety: too hot a supply stops the pump (floor protection)
+    const ufhStop = lv.ufhOverheat && this._isMainUfh(c);
     const supT =
       this._num(this._circEntity(c, "supply")) ??
       (c.emitter === "ufh" ? (this.live?.ufh_supply_temp ?? null) : null);
@@ -1314,22 +1856,22 @@ export class RsBoilerSchematic extends LitElement {
     // then runs down to the return header along the column edge.
     const pipes = four
       ? svg`
-        ${this._pipe(`M${xs} ${YS} L${xs} ${mixY}`, hdrC, flowing)}
-        ${this._pipe(`M${xs} ${mixY} L${xs} ${ey}`, supC, flowing)}
-        ${this._pipe(`M${xr} ${ey} L${xr} ${mixY + 16}`, retC, flowing)}
-        ${this._pipe(`M${xr + 14} ${mixY} L${xe} ${mixY} L${xe} ${YR}`, retC, flowing)}
+        ${this._pipe(`M${xs} ${YS} L${xs} ${mixY}`, hdrC, flowing, { speed: cs })}
+        ${this._pipe(`M${xs} ${mixY} L${xs} ${ey}`, supC, flowing, { speed: cs })}
+        ${this._pipe(`M${xr} ${ey} L${xr} ${mixY + 16}`, retC, flowing, { speed: cs })}
+        ${this._pipe(`M${xr + 14} ${mixY} L${xe} ${mixY} L${xe} ${YR}`, retC, flowing, { speed: cs })}
       `
       : mixed
         ? svg`
-          ${this._pipe(`M${xs} ${YS} L${xs} ${mixY}`, hdrC, flowing)}
-          ${this._pipe(`M${xs} ${mixY} L${xs} ${ey}`, supC, flowing)}
-          ${this._pipe(`M${xr} ${ey} L${xr} ${mixY} L${xe} ${mixY} L${xe} ${YR}`, retC, flowing)}
-          ${this._pipe(`M${xr} ${mixY} L${xs + 12} ${mixY}`, retC, flowing, { w: 5 })}
+          ${this._pipe(`M${xs} ${YS} L${xs} ${mixY}`, hdrC, flowing, { speed: cs })}
+          ${this._pipe(`M${xs} ${mixY} L${xs} ${ey}`, supC, flowing, { speed: cs })}
+          ${this._pipe(`M${xr} ${ey} L${xr} ${mixY} L${xe} ${mixY} L${xe} ${YR}`, retC, flowing, { speed: cs })}
+          ${this._pipe(`M${xr} ${mixY} L${xs + 12} ${mixY}`, retC, flowing, { w: 5, speed: cs })}
           <circle cx=${xr} cy=${mixY} r="5" class="tee" fill=${retC}></circle>
         `
         : svg`
-          ${this._pipe(`M${xs} ${YS} L${xs} ${ey}`, supC, flowing)}
-          ${this._pipe(`M${xr} ${ey + eh} L${xr} ${YR}`, retC, flowing)}
+          ${this._pipe(`M${xs} ${YS} L${xs} ${ey}`, supC, flowing, { speed: cs })}
+          ${this._pipe(`M${xr} ${ey + eh} L${xr} ${YR}`, retC, flowing, { speed: cs })}
         `;
 
     let mixer: Svg = nothing;
@@ -1360,6 +1902,12 @@ export class RsBoilerSchematic extends LitElement {
     }
     const body = svg`
       ${heating ? svg`<rect x=${x0 + 10} y=${ey - 6} width="130" height=${eh + 12} rx="10" class="emit-hot"></rect>` : nothing}
+      ${
+        ufhStop
+          ? svg`<rect x=${x0 + 8} y=${ey - 8} width="134" height=${eh + 16} rx="10" class="alarm-glow hot"></rect>
+             <text x=${x0 + 75} y="456" text-anchor="middle" class="lbl strong alarm-txt halo-text">${this._t("STOP – za gorąco dla podłogi", "STOP – too hot for the floor")}</text>`
+          : nothing
+      }
       ${pipes}
       ${mixer}
       ${
@@ -1367,9 +1915,9 @@ export class RsBoilerSchematic extends LitElement {
           ? nothing
           : c.pump === "return"
             ? mixed
-              ? this._pump(xe, 420, "down", flowing)
-              : this._pump(xr, pumpY, "down", flowing)
-            : this._pump(xs, pumpY, "down", flowing)
+              ? this._pump(xe, 420, "down", flowing, cs, ufhStop)
+              : this._pump(xr, pumpY, "down", flowing, cs, ufhStop)
+            : this._pump(xs, pumpY, "down", flowing, cs, ufhStop)
       }
       ${emitterSvg}
       ${this._tempPill(xs, 298, supT)}
@@ -1414,18 +1962,34 @@ export class RsBoilerSchematic extends LitElement {
 
     // primary connections
     if (s.dhw === "tank_in_tank") {
-      parts.push(this._pipe(`M${xs} ${YS} L${xs} 250 L${tx1} 250`, supC, flowing));
-      parts.push(this._pipe(`M${tx1} 420 L${xr} 420 L${xr} ${YR}`, retC, flowing));
+      parts.push(
+        this._pipe(`M${xs} ${YS} L${xs} 250 L${tx1} 250`, supC, flowing, { speed: lv.dhwSpeed }),
+      );
+      parts.push(
+        this._pipe(`M${tx1} 420 L${xr} 420 L${xr} ${YR}`, retC, flowing, { speed: lv.dhwSpeed }),
+      );
     } else if (tank) {
       parts.push(
-        this._pipe(`M${xs} ${YS} L${xs} ${coilTop} L${tx1 + 8} ${coilTop}`, supC, flowing),
+        this._pipe(`M${xs} ${YS} L${xs} ${coilTop} L${tx1 + 8} ${coilTop}`, supC, flowing, {
+          speed: lv.dhwSpeed,
+        }),
       );
       parts.push(
-        this._pipe(`M${tx1 + 8} ${coilBot} L${xr} ${coilBot} L${xr} ${YR}`, retC, flowing),
+        this._pipe(`M${tx1 + 8} ${coilBot} L${xr} ${coilBot} L${xr} ${YR}`, retC, flowing, {
+          speed: lv.dhwSpeed,
+        }),
       );
     } else {
-      parts.push(this._pipe(`M${xs} ${YS} L${xs} 290 L${x0 + 60} 290`, supC, flowing));
-      parts.push(this._pipe(`M${x0 + 60} 370 L${xr} 370 L${xr} ${YR}`, retC, flowing));
+      parts.push(
+        this._pipe(`M${xs} ${YS} L${xs} 290 L${x0 + 60} 290`, supC, flowing, {
+          speed: lv.dhwSpeed,
+        }),
+      );
+      parts.push(
+        this._pipe(`M${x0 + 60} 370 L${xr} 370 L${xr} ${YR}`, retC, flowing, {
+          speed: lv.dhwSpeed,
+        }),
+      );
     }
     if (diverter) {
       parts.push(
@@ -1433,7 +1997,7 @@ export class RsBoilerSchematic extends LitElement {
           "dhw_diverter",
           [xs - 22, YS - 34, 44, 52],
           this._valve3(xs, YS, "h", "down", "motor", null),
-          ELEMENTS.dhw_diverter[this._isPl ? "pl" : "en"],
+          this._lbl(ELEMENTS.dhw_diverter),
         ),
       );
     } else if (s.dhw_priority === "pump") {
@@ -1441,8 +2005,8 @@ export class RsBoilerSchematic extends LitElement {
         this._el(
           "dhw_pump",
           [xs - 16, 236, 32, 32],
-          this._pump(xs, 252, "down", flowing),
-          ELEMENTS.dhw_pump[this._isPl ? "pl" : "en"],
+          this._pump(xs, 252, "down", flowing, lv.dhwSpeed),
+          this._lbl(ELEMENTS.dhw_pump),
         ),
       );
     }
@@ -1477,7 +2041,7 @@ export class RsBoilerSchematic extends LitElement {
         "dhw_tank",
         [tx1 - 4, ty1 - 4, tx2 - tx1 + 8, ty2 - ty1 + 8],
         vessel,
-        ELEMENTS.dhw_tank[this._isPl ? "pl" : "en"],
+        this._lbl(ELEMENTS.dhw_tank),
       ),
     );
     parts.push(this._tempPill((tx1 + tx2) / 2, ty1 + 62, lv.dhw, "dhw-pill"));
@@ -1523,7 +2087,7 @@ export class RsBoilerSchematic extends LitElement {
           "dhw_circ",
           [cx - 15, 98, 30, 30],
           this._pump(cx, 113, "down", lv.circFlow),
-          ELEMENTS.dhw_circ[this._isPl ? "pl" : "en"],
+          this._lbl(ELEMENTS.dhw_circ),
         ),
       );
       parts.push(this._label(cx - 18, 108, this._t("cyrkulacja", "circulation"), "end", "dim"));
@@ -1536,7 +2100,7 @@ export class RsBoilerSchematic extends LitElement {
           [tx2 - 46, 280, 56, 24],
           svg`<path d=${`M${tx2 + 6} 292 L${tx2 - 40} 292`} class="heater ${on ? "on" : ""}"></path>
         <text x=${tx2 + 10} y="296" class="tiny">⚡</text>`,
-          ELEMENTS.dhw_heater[this._isPl ? "pl" : "en"],
+          this._lbl(ELEMENTS.dhw_heater),
         ),
       );
     }
@@ -1567,8 +2131,8 @@ export class RsBoilerSchematic extends LitElement {
       ${this._pipe(`M${sx} 52 L${sx} ${coilTop} L${entryX - 6} ${coilTop}`, c, lv.solarFlow, { w: 4, over: true })}
       ${this._pipe(`M${entryX - 6} ${coilBot} L${rx} ${coilBot} L${rx} 52`, tempColor(t != null ? t - 10 : null, "#ffa000"), lv.solarFlow, { w: 4, over: true })}
       <path d=${coil} class="coil" stroke=${c}></path>
-      ${this._el("solar_temp", [px, 10, 86, 66], panel, ELEMENTS.solar_temp[this._isPl ? "pl" : "en"])}
-      ${this._el("solar_pump", [rx - 14, 160, 28, 30], this._pump(rx, 175, "up", lv.solarFlow), ELEMENTS.solar_pump[this._isPl ? "pl" : "en"])}
+      ${this._el("solar_temp", [px, 10, 86, 66], panel, this._lbl(ELEMENTS.solar_temp))}
+      ${this._el("solar_pump", [rx - 14, 160, 28, 30], this._pump(rx, 175, "up", lv.solarFlow), this._lbl(ELEMENTS.solar_pump))}
     `;
   }
 
@@ -1608,7 +2172,7 @@ export class RsBoilerSchematic extends LitElement {
       ${this._pipe(`M${bx + 46} 72 L${bx + 46} 104 L${inX} 104 L${inX} ${inY}`, c, lv.secondFlow, { w: 5, over: true })}
       ${this._pipe(`M${outX} ${outY} L${bx + 16} ${outY} L${bx + 16} 72`, tempColor(t != null ? t - 15 : null, "#42a5f5"), lv.secondFlow, { w: 5, over: true, dashed: true })}
       ${this._el("second_temp", [bx - 4, 0, 72, 100], box, this._t(lb[0], lb[1]))}
-      ${this._el("second_pump", [bx + 2, 118, 28, 30], this._pump(bx + 16, 134, "up", lv.secondFlow), ELEMENTS.second_pump[this._isPl ? "pl" : "en"])}
+      ${this._el("second_pump", [bx + 2, 118, 28, 30], this._pump(bx + 16, 134, "up", lv.secondFlow), this._lbl(ELEMENTS.second_pump))}
     `;
   }
 
@@ -1637,10 +2201,10 @@ export class RsBoilerSchematic extends LitElement {
       return {
         w,
         svg: svg`
-          ${this._pipe(`M${x0} ${YS} L${cx - 20} ${YS}`, pS, pf)}
-          ${this._pipe(`M${cx - 20} ${YR} L${x0} ${YR}`, pR, pf)}
-          ${this._pipe(`M${cx + 20} ${YS} L${x0 + w} ${YS}`, sS, sf)}
-          ${this._pipe(`M${x0 + w} ${YR} L${cx + 20} ${YR}`, sR, sf)}
+          ${this._pipe(`M${x0} ${YS} L${cx - 20} ${YS}`, pS, pf, { speed: lv.primarySpeed })}
+          ${this._pipe(`M${cx - 20} ${YR} L${x0} ${YR}`, pR, pf, { speed: lv.primarySpeed })}
+          ${this._pipe(`M${cx + 20} ${YS} L${x0 + w} ${YS}`, sS, sf, { speed: lv.systemSpeed })}
+          ${this._pipe(`M${x0 + w} ${YR} L${cx + 20} ${YR}`, sR, sf, { speed: lv.systemSpeed })}
           ${this._el("sep_top", [cx - 24, YS - 60, 48, YR - YS + 100], body, this._t("Sprzęgło hydrauliczne", "Hydraulic separator"))}
           ${s.second_source !== "none" && s.second_target === "separator" ? this._drawSecondSource(x0 - 30, s, lv, cx - 6, YS - 34, cx + 6, YR + 34) : nothing}
         `,
@@ -1660,10 +2224,10 @@ export class RsBoilerSchematic extends LitElement {
       return {
         w,
         svg: svg`
-          ${this._pipe(`M${x0} ${YS} L${x0 + 22} ${YS} L${x0 + 22} 255 L${hx1} 255`, pS, pf)}
-          ${this._pipe(`M${hx1} 365 L${x0 + 22} 365 L${x0 + 22} ${YR} L${x0} ${YR}`, pR, pf)}
-          ${this._pipe(`M${hx2} 255 L${x0 + 118} 255 L${x0 + 118} ${YS} L${x0 + w} ${YS}`, sS, sf)}
-          ${this._pipe(`M${x0 + w} ${YR} L${x0 + 118} ${YR} L${x0 + 118} 365 L${hx2} 365`, sR, sf)}
+          ${this._pipe(`M${x0} ${YS} L${x0 + 22} ${YS} L${x0 + 22} 255 L${hx1} 255`, pS, pf, { speed: lv.primarySpeed })}
+          ${this._pipe(`M${hx1} 365 L${x0 + 22} 365 L${x0 + 22} ${YR} L${x0} ${YR}`, pR, pf, { speed: lv.primarySpeed })}
+          ${this._pipe(`M${hx2} 255 L${x0 + 118} 255 L${x0 + 118} ${YS} L${x0 + w} ${YS}`, sS, sf, { speed: lv.systemSpeed })}
+          ${this._pipe(`M${x0 + w} ${YR} L${x0 + 118} ${YR} L${x0 + 118} 365 L${hx2} 365`, sR, sf, { speed: lv.systemSpeed })}
           ${this._el("sep_top", [hx1 - 6, 220, hx2 - hx1 + 12, 196], body, this._t("Wymiennik płytowy", "Plate heat exchanger"))}
         `,
       };
@@ -1686,10 +2250,10 @@ export class RsBoilerSchematic extends LitElement {
       ${this._tempPill((tx1 + tx2) / 2, 190, top)}
       ${this._tempPill((tx1 + tx2) / 2, 430, bot)}
     `;
-    parts.push(this._pipe(`M${x0} ${YS} L${tx1} ${YS}`, pS, pf));
-    parts.push(this._pipe(`M${tx1} ${YR} L${x0} ${YR}`, pR, pf));
-    parts.push(this._pipe(`M${tx2} ${YS} L${x0 + w} ${YS}`, sS, sf));
-    parts.push(this._pipe(`M${x0 + w} ${YR} L${tx2} ${YR}`, sR, sf));
+    parts.push(this._pipe(`M${x0} ${YS} L${tx1} ${YS}`, pS, pf, { speed: lv.primarySpeed }));
+    parts.push(this._pipe(`M${tx1} ${YR} L${x0} ${YR}`, pR, pf, { speed: lv.primarySpeed }));
+    parts.push(this._pipe(`M${tx2} ${YS} L${x0 + w} ${YS}`, sS, sf, { speed: lv.systemSpeed }));
+    parts.push(this._pipe(`M${x0 + w} ${YR} L${tx2} ${YR}`, sR, sf, { speed: lv.systemSpeed }));
     parts.push(
       this._el("sep_top", [tx1 - 4, 114, tx2 - tx1 + 8, 392], body, this._t("Bufor", "Buffer")),
     );
@@ -1701,7 +2265,7 @@ export class RsBoilerSchematic extends LitElement {
           [tx1 + 6, 290, tx2 - tx1 - 4, 24],
           svg`<path d=${`M${tx2 + 8} 302 L${tx1 + 24} 302`} class="heater ${on ? "on" : ""}"></path>
         <text x=${tx2 + 10} y="296" class="tiny">⚡</text>`,
-          ELEMENTS.buffer_heater[this._isPl ? "pl" : "en"],
+          this._lbl(ELEMENTS.buffer_heater),
         ),
       );
     }
@@ -1714,7 +2278,7 @@ export class RsBoilerSchematic extends LitElement {
           "dhw_tank",
           [tx1 + 6, 190, tx2 - tx1 - 12, 150],
           svg`<path d=${coil} class="coil" stroke=${dhwC}></path>`,
-          ELEMENTS.dhw_tank[this._isPl ? "pl" : "en"],
+          this._lbl(ELEMENTS.dhw_tank),
         ),
       );
       parts.push(
@@ -1728,6 +2292,7 @@ export class RsBoilerSchematic extends LitElement {
         this._pipe(`M${tx2 - 14} 198 L${tx2 - 14} 92 L${tx2 + 6} 92`, dhwC, lv.dhwFlow, {
           w: 4,
           over: true,
+          speed: lv.dhwSpeed,
         }),
       );
       parts.push(
@@ -1752,7 +2317,6 @@ export class RsBoilerSchematic extends LitElement {
     const f = lv.primaryFlow;
     const sf = lv.systemFlow;
     const pos = this._num(this._entity("rp_valve"));
-    const T = this._isPl ? "pl" : "en";
 
     if (s.return_protection === "valve4") {
       const vy1 = 262;
@@ -1768,12 +2332,12 @@ export class RsBoilerSchematic extends LitElement {
       return {
         w,
         svg: svg`
-          ${this._pipe(`M${x0} ${YS} L${cx - 22} ${YS} L${cx - 22} ${vy1}`, pS, f)}
-          ${this._pipe(`M${cx + 22} ${vy1} L${cx + 22} ${YS} L${x0 + w} ${YS}`, sS, sf)}
-          ${this._pipe(`M${x0 + w} ${YR} L${cx + 22} ${YR} L${cx + 22} ${vy2}`, sR, sf)}
-          ${this._pipe(`M${cx - 22} ${vy2} L${cx - 22} ${YR} L${x0} ${YR}`, pR, f)}
-          ${this._el("rp_valve", [cx - 40, vy1 - 24, 110, vy2 - vy1 + 30], body, ELEMENTS.rp_valve[T])}
-          ${this._el("sys_supply", [x0 + w - 40, YS - 28, 40, 24], this._tempPill(x0 + w - 20, YS - 18, this._num(this._entity("sys_supply"))), ELEMENTS.sys_supply[T])}
+          ${this._pipe(`M${x0} ${YS} L${cx - 22} ${YS} L${cx - 22} ${vy1}`, pS, f, { speed: lv.primarySpeed })}
+          ${this._pipe(`M${cx + 22} ${vy1} L${cx + 22} ${YS} L${x0 + w} ${YS}`, sS, sf, { speed: lv.systemSpeed })}
+          ${this._pipe(`M${x0 + w} ${YR} L${cx + 22} ${YR} L${cx + 22} ${vy2}`, sR, sf, { speed: lv.systemSpeed })}
+          ${this._pipe(`M${cx - 22} ${vy2} L${cx - 22} ${YR} L${x0} ${YR}`, pR, f, { speed: lv.primarySpeed })}
+          ${this._el("rp_valve", [cx - 40, vy1 - 24, 110, vy2 - vy1 + 30], body, this._lbl(ELEMENTS.rp_valve))}
+          ${this._el("sys_supply", [x0 + w - 40, YS - 28, 40, 24], this._tempPill(x0 + w - 20, YS - 18, this._num(this._entity("sys_supply"))), this._lbl(ELEMENTS.sys_supply))}
         `,
       };
     }
@@ -1782,10 +2346,10 @@ export class RsBoilerSchematic extends LitElement {
       return {
         w,
         svg: svg`
-          ${this._pipe(`M${x0} ${YS} L${x0 + w} ${YS}`, pS, f)}
-          ${this._pipe(`M${x0 + w} ${YR} L${x0} ${YR}`, pR, f)}
-          ${this._pipe(`M${cx} ${YS} L${cx} ${YR}`, tempColor(lv.supply != null && lv.ret != null ? (lv.supply + lv.ret) / 2 : null, "#ab47bc"), lv.rpPumpOn, { w: 5 })}
-          ${this._el("rp_pump", [cx - 18, 290, 36, 40], this._pump(cx, 310, "down", lv.rpPumpOn), ELEMENTS.rp_pump[T])}
+          ${this._pipe(`M${x0} ${YS} L${x0 + w} ${YS}`, pS, f, { speed: lv.primarySpeed })}
+          ${this._pipe(`M${x0 + w} ${YR} L${x0} ${YR}`, pR, f, { speed: lv.primarySpeed })}
+          ${this._pipe(`M${cx} ${YS} L${cx} ${YR}`, tempColor(lv.supply != null && lv.ret != null ? (lv.supply + lv.ret) / 2 : null, "#ab47bc"), lv.rpPumpOn, { w: 5, speed: lv.primarySpeed })}
+          ${this._el("rp_pump", [cx - 18, 290, 36, 40], this._pump(cx, 310, "down", lv.rpPumpOn, lv.primarySpeed), this._lbl(ELEMENTS.rp_pump))}
           <path d=${`M${cx - 8} 384 L${cx + 8} 384 L${cx} 398 Z`} class="check"></path>
           ${this._label(cx + 20, 314, this._t("pompa przewałowa", "bypass pump"), "start", "dim")}
         `,
@@ -1797,11 +2361,11 @@ export class RsBoilerSchematic extends LitElement {
     return {
       w,
       svg: svg`
-        ${this._pipe(`M${x0} ${YS} L${x0 + w} ${YS}`, pS, f)}
-        ${this._pipe(`M${x0 + w} ${YR} L${cx + 12} ${YR}`, sR, f)}
-        ${this._pipe(`M${cx - 12} ${YR} L${x0} ${YR}`, pR, f)}
-        ${this._pipe(`M${cx} ${YS} L${cx} ${YR - 12}`, pS, f, { w: 5 })}
-        ${this._el("rp_valve", [cx - 26, YR - 42, 52, 70], this._valve3(cx, YR, "h", "up", kind, pos), ELEMENTS.rp_valve[T])}
+        ${this._pipe(`M${x0} ${YS} L${x0 + w} ${YS}`, pS, f, { speed: lv.primarySpeed })}
+        ${this._pipe(`M${x0 + w} ${YR} L${cx + 12} ${YR}`, sR, f, { speed: lv.primarySpeed })}
+        ${this._pipe(`M${cx - 12} ${YR} L${x0} ${YR}`, pR, f, { speed: lv.primarySpeed })}
+        ${this._pipe(`M${cx} ${YS} L${cx} ${YR - 12}`, pS, f, { w: 5, speed: lv.primarySpeed })}
+        ${this._el("rp_valve", [cx - 26, YR - 42, 52, 70], this._valve3(cx, YR, "h", "up", kind, pos), this._lbl(ELEMENTS.rp_valve))}
         ${this._label(cx + 10, YR - 54, kind === "thermo" ? this._t("zawór termostatyczny", "thermostatic valve") : this._t("zawór 3D + siłownik", "3-way + actuator"), "middle", "dim")}
         ${this._label(cx + 8, 300, this._t("bypass", "bypass"), "start", "dim")}
       `,
@@ -1815,10 +2379,11 @@ export class RsBoilerSchematic extends LitElement {
     retC: string,
     sf: boolean,
     rf: boolean,
+    speed = 0.9,
   ): Svg {
     return svg`
-      ${this._pipe(`M${x0} ${YS} L${x0 + w} ${YS}`, supC, sf)}
-      ${this._pipe(`M${x0 + w} ${YR} L${x0} ${YR}`, retC, rf)}
+      ${this._pipe(`M${x0} ${YS} L${x0 + w} ${YS}`, supC, sf, { speed })}
+      ${this._pipe(`M${x0 + w} ${YR} L${x0} ${YR}`, retC, rf, { speed })}
     `;
   }
 
@@ -1851,13 +2416,17 @@ export class RsBoilerSchematic extends LitElement {
     parts.push(this._drawBlower(bx, lv, s));
     if (hopperLeft) parts.push(hopperLeft.svg);
     // supply stub + return inlet
-    under.push(this._pipe(`M${bx + 105} 180 L${bx + 105} ${YS}`, pS, lv.primaryFlow));
+    under.push(
+      this._pipe(`M${bx + 105} 180 L${bx + 105} ${YS}`, pS, lv.primaryFlow, {
+        speed: lv.primarySpeed,
+      }),
+    );
     parts.push(
       this._el(
         "supply",
         [bx + 112, YS - 26, 50, 24],
         this._tempPill(bx + 136, YS - 16, lv.supply, "sup-pill"),
-        ELEMENTS.supply[this._isPl ? "pl" : "en"],
+        this._lbl(ELEMENTS.supply),
       ),
     );
     x = bx + 140;
@@ -1872,33 +2441,50 @@ export class RsBoilerSchematic extends LitElement {
           pR,
           lv.primaryFlow,
           lv.primaryFlow,
+          lv.primarySpeed,
         ),
       );
       x += tmp.w + 10;
     } else {
-      under.push(this._pipe(`M${bx + 105} ${YS} L${x} ${YS}`, pS, lv.primaryFlow));
+      under.push(
+        this._pipe(`M${bx + 105} ${YS} L${x} ${YS}`, pS, lv.primaryFlow, {
+          speed: lv.primarySpeed,
+        }),
+      );
     }
     parts.push(
       this._el(
         "return",
         [x + 6, YR + 14, 50, 24],
         this._tempPill(x + 30, YR + 26, lv.ret, "ret-pill"),
-        ELEMENTS.return[this._isPl ? "pl" : "en"],
+        this._lbl(ELEMENTS.return),
       ),
     );
 
     // pump & vessel zone
     {
       const w = 84;
-      under.push(this._drawStraight(x, w, pS, pR, lv.primaryFlow, lv.primaryFlow));
+      under.push(this._drawStraight(x, w, pS, pR, lv.primaryFlow, lv.primaryFlow, lv.primarySpeed));
+      if (lv.lowReturn) {
+        // cold return into a solid-fuel boiler: condensation and tar
+        parts.push(svg`<path d=${`M${x + w} ${YR} L${bx + 140} ${YR}`} class="alarm-line cold" stroke-width="16"></path>
+          <text x=${x + w / 2} y=${s.boiler_pump === "return" ? YR - 26 : YR - 14} text-anchor="middle" class="lbl strong cold-txt halo-text">${this._t("zimny powrót!", "cold return!")}</text>
+          ${[0, 1, 2].map((i) => svg`<circle class="drop cond" style=${`animation-delay:${i * 0.4}s`} cx=${bx + 40 + i * 30} cy="522" r="3"></circle>`)}`);
+      }
       if (s.boiler_pump !== "none") {
         const onSup = s.boiler_pump === "supply";
         parts.push(
           this._el(
             "boiler_pump",
             [x + 16, (onSup ? YS : YR) - 18, 40, 36],
-            this._pump(x + 34, onSup ? YS : YR, onSup ? "right" : "left", lv.boilerPumpOn),
-            ELEMENTS.boiler_pump[this._isPl ? "pl" : "en"],
+            this._pump(
+              x + 34,
+              onSup ? YS : YR,
+              onSup ? "right" : "left",
+              lv.boilerPumpOn || lv.overheat,
+              lv.overheat ? 0.4 : lv.primarySpeed,
+            ),
+            this._lbl(ELEMENTS.boiler_pump),
           ),
         );
         parts.push(
@@ -1933,6 +2519,7 @@ export class RsBoilerSchematic extends LitElement {
           pR,
           lv.primaryFlow || lv.dhwFlow,
           lv.primaryFlow || lv.dhwFlow,
+          lv.primarySpeed,
         ),
       );
       parts.push(d.svg);
@@ -1959,14 +2546,15 @@ export class RsBoilerSchematic extends LitElement {
             tempColor(lv.secReturn, "#1e88e5"),
             lv.secondaryFlow,
             lv.secondaryFlow,
+            lv.systemSpeed,
           ),
         );
         parts.push(
           this._el(
             "sep_pump",
             [x + 12, YS - 18, 40, 36],
-            this._pump(x + 32, YS, "right", lv.sepPumpOn),
-            ELEMENTS.sep_pump[this._isPl ? "pl" : "en"],
+            this._pump(x + 32, YS, "right", lv.sepPumpOn, lv.systemSpeed),
+            this._lbl(ELEMENTS.sep_pump),
           ),
         );
         x += w;
@@ -1988,6 +2576,7 @@ export class RsBoilerSchematic extends LitElement {
           tempColor(lv.secReturn, "#1e88e5"),
           lv.systemFlow,
           lv.systemFlow,
+          lv.systemSpeed,
         ),
       );
       parts.push(this._drawSecondSource(x + 10, s, lv, x + 70, YS, x + 40, YR));
@@ -2004,6 +2593,7 @@ export class RsBoilerSchematic extends LitElement {
           tempColor(lv.secReturn, "#1e88e5"),
           lv.systemFlow,
           lv.systemFlow,
+          lv.systemSpeed,
         ),
       );
       parts.push(
@@ -2017,7 +2607,7 @@ export class RsBoilerSchematic extends LitElement {
         <text x=${ex + 30} y="300" text-anchor="middle" class="lbl strong halo-text">${this._t("bojler el.", "el. DHW")}</text>
         ${this._tempPill(ex + 30, 330, lv.dhw)}
       `,
-          ELEMENTS.dhw_tank[this._isPl ? "pl" : "en"],
+          this._lbl(ELEMENTS.dhw_tank),
         ),
       );
       x += 90;
@@ -2033,6 +2623,7 @@ export class RsBoilerSchematic extends LitElement {
           tempColor(lv.secReturn, "#1e88e5"),
           lv.systemFlow || lv.dhwFlow,
           lv.systemFlow || lv.dhwFlow,
+          lv.systemSpeed,
         ),
       );
       parts.push(d.svg);
@@ -2042,7 +2633,7 @@ export class RsBoilerSchematic extends LitElement {
     const sS = tempColor(lv.secSupply, "#e53935");
     const sR = tempColor(lv.secReturn, "#1e88e5");
     for (const c of s.circuits) {
-      under.push(this._drawStraight(x, 150, sS, sR, lv.systemFlow, lv.systemFlow));
+      under.push(this._drawStraight(x, 150, sS, sR, lv.systemFlow, lv.systemFlow, lv.systemSpeed));
       parts.push(this._drawCircuit(x, c, lv));
       x += 150;
     }
@@ -2085,7 +2676,7 @@ export class RsBoilerSchematic extends LitElement {
               "boiler_room",
               [width - 120, 4, 116, 26],
               svg`${this._pill(width - 62, 16, `${this._t("kotłownia", "room")} ${fmt(boilerRoomT, 1)}°`)}`,
-              ELEMENTS.boiler_room[this._isPl ? "pl" : "en"],
+              this._lbl(ELEMENTS.boiler_room),
             )
           : nothing
       }
@@ -2174,6 +2765,121 @@ export class RsBoilerSchematic extends LitElement {
         ),
       )}
       ${ex.numbers?.length ? html`<div class="row2">${ex.numbers.map((n) => this._numField(n))}</div>` : nothing}
+    `;
+  }
+
+  /**
+   * Parts of a circuit, added one at a time: a new circuit has none, the user adds a pump, a
+   * mixing valve or a sensor only where there really is one (most radiator circuits have no own
+   * pump – the boiler pump drives them).
+   */
+  private _renderCircuitParts(c: SchematicCircuit): TemplateResult {
+    const rk = (k: string) => `${c.id}:${k}`;
+    const shown = (k: CircKey) => !!this._circEntity(c, k) || this._reveal.has(rk(k));
+    const reveal = (k: string) => (this._reveal = new Set([...this._reveal, rk(k)]));
+    const hide = (k: string) => {
+      const next = new Set(this._reveal);
+      next.delete(rk(k));
+      this._reveal = next;
+    };
+    const T = (pl: string, en: string) => this._t(pl, en);
+    const addChips: TemplateResult[] = [];
+    if (c.pump === "none")
+      addChips.push(
+        html`<button class="mini add" @click=${() => this._updCircuit(c.id, { pump: "supply" })}>
+          + ${T("pompa obiegu", "circuit pump")}
+        </button>`,
+      );
+    if (c.mixing === "none")
+      addChips.push(
+        html`<button
+          class="mini add"
+          @click=${() => this._updCircuit(c.id, { mixing: "valve3_motor" })}
+        >
+          + ${T("zawór mieszający", "mixing valve")}
+        </button>`,
+      );
+    if (!shown("supply"))
+      addChips.push(
+        html`<button class="mini add" @click=${() => reveal("supply")}>
+          + ${T("czujnik zasilania", "supply sensor")}
+        </button>`,
+      );
+    if (!shown("return"))
+      addChips.push(
+        html`<button class="mini add" @click=${() => reveal("return")}>
+          + ${T("czujnik powrotu", "return sensor")}
+        </button>`,
+      );
+    const removeBtn = (onClick: () => void) =>
+      html`<button
+        class="mini danger"
+        title=${T("Usuń z obiegu", "Remove from circuit")}
+        @click=${onClick}
+      >
+        ✕
+      </button>`;
+    return html`
+      ${
+        c.pump !== "none"
+          ? html`<div class="part">
+              <div class="part-head">
+                <ha-icon icon="mdi:pump"></ha-icon>${T("Pompa obiegu", "Circuit pump")}
+                <span class="spacer"></span>${removeBtn(() => {
+                  this._setCircEntity(c, "pump", "");
+                  this._updCircuit(c.id, { pump: "none" });
+                })}
+              </div>
+              ${this._select(
+                T("Położenie", "Position"),
+                c.pump,
+                this._pumpOptions().filter(([v]) => v !== "none"),
+                (v) => this._updCircuit(c.id, { pump: v }),
+              )}
+              ${this._picker(this._lbl(CIRC_ELEMENTS.pump), this._circEntity(c, "pump"), CIRC_ELEMENTS.pump.domains, (v) => this._setCircEntity(c, "pump", v))}
+            </div>`
+          : nothing
+      }
+      ${
+        c.mixing !== "none"
+          ? html`<div class="part">
+              <div class="part-head">
+                <ha-icon icon="mdi:valve"></ha-icon>${T("Zawór mieszający", "Mixing valve")}
+                <span class="spacer"></span>${removeBtn(() => {
+                  this._setCircEntity(c, "valve", "");
+                  this._updCircuit(c.id, { mixing: "none" });
+                })}
+              </div>
+              ${this._select(
+                T("Rodzaj", "Type"),
+                c.mixing,
+                this._mixingOptions().filter(([v]) => v !== "none"),
+                (v) => this._updCircuit(c.id, { mixing: v }),
+              )}
+              ${
+                c.mixing !== "valve3_thermo" && c.mixing !== "manual"
+                  ? this._picker(
+                      this._lbl(CIRC_ELEMENTS.valve),
+                      this._circEntity(c, "valve"),
+                      CIRC_ELEMENTS.valve.domains,
+                      (v) => this._setCircEntity(c, "valve", v),
+                    )
+                  : nothing
+              }
+            </div>`
+          : nothing
+      }
+      ${(["supply", "return"] as CircKey[]).filter(shown).map(
+        (k) =>
+          html`<div class="part slim">
+            ${this._picker(this._lbl(CIRC_ELEMENTS[k]), this._circEntity(c, k), CIRC_ELEMENTS[k].domains, (v) => this._setCircEntity(c, k, v))}
+            ${removeBtn(() => {
+              this._setCircEntity(c, k, "");
+              hide(k);
+            })}
+          </div>`,
+      )}
+      ${addChips.length ? html`<div class="add-row">${addChips}</div>` : nothing}
     `;
   }
 
@@ -2279,7 +2985,6 @@ export class RsBoilerSchematic extends LitElement {
         ${this._t("Kliknij element na rysunku (pompę, zawór, zasobnik, obieg…), aby przypisać mu encję lub zmienić jego ustawienia.", "Click an element in the drawing (pump, valve, hopper, circuit…) to bind an entity or change its settings.")}
       </div>`;
     }
-    const T = this._isPl ? "pl" : "en";
     if (sel.startsWith("circ:")) {
       const cid = sel.split(":")[1];
       const idx = s.circuits.findIndex((c) => c.id === cid);
@@ -2322,23 +3027,8 @@ export class RsBoilerSchematic extends LitElement {
             @input=${(e: Event) => this._updCircuit(c.id, { name: (e.target as HTMLInputElement).value })}
           />
         </label>
-        <div class="row2">
-          ${this._select(this._t("Odbiornik", "Emitter"), c.emitter, this._emitterOptions(), (v) => this._updCircuit(c.id, { emitter: v }))}
-          ${this._select(this._t("Mieszanie", "Mixing"), c.mixing, this._mixingOptions(), (v) => this._updCircuit(c.id, { mixing: v }))}
-        </div>
-        ${this._select(this._t("Pompa obiegu", "Circuit pump"), c.pump, this._pumpOptions(), (v) => this._updCircuit(c.id, { pump: v }))}
-        ${(["pump", "valve", "supply", "return"] as CircKey[])
-          .filter((k) =>
-            k === "valve" ? c.mixing !== "none" : k === "pump" ? c.pump !== "none" : true,
-          )
-          .map((k) =>
-            this._picker(
-              CIRC_ELEMENTS[k][T],
-              this._circEntity(c, k),
-              CIRC_ELEMENTS[k].domains,
-              (v) => this._setCircEntity(c, k, v),
-            ),
-          )}
+        ${this._select(this._t("Odbiornik", "Emitter"), c.emitter, this._emitterOptions(), (v) => this._updCircuit(c.id, { emitter: v }))}
+        ${this._renderCircuitParts(c)}
         ${
           this._isMainUfh(c, s)
             ? html`<div class="row2">
@@ -2366,10 +3056,12 @@ export class RsBoilerSchematic extends LitElement {
               : [];
     return html`<div class="sel-box">
       <div class="sel-head">
-        <ha-icon icon="mdi:link-variant"></ha-icon><strong>${meta[T]}</strong>
+        <ha-icon icon="mdi:link-variant"></ha-icon><strong>${this._lbl(meta)}</strong>
       </div>
       ${[key, ...extra].map((k) =>
-        this._picker(ELEMENTS[k][T], this._entity(k), ELEMENTS[k].domains, (v) => this._bind(k, v)),
+        this._picker(this._lbl(ELEMENTS[k]), this._entity(k), ELEMENTS[k].domains, (v) =>
+          this._bind(k, v),
+        ),
       )}
       ${this._renderExtras(key === "dhw_pump" || key === "dhw_diverter" ? "dhw_tank" : key)}
       ${this._elementOptions(key, s)}
@@ -2379,6 +3071,8 @@ export class RsBoilerSchematic extends LitElement {
   /** Quick options shown next to a selected element. */
   private _elementOptions(key: ElementKey, s: Schematic): TemplateResult | typeof nothing {
     switch (key) {
+      case "boiler":
+        return this._renderTypeSettings(s);
       case "hopper":
       case "feeder":
         return html`<div class="row2">
@@ -2462,7 +3156,10 @@ export class RsBoilerSchematic extends LitElement {
       ["valve4", this._t("zawór czterodrogowy (4D)", "4-way valve")],
       [
         "valve3_thermo",
-        this._t("zawór termostatyczny 3D / Laddomat", "thermostatic 3-way / Laddomat"),
+        this._t(
+          "zawór termostatyczny 3D (ochrona powrotu)",
+          "thermostatic 3-way (return protection)",
+        ),
       ],
       ["valve3_motor", this._t("zawór 3D z siłownikiem", "3-way + actuator")],
       ["bypass_pump", this._t("pompa przewałowa (bypass)", "bypass pump")],
@@ -2495,12 +3192,127 @@ export class RsBoilerSchematic extends LitElement {
     ];
   }
 
+  private _setType(key: string, v: number | boolean) {
+    if (!this._draft) return;
+    this._upd({ type_settings: { ...this._draft.type_settings, [key]: v } });
+  }
+
+  private _boolPlant(field: PlantKey, pl: string, en: string): TemplateResult {
+    return this._check(this._t(pl, en), !!this._p[field], (v) =>
+      this._setPlant({ [field]: v } as Partial<HeatPlantConfig>),
+    );
+  }
+
+  /** Settings that depend on the kind of heat source (synced with the settings dialog). */
+  private _renderTypeSettings(s: Schematic): TemplateResult {
+    const num = (
+      field: PlantKey,
+      pl: string,
+      en: string,
+      unit: string,
+      min: number,
+      max: number,
+      step: number,
+    ) => this._numField({ field, pl, en, unit, min, max, step });
+    const plantNums: TemplateResult[] = [
+      num("nominal_power_kw", "Moc nominalna", "Nominal power", "kW", 1, 500, 0.5),
+    ];
+    if (s.body !== "heat_pump" && s.body !== "electric")
+      plantNums.push(
+        num(
+          "boiler_water_volume_l",
+          "Pojemność wodna kotła",
+          "Boiler water volume",
+          "l",
+          5,
+          2000,
+          1,
+        ),
+      );
+    if (s.body === "pellet" || s.body === "retort" || s.body === "gas" || s.body === "oil")
+      plantNums.push(
+        num(
+          "min_power_pct",
+          s.body === "gas" ? "Modulacja – moc minimalna" : "Moc minimalna / podtrzymanie",
+          s.body === "gas" ? "Modulation – minimum" : "Minimum / hold power",
+          "%",
+          0,
+          50,
+          1,
+        ),
+      );
+    if (s.body === "pellet" || s.body === "retort") {
+      plantNums.push(
+        num("hopper_capacity_kg", "Pojemność zasobnika", "Hopper capacity", "kg", 5, 5000, 5),
+      );
+      plantNums.push(
+        num("feeder_kg_per_hour", "Wydajność podajnika", "Feeder output", "kg/h", 0.5, 100, 0.5),
+      );
+    }
+    if (s.body === "heat_pump")
+      plantNums.push(num("cop", "COP (średni)", "COP (average)", "", 1, 10, 0.1));
+    const typed = (TYPE_SETTINGS[s.body] ?? []) as TypeSetting[];
+    const solidHold =
+      s.body === "manual" || s.body === "retort" || s.body === "fireplace" || s.body === "pellet";
+    return html`<div class="type-box">
+      <div class="sub-title">
+        <ha-icon icon="mdi:tune-variant"></ha-icon
+        >${this._t("Parametry źródła", "Source parameters")}
+      </div>
+      <div class="row2">${plantNums}</div>
+      ${
+        typed.length
+          ? html`<div class="row2">
+                ${typed
+                  .filter((t) => t.kind === "number")
+                  .map(
+                    (t) =>
+                      html`<label class="fld"
+                        ><span>${this._t(t.pl, t.en)}${t.unit ? ` [${t.unit}]` : ""}</span>
+                        <input
+                          type="number"
+                          min=${t.min ?? 0}
+                          max=${t.max ?? 999}
+                          step=${t.step ?? 1}
+                          .value=${String(typeSetting(s, t.key) ?? "")}
+                          @change=${(e: Event) => {
+                            const v = Number((e.target as HTMLInputElement).value);
+                            if (Number.isFinite(v))
+                              this._setType(t.key, Math.min(t.max ?? v, Math.max(t.min ?? v, v)));
+                          }}
+                      /></label>`,
+                  )}
+              </div>
+              <div class="checks">
+                ${typed
+                  .filter((t) => t.kind === "bool")
+                  .map((t) =>
+                    this._check(this._t(t.pl, t.en), !!typeSetting(s, t.key), (v) =>
+                      this._setType(t.key, v),
+                    ),
+                  )}
+              </div>`
+          : nothing
+      }
+      ${solidHold ? html`<div class="checks">${this._boolPlant("cannot_extinguish", "Nie wygaszać – podtrzymanie żaru", "Never extinguish – keep the fire")}</div>` : nothing}
+      ${
+        s.body === "heat_pump"
+          ? html`${this._picker(this._lbl(ELEMENTS.hp_compressor), this._entity("hp_compressor"), ELEMENTS.hp_compressor.domains, (v) => this._bind("hp_compressor", v))}
+            ${this._picker(this._lbl(ELEMENTS.hp_defrost), this._entity("hp_defrost"), ELEMENTS.hp_defrost.domains, (v) => this._bind("hp_defrost", v))}`
+          : nothing
+      }
+    </div>`;
+  }
+
   private _renderEditor(s: Schematic): TemplateResult {
     const autoFeed = isAutoFeed(s);
     return html`<aside class="editor">
       ${this._renderSelected(s)}
 
-      <details open>
+      <details
+        ?open=${this._sec("presets", true)}
+        @toggle=${(e: Event) => this._onToggle("presets", e)}
+      >
         <summary>${this._t("Gotowe układy", "Presets")}</summary>
         <div class="presets">
           ${SCHEMATIC_PRESETS.map(
@@ -2508,7 +3320,11 @@ export class RsBoilerSchematic extends LitElement {
               html`<button
                 class="preset ${s.preset === p.id ? "active" : ""}"
                 title=${this._t(p.descPl, p.descEn)}
-                @click=${() => this._draft && (this._draft = applyPreset(this._draft, p))}
+                @click=${() => {
+                  if (!this._draft) return;
+                  this._draft = applyPreset(this._draft, p);
+                  void this._focus("boiler");
+                }}
               >
                 ${this._t(p.labelPl, p.labelEn)}
               </button>`,
@@ -2516,7 +3332,10 @@ export class RsBoilerSchematic extends LitElement {
         </div>
       </details>
 
-      <details open>
+      <details
+        ?open=${this._sec("boiler", true)}
+        @toggle=${(e: Event) => this._onToggle("boiler", e)}
+      >
         <summary>${this._t("Kocioł", "Boiler")}</summary>
         ${this._select(
           this._t("Typ źródła", "Source type"),
@@ -2531,20 +3350,25 @@ export class RsBoilerSchematic extends LitElement {
             ["fireplace", this._t("kominek z płaszczem", "water-jacket fireplace")],
           ],
           (v) =>
-            this._upd({
-              body: v,
-              feeder_side:
-                v === "pellet" || v === "retort"
-                  ? s.feeder_side === "none"
-                    ? "left"
-                    : s.feeder_side
-                  : "none",
-            }),
+            this._updFocus(
+              {
+                body: v,
+                feeder_side:
+                  v === "pellet" || v === "retort"
+                    ? s.feeder_side === "none"
+                      ? "left"
+                      : s.feeder_side
+                    : "none",
+              },
+              "boiler",
+              v !== s.body,
+            ),
         )}
+        ${this._renderTypeSettings(s)}
         ${
           autoFeed
             ? html`<div class="row2">
-                ${this._select(this._t("Podajnik", "Feeder"), s.feeder_side, this._feederSideOptions(), (v) => this._upd({ feeder_side: v }))}
+                ${this._select(this._t("Podajnik", "Feeder"), s.feeder_side, this._feederSideOptions(), (v) => this._updFocus({ feeder_side: v }, "hopper", v !== "none" && s.feeder_side === "none"))}
                 ${this._select(this._t("Typ podawania", "Feed type"), s.feeder_kind, this._feederKindOptions(), (v) => this._upd({ feeder_kind: v }))}
               </div>`
             : nothing
@@ -2559,7 +3383,7 @@ export class RsBoilerSchematic extends LitElement {
             ],
             (v) => this._upd({ expansion: v }),
           )}
-          ${this._select(this._t("Pompa kotłowa", "Boiler pump"), s.boiler_pump, this._pumpOptions(), (v) => this._upd({ boiler_pump: v }))}
+          ${this._select(this._t("Pompa kotłowa", "Boiler pump"), s.boiler_pump, this._pumpOptions(), (v) => this._updFocus({ boiler_pump: v }, "boiler_pump", v !== "none" && s.boiler_pump === "none"))}
         </div>
         <div class="checks">
           ${this._check(this._t("wentylator nadmuchu", "blower"), s.show_blower, (v) => this._upd({ show_blower: v }))}
@@ -2568,10 +3392,13 @@ export class RsBoilerSchematic extends LitElement {
         </div>
       </details>
 
-      <details open>
+      <details
+        ?open=${this._sec("hydraulics", true)}
+        @toggle=${(e: Event) => this._onToggle("hydraulics", e)}
+      >
         <summary>${this._t("Hydraulika", "Hydraulics")}</summary>
-        ${this._select(this._t("Ochrona powrotu / mieszanie przy kotle", "Return protection / boiler mixing"), s.return_protection, this._rpOptions(), (v) => this._upd({ return_protection: v }))}
-        ${this._select(this._t("Rozdzielenie obiegów", "Circuit separation"), s.separation, this._sepOptions(), (v) => this._upd({ separation: v, dhw: v !== "buffer" && s.dhw === "buffer_coil" ? "coil_tank" : s.dhw }))}
+        ${this._select(this._t("Ochrona powrotu / mieszanie przy kotle", "Return protection / boiler mixing"), s.return_protection, this._rpOptions(), (v) => this._updFocus({ return_protection: v }, v === "bypass_pump" ? "rp_pump" : "rp_valve", v !== "none" && v !== s.return_protection))}
+        ${this._select(this._t("Rozdzielenie obiegów", "Circuit separation"), s.separation, this._sepOptions(), (v) => this._updFocus({ separation: v, dhw: v !== "buffer" && s.dhw === "buffer_coil" ? "coil_tank" : s.dhw }, "sep_top", v !== "none" && v !== s.separation))}
         ${
           s.separation === "buffer"
             ? html`<div class="row2">
@@ -2586,7 +3413,7 @@ export class RsBoilerSchematic extends LitElement {
                     @change=${(e: Event) => this._upd({ buffer_volume_l: Number((e.target as HTMLInputElement).value) || 500 })}
                   />
                 </label>
-                ${this._check(this._t("grzałka w buforze", "buffer heater"), s.buffer_heater, (v) => this._upd({ buffer_heater: v }))}
+                ${this._check(this._t("grzałka w buforze", "buffer heater"), s.buffer_heater, (v) => this._updFocus({ buffer_heater: v }, "buffer_heater", v))}
               </div>`
             : s.separation !== "none"
               ? this._check(
@@ -2598,13 +3425,13 @@ export class RsBoilerSchematic extends LitElement {
         }
       </details>
 
-      <details open>
+      <details ?open=${this._sec("dhw", true)} @toggle=${(e: Event) => this._onToggle("dhw", e)}>
         <summary>${this._t("Ciepła woda (CWU)", "Hot water (DHW)")}</summary>
         ${this._select(
           this._t("Rodzaj", "Type"),
           s.dhw,
           this._dhwOptions().filter(([v]) => v !== "buffer_coil" || s.separation === "buffer"),
-          (v) => this._upd({ dhw: v }),
+          (v) => this._updFocus({ dhw: v }, "dhw_tank", v !== "none" && s.dhw === "none"),
         )}
         ${
           s.dhw !== "none" && s.dhw !== "buffer_coil" && s.dhw !== "electric_only"
@@ -2623,12 +3450,15 @@ export class RsBoilerSchematic extends LitElement {
             : nothing
         }
         <div class="checks">
-          ${s.dhw !== "none" && s.dhw !== "buffer_coil" && s.dhw !== "electric_only" ? this._check(this._t("cyrkulacja CWU", "DHW circulation"), s.dhw_circulation, (v) => this._upd({ dhw_circulation: v })) : nothing}
-          ${s.dhw !== "none" && s.dhw !== "plate_instant" && s.dhw !== "buffer_coil" && s.dhw !== "electric_only" ? this._check(this._t("grzałka elektryczna w bojlerze", "electric heater in tank"), s.dhw_heater, (v) => this._upd({ dhw_heater: v })) : nothing}
+          ${s.dhw !== "none" && s.dhw !== "buffer_coil" && s.dhw !== "electric_only" ? this._check(this._t("cyrkulacja CWU", "DHW circulation"), s.dhw_circulation, (v) => this._updFocus({ dhw_circulation: v }, "dhw_circ", v)) : nothing}
+          ${s.dhw !== "none" && s.dhw !== "plate_instant" && s.dhw !== "buffer_coil" && s.dhw !== "electric_only" ? this._check(this._t("grzałka elektryczna w bojlerze", "electric heater in tank"), s.dhw_heater, (v) => this._updFocus({ dhw_heater: v }, "dhw_heater", v)) : nothing}
         </div>
       </details>
 
-      <details>
+      <details
+        ?open=${this._sec("extra", false)}
+        @toggle=${(e: Event) => this._onToggle("extra", e)}
+      >
         <summary>${this._t("Dodatkowe źródła", "Extra sources")}</summary>
         ${this._select(
           this._t("Kolektory słoneczne", "Solar collectors"),
@@ -2639,10 +3469,11 @@ export class RsBoilerSchematic extends LitElement {
             ["buffer", this._t("na bufor", "to buffer")],
           ],
           (v) =>
-            this._upd({
-              solar: v,
-              dhw: v === "dhw" && s.dhw === "coil_tank" ? "dual_coil_tank" : s.dhw,
-            }),
+            this._updFocus(
+              { solar: v, dhw: v === "dhw" && s.dhw === "coil_tank" ? "dual_coil_tank" : s.dhw },
+              "solar_temp",
+              v !== "none" && s.solar === "none",
+            ),
         )}
         <div class="row2">
           ${this._select(
@@ -2655,7 +3486,12 @@ export class RsBoilerSchematic extends LitElement {
               ["electric", this._t("kocioł elektryczny", "electric boiler")],
               ["gas", this._t("kocioł gazowy", "gas boiler")],
             ],
-            (v) => this._upd({ second_source: v }),
+            (v) =>
+              this._updFocus(
+                { second_source: v },
+                "second_temp",
+                v !== "none" && s.second_source === "none",
+              ),
           )}
           ${
             s.second_source !== "none"
@@ -2674,14 +3510,17 @@ export class RsBoilerSchematic extends LitElement {
         </div>
       </details>
 
-      <details open>
+      <details
+        ?open=${this._sec("circuits", true)}
+        @toggle=${(e: Event) => this._onToggle("circuits", e)}
+      >
         <summary>${this._t("Obiegi grzewcze", "Heating circuits")} (${s.circuits.length})</summary>
         <div class="circ-list">
           ${s.circuits.map(
             (c) =>
               html`<button
                 class="circ-item ${this._selected === `circ:${c.id}` ? "active" : ""}"
-                @click=${() => (this._selected = `circ:${c.id}`)}
+                @click=${() => void this._focus(`circ:${c.id}`)}
               >
                 <strong>${c.name || this._emitterName(c.emitter)}</strong>
                 <span
@@ -2718,6 +3557,19 @@ export class RsBoilerSchematic extends LitElement {
           )}
         </div>
       </details>
+
+      ${(() => {
+        const w = this._configWarnings(s);
+        return w.length
+          ? html`<details
+              ?open=${this._sec("warnings", true)}
+              @toggle=${(e: Event) => this._onToggle("warnings", e)}
+            >
+              <summary>${this._t("Sprawdzenie układu", "System check")} (${w.length})</summary>
+              ${this._renderWarnList(w)}
+            </details>`
+          : nothing;
+      })()}
     </aside>`;
   }
 
@@ -2732,9 +3584,42 @@ export class RsBoilerSchematic extends LitElement {
       : lv.burning
         ? this._t("praca", "running")
         : this._t("postój", "idle");
+    const alarms = this._alarms(lv);
+    const warns = [
+      ...this._liveWarnings(),
+      ...this._configWarnings(s).filter((w) => w.sev !== "info"),
+    ];
+    const crit = warns.filter((w) => w.sev === "critical").length;
+    const collapsed = this._collapsed && !this._editing;
     return html`
-      <div class="wrap ${this._editing ? "editing" : ""} ${this._big ? "big" : ""}">
+      <div
+        class="wrap ${this._editing ? "editing" : ""} ${this._big ? "big" : ""} ${collapsed ? "collapsed" : ""} ${alarms.some((a) => a.cls === "hot") ? "alarm" : ""}"
+      >
         <div class="bar">
+          <button
+            class="icon-btn fold"
+            title=${collapsed ? this._t("Rozwiń schemat", "Expand schematic") : this._t("Zwiń schemat", "Collapse schematic")}
+            aria-expanded=${collapsed ? "false" : "true"}
+            @click=${this._toggleCollapsed}
+            ?disabled=${this._editing}
+          >
+            <ha-icon icon=${collapsed ? "mdi:chevron-right" : "mdi:chevron-down"}></ha-icon>
+          </button>
+          ${alarms.map((a) => html`<span class="chip alarm ${a.cls}" @click=${() => this._onWarn(a.key)}>⚠ ${a.text}</span>`)}
+          ${
+            warns.length
+              ? html`<button
+                  class="chip warnchip ${crit ? "critical" : ""}"
+                  @click=${() => {
+                    this._warnOpen = !this._warnOpen;
+                    if (this._collapsed) this._toggleCollapsed();
+                  }}
+                >
+                  <ha-icon icon="mdi:alert-outline"></ha-icon>${this._t("Ostrzeżenia", "Warnings")}:
+                  ${warns.length}
+                </button>`
+              : nothing
+          }
           <span class="chip ${lv.burning ? "on" : lv.hold ? "hold" : ""}"
             ><span class="dot"></span>${stateTxt}</span
           >
@@ -2770,12 +3655,21 @@ export class RsBoilerSchematic extends LitElement {
                   </button>`
           }
         </div>
-        <div class="body">
-          <div class="canvas">${this._drawDiagram(s, lv)}</div>
-          ${this._editing ? this._renderEditor(s) : nothing}
-        </div>
         ${
-          !this._editing
+          !collapsed && this._warnOpen && warns.length && !this._editing
+            ? html`<div class="warn-panel">${this._renderWarnList(warns)}</div>`
+            : nothing
+        }
+        ${
+          collapsed
+            ? nothing
+            : html`<div class="body">
+                <div class="canvas">${this._drawDiagram(s, lv)}</div>
+                ${this._editing ? this._renderEditor(s) : nothing}
+              </div>`
+        }
+        ${
+          !this._editing && !collapsed
             ? html`<div class="legend">
                 <span><i class="lg hot"></i>${this._t("zasilanie", "supply")}</span>
                 <span><i class="lg cold"></i>${this._t("powrót", "return")}</span>
@@ -3570,6 +4464,236 @@ export class RsBoilerSchematic extends LitElement {
       .cap {
         fill: var(--sch-dim);
       }
+      .wrap.collapsed .bar {
+        border-bottom: none;
+      }
+      .wrap.alarm {
+        border-color: var(--error-color, #db4437);
+        box-shadow: 0 0 0 1px var(--error-color, #db4437);
+      }
+      .icon-btn.fold {
+        border: none;
+        padding: 3px;
+      }
+      .chip.alarm {
+        cursor: pointer;
+        font-weight: 600;
+        animation: pulse-bg 1.2s ease-in-out infinite;
+      }
+      .chip.alarm.hot {
+        background: rgba(229, 57, 53, 0.18);
+        color: var(--error-color, #db4437);
+      }
+      .chip.alarm.cold {
+        background: rgba(30, 136, 229, 0.18);
+        color: #1e88e5;
+        animation-duration: 2s;
+      }
+      .chip.alarm.info {
+        background: rgba(3, 169, 244, 0.12);
+        animation: none;
+      }
+      @keyframes pulse-bg {
+        50% {
+          opacity: 0.55;
+        }
+      }
+      .warnchip {
+        border: none;
+        cursor: pointer;
+        font: inherit;
+        font-size: 12px;
+        background: rgba(255, 152, 0, 0.18);
+      }
+      .warnchip ha-icon {
+        --mdc-icon-size: 14px;
+      }
+      .warnchip.critical {
+        background: rgba(229, 57, 53, 0.18);
+        color: var(--error-color, #db4437);
+      }
+      .warn-panel {
+        padding: 6px 12px;
+        border-bottom: 1px solid var(--divider-color);
+      }
+      .warn-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .warn {
+        display: flex;
+        gap: 8px;
+        align-items: flex-start;
+        font-size: 12px;
+        padding: 5px 8px;
+        border-radius: 8px;
+        background: var(--secondary-background-color);
+      }
+      .warn ha-icon {
+        --mdc-icon-size: 16px;
+        flex-shrink: 0;
+      }
+      .warn.critical {
+        background: rgba(229, 57, 53, 0.14);
+        color: var(--error-color, #db4437);
+      }
+      .warn.warning {
+        background: rgba(255, 152, 0, 0.14);
+      }
+      .warn.link {
+        cursor: pointer;
+      }
+      .warn.link:hover {
+        outline: 1px solid var(--primary-color);
+      }
+      .part {
+        border: 1px solid var(--divider-color);
+        border-radius: 10px;
+        padding: 6px 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .part.slim {
+        flex-direction: row;
+        align-items: flex-start;
+        gap: 6px;
+        padding: 4px 6px;
+      }
+      .part.slim .picker {
+        flex: 1;
+      }
+      .part-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 500;
+        font-size: 12px;
+      }
+      .part-head ha-icon {
+        --mdc-icon-size: 16px;
+        color: var(--secondary-text-color);
+      }
+      .type-box {
+        border-top: 1px dashed var(--divider-color);
+        margin-top: 6px;
+        padding-top: 6px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .el.flash .hit {
+        stroke: var(--primary-color);
+        stroke-width: 3;
+        fill: rgba(var(--rgb-primary-color, 3, 169, 244), 0.12);
+        animation: flash 0.6s ease-in-out 4;
+      }
+      @keyframes flash {
+        50% {
+          fill: rgba(var(--rgb-primary-color, 3, 169, 244), 0.32);
+        }
+      }
+      .alarm-glow {
+        fill: none;
+        stroke-width: 6;
+        animation: pulse 1s ease-in-out infinite;
+      }
+      .alarm-glow.hot {
+        stroke: #e53935;
+        filter: drop-shadow(0 0 8px #e53935);
+      }
+      .alarm-glow.cold {
+        stroke: #42a5f5;
+        filter: drop-shadow(0 0 8px #42a5f5);
+        animation-duration: 1.8s;
+      }
+      .alarm-line {
+        fill: none;
+        stroke-linecap: round;
+        animation: pulse 1s ease-in-out infinite;
+      }
+      .alarm-line.hot {
+        stroke: rgba(229, 57, 53, 0.45);
+      }
+      .alarm-line.cold {
+        stroke: rgba(66, 165, 245, 0.5);
+        animation-duration: 1.8s;
+      }
+      @keyframes pulse {
+        50% {
+          opacity: 0.2;
+        }
+      }
+      .alarm-txt {
+        fill: #e53935 !important;
+      }
+      .cold-txt {
+        fill: #1e88e5 !important;
+      }
+      .ok-txt {
+        fill: #43a047 !important;
+        font-weight: 600;
+      }
+      .warn-txt {
+        fill: #ef6c00 !important;
+      }
+      .sts.open {
+        stroke: #29b6f6;
+        stroke-width: 4;
+        animation: pulse 0.8s ease-in-out infinite;
+      }
+      .sts-water {
+        fill: none;
+        stroke: #29b6f6;
+        stroke-width: 3;
+        stroke-dasharray: 4 6;
+        animation: flow 0.5s linear infinite;
+      }
+      .sts-water.out {
+        stroke: #4fc3f7;
+      }
+      .drop.cond {
+        fill: #90a4ae;
+      }
+      .burnback {
+        animation: burnback 1.4s ease-in infinite;
+      }
+      .burnback.to-left {
+        --dir: -1;
+      }
+      .burnback.to-right {
+        --dir: 1;
+      }
+      @keyframes burnback {
+        from {
+          transform: translateX(0);
+          opacity: 1;
+        }
+        to {
+          transform: translateX(calc(var(--dir) * var(--dist)));
+          opacity: 0.2;
+        }
+      }
+      .pump.blocked .pump-body {
+        stroke: #e53935;
+        fill: rgba(229, 57, 53, 0.12);
+      }
+      .pump-x {
+        stroke: #e53935;
+        stroke-width: 2.5;
+        stroke-linecap: round;
+      }
+      .hp-fan.frosty {
+        fill: #e3f2fd;
+        stroke: #64b5f6;
+      }
+      .spin.reverse {
+        animation-direction: reverse;
+      }
       .emit-hot {
         fill: rgba(255, 112, 67, 0.12);
         stroke: #ff7043;
@@ -3644,7 +4768,13 @@ export class RsBoilerSchematic extends LitElement {
         .flame,
         .smoke,
         .screw.turn,
-        .drop {
+        .drop,
+        .alarm-glow,
+        .alarm-line,
+        .burnback,
+        .sts-water,
+        .chip.alarm,
+        .el.flash .hit {
           animation: none !important;
         }
       }

@@ -51,6 +51,7 @@ import "./settings/rs-settings-notifications";
 import "./settings/rs-settings-learning";
 import "./settings/rs-settings-reset";
 import "./settings/rs-settings-orphans";
+import { trUi } from "../utils/i18n";
 
 /** Compressor groups the backend would reject (no member yet, conflicts), kept for the session. */
 let compressorDrafts: CompressorGroup[] = [];
@@ -441,32 +442,22 @@ export class RsSettings extends LitElement {
 
   private _categoryTitle(id: SettingsCategoryId, fallbackKey: Parameters<typeof localize>[0]): string {
     const l = this.hass.language;
-    const isPl = l.toLowerCase().startsWith("pl");
     if (id === "mold") {
-      return isPl
-        ? "Nawilżanie, pleśń i osuszanie parownika"
-        : "Humidification, mold & evaporator drying";
+      return trUi("Nawilżanie, pleśń i osuszanie parownika", "Humidification, mold & evaporator drying");
     }
     if (id === "compressor") {
-      return isPl
-        ? "Wspólny system (piec, kotłownia, agregat)"
-        : "Shared system (boiler, outdoor unit)";
+      return trUi("Wspólny system (piec, kotłownia, agregat)", "Shared system (boiler, outdoor unit)");
     }
     return localize(fallbackKey, l);
   }
 
   private _categoryIntro(id: SettingsCategoryId, fallbackKey: Parameters<typeof localize>[0]): string {
     const l = this.hass.language;
-    const isPl = l.toLowerCase().startsWith("pl");
     if (id === "mold") {
-      return isPl
-        ? "Globalne ustawienia nawilżania (MPC), ochrony przed pleśnią oraz osuszania parownika klimatyzacji."
-        : "Global humidification (MPC), mold risk protection, and AC evaporator drying settings.";
+      return trUi("Globalne ustawienia nawilżania (MPC), ochrony przed pleśnią oraz osuszania parownika klimatyzacji.", "Global humidification (MPC), mold risk protection, and AC evaporator drying settings.");
     }
     if (id === "compressor") {
-      return isPl
-        ? "Ustawienia pieców i kotłowni (temperatury, tryb, ostrzeżenia) oraz wspólnych grup agregatów i jednostek zewnętrznych."
-        : "Boiler & heat plant settings (temperatures, mode, safety warnings) and shared outdoor unit / compressor groups.";
+      return trUi("Ustawienia pieców i kotłowni (temperatury, tryb, ostrzeżenia) oraz wspólnych grup agregatów i jednostek zewnętrznych.", "Boiler & heat plant settings (temperatures, mode, safety warnings) and shared outdoor unit / compressor groups.");
     }
     return localize(fallbackKey, l);
   }
@@ -780,11 +771,10 @@ export class RsSettings extends LitElement {
         return { text };
       }
       case "mold": {
-        const isPl = l.toLowerCase().startsWith("pl");
         const parts: string[] = [];
         if (this._humidityControlEnabled) {
           parts.push(
-            `${isPl ? "Nawilżanie" : "Humidity"} ${this._defaultHumidityMin}–${this._defaultHumidityMax}%${this._humidityMpcEnabled ? " (MPC)" : ""}`,
+            `${trUi("Nawilżanie", "Humidity")} ${this._defaultHumidityMin}–${this._defaultHumidityMax}%${this._humidityMpcEnabled ? " (MPC)" : ""}`,
           );
         }
         if (this._moldDetectionEnabled) {
@@ -804,7 +794,7 @@ export class RsSettings extends LitElement {
         }
         if (this._coilDryEnabled) {
           parts.push(
-            `${isPl ? "Parownik" : "Coil dry"} ${formatMinutes(this._coilDryMinutes, l)}`,
+            `${trUi("Parownik", "Coil dry")} ${formatMinutes(this._coilDryMinutes, l)}`,
           );
         }
         return parts.length ? { text: parts.join(" · "), on: true } : { text: off, on: false };
@@ -819,15 +809,12 @@ export class RsSettings extends LitElement {
             }
           : { text: off, on: false };
       case "compressor": {
-        const isPl = l.toLowerCase().startsWith("pl");
         const plants = this.heatPlants.length;
         const groups = this._compressorGroups.length;
         const parts: string[] = [];
         if (plants > 0) {
           parts.push(
-            isPl
-              ? `${count(plants)} ${plants === 1 ? "piec / źródło" : "piece / źródła"}`
-              : `${count(plants)} ${plants === 1 ? "boiler / plant" : "boilers / plants"}`,
+            trUi(`${count(plants)} ${plants === 1 ? "piec / źródło" : "piece / źródła"}`, `${count(plants)} ${plants === 1 ? "boiler / plant" : "boilers / plants"}`),
           );
         }
         if (groups > 0) {

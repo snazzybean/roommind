@@ -17,6 +17,7 @@ import "../shared/rs-list-card";
 import "../shared/rs-stat-tile";
 import "../shared/rs-hint-chip";
 import "../shared/rs-info-icon";
+import { tr } from "../../utils/i18n";
 
 const MIN_BOILER_OBS = 15;
 const MIN_BOILER_HEAT = 6;
@@ -54,7 +55,7 @@ export class RsAnalyticsBoilerModel extends LitElement {
   }
 
   private _t(pl: string, en: string): string {
-    return this._isPl ? pl : en;
+    return tr(this.hass?.language, pl, en);
   }
 
   render() {

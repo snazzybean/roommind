@@ -27,6 +27,7 @@ import { formStyles } from "../../styles/form-styles";
 import { formatTempLocale, tempUnit, toCelsius } from "../../utils/temperature";
 import { alertStyles } from "../../styles/tokens";
 import { RsSettingsBase } from "./rs-settings-base";
+import { tr } from "../../utils/i18n";
 
 /**
  * Why a group cannot be saved yet, mirroring the backend checks of settings/save: a group needs a
@@ -70,7 +71,7 @@ export class RsSettingsCompressor extends RsSettingsBase {
   }
 
   private _t(pl: string, en: string): string {
-    return this._isPl ? pl : en;
+    return tr(this.hass?.language, pl, en);
   }
 
   static styles = [

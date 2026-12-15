@@ -12,6 +12,7 @@ import { tokens } from "../../styles/tokens";
 import { dashboardStyles } from "./dashboard-styles";
 import "./rs-room-card";
 import "../shared/rs-pill";
+import { tr } from "../../utils/i18n";
 
 export interface HouseSummary {
   vacationActive: boolean;
@@ -51,7 +52,7 @@ export class RsDashboard extends LitElement {
   }
 
   private _t(pl: string, en: string): string {
-    return this._isPl ? pl : en;
+    return tr(this.hass?.language, pl, en);
   }
 
   render() {

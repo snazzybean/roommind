@@ -17,6 +17,7 @@ import {
 import "../shared/rs-info-icon";
 import "../shared/rs-stepper";
 import "../shared/rs-list-row";
+import { tr } from "../../utils/i18n";
 
 /**
  * Comfort and eco targets of a room (content of the temperatures & humidifier dialog): a level each,
@@ -74,7 +75,7 @@ export class RsTargetTemps extends LitElement {
   }
 
   private _t(pl: string, en: string): string {
-    return this._isPl ? pl : en;
+    return tr(this.hass?.language, pl, en);
   }
 
   render() {

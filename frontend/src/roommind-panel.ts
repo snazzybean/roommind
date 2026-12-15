@@ -31,6 +31,7 @@ import "./components/schedule/rs-schedule-editor";
 import "./components/schedule/rs-schedule-overview";
 import type { RsScheduleEditor } from "./components/schedule/rs-schedule-editor";
 import "./components/shared/rs-icon-button";
+import { tr } from "./utils/i18n";
 
 type TabId = "areas" | "heat_plants" | "analytics" | "schedules" | "settings";
 
@@ -371,7 +372,7 @@ export class RoomMindPanel extends LitElement {
 
     const tabLabels: Record<TabId, string> = {
       areas: localize("panel.tab.rooms", l),
-      heat_plants: l.toLowerCase().startsWith("pl") ? "Źródła ciepła" : "Heat Sources",
+      heat_plants: tr(l, "Źródła ciepła", "Heat Sources"),
       analytics: localize("tabs.analytics", l),
       schedules: localize("panel.tab.schedules", l),
       settings: localize("panel.tab.settings", l),
