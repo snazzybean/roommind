@@ -4,7 +4,7 @@ Zmiany względem oryginalnego [snazzybean/roommind](https://github.com/snazzybea
 przy wersji 2.0.1 (22.11.2026) i jest scalony z oryginałem do 13.12.2026 (`1cc1c41`, 2.2.0), więc wszystko
 poniżej dochodzi do aktualnego oryginału. English: [CHANGELOG.md](../../CHANGELOG.md).
 
-Wersje forka 2.1.0–2.7.0 były numerowane osobno i nie odpowiadają numerom oryginału.
+Ta gałąź ma wersję 3.0.0-beta.1, podgląd nowej głównej wersji do przeglądu. Wersje forka 2.1.0–2.7.0 były numerowane osobno i nie odpowiadają numerom oryginału.
 
 ## Źródła ciepła i kotłownia
 

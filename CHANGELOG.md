@@ -4,7 +4,7 @@ Changes against the original [snazzybean/roommind](https://github.com/snazzybean
 branched off at 2.0.1 (22 Nov 2026) and is merged with the original up to 13 Dec 2026 (`1cc1c41`, 2.2.0), so
 everything below comes on top of the current original. Polish: [docs/pl/ZMIANY.md](docs/pl/ZMIANY.md).
 
-Fork releases were numbered 2.1.0–2.7.0 on their own; they do not match the original's version numbers.
+This branch is versioned 3.0.0-beta.1, a preview of a new major version for review. Fork releases were numbered 2.1.0–2.7.0 on their own; they do not match the original's version numbers.
 
 ## Heat sources and the boiler room
 
