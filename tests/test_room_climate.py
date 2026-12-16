@@ -263,8 +263,27 @@ def test_extra_attributes(setup):
         "occupancy_vacant": False,
         "vacation": True,
         "price_level": None,
+        "heating_power": 0,
+        "device_setpoint": None,
     }
     assert entity.current_humidity == 55.0
+
+
+@pytest.mark.parametrize(
+    ("live", "power", "setpoint"),
+    [
+        (_live(mode="heating", heating_power=65, device_setpoint=23.5), 65, 23.5),
+        (_live(mode="cooling", heating_power=40, device_setpoint=22.0), 40, 22.0),
+        (_live(mode="idle", heating_power=0, device_setpoint=None), 0, None),
+        ({}, 0, None),
+    ],
+    ids=["heating", "cooling", "idle", "no_live_data"],
+)
+def test_heating_power_and_device_setpoint_attributes(setup, live, power, setpoint):
+    make, *_ = setup
+    attrs = make(live=live).extra_state_attributes
+    assert attrs["heating_power"] == power
+    assert attrs["device_setpoint"] == setpoint
 
 
 @pytest.mark.asyncio
