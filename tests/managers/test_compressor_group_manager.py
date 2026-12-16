@@ -601,13 +601,20 @@ class TestMasterStartDelayAndRunOn:
                     "master_entity": "climate.boiler",
                     "min_rooms": 2,
                     "on_temperature": 60,
+                    "on_temperature_mode": "dynamic",
                     "off_temperature": 10,
                     "off_mode": "temperature",
                 }
             ]
         )
         cfg = mgr.get_groups()["g1"]
-        assert (cfg.min_rooms, cfg.on_temperature, cfg.off_temperature, cfg.off_mode) == (2, 60, 10, "temperature")
+        assert (cfg.min_rooms, cfg.on_temperature, cfg.on_temperature_mode, cfg.off_temperature, cfg.off_mode) == (
+            2,
+            60,
+            "dynamic",
+            10,
+            "temperature",
+        )
         assert cfg.master_domain == "climate"
 
 
