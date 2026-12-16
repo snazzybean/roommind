@@ -476,13 +476,17 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
     device's own setpoint does not (it dropped the value), so the device cannot heat.
     ``restarts_10min``: commanded runs that start within 10 min of the previous run's end
     (a stop RoomMind took back right away).
+    ``at_max_h``: the device's own setpoint sits at its max_temp (an integration's boost
+    preset, #562); RoomMind's proportional boost stays a step below it.
     """
     cmds = [c for c in run.commands if c["entity_id"] == eid]
     lost_h = 0.0
+    at_max_h = 0.0
     sent_i = -1
     spec = next(d for d in run.scenario.all_devices() if d.entity_id == eid)
     numbers = set(spec.valve_numbers().values())
     unit_f = str(spec.capabilities.get("unit", "C")).upper() == "F"
+    max_temp = spec.capabilities.get("max_temp")
     sent_temps = [
         (c["t"], float(c["data"]["temperature"]))
         for c in cmds
@@ -514,6 +518,8 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
                 to_c = (lambda v: (v - 32.0) * 5.0 / 9.0) if unit_f else (lambda v: v)
                 if to_c(sent_temps[sent_i][1]) > room_t and to_c(float(d["target"])) <= room_t:
                     lost_h += dt_h
+            if d.get("target") is not None and max_temp is not None and float(d["target"]) >= max_temp:
+                at_max_h += dt_h
             electric_wh += d["electric_w"] * dt_h
             heat_wh += d["heat_w"] * dt_h
             if d["active"]:
@@ -545,6 +551,7 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
         "valve_travel_per_day": round(travel / days, 2) if travel is not None else None,
         "valve_commands_per_hour": round(len(valve_cmds) / duration_h, 2) if numbers else None,
         "setpoint_lost_h": round(lost_h, 2),
+        "at_max_h": round(at_max_h, 2),
     }
 
 

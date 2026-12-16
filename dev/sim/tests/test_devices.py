@@ -475,3 +475,17 @@ def test_demand_controlled_supply_follows_the_most_open_valve_251():
 def test_supply_sensor_needs_a_boiler_251():
     with pytest.raises(ValueError, match="boiler"):
         world({"r": {"devices": [], "sensors": {"supply": {"entity_id": "sensor.flow", "device": "climate.none"}}}})
+
+
+def test_netatmo_heat_is_a_boost_and_a_setpoint_manual_562():
+    w, d = _one("netatmo_valve")
+    assert d.spec.capabilities["integration"] == "netatmo"
+    d.call("set_temperature", {"temperature": 21}, w.now)
+    assert (d.state(w.now), d.target) == ("auto", 21)
+    d.call("set_hvac_mode", {"hvac_mode": "heat"}, w.now)
+    d.call("set_temperature", {"temperature": 21, "hvac_mode": "heat"}, w.now)
+    assert (d.state(w.now), d.target) == ("auto", 21)
+    run(w, 90)
+    assert (d.state(w.now), d.target) == ("heat", 30)
+    d.call("set_temperature", {"temperature": 20}, w.now)
+    assert (d.state(w.now), d.target) == ("auto", 20)
