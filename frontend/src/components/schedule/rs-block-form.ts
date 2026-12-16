@@ -32,10 +32,12 @@ import { formatMinuteOfDay, timeLocale } from "../../utils/time-format";
 import "../shared/rs-segmented";
 import "../shared/rs-stepper";
 import "../shared/rs-number-field";
+import { trUi } from "../../utils/i18n";
 
 export interface BlockTempChange {
   heat?: number;
   cool?: number;
+  humidify?: number | null;
 }
 
 /**
@@ -71,6 +73,8 @@ export class RsBlockForm extends LitElement {
   @property({ type: String }) public blockKey = "";
   /** Block of a cover schedule: position instead of temperature. */
   @property({ type: Boolean }) public cover = false;
+  /** Optional schedule kind hint ("climate" | "ac" | "humidity" | "ventilation" | "cover" | ""). */
+  @property({ type: String }) public scheduleKind = "";
   /** Every room uses the cover schedule only to allow shading: the position does not count. */
   @property({ type: Boolean }) public gateOnly = false;
   /** What the block's pre-heat choice controls in the rooms using it; "" hides it (no room starts early). */
@@ -81,6 +85,8 @@ export class RsBlockForm extends LitElement {
   @state() private _own = false;
   @state() private _heat = 21;
   @state() private _cool = 24;
+  @state() private _humMode: "comfort" | "own" | "off" = "comfort";
+  @state() private _humidify = 45;
   @state() private _position: number = COVER_CLOSED;
   @state() private _preheat: BlockPreheat = "room";
   /** Lead limit shown for "limit", kept while switching between the choices. */
@@ -193,6 +199,16 @@ export class RsBlockForm extends LitElement {
     this._own = !usesComfort(this.block);
     this._heat = t.heat ?? t.single ?? this.defaults.heat;
     this._cool = t.cool ?? t.single ?? this.defaults.cool;
+    if (t.humidify === 0) {
+      this._humMode = "off";
+      this._humidify = 45;
+    } else if (t.humidify !== undefined) {
+      this._humMode = "own";
+      this._humidify = t.humidify;
+    } else {
+      this._humMode = "comfort";
+      this._humidify = 45;
+    }
     this._position = blockPosition(this.block) ?? COVER_CLOSED;
     this._preheat = blockPreheat(this.block);
     this._preheatMinutes =
@@ -258,19 +274,102 @@ export class RsBlockForm extends LitElement {
 
   private _renderTemperature() {
     const l = this.hass.language;
-    return html`<div class="section">
-      <p class="section-title" id="temp-title">${localize("schedule_editor.temperature", l)}</p>
-      <rs-segmented
-        .label=${localize("schedule_editor.temperature", l)}
-        .options=${[
-          { value: "comfort", label: localize("override.comfort", l), icon: "mdi:sofa" },
-          { value: "own", label: localize("schedule_editor.own", l), icon: "mdi:thermometer" },
-        ]}
-        .value=${this._own ? "own" : "comfort"}
-        @value-changed=${this._onKind}
-      ></rs-segmented>
-      ${this._own ? this._renderOwn() : html`<p class="hint">${this._comfortHint()}</p>`}
-    </div>`;
+    if (this.scheduleKind === "ventilation") {
+      return html`<div class="section">
+        <p class="section-title">
+          ${trUi("Wentylacja w tym przedziale godzin", "Ventilation in this time block")}
+        </p>
+        <p class="hint">
+          ${trUi("W tym przedziale harmonogram wentylacji jest AKTYWNY (tryb wymuszony włącza wentylację; tryb bramki zezwala na pracę przy złej jakości powietrza).", "During this time block the ventilation schedule is ACTIVE (force mode runs ventilation; gate mode permits ventilation when air quality is bad).")}
+        </p>
+      </div>`;
+    }
+    const showTemp = this.scheduleKind !== "humidity";
+    const showHumidity = this.scheduleKind !== "ac";
+    return html`${
+      showTemp
+        ? html`<div class="section">
+            <p class="section-title" id="temp-title">
+              ${
+                this.scheduleKind === "ac"
+                  ? trUi("Temperatura chłodzenia (AC)", "AC Cooling Temperature")
+                  : localize("schedule_editor.temperature", l)
+              }
+            </p>
+            <rs-segmented
+              .label=${localize("schedule_editor.temperature", l)}
+              .options=${[
+                { value: "comfort", label: localize("override.comfort", l), icon: "mdi:sofa" },
+                {
+                  value: "own",
+                  label: localize("schedule_editor.own", l),
+                  icon: "mdi:thermometer",
+                },
+              ]}
+              .value=${this._own ? "own" : "comfort"}
+              @value-changed=${this._onKind}
+            ></rs-segmented>
+            ${this._own ? this._renderOwn() : html`<p class="hint">${this._comfortHint()}</p>`}
+          </div>`
+        : nothing
+    }
+    ${
+      showHumidity
+        ? html`<div class="section">
+            <p class="section-title">
+              ${trUi("Nawilżacz w tym przedziale godzin", "Humidifier in this time block")}
+            </p>
+            <rs-segmented
+              .label=${trUi("Nawilżacz", "Humidifier")}
+              .options=${[
+                {
+                  value: "comfort",
+                  label: localize("override.comfort", l),
+                  icon: "mdi:air-humidifier",
+                },
+                {
+                  value: "own",
+                  label: localize("schedule_editor.own", l),
+                  icon: "mdi:water-percent",
+                },
+                {
+                  value: "off",
+                  label: trUi("Wyłączony", "Off"),
+                  icon: "mdi:air-humidifier-off",
+                },
+              ]}
+              .value=${this._humMode}
+              @value-changed=${this._onHumKind}
+            ></rs-segmented>
+            ${
+              this._humMode === "own"
+                ? html`<div class="temp-row cool">
+                    <span>
+                      <ha-icon icon="mdi:air-humidifier" aria-hidden="true"></ha-icon>
+                      ${trUi("Nawilżaj poniżej", "Humidify below")}
+                    </span>
+                    <rs-stepper
+                      .language=${l}
+                      .label=${trUi("Nawilżaj poniżej", "Humidify below")}
+                      .value=${this._humidify}
+                      .min=${25}
+                      .max=${75}
+                      .step=${1}
+                      .editable=${true}
+                      unit="%"
+                      @value-changed=${(e: CustomEvent<{ value: number }>) =>
+                        this._onHumValue(e.detail.value)}
+                    ></rs-stepper>
+                  </div>`
+                : this._humMode === "off"
+                  ? html`<p class="hint">
+                      ${trUi("Nawilżacz będzie całkowicie wyłączony w tych godzinach (np. w nocy).", "The humidifier will stay off during these hours (e.g. at night).")}
+                    </p>`
+                  : nothing
+            }
+          </div>`
+        : nothing
+    }`;
   }
 
   private _renderPreheat() {
@@ -452,6 +551,18 @@ export class RsBlockForm extends LitElement {
           }
         : null,
     });
+  }
+
+  private _onHumKind(e: CustomEvent<{ value: string }>) {
+    const mode = e.detail.value as "comfort" | "own" | "off";
+    this._humMode = mode;
+    const humidify = mode === "comfort" ? null : mode === "off" ? 0 : this._humidify;
+    this._fire("block-temps", { temps: { humidify } });
+  }
+
+  private _onHumValue(v: number) {
+    this._humidify = v;
+    this._fire("block-temps", { temps: { humidify: v } });
   }
 
   private _onTemp(side: "heat" | "cool", v: number) {

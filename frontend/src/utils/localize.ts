@@ -1,13 +1,24 @@
+/// <reference types="vite/client" />
 import en from "../locales/en.json";
-import de from "../locales/de.json";
-import fr from "../locales/fr.json";
-import it from "../locales/it.json";
-import es from "../locales/es.json";
-import pl from "../locales/pl.json";
 
 export type TranslationKey = keyof typeof en;
 
-const translations: Record<string, Record<string, string>> = { en, de, fr, it, es, pl };
+/**
+ * Every `src/locales/<lang>.json` is picked up automatically: adding a language is adding one
+ * file (copy en.json, translate the values). Keys missing in it fall back to English.
+ */
+const modules = import.meta.glob("../locales/*.json", { eager: true, import: "default" }) as Record<
+  string,
+  Record<string, string>
+>;
+const translations: Record<string, Record<string, string>> = { en };
+for (const [path, dict] of Object.entries(modules)) {
+  const lang = (path.split("/").pop() ?? "").replace(/\.json$/, "").toLowerCase();
+  if (lang) translations[lang] = dict;
+}
+
+/** Language codes with a translation file. */
+export const availableLanguages = (): string[] => Object.keys(translations);
 
 /**
  * HA profile language once the frontend is connected, else the browser language. For
@@ -28,7 +39,8 @@ export function localize(
   language: string,
   params?: Record<string, string | number>,
 ): string {
-  const lang = translations[language] ?? translations[language.split("-")[0]] ?? translations.en;
+  const code = (language || "en").toLowerCase();
+  const lang = translations[code] ?? translations[code.split("-")[0]] ?? translations.en;
   let result = lang[key] ?? translations.en[key] ?? key;
 
   if (params) {

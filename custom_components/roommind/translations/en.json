@@ -80,6 +80,42 @@
           "description": "Hold until the active schedule changes next. Without a schedule it holds until changed, a schedule that cannot be read ends it after 6 hours."
         }
       }
+    },
+    "log_heat_plant_fuel": {
+      "name": "Log heat source fuel",
+      "description": "Adds a fuel refill to the hopper or fireplace (refill) or records fuel burned by hand (burned), in kilograms. Handy for an NFC tag or a button in the boiler room.",
+      "fields": {
+        "plant_id": {
+          "name": "Heat source ID",
+          "description": "ID of the boiler or fireplace. Empty: the first solid-fuel source."
+        },
+        "kg": {
+          "name": "Fuel (kg)",
+          "description": "Fuel in kilograms, e.g. 25 for one bag of pellets."
+        },
+        "mode": {
+          "name": "Mode",
+          "description": "Refill adds to the stock and clears the refill alert; burned adds to use, energy, cost, ash and chimney counters."
+        }
+      }
+    },
+    "confirm_heat_plant_maintenance": {
+      "name": "Confirm heat source maintenance",
+      "description": "Confirms a maintenance task (refill, ash emptied, chimney cleaned), resets its counter and closes the open notification.",
+      "fields": {
+        "plant_id": {
+          "name": "Heat source ID",
+          "description": "ID of the boiler or fireplace. Empty: the first solid-fuel source."
+        },
+        "action": {
+          "name": "Task done",
+          "description": "Which maintenance task was done."
+        },
+        "kg": {
+          "name": "Refilled fuel (kg)",
+          "description": "Only for refill. Empty: the hopper is full."
+        }
+      }
     }
   },
   "selector": {
@@ -87,6 +123,19 @@
       "options": {
         "comfort": "Comfort",
         "eco": "Eco"
+      }
+    },
+    "fuel_log_mode": {
+      "options": {
+        "refill": "Refill (added to the hopper)",
+        "burned": "Burned fuel"
+      }
+    },
+    "maintenance_action": {
+      "options": {
+        "refill": "Fuel refilled",
+        "ash_cleaned": "Ash emptied",
+        "chimney_cleaned": "Chimney cleaned"
       }
     }
   }

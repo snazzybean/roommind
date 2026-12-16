@@ -80,6 +80,42 @@
           "description": "Obowiązuje do następnej zmiany aktywnego harmonogramu. Bez harmonogramu obowiązuje do zmiany, a harmonogram, którego nie można odczytać, kończy je po 6 godzinach."
         }
       }
+    },
+    "log_heat_plant_fuel": {
+      "name": "Zapisz opał źródła ciepła",
+      "description": "Dodaje zasyp opału do zasobnika lub kominka (refill) albo zapisuje ręcznie spaloną ilość (burned), w kilogramach. Przydatne z tagiem NFC lub przyciskiem w kotłowni.",
+      "fields": {
+        "plant_id": {
+          "name": "ID źródła ciepła",
+          "description": "ID kotła lub kominka. Puste: pierwsze źródło na paliwo stałe."
+        },
+        "kg": {
+          "name": "Opał (kg)",
+          "description": "Ilość opału w kilogramach, np. 25 dla worka pelletu."
+        },
+        "mode": {
+          "name": "Tryb",
+          "description": "Zasyp zwiększa zapas i kasuje alert dołożenia; spalone dolicza się do zużycia, energii, kosztu, popiołu i komina."
+        }
+      }
+    },
+    "confirm_heat_plant_maintenance": {
+      "name": "Potwierdź obsługę źródła ciepła",
+      "description": "Potwierdza czynność obsługową (zasyp, opróżnienie popielnika, czyszczenie komina), zeruje jej licznik i zamyka powiadomienie.",
+      "fields": {
+        "plant_id": {
+          "name": "ID źródła ciepła",
+          "description": "ID kotła lub kominka. Puste: pierwsze źródło na paliwo stałe."
+        },
+        "action": {
+          "name": "Wykonana czynność",
+          "description": "Która czynność obsługowa została wykonana."
+        },
+        "kg": {
+          "name": "Zasypany opał (kg)",
+          "description": "Tylko dla zasypu. Puste: zasobnik pełny."
+        }
+      }
     }
   },
   "selector": {
@@ -87,6 +123,19 @@
       "options": {
         "comfort": "Komfort",
         "eco": "Eco"
+      }
+    },
+    "fuel_log_mode": {
+      "options": {
+        "refill": "Zasyp (dodane do zasobnika)",
+        "burned": "Spalony opał"
+      }
+    },
+    "maintenance_action": {
+      "options": {
+        "refill": "Dołożono opał",
+        "ash_cleaned": "Opróżniono popielnik",
+        "chimney_cleaned": "Wyczyszczono komin"
       }
     }
   }

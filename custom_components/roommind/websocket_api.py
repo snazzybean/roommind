@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from typing import TYPE_CHECKING
@@ -24,6 +25,7 @@ from .const import (
     DOMAIN,
     HUMIDITY_DEVICE_DOMAINS,
     HUMIDITY_LIMIT_GAP,
+    HUMIDITY_MODES,
     MASTER_ENTITY_DOMAINS,
     MASTER_OFF_MODE_OFF,
     MASTER_OFF_MODES,
@@ -34,7 +36,9 @@ from .const import (
     MAX_MASTER_DELAY_S,
     MAX_MASTER_TEMPERATURE,
     MAX_OVERRIDE_DURATION_MINUTES,
+    MAX_PM_THRESHOLD,
     MAX_PRICE_SHIFT_K,
+    MAX_TARGET_HUMIDITY,
     MAX_TARGET_TEMP,
     MIN_CO2_THRESHOLD,
     MIN_HUMIDITY_MAX,
@@ -42,6 +46,8 @@ from .const import (
     MIN_MASTER_TEMPERATURE,
     MIN_OCCUPANCY_ECO_DELAY_MINUTES,
     MIN_OVERRIDE_DURATION_MINUTES,
+    MIN_PM_THRESHOLD,
+    MIN_TARGET_HUMIDITY,
     MIN_TARGET_TEMP,
     OVERRIDE_CUSTOM,
     OVERRIDE_DURATION_MODES,
@@ -52,11 +58,13 @@ from .const import (
     is_override_suppressed,
 )
 from .control.direct_valve import async_release_valve
+from .managers.heat_plant_manager import BOILER_MODES, FUEL_TYPES, HEAT_PLANT_TYPES, HeatPlantConfig
 from .services.analytics_service import (
     _compute_target_forecast,  # noqa: F401 - re-exported for tests
     _csv_to_points,  # noqa: F401 - re-exported for tests
     _safe_float,  # noqa: F401 - re-exported for tests
     build_analytics_data,
+    build_heat_plants_analytics_data,
 )
 from .utils.area_utils import REST_SWITCHED_OFF, ha_floor_order, rooms_with_area, rooms_without_area
 from .utils.device_utils import (
@@ -201,9 +209,27 @@ _ROOM_SAVE_FIELDS = (
     "co2_threshold",
     "voc_sensor",
     "voc_threshold",
+    "pm25_sensor",
+    "pm25_threshold",
+    "pm10_sensor",
+    "pm10_threshold",
+    "pm1_sensor",
+    "pm1_threshold",
     "ventilation_entity",
     "humidity_max",
     "humidity_min",
+    "humidity_mode",
+    "comfort_humidify",
+    "comfort_dehumidify",
+    "eco_humidify",
+    "eco_dehumidify",
+    "away_humidify",
+    "away_dehumidify",
+    "prehumidify_enabled",
+    "humidifier_setpoint_mode",
+    "humidifier_setpoint_offset",
+    "dehumidifier_setpoint_mode",
+    "dehumidifier_setpoint_offset",
     "dehumidifier_entity",
     "humidifier_entity",
     "solar_sensor",
@@ -214,10 +240,18 @@ _ROOM_SAVE_FIELDS = (
     "override_duration_minutes",
     "mold_enabled",
     "mold_prevention_intensity",
+    "humidity_schedules",
+    "humidity_schedule_selector_entity",
+    "ac_schedules",
+    "ac_schedule_selector_entity",
+    "ventilation_schedules",
+    "ventilation_schedule_selector_entity",
+    "ventilation_schedule_mode",
 )
 
 # Same limits as the room climate entity; also turns away nan/inf
 _TARGET_TEMP = vol.All(vol.Coerce(float), vol.Range(min=MIN_TARGET_TEMP, max=MAX_TARGET_TEMP))
+_TARGET_HUMIDITY = vol.All(vol.Coerce(float), vol.Range(min=MIN_TARGET_HUMIDITY, max=MAX_TARGET_HUMIDITY))
 
 # What the dashboard card saves; the only room fields a non-admin may send
 _USER_ROOM_FIELDS = frozenset(
@@ -228,6 +262,13 @@ _USER_ROOM_FIELDS = frozenset(
         "comfort_cool",
         "eco_heat",
         "eco_cool",
+        "comfort_humidify",
+        "comfort_dehumidify",
+        "eco_humidify",
+        "eco_dehumidify",
+        "humidity_min",
+        "humidity_max",
+        "humidity_mode",
         "climate_mode",
         "climate_control_enabled",
     }
@@ -276,10 +317,20 @@ _SETTINGS_SAVE_FIELDS = (
     "mold_prevention_intensity",
     "mold_prevention_notify_enabled",
     "mold_prevention_notify_targets",
+    "humidity_control_enabled",
+    "humidity_mpc_enabled",
+    "default_humidity_min",
+    "default_humidity_max",
+    "humidity_alerts_enabled",
+    "heat_plant_notifications_enabled",
+    "heat_plant_notification_targets",
+    "heat_plant_notification_cooldown",
     "room_order",
     "group_by_floor",
+    "entity_filter",
     "floor_order",
     "compressor_groups",
+    "heat_plants",
 )
 
 
@@ -310,6 +361,9 @@ def _validate_no_own_entities(config: dict, own_prefix: str) -> str | None:
         "humidity_sensor",
         "co2_sensor",
         "voc_sensor",
+        "pm25_sensor",
+        "pm10_sensor",
+        "pm1_sensor",
         "ventilation_entity",
         *_HUMIDITY_DEVICE_FIELDS,
         "solar_sensor",
@@ -337,7 +391,12 @@ def _validate_humidity_control(
     device class is only checked for a field sent now, so a device that reports its class
     later never blocks other saves of the room.
     """
-    low, high = room.get("humidity_min"), room.get("humidity_max")
+    low = room.get("comfort_humidify") if "comfort_humidify" in changed else room.get("humidity_min")
+    if low is None:
+        low = room.get("comfort_humidify")
+    high = room.get("comfort_dehumidify") if "comfort_dehumidify" in changed else room.get("humidity_max")
+    if high is None:
+        high = room.get("comfort_dehumidify")
     if low is not None and high is not None and high - low < HUMIDITY_LIMIT_GAP:
         return (
             websocket_api.ERR_INVALID_FORMAT,
@@ -376,6 +435,23 @@ def _validate_no_duplicate_devices(config: dict) -> str | None:
 # ---------------------------------------------------------------------------
 # List rooms
 # ---------------------------------------------------------------------------
+
+
+_SCHEMATIC_MAX_BYTES = 32_000
+
+
+def _validate_schematic(value: dict) -> dict:
+    """Keep the stored schematic small and JSON-plain (it is only drawn by the panel)."""
+    try:
+        encoded = json.dumps(value)
+    except (TypeError, ValueError) as err:
+        raise vol.Invalid("schematic must be JSON serialisable") from err
+    if len(encoded) > _SCHEMATIC_MAX_BYTES:
+        raise vol.Invalid("schematic too large")
+    circuits = value.get("circuits")
+    if circuits is not None and (not isinstance(circuits, list) or len(circuits) > 24):
+        raise vol.Invalid("schematic.circuits must be a list of at most 24 circuits")
+    return value
 
 
 @websocket_api.websocket_command({vol.Required("type"): "roommind/rooms/list"})
@@ -439,6 +515,9 @@ async def websocket_list_rooms(
             "target_reason": live.get("target_reason", ""),
             "co2": live.get("co2"),
             "voc": live.get("voc"),
+            "pm25": live.get("pm25"),
+            "pm10": live.get("pm10"),
+            "pm1": live.get("pm1"),
             "air_quality_bad": live.get("air_quality_bad", False),
             "air_quality_reason": live.get("air_quality_reason"),
             "ventilation_active": live.get("ventilation_active", False),
@@ -452,6 +531,15 @@ async def websocket_list_rooms(
             "dehumidifier_active": live.get("dehumidifier_active", False),
             "ac_dry_active": live.get("ac_dry_active", False),
             "humidifier_active": live.get("humidifier_active", False),
+            "humidify_target": live.get("humidify_target"),
+            "dehumidify_target": live.get("dehumidify_target"),
+            "target_humidity": live.get("target_humidity"),
+            "humidity_action": live.get("humidity_action", "idle"),
+            "humidifying_power": live.get("humidifying_power", 0),
+            "humidity_device_setpoint": live.get("humidity_device_setpoint"),
+            "humidity_mpc_active": live.get("humidity_mpc_active", False),
+            "humidity_confidence": live.get("humidity_confidence"),
+            "prehumidify": live.get("prehumidify", False),
             # Sun sensor (#303): kind (irradiance/illuminance/percent) and learning/active/unavailable/unsupported
             "solar_sensor": live.get("solar_sensor"),
             "mold_risk_level": live.get("mold_risk_level", "ok"),
@@ -511,6 +599,7 @@ async def websocket_list_rooms(
             "hidden_rooms": settings.get("hidden_rooms", []),
             "room_order": settings.get("room_order", []),
             "group_by_floor": settings.get("group_by_floor", False),
+            "entity_filter": settings.get("entity_filter"),
             "floor_order": settings.get("floor_order", []),
             "ha_floor_order": ha_floor_order(hass),
             "control_mode": settings.get("control_mode", DEFAULT_CONTROL_MODE),
@@ -538,6 +627,8 @@ async def websocket_list_rooms(
             "mold_detection_enabled": settings.get("mold_detection_enabled", False),
             "mold_prevention_enabled": settings.get("mold_prevention_enabled", False),
             "mold_prevention_intensity": settings.get("mold_prevention_intensity", "medium"),
+            "heat_plants": settings.get("heat_plants", []),
+            "heat_plants_live": coordinator.heat_plants_live if coordinator else {},
         },
     )
 
@@ -658,6 +749,18 @@ async def websocket_list_rooms(
         vol.Optional("solar_sensor"): str,
         # In the sensor's own unit (index, ppb, µg/m³); None = the reading is shown, not judged
         vol.Optional("voc_threshold"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0.001, max=1e6))),
+        vol.Optional("pm25_sensor"): str,
+        vol.Optional("pm25_threshold"): vol.Any(
+            None, vol.All(vol.Coerce(float), vol.Range(min=MIN_PM_THRESHOLD, max=MAX_PM_THRESHOLD))
+        ),
+        vol.Optional("pm10_sensor"): str,
+        vol.Optional("pm10_threshold"): vol.Any(
+            None, vol.All(vol.Coerce(float), vol.Range(min=MIN_PM_THRESHOLD, max=MAX_PM_THRESHOLD))
+        ),
+        vol.Optional("pm1_sensor"): str,
+        vol.Optional("pm1_threshold"): vol.Any(
+            None, vol.All(vol.Coerce(float), vol.Range(min=MIN_PM_THRESHOLD, max=MAX_PM_THRESHOLD))
+        ),
         vol.Optional("ventilation_entity"): vol.Any(
             "", vol.All(str, vol.Match(rf"^({'|'.join(VENTILATION_DOMAINS)})\.[a-z0-9_]+$"))
         ),
@@ -667,6 +770,22 @@ async def websocket_list_rooms(
         vol.Optional("humidity_min"): vol.Any(
             None, vol.All(vol.Coerce(float), vol.Range(min=MIN_HUMIDITY_MIN, max=MAX_HUMIDITY_MIN))
         ),
+        vol.Optional("humidity_mode"): vol.In(HUMIDITY_MODES),
+        vol.Optional("comfort_humidify"): vol.Any(
+            None, vol.All(vol.Coerce(float), vol.Range(min=MIN_HUMIDITY_MIN, max=MAX_HUMIDITY_MIN))
+        ),
+        vol.Optional("comfort_dehumidify"): vol.Any(
+            None, vol.All(vol.Coerce(float), vol.Range(min=MIN_HUMIDITY_MAX, max=MAX_HUMIDITY_MAX))
+        ),
+        vol.Optional("eco_humidify"): vol.Any(None, _TARGET_HUMIDITY),
+        vol.Optional("eco_dehumidify"): vol.Any(None, _TARGET_HUMIDITY),
+        vol.Optional("away_humidify"): vol.Any(None, _TARGET_HUMIDITY),
+        vol.Optional("away_dehumidify"): vol.Any(None, _TARGET_HUMIDITY),
+        vol.Optional("prehumidify_enabled"): bool,
+        vol.Optional("humidifier_setpoint_mode"): vol.In(["proportional", "direct"]),
+        vol.Optional("humidifier_setpoint_offset"): vol.All(vol.Coerce(float), vol.Range(min=-20.0, max=20.0)),
+        vol.Optional("dehumidifier_setpoint_mode"): vol.In(["proportional", "direct"]),
+        vol.Optional("dehumidifier_setpoint_offset"): vol.All(vol.Coerce(float), vol.Range(min=-20.0, max=20.0)),
         vol.Optional("dehumidifier_entity"): vol.Any(
             "", vol.All(str, vol.Match(rf"^({'|'.join(HUMIDITY_DEVICE_DOMAINS)})\.[a-z0-9_]+$"))
         ),
@@ -684,6 +803,13 @@ async def websocket_list_rooms(
         ),
         vol.Optional("mold_enabled"): bool,
         vol.Optional("mold_prevention_intensity"): vol.In(["", "light", "medium", "strong"]),
+        vol.Optional("humidity_schedules"): [{vol.Required("entity_id"): str}],
+        vol.Optional("humidity_schedule_selector_entity"): str,
+        vol.Optional("ac_schedules"): [{vol.Required("entity_id"): str}],
+        vol.Optional("ac_schedule_selector_entity"): str,
+        vol.Optional("ventilation_schedules"): [{vol.Required("entity_id"): str}],
+        vol.Optional("ventilation_schedule_selector_entity"): str,
+        vol.Optional("ventilation_schedule_mode"): vol.In(["gate", "force"]),
     }
 )
 @websocket_api.async_response
@@ -1077,6 +1203,8 @@ def _is_roommind_entity(hass: HomeAssistant, entity_id: str) -> bool:
         ],
         vol.Optional("room_order"): [str],
         vol.Optional("group_by_floor"): bool,
+        # Entity pickers show only fitting entities (temperature sensors, energy meters…); None = not asked yet
+        vol.Optional("entity_filter"): vol.Any(None, bool),
         vol.Optional("floor_order"): [str],
         vol.Optional("compressor_groups"): [
             {
@@ -1109,6 +1237,156 @@ def _is_roommind_entity(hass: HomeAssistant, entity_id: str) -> bool:
                     vol.All(vol.Coerce(float), vol.Range(min=MIN_MASTER_TEMPERATURE, max=MAX_MASTER_TEMPERATURE)),
                 ),
                 vol.Optional("off_mode", default=MASTER_OFF_MODE_OFF): vol.In(MASTER_OFF_MODES),
+            }
+        ],
+        vol.Optional("humidity_control_enabled"): bool,
+        vol.Optional("humidity_mpc_enabled"): bool,
+        vol.Optional("default_humidity_min"): vol.All(vol.Coerce(float), vol.Range(min=15.0, max=70.0)),
+        vol.Optional("default_humidity_max"): vol.All(vol.Coerce(float), vol.Range(min=35.0, max=90.0)),
+        vol.Optional("humidity_alerts_enabled"): bool,
+        vol.Optional("heat_plant_notifications_enabled"): bool,
+        vol.Optional("heat_plant_notification_cooldown"): vol.All(vol.Coerce(int), vol.Range(min=10, max=1440)),
+        vol.Optional("heat_plant_notification_targets"): [
+            {
+                vol.Required("entity_id"): str,
+                vol.Optional("person_entity", default=""): str,
+                vol.Optional("notify_when", default="always"): vol.In(["always", "home_only"]),
+            }
+        ],
+        vol.Optional("heat_plants"): [
+            {
+                vol.Required("id"): str,
+                vol.Required("name"): str,
+                vol.Optional("plant_type", default="coal_boiler"): vol.In(HEAT_PLANT_TYPES),
+                vol.Optional("enabled", default=True): bool,
+                vol.Optional("priority", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=20)),
+                vol.Optional("parent_plant_id", default=""): str,
+                vol.Optional("cannot_extinguish"): bool,
+                vol.Optional("min_power_pct", default=12.0): vol.All(vol.Coerce(float), vol.Range(min=0, max=50)),
+                vol.Optional("boiler_mode", default="auto"): vol.In(BOILER_MODES),
+                vol.Optional("assigned_devices", default=[]): [str],
+                vol.Optional("assigned_rooms", default=[]): [str],
+                vol.Optional("source_entity", default=""): str,
+                vol.Optional("boiler_target_temp_entity", default=""): str,
+                vol.Optional("dhw_target_temp_entity", default=""): str,
+                vol.Optional("target_supply_temp", default=55.0): vol.Coerce(float),
+                vol.Optional("idle_supply_temp", default=42.0): vol.Coerce(float),
+                vol.Optional("off_mode", default="temperature"): vol.In(["off", "temperature"]),
+                vol.Optional("min_rooms_demand", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=50)),
+                vol.Optional("supply_temp_sensor", default=""): str,
+                vol.Optional("return_temp_sensor", default=""): str,
+                vol.Optional("dhw_temp_sensor", default=""): str,
+                vol.Optional("dhw_supply_temp_sensor", default=""): str,
+                vol.Optional("flue_temp_sensor", default=""): str,
+                vol.Optional("feeder_temp_sensor", default=""): str,
+                vol.Optional("boiler_room_temp_sensor", default=""): str,
+                vol.Optional("feeder_work_time_sensor", default=""): str,
+                vol.Optional("feeder_pause_time_sensor", default=""): str,
+                vol.Optional("feeder_work_time_s", default=0.0): vol.All(vol.Coerce(float), vol.Range(min=0, max=600)),
+                vol.Optional("feeder_pause_time_s", default=0.0): vol.All(
+                    vol.Coerce(float), vol.Range(min=0, max=7200)
+                ),
+                vol.Optional("blower_sensor", default=""): str,
+                vol.Optional("blower_mode_sensor", default=""): str,
+                vol.Optional("daily_fuel_sensor", default=""): str,
+                vol.Optional("flow_rate_l_min", default=0.0): vol.All(vol.Coerce(float), vol.Range(min=0, max=200)),
+                vol.Optional("flow_rate_sensor", default=""): str,
+                vol.Optional("boiler_water_volume_l", default=50.0): vol.All(
+                    vol.Coerce(float), vol.Range(min=5, max=2000)
+                ),
+                vol.Optional("radiator_sensors", default=[]): [
+                    vol.Any(
+                        str,
+                        {
+                            vol.Required("entity_id"): str,
+                            vol.Optional("return_entity_id", default=""): str,
+                            vol.Optional("room_id", default=""): str,
+                            vol.Optional("name", default=""): str,
+                            vol.Optional("pipe_length_m", default=0.0): vol.All(
+                                vol.Coerce(float), vol.Range(min=0, max=500)
+                            ),
+                        },
+                    )
+                ],
+                vol.Optional("ch_pump_entity", default=""): str,
+                vol.Optional("ch_pump_min_supply_temp", default=40.0): vol.Coerce(float),
+                vol.Optional("ch_pump_overrun_temp", default=80.0): vol.Coerce(float),
+                vol.Optional("ufh_pump_entity", default=""): str,
+                vol.Optional("ufh_supply_temp_sensor", default=""): str,
+                vol.Optional("ufh_min_supply_temp", default=25.0): vol.Coerce(float),
+                vol.Optional("ufh_max_supply_temp", default=48.0): vol.Coerce(float),
+                vol.Optional("dhw_pump_entity", default=""): str,
+                vol.Optional("dhw_circulation_pump_entity", default=""): str,
+                vol.Optional("dhw_target_temp", default=50.0): vol.Coerce(float),
+                vol.Optional("dhw_hysteresis", default=3.0): vol.Coerce(float),
+                vol.Optional("dhw_min_supply_delta", default=3.0): vol.Coerce(float),
+                vol.Optional("fuel_type", default="coal"): vol.In(FUEL_TYPES),
+                vol.Optional("calorific_value_mj_kg", default=26.0): vol.Coerce(float),
+                vol.Optional("calorific_value_kwh_m3", default=10.5): vol.Coerce(float),
+                vol.Optional("efficiency_pct", default=85.0): vol.Coerce(float),
+                vol.Optional("cop", default=3.5): vol.Coerce(float),
+                vol.Optional("nominal_power_kw", default=15.0): vol.Coerce(float),
+                vol.Optional("fuel_price", default=1500.0): vol.Coerce(float),
+                vol.Optional("currency", default="PLN"): str,
+                vol.Optional("energy_sensor", default=""): str,
+                vol.Optional("fuel_consumption_sensor", default=""): str,
+                vol.Optional("calorific_value_kwh_l", default=10.0): vol.All(
+                    vol.Coerce(float), vol.Range(min=1, max=20)
+                ),
+                vol.Optional("electricity_price", default=0.0): vol.All(vol.Coerce(float), vol.Range(min=0, max=1000)),
+                vol.Optional("dhw_electric_entity", default=""): str,
+                vol.Optional("dhw_electric_power_kw", default=2.0): vol.All(
+                    vol.Coerce(float), vol.Range(min=0, max=100)
+                ),
+                vol.Optional("dhw_electric_energy_sensor", default=""): str,
+                vol.Optional("aux_energy_sensor", default=""): str,
+                vol.Optional("feeder_entity", default=""): str,
+                vol.Optional("feeder_kg_per_hour", default=12.0): vol.All(
+                    vol.Coerce(float), vol.Range(min=0.1, max=200.0)
+                ),
+                vol.Optional("hopper_capacity_kg", default=100.0): vol.All(
+                    vol.Coerce(float), vol.Range(min=1.0, max=5000.0)
+                ),
+                vol.Optional("bag_weight_kg", default=25.0): vol.All(vol.Coerce(float), vol.Range(min=1.0, max=100.0)),
+                vol.Optional("hopper_level_sensor", default=""): str,
+                vol.Optional("ash_content_pct", default=7.0): vol.All(vol.Coerce(float), vol.Range(min=0.0, max=40.0)),
+                vol.Optional("feeder_max_temp", default=60.0): vol.All(
+                    vol.Coerce(float), vol.Range(min=35.0, max=95.0)
+                ),
+                vol.Optional("flue_max_temp", default=220.0): vol.All(
+                    vol.Coerce(float), vol.Range(min=100.0, max=500.0)
+                ),
+                vol.Optional("return_min_temp", default=45.0): vol.All(
+                    vol.Coerce(float), vol.Range(min=20.0, max=65.0)
+                ),
+                vol.Optional("min_boiler_temp_alert", default=35.0): vol.All(
+                    vol.Coerce(float), vol.Range(min=0.0, max=65.0)
+                ),
+                vol.Optional("distribution_loss_alert_pct", default=25.0): vol.All(
+                    vol.Coerce(float), vol.Range(min=5.0, max=80.0)
+                ),
+                vol.Optional("notify_warnings_enabled", default=True): bool,
+                vol.Optional("notify_refill_enabled", default=False): bool,
+                vol.Optional("refill_alert_kg", default=20.0): vol.All(
+                    vol.Coerce(float), vol.Range(min=0.0, max=1000.0)
+                ),
+                vol.Optional("refill_alert_pct", default=20.0): vol.All(
+                    vol.Coerce(float), vol.Range(min=0.0, max=100.0)
+                ),
+                vol.Optional("notify_ash_enabled", default=False): bool,
+                vol.Optional("ash_clean_interval_kg", default=150.0): vol.All(
+                    vol.Coerce(float), vol.Range(min=0.0, max=5000.0)
+                ),
+                vol.Optional("ash_clean_interval_days", default=7): vol.All(vol.Coerce(int), vol.Range(min=0, max=365)),
+                vol.Optional("notify_chimney_enabled", default=False): bool,
+                vol.Optional("chimney_clean_interval_kg", default=1000.0): vol.All(
+                    vol.Coerce(float), vol.Range(min=0.0, max=20000.0)
+                ),
+                vol.Optional("chimney_clean_interval_days", default=90): vol.All(
+                    vol.Coerce(int), vol.Range(min=0, max=365)
+                ),
+                # Drawn boiler-room schematic (frontend-only layout + entity bindings)
+                vol.Optional("schematic"): vol.All(dict, _validate_schematic),
             }
         ],
     }
@@ -1208,7 +1486,7 @@ async def websocket_save_settings(
     settings = await store.async_save_settings(changes)
     connection.send_result(msg["id"], {"settings": settings})
     coordinator = _get_coordinator(hass)
-    if "climate_control_active" in changes and coordinator:
+    if ("climate_control_active" in changes or "heat_plants" in changes) and coordinator:
         # Stop or resume control now, which also updates switch.roommind_climate_control (#291).
         await coordinator.async_request_refresh()
 
@@ -1427,6 +1705,175 @@ async def websocket_covers_clear_override(
 # ---------------------------------------------------------------------------
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "roommind/heat_plants/reset_stats",
+        vol.Optional("plant_id"): str,
+    }
+)
+@websocket_api.async_response
+async def websocket_heat_plants_reset_stats(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Reset cumulative energy, fuel, and cost counters for a heat plant (or all)."""
+    store = hass.data[DOMAIN]["store"]
+    coordinator = _get_coordinator(hass)
+    plant_id = msg.get("plant_id")
+    if coordinator:
+        coordinator._heat_plant_manager.reset_stats(plant_id)
+        await store.async_save_settings({"heat_plant_state": coordinator._heat_plant_manager.get_state()})
+        await coordinator.async_request_refresh()
+    else:
+        saved = dict(store.get_settings().get("heat_plant_state", {}))
+        if plant_id:
+            saved.pop(plant_id, None)
+        else:
+            saved.clear()
+        await store.async_save_settings({"heat_plant_state": saved})
+    connection.send_result(msg["id"], {"success": True})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "roommind/heat_plants/log_fuel",
+        vol.Required("plant_id"): str,
+        vol.Required("kg"): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=5000.0)),
+        vol.Optional("mode", default="refill"): vol.In(["burned", "refill"]),
+        vol.Optional("bags"): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=500.0)),
+        vol.Optional("filled_to_full", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def websocket_heat_plants_log_fuel(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Log hopper/fireplace fuel refill (bags / kg) and calibrate auto-burn model."""
+    store = hass.data[DOMAIN]["store"]
+    coordinator = _get_coordinator(hass)
+    if not coordinator:
+        connection.send_error(msg["id"], "no_coordinator", "Coordinator not ready")
+        return
+    coordinator._heat_plant_manager.load_configs(store.get_settings().get("heat_plants", []))
+    ok = coordinator._heat_plant_manager.log_fuel(
+        msg["plant_id"],
+        float(msg["kg"]),
+        mode=msg.get("mode", "refill"),
+        bags=float(msg["bags"]) if msg.get("bags") is not None else None,
+        filled_to_full=bool(msg.get("filled_to_full", False)),
+    )
+    if not ok:
+        connection.send_error(msg["id"], "not_found", f"Heat plant '{msg['plant_id']}' not found")
+        return
+    await store.async_save_settings({"heat_plant_state": coordinator._heat_plant_manager.get_state()})
+    await coordinator.async_request_refresh()
+    connection.send_result(msg["id"], {"success": True})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "roommind/heat_plants/maintenance",
+        vol.Required("plant_id"): str,
+        vol.Required("action"): vol.In(["refill", "ash_cleaned", "chimney_cleaned"]),
+        vol.Optional("kg"): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=5000.0)),
+    }
+)
+@websocket_api.async_response
+async def websocket_heat_plants_maintenance(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Confirm heat plant maintenance action (refill, ash container emptied, chimney cleaned)."""
+    store = hass.data[DOMAIN]["store"]
+    coordinator = _get_coordinator(hass)
+    if not coordinator:
+        connection.send_error(msg["id"], "no_coordinator", "Coordinator not ready")
+        return
+    coordinator._heat_plant_manager.load_configs(store.get_settings().get("heat_plants", []))
+    ok = coordinator._heat_plant_manager.confirm_maintenance(msg["plant_id"], msg["action"], kg=msg.get("kg"))
+    if not ok:
+        connection.send_error(msg["id"], "not_found", f"Heat plant '{msg['plant_id']}' not found")
+        return
+    await store.async_save_settings({"heat_plant_state": coordinator._heat_plant_manager.get_state()})
+    await coordinator.async_request_refresh()
+    connection.send_result(msg["id"], {"success": True})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "roommind/heat_plants/analytics",
+        vol.Optional("range", default="24h"): vol.In(["12h", "24h", "2d", "7d", "14d", "30d", "90d"]),
+        vol.Optional("start_ts"): vol.Coerce(float),
+        vol.Optional("end_ts"): vol.Coerce(float),
+    }
+)
+@websocket_api.async_response
+async def websocket_heat_plants_analytics(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Return dedicated analytics, live telemetry, history, and Boiler MPC data for all heat plants."""
+    store = hass.data[DOMAIN]["store"]
+    coordinator = _get_coordinator(hass)
+    result = await build_heat_plants_analytics_data(
+        hass,
+        msg.get("range", "24h"),
+        store,
+        coordinator,
+        custom_start=msg.get("start_ts"),
+        custom_end=msg.get("end_ts"),
+    )
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "roommind/heat_plants/set_temperatures",
+        vol.Required("plant_id"): str,
+        vol.Optional("target_supply_temp"): vol.All(vol.Coerce(float), vol.Range(min=20.0, max=90.0)),
+        vol.Optional("idle_supply_temp"): vol.All(vol.Coerce(float), vol.Range(min=15.0, max=75.0)),
+        vol.Optional("dhw_target_temp"): vol.All(vol.Coerce(float), vol.Range(min=30.0, max=75.0)),
+        vol.Optional("boiler_mode"): vol.In(BOILER_MODES),
+    }
+)
+@websocket_api.async_response
+async def websocket_heat_plants_set_temperatures(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Quick-update boiler target temperatures & mode and immediately push setpoints to HA entities."""
+    store = hass.data[DOMAIN]["store"]
+    coordinator = _get_coordinator(hass)
+    plant_id = msg["plant_id"]
+    plants = list(store.get_settings().get("heat_plants", []))
+    found_idx = -1
+    for i, p in enumerate(plants):
+        if isinstance(p, dict) and p.get("id") == plant_id:
+            found_idx = i
+            break
+    if found_idx < 0:
+        connection.send_error(msg["id"], "not_found", f"Heat plant '{plant_id}' not found")
+        return
+    updated = dict(plants[found_idx])
+    for key in ("target_supply_temp", "idle_supply_temp", "dhw_target_temp", "boiler_mode"):
+        if key in msg:
+            updated[key] = msg[key]
+    plants[found_idx] = updated
+    await store.async_save_settings({"heat_plants": plants})
+    if coordinator:
+        coordinator._heat_plant_manager.load_configs(plants)
+        await coordinator._heat_plant_manager.async_apply_setpoints(HeatPlantConfig.from_dict(updated))
+        await coordinator.async_request_refresh()
+    connection.send_result(msg["id"], {"success": True, "plant": updated})
+
+
 @callback
 def async_register_websocket_commands(hass: HomeAssistant) -> None:
     """Register all RoomMind WebSocket commands."""
@@ -1443,3 +1890,8 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_boost_learning)
     websocket_api.async_register_command(hass, websocket_get_diagnostics)
     websocket_api.async_register_command(hass, websocket_covers_clear_override)
+    websocket_api.async_register_command(hass, websocket_heat_plants_reset_stats)
+    websocket_api.async_register_command(hass, websocket_heat_plants_log_fuel)
+    websocket_api.async_register_command(hass, websocket_heat_plants_maintenance)
+    websocket_api.async_register_command(hass, websocket_heat_plants_analytics)
+    websocket_api.async_register_command(hass, websocket_heat_plants_set_temperatures)

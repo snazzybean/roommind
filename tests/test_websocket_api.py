@@ -93,6 +93,7 @@ async def test_list_rooms_empty(ws_hass, store, connection):
             "hidden_rooms": [],
             "room_order": [],
             "group_by_floor": False,
+            "entity_filter": None,
             "floor_order": [],
             "ha_floor_order": [],
             "control_mode": "mpc",
@@ -118,6 +119,8 @@ async def test_list_rooms_empty(ws_hass, store, connection):
             "mold_detection_enabled": False,
             "mold_prevention_enabled": False,
             "mold_prevention_intensity": "medium",
+            "heat_plants": [],
+            "heat_plants_live": {},
         },
     )
 
@@ -2036,14 +2039,14 @@ async def test_analytics_model_has_occupancy_sensors_false(ws_hass, store, conne
 
 
 def test_register_websocket_commands(hass):
-    """async_register_websocket_commands registers all 13 commands."""
+    """async_register_websocket_commands registers all 18 commands."""
     from unittest.mock import patch
 
     from custom_components.roommind.websocket_api import async_register_websocket_commands
 
     with patch("custom_components.roommind.websocket_api.websocket_api.async_register_command") as mock_reg:
         async_register_websocket_commands(hass)
-        assert mock_reg.call_count == 13
+        assert mock_reg.call_count == 18
 
 
 @pytest.mark.asyncio
