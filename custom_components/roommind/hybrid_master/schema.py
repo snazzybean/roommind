@@ -15,6 +15,7 @@ import voluptuous as vol
 
 from .conflicts import hybrid_conflict_message
 from .models import HybridMasterConfig
+from .radiators import MAX_RADIATORS, RADIATOR_TYPES
 from .storage import serialize_hybrid_master_config
 
 SYSTEM_MODES = ("hybrid_heat_pump", "heat_pump_only", "boiler_only")
@@ -121,6 +122,16 @@ _ROOM_DEMAND = vol.Schema(
     }
 )
 
+_RADIATOR = vol.Schema(
+    {
+        vol.Required("entity_id"): _ENTITY_ID,
+        vol.Required("type"): vol.In(RADIATOR_TYPES),
+        vol.Optional("length_cm"): vol.Any(None, _range(int, 20, 400)),
+        vol.Optional("height_mm"): vol.Any(None, _range(int, 200, 2000)),
+        vol.Optional("rated_w"): vol.Any(None, _range(int, 50, 10000)),
+    }
+)
+
 HYBRID_MASTER_SCHEMA = vol.Schema(
     {
         vol.Optional("enabled"): bool,
@@ -139,6 +150,7 @@ HYBRID_MASTER_SCHEMA = vol.Schema(
         vol.Optional("economic_boost"): _ECONOMIC,
         vol.Optional("circulation"): _CIRCULATION,
         vol.Optional("room_demand"): _ROOM_DEMAND,
+        vol.Optional("radiators"): vol.All([_RADIATOR], vol.Length(max=MAX_RADIATORS)),
     }
 )
 
@@ -236,6 +248,12 @@ def normalize_hybrid_master_settings(
             _check_entity(trv, CLIMATE_DOMAINS, f"demand group '{group.name}'", is_own)
     for trv in config.circulation.trvs:
         _check_entity(trv, CLIMATE_DOMAINS, "circulation", is_own)
+    radiator_ids: set[str] = set()
+    for rad in config.radiators:
+        _check_entity(rad.entity_id, CLIMATE_DOMAINS, "radiators", is_own)
+        if rad.entity_id in radiator_ids:
+            raise HybridMasterSettingsError("duplicate_entity", f"'{rad.entity_id}' has two radiators")
+        radiator_ids.add(rad.entity_id)
     _check_roles(config)
 
     normalized = serialize_hybrid_master_config(config)

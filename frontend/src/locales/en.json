@@ -1448,5 +1448,20 @@
   "hybrid.analytics.day_elec": "Electricity used (kWh)",
   "hybrid.status_not_accepting": "{names} does not take the value Hybrid Master sends (it rounds or limits it, or its cloud quota is used up). Hybrid Master stops resending it for 6 hours.",
   "hybrid.status_error": "Hybrid Master skipped this cycle because of an error; RoomMind's room control carries on. Details are in the log: {error}",
-  "hybrid.reason.error": "Error, see below"
+  "hybrid.reason.error": "Error, see below",
+  "hybrid.section_radiators": "Radiators (optional)",
+  "hybrid.radiators.hint": "With the type and size of each radiator, the energy-saving insights can say how warm the water must be for each room and what a larger radiator would gain. Without them the insights still work, just without these figures.",
+  "hybrid.radiators.intro": "Look on the side or underneath: the type is the number of panels and convector fins (11 = one panel with fins, 22 = two panels with two rows of fins, and so on).",
+  "hybrid.radiators.type": "Radiator type",
+  "hybrid.radiators.type_unknown": "Unknown / not entered",
+  "hybrid.radiators.type_11": "Type 11 (single panel)",
+  "hybrid.radiators.type_21": "Type 21 (double panel, one row of fins)",
+  "hybrid.radiators.type_22": "Type 22 (double panel)",
+  "hybrid.radiators.type_33": "Type 33 (triple panel)",
+  "hybrid.radiators.type_convector": "Convector (pit or skirting)",
+  "hybrid.radiators.type_floor": "Floor heating",
+  "hybrid.radiators.length": "Length",
+  "hybrid.radiators.height": "Height",
+  "hybrid.radiators.rated_w": "Rated output (datasheet)",
+  "hybrid.radiators.rated_w_hint": "Output at 75/65/20 °C from the datasheet, if you know it. More accurate than type and size; needed for convectors. 0 = not known."
 }

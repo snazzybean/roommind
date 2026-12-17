@@ -65,6 +65,7 @@ export const DEFAULT_HYBRID_MASTER: HybridMasterSettings = {
     min_rooms: 1,
     min_total_power: 0,
   },
+  radiators: [],
 };
 
 /** Stored (possibly partial or missing) settings merged over the defaults. */
@@ -90,6 +91,7 @@ export function withHybridDefaults(raw: unknown): HybridMasterSettings {
       ...(r.room_demand ?? {}),
       exclude_rooms: [...(r.room_demand?.exclude_rooms ?? [])],
     },
+    radiators: (r.radiators ?? []).map((rad) => ({ ...rad })),
   };
 }
 

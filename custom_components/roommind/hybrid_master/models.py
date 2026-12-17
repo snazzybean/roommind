@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from .radiators import RadiatorConfig
+
 SystemMode = Literal["hybrid_heat_pump", "heat_pump_only", "boiler_only"]
 HeatSourceDriver = Literal["generic", "quatt_cic", "openquatt"]
 GasPriceUnit = Literal["eur_per_m3", "eur_per_kwh"]
@@ -141,6 +143,8 @@ class HybridMasterConfig:
     economic_boost: EconomicBoostConfig = field(default_factory=EconomicBoostConfig)
     circulation: CirculationConfig = field(default_factory=CirculationConfig)
     room_demand: RoomDemandConfig = field(default_factory=RoomDemandConfig)
+    # Radiator per TRV, optional (radiators.py): for the energy-saving insights only.
+    radiators: list[RadiatorConfig] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any] | None) -> HybridMasterConfig:
@@ -233,6 +237,7 @@ class HybridMasterConfig:
             economic_boost=economic_boost,
             circulation=circulation,
             room_demand=room_demand,
+            radiators=[r for r in map(RadiatorConfig.from_dict, raw.get("radiators") or []) if r is not None],
         )
 
 

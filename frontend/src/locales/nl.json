@@ -220,5 +220,20 @@
   "hybrid.analytics.day_elec": "Stroomverbruik (kWh)",
   "hybrid.status_not_accepting": "{names} neemt de waarde van Hybrid Master niet over (rondt af, begrenst, of de cloudlimiet is op). Hybrid Master stuurt hem 6 uur niet opnieuw.",
   "hybrid.status_error": "Hybrid Master heeft deze ronde overgeslagen door een fout; de kamerregeling van RoomMind gaat gewoon door. Details staan in de log: {error}",
-  "hybrid.reason.error": "Fout, zie hieronder"
+  "hybrid.reason.error": "Fout, zie hieronder",
+  "hybrid.section_radiators": "Radiatoren (optioneel)",
+  "hybrid.radiators.hint": "Met het type en de maat van elke radiator kunnen de bespaartips zeggen hoe warm het water per kamer moet zijn en wat een grotere radiator oplevert. Zonder deze gegevens werken de tips ook, alleen zonder deze cijfers.",
+  "hybrid.radiators.intro": "Kijk op de zij- of onderkant: het type is het aantal platen en rijen lamellen (11 = één plaat met lamellen, 22 = twee platen met twee rijen lamellen, enzovoort).",
+  "hybrid.radiators.type": "Type radiator",
+  "hybrid.radiators.type_unknown": "Onbekend / niet ingevuld",
+  "hybrid.radiators.type_11": "Type 11 (enkele plaat)",
+  "hybrid.radiators.type_21": "Type 21 (dubbele plaat, één rij lamellen)",
+  "hybrid.radiators.type_22": "Type 22 (dubbele plaat)",
+  "hybrid.radiators.type_33": "Type 33 (driedubbele plaat)",
+  "hybrid.radiators.type_convector": "Convector (put of plint)",
+  "hybrid.radiators.type_floor": "Vloerverwarming",
+  "hybrid.radiators.length": "Lengte",
+  "hybrid.radiators.height": "Hoogte",
+  "hybrid.radiators.rated_w": "Vermogen (typeplaatje)",
+  "hybrid.radiators.rated_w_hint": "Vermogen bij 75/65/20 °C volgens het typeplaatje of de folder, als je dat weet. Nauwkeuriger dan type en maat; nodig voor convectoren. 0 = onbekend."
 }

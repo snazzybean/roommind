@@ -380,6 +380,19 @@ export interface HybridMasterSettings {
   economic_boost: HybridEconomicBoost;
   circulation: HybridCirculation;
   room_demand: HybridRoomDemand;
+  /** Radiator per TRV, optional; for the energy-saving insights (hybrid_master/radiators.py). */
+  radiators: HybridRadiator[];
+}
+
+export type HybridRadiatorType = "11" | "21" | "22" | "33" | "convector" | "floor";
+
+export interface HybridRadiator {
+  entity_id: string;
+  type: HybridRadiatorType;
+  length_cm: number | null;
+  height_mm: number | null;
+  /** Rated output at 75/65/20 °C from the datasheet; overrides type and size. */
+  rated_w: number | null;
 }
 
 /** Heat demand from the rooms RoomMind controls (hybrid_master/room_demand.py). */

@@ -15,6 +15,8 @@ import type {
   HybridMasterSettings,
   HybridHeatDay,
   HybridMasterStatus,
+  HybridRadiator,
+  HybridRadiatorType,
   RoomConfig,
 } from "../../types";
 import { localize, type TranslationKey } from "../../utils/localize";
@@ -25,6 +27,7 @@ import {
   usedHybridEntities,
 } from "../../utils/hybrid-master";
 import { numberRow } from "../shared/number-row";
+import { getSelectValue } from "../../utils/events";
 import "../shared/rs-field";
 import "../shared/rs-info-icon";
 import "../shared/rs-icon-button";
@@ -170,7 +173,7 @@ export class RsSettingsHybrid extends RsSettingsBase {
       ${this._renderGroups(l)} ${this._renderSensors(l)} ${this._renderEscalation(l)}
       ${cfg.system_mode !== "boiler_only" ? this._renderCirculation(l) : nothing}
       ${cfg.system_mode === "hybrid_heat_pump" ? this._renderEconomic(l) : nothing}
-      ${this._renderAnalytics(l)}
+      ${this._renderRadiators(l)} ${this._renderAnalytics(l)}
     `;
   }
 
@@ -720,6 +723,114 @@ export class RsSettingsHybrid extends RsSettingsBase {
     </div>`;
   }
 
+  // ---- radiators per TRV (radiators.py), optional ------------------------------------------
+
+  private _radiator(entityId: string): HybridRadiator | undefined {
+    return this.hybridMaster.radiators.find((r) => r.entity_id === entityId);
+  }
+
+  private _setRadiator(entityId: string, patch: Partial<HybridRadiator> | null) {
+    const others = this.hybridMaster.radiators.filter((r) => r.entity_id !== entityId);
+    if (patch === null) {
+      this._update({ radiators: others });
+      return;
+    }
+    const current: HybridRadiator = this._radiator(entityId) ?? {
+      entity_id: entityId,
+      type: "22",
+      length_cm: 100,
+      height_mm: 600,
+      rated_w: null,
+    };
+    this._update({ radiators: [...others, { ...current, ...patch }] });
+  }
+
+  private _renderRadiatorRow(entityId: string, roomName: string, l: string) {
+    const rad = this._radiator(entityId);
+    const panel = rad && ["11", "21", "22", "33"].includes(rad.type);
+    const types: [string, TranslationKey][] = [
+      ["", "hybrid.radiators.type_unknown"],
+      ["11", "hybrid.radiators.type_11"],
+      ["21", "hybrid.radiators.type_21"],
+      ["22", "hybrid.radiators.type_22"],
+      ["33", "hybrid.radiators.type_33"],
+      ["convector", "hybrid.radiators.type_convector"],
+      ["floor", "hybrid.radiators.type_floor"],
+    ];
+    return html`<div class="radiator">
+      <rs-field .label=${`${roomName} · ${this._name(entityId)}`}>
+        <ha-select
+          .label=${localize("hybrid.radiators.type", l)}
+          .value=${rad?.type ?? ""}
+          @selected=${(e: Event) => {
+            const v = getSelectValue(e) ?? "";
+            if (v === (rad?.type ?? "")) return;
+            this._setRadiator(entityId, v ? { type: v as HybridRadiatorType } : null);
+          }}
+          @closed=${(e: Event) => e.stopPropagation()}
+          fixedMenuPosition
+        >
+          ${types.map(([v, key]) => html`<ha-list-item value=${v}>${localize(key, l)}</ha-list-item>`)}
+        </ha-select>
+      </rs-field>
+      ${
+        panel
+          ? html`${numberRow({
+              hass: this.hass,
+              label: localize("hybrid.radiators.length", l),
+              unit: "cm",
+              min: 20,
+              max: 400,
+              step: 10,
+              value: rad.length_cm ?? 100,
+              onChange: (v) => this._setRadiator(entityId, { length_cm: v }),
+            })}
+            ${numberRow({
+              hass: this.hass,
+              label: localize("hybrid.radiators.height", l),
+              unit: "mm",
+              min: 200,
+              max: 2000,
+              step: 100,
+              value: rad.height_mm ?? 600,
+              onChange: (v) => this._setRadiator(entityId, { height_mm: v }),
+            })}`
+          : nothing
+      }
+      ${
+        rad && rad.type !== "floor"
+          ? numberRow({
+              hass: this.hass,
+              label: localize("hybrid.radiators.rated_w", l),
+              info: localize("hybrid.radiators.rated_w_hint", l),
+              unit: "W",
+              min: 0,
+              max: 10000,
+              step: 50,
+              value: rad.rated_w ?? 0,
+              onChange: (v) => this._setRadiator(entityId, { rated_w: v >= 50 ? v : null }),
+            })
+          : nothing
+      }
+    </div>`;
+  }
+
+  private _renderRadiators(l: string) {
+    const rows = this._roomsWithTrvs().flatMap((areaId) =>
+      (this.rooms[areaId]?.devices ?? [])
+        .filter((d) => d.type === "trv")
+        .map((d) => this._renderRadiatorRow(d.entity_id, this._areaName(areaId), l)),
+    );
+    return html`<div class="settings-section">
+      <h3 class="section-title">
+        ${localize("hybrid.section_radiators", l)}
+        <rs-info-icon .text=${localize("hybrid.radiators.hint", l)}></rs-info-icon>
+      </h3>
+      <p class="note">${localize("hybrid.radiators.intro", l)}</p>
+      ${rows.length ? rows : html`<p class="note">${localize("hybrid.room_demand.no_rooms", l)}</p>`}
+    </div>`;
+  }
+
   /** Candidates for circulation: any free climate entity, demand-group TRVs and room TRVs included. */
   private _freeForCirculation = (entity: { entity_id: string }) => {
     const id = entity.entity_id;
@@ -1186,6 +1297,13 @@ export class RsSettingsHybrid extends RsSettingsBase {
   static styles = [
     RsSettingsBase.settingsBaseStyles,
     css`
+      .radiator {
+        padding: var(--rs-space-2) 0;
+        border-bottom: 1px solid var(--divider-color);
+      }
+      .radiator ha-select {
+        width: 100%;
+      }
       .section-title {
         display: flex;
         align-items: center;
