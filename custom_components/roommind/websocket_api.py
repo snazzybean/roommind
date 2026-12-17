@@ -1141,7 +1141,9 @@ async def websocket_save_settings(
     if "hybrid_master" in changes:
         try:
             changes["hybrid_master"] = normalize_hybrid_master_settings(
-                changes["hybrid_master"], rooms=store.get_rooms()
+                changes["hybrid_master"],
+                rooms=store.get_rooms(),
+                is_own=lambda eid: _is_roommind_entity(hass, eid),  # fork extension: registry check
             )
         except HybridMasterSettingsError as err:
             connection.send_error(msg["id"], err.code, str(err))

@@ -252,3 +252,32 @@ def test_pump_protection_needs_the_circulation_only_without_enough_flow(flow, mi
         ),
     )
     assert manager._heating_expected(HeatSourceReading(mode=98, flow_rate=flow)) is heating
+
+
+# --- security ----------------------------------------------------------------------------------------
+
+
+def test_live_readings_stay_out_of_the_recorder():
+    from custom_components.roommind.hybrid_master.sensor import HybridMasterSensor
+
+    assert {"heat_source", "heat_day_yesterday", "measured_temp"} <= HybridMasterSensor._unrecorded_attributes
+
+
+def test_settings_refuse_long_lists_and_renamed_roommind_entities():
+    from custom_components.roommind.hybrid_master.schema import (
+        MAX_TRVS_PER_LIST,
+        HybridMasterSettingsError,
+        normalize_hybrid_master_settings,
+    )
+
+    too_many = [f"climate.trv_{i}" for i in range(MAX_TRVS_PER_LIST + 1)]
+    with pytest.raises(HybridMasterSettingsError):
+        normalize_hybrid_master_settings({"master_zone_trvs": too_many})
+    with pytest.raises(HybridMasterSettingsError):
+        normalize_hybrid_master_settings({"master_thermostat": "climate." + "x" * 300})
+    with pytest.raises(HybridMasterSettingsError) as err:
+        normalize_hybrid_master_settings(
+            {"master_thermostat": "climate.living_room"}, is_own=lambda eid: eid == "climate.living_room"
+        )
+    assert err.value.code == "own_entity"
+    assert normalize_hybrid_master_settings({"master_thermostat": MASTER}, is_own=lambda eid: False)

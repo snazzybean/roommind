@@ -13,6 +13,13 @@ import { REASON_LABELS, TARGET_REASON_GROUPS, targetReasons } from "./target-rea
 import { MAX_SAMPLE_GAP_MS } from "./analytics-spans";
 
 const FORECAST_MS = 3 * 3600_000;
+
+/** Text from entities (units, names) for the tooltip markup: it goes through innerHTML (fork extension). */
+export const escapeHtml = (text: unknown): string =>
+  String(text ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string,
+  );
 const HUMIDITY_COLOR = "rgb(233, 30, 99)";
 const CHART_HEIGHT = 300;
 const MAIN_PLOT_HEIGHT = 252;
@@ -847,7 +854,7 @@ export function buildChartOptions(
           }
           const v = p.value?.[1];
           if (v == null) continue;
-          let value = `${formatNumber(v, hass, 1)}\u00A0${unit}`;
+          let value = `${formatNumber(v, hass, 1)}\u00A0${escapeHtml(unit)}`;
           if (sid === "humidity") {
             const level = humidityLevel(v);
             value = `${Math.round(v)}\u00A0%`;
@@ -856,7 +863,7 @@ export function buildChartOptions(
           if (sid === "co2") value = `${formatNumber(v, hass, 0)} ppm`;
           if (sid === "price") {
             value = new Intl.NumberFormat(l, { maximumSignificantDigits: 4 }).format(v);
-            if (ctx.priceUnit) value += `\u00A0${ctx.priceUnit}`;
+            if (ctx.priceUnit) value += `\u00A0${escapeHtml(ctx.priceUnit)}`;
             const level = closest?.price_level;
             if (level === "cheap" || level === "normal" || level === "expensive") {
               value += ` (${localize(`settings.price_level_${level}`, l)})`;
@@ -869,7 +876,7 @@ export function buildChartOptions(
           const group = panelOf(sid);
           const rows = groups.get(group) ?? [];
           rows.push(
-            `<div>${p.color ? `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color};margin-right:6px"></span>` : ""}${p.seriesName}: ${value}</div>`,
+            `<div>${p.color ? `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color};margin-right:6px"></span>` : ""}${escapeHtml(p.seriesName)}: ${value}</div>`,
           );
           groups.set(group, rows);
           if (p.seriesId === "room_temp") roomVal = v;
@@ -879,7 +886,7 @@ export function buildChartOptions(
         if (roomVal !== null && predVal !== null) {
           const delta = roomVal - predVal;
           const sign = delta >= 0 ? "+" : "";
-          markup += `<div style="border-top:1px solid rgba(128,128,128,0.3);margin-top:4px;padding-top:4px">${localize("analytics.backtest_delta", l)}: ${sign}${formatNumber(delta, hass, 2)}\u00A0${unit}</div>`;
+          markup += `<div style="border-top:1px solid rgba(128,128,128,0.3);margin-top:4px;padding-top:4px">${localize("analytics.backtest_delta", l)}: ${sign}${formatNumber(delta, hass, 2)}\u00A0${escapeHtml(unit)}</div>`;
         }
         for (const panel of SUB_PANEL_ORDER) {
           const rows = groups.get(panel);

@@ -135,6 +135,15 @@ HOOKS: tuple[Hook, ...] = (
     Hook("frontend/src/types/index.ts", "hybrid_master?: Partial<HybridMasterSettings>;", "settings type"),
     Hook("frontend/src/utils/localize.ts", 'import nl from "../locales/nl.json";', "Dutch texts"),
     Hook("frontend/src/locales/en.json", '"settings.hybrid_title"', "English texts"),
+    # --- security fixes in upstream files (reported upstream as well) -----------------------
+    Hook(
+        "custom_components/roommind/websocket_api.py",
+        "is_own=lambda eid: _is_roommind_entity(hass, eid),",
+        "RoomMind's own entities refused by registry, also when renamed",
+    ),
+    Hook("frontend/src/utils/chart-builder.ts", "export const escapeHtml", "tooltip escapes entity text"),
+    Hook("frontend/src/utils/chart-builder.ts", "escapeHtml(ctx.priceUnit)", "price unit escaped in the tooltip"),
+    Hook("frontend/src/utils/chart-builder.ts", "escapeHtml(p.seriesName)", "series name escaped in the tooltip"),
 )
 
 # Fork-owned files: must exist, upstream never touches them.
@@ -155,6 +164,7 @@ FORK_FILES: tuple[str, ...] = (
     "frontend/src/utils/hybrid-master.ts",
     "frontend/src/locales/nl.json",
     "frontend/src/utils/panel-path.ts",
+    "frontend/src/utils/chart-tooltip-escape.test.ts",
     "tests/_fork_domain.py",
     "docs/fork.md",
 )

@@ -77,6 +77,19 @@ class HybridMasterSensor(CoordinatorEntity, SensorEntity):
     """One value of the last Hybrid Master decision."""
 
     _attr_has_entity_name = True
+    # Live readings that change every cycle: in the state for the settings page, not in the
+    # recorder, where they wrote a new attributes row every 30 s for each sensor.
+    _unrecorded_attributes = frozenset(
+        {
+            "heat_source",
+            "heat_day_yesterday",
+            "measured_temp",
+            "heat_loss_today",
+            "circulation_minutes_today",
+            "demanding_entities",
+            "ignored_entities",
+        }
+    )
 
     def __init__(self, coordinator: Any, key: str) -> None:
         super().__init__(coordinator)

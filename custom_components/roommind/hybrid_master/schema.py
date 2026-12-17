@@ -8,6 +8,7 @@ entity used in one role only).
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import voluptuous as vol
@@ -44,13 +45,17 @@ def _range(kind: type, lo: float, hi: float) -> vol.All:
     return vol.All(vol.Coerce(kind), vol.Range(min=lo, max=hi))
 
 
-_ENTITY = vol.Any(None, str)
+# Entity ids: plain strings of a sane length; the domain and the role are checked below.
+_ENTITY_ID = vol.All(str, vol.Length(max=255))
+_ENTITY = vol.Any(None, _ENTITY_ID)
+MAX_TRVS_PER_LIST = 30
+_ENTITY_LIST = vol.All([_ENTITY_ID], vol.Length(max=MAX_TRVS_PER_LIST))
 
 _DEMAND_GROUP = vol.Schema(
     {
         vol.Required("name"): vol.All(str, vol.Length(min=1, max=50)),
         vol.Required("delta"): _range(float, 0.0, 5.0),
-        vol.Optional("trvs", default=list): [str],
+        vol.Optional("trvs", default=list): _ENTITY_LIST,
     }
 )
 
@@ -95,7 +100,7 @@ MAX_CIRCULATION_TRVS = 10
 
 _CIRCULATION = vol.Schema(
     {
-        vol.Optional("trvs"): vol.All([str], vol.Length(max=MAX_CIRCULATION_TRVS)),
+        vol.Optional("trvs"): vol.All([_ENTITY_ID], vol.Length(max=MAX_CIRCULATION_TRVS)),
         vol.Optional("open_delay_minutes"): _range(int, 0, 60),
         vol.Optional("close_delay_minutes"): _range(int, 0, 60),
         vol.Optional("min_open"): _range(int, 1, 5),
@@ -110,7 +115,7 @@ _ROOM_DEMAND = vol.Schema(
     {
         vol.Optional("enabled"): bool,
         vol.Optional("min_power"): _range(int, 0, 100),
-        vol.Optional("exclude_rooms"): vol.All([str], vol.Length(max=50)),
+        vol.Optional("exclude_rooms"): vol.All([vol.All(str, vol.Length(max=255))], vol.Length(max=50)),
         vol.Optional("min_rooms"): _range(int, 1, 10),
         vol.Optional("min_total_power"): _range(int, 0, 1000),
     }
@@ -128,7 +133,7 @@ HYBRID_MASTER_SCHEMA = vol.Schema(
         vol.Optional("outdoor_temp_sensor"): _ENTITY,
         vol.Optional("season_sensor"): _ENTITY,
         vol.Optional("compare_entity"): _ENTITY,
-        vol.Optional("master_zone_trvs"): [str],
+        vol.Optional("master_zone_trvs"): _ENTITY_LIST,
         vol.Optional("demand_groups"): vol.All([_DEMAND_GROUP], vol.Length(max=MAX_DEMAND_GROUPS)),
         vol.Optional("escalation"): _ESCALATION,
         vol.Optional("economic_boost"): _ECONOMIC,
@@ -138,8 +143,14 @@ HYBRID_MASTER_SCHEMA = vol.Schema(
 )
 
 
-def _check_entity(value: str | None, domains: tuple[str, ...], field: str) -> None:
-    """Empty is allowed; otherwise the entity must be in one of ``domains`` and not RoomMind's."""
+def _check_entity(
+    value: str | None, domains: tuple[str, ...], field: str, is_own: Callable[[str], bool] | None = None
+) -> None:
+    """Empty is allowed; otherwise the entity must be in one of ``domains`` and not RoomMind's.
+
+    ``is_own`` asks the entity registry (a renamed RoomMind entity keeps its platform); without
+    it, RoomMind's entities are recognized by their default name.
+    """
     if not value:
         return
     domain, sep, object_id = value.partition(".")
@@ -148,7 +159,7 @@ def _check_entity(value: str | None, domains: tuple[str, ...], field: str) -> No
             "invalid_entity",
             f"'{value}' is not valid for {field} (expected {', '.join(domains)})",
         )
-    if object_id.startswith(_OWN_OBJECT_PREFIX):
+    if object_id.startswith(_OWN_OBJECT_PREFIX) or (is_own is not None and is_own(value)):
         raise HybridMasterSettingsError(
             "own_entity", f"'{value}' belongs to RoomMind itself and cannot be used for {field}"
         )
@@ -191,7 +202,11 @@ def _check_roles(config: HybridMasterConfig) -> None:
         circulation.add(trv)
 
 
-def normalize_hybrid_master_settings(raw: Any, rooms: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+def normalize_hybrid_master_settings(
+    raw: Any,
+    rooms: dict[str, dict[str, Any]] | None = None,
+    is_own: Callable[[str], bool] | None = None,
+) -> dict[str, Any]:
     """Validate raw settings from the frontend and return the dict to store.
 
     Unknown keys are rejected, missing keys get their defaults, empty entity strings become
@@ -206,21 +221,21 @@ def normalize_hybrid_master_settings(raw: Any, rooms: dict[str, dict[str, Any]] 
     config = HybridMasterConfig.from_dict(cleaned)
     eco = config.economic_boost
 
-    _check_entity(config.master_thermostat, CLIMATE_DOMAINS, "master_thermostat")
-    _check_entity(config.presence_entity, PRESENCE_DOMAINS, "presence_entity")
-    _check_entity(config.outdoor_temp_sensor, NUMERIC_DOMAINS, "outdoor_temp_sensor")
-    _check_entity(config.season_sensor, SEASON_DOMAINS, "season_sensor")
-    _check_entity(config.compare_entity, NUMERIC_DOMAINS, "compare_entity")
-    _check_entity(eco.cop_sensor, NUMERIC_DOMAINS, "cop_sensor")
-    _check_entity(eco.electricity_price_sensor, NUMERIC_DOMAINS, "electricity_price_sensor")
-    _check_entity(eco.gas_price_sensor, NUMERIC_DOMAINS, "gas_price_sensor")
+    _check_entity(config.master_thermostat, CLIMATE_DOMAINS, "master_thermostat", is_own)
+    _check_entity(config.presence_entity, PRESENCE_DOMAINS, "presence_entity", is_own)
+    _check_entity(config.outdoor_temp_sensor, NUMERIC_DOMAINS, "outdoor_temp_sensor", is_own)
+    _check_entity(config.season_sensor, SEASON_DOMAINS, "season_sensor", is_own)
+    _check_entity(config.compare_entity, NUMERIC_DOMAINS, "compare_entity", is_own)
+    _check_entity(eco.cop_sensor, NUMERIC_DOMAINS, "cop_sensor", is_own)
+    _check_entity(eco.electricity_price_sensor, NUMERIC_DOMAINS, "electricity_price_sensor", is_own)
+    _check_entity(eco.gas_price_sensor, NUMERIC_DOMAINS, "gas_price_sensor", is_own)
     for trv in config.master_zone_trvs:
-        _check_entity(trv, CLIMATE_DOMAINS, "master_zone_trvs")
+        _check_entity(trv, CLIMATE_DOMAINS, "master_zone_trvs", is_own)
     for group in config.demand_groups:
         for trv in group.trvs:
-            _check_entity(trv, CLIMATE_DOMAINS, f"demand group '{group.name}'")
+            _check_entity(trv, CLIMATE_DOMAINS, f"demand group '{group.name}'", is_own)
     for trv in config.circulation.trvs:
-        _check_entity(trv, CLIMATE_DOMAINS, "circulation")
+        _check_entity(trv, CLIMATE_DOMAINS, "circulation", is_own)
     _check_roles(config)
 
     normalized = serialize_hybrid_master_config(config)
