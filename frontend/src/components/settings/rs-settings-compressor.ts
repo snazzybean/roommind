@@ -510,6 +510,53 @@ export class RsSettingsCompressor extends RsSettingsBase {
                     value: group.master_demand_offset ?? 0,
                     onChange: (v) => this._updateGroup(idx, "master_demand_offset", v),
                   })}
+                  <rs-field .info=${localize("compressor.master_demand_dwell_profile_hint", l)}>
+                    <ha-select
+                      .label=${localize("compressor.master_demand_dwell_profile", l)}
+                      .value=${group.master_demand_dwell_profile ?? "none"}
+                      .options=${[
+                        {
+                          value: "none",
+                          label: localize("compressor.master_demand_dwell_none", l),
+                        },
+                        { value: "gas", label: localize("compressor.master_demand_dwell_gas", l) },
+                        { value: "oil", label: localize("compressor.master_demand_dwell_oil", l) },
+                        {
+                          value: "electric",
+                          label: localize("compressor.master_demand_dwell_electric", l),
+                        },
+                        {
+                          value: "heat_pump",
+                          label: localize("compressor.master_demand_dwell_heat_pump", l),
+                        },
+                        {
+                          value: "custom",
+                          label: localize("compressor.master_demand_dwell_custom", l),
+                        },
+                      ]}
+                      @selected=${(e: Event) => {
+                        const v = getSelectValue(e);
+                        if (v) this._updateGroup(idx, "master_demand_dwell_profile", v);
+                      }}
+                      @closed=${(e: Event) => e.stopPropagation()}
+                      fixedMenuPosition
+                    ></ha-select>
+                  </rs-field>
+                  ${
+                    group.master_demand_dwell_profile === "custom"
+                      ? numberRow({
+                          hass: this.hass,
+                          label: localize("compressor.master_demand_dwell_seconds", l),
+                          info: localize("compressor.master_demand_dwell_seconds_hint", l),
+                          unit: "s",
+                          min: 0,
+                          max: 3600,
+                          step: 30,
+                          value: group.master_demand_dwell_seconds ?? 0,
+                          onChange: (v) => this._updateGroup(idx, "master_demand_dwell_seconds", v),
+                        })
+                      : nothing
+                  }
                 </div>
               `
             : group.master_control_mode === "setpoint_assist"
@@ -712,6 +759,8 @@ export class RsSettingsCompressor extends RsSettingsBase {
         master_demand_offset: 0,
         master_off_max_temperature: 15,
         master_on_min_temperature: 18,
+        master_demand_dwell_profile: "none",
+        master_demand_dwell_seconds: 0,
         conflict_resolution: "heating_priority" as ConflictResolution,
         action_script: "",
         enforce_uniform_mode: false,

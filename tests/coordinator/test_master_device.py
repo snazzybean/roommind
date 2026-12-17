@@ -245,6 +245,62 @@ class TestMasterDeviceControl:
         assert calls[0].args[2]["temperature"] == 21.0
 
     @pytest.mark.asyncio
+    async def test_setpoint_assist_waits_for_demand_dwell_before_boosting(self, hass, mock_config_entry):
+        """Setpoint assist gives an idle Wiser TPI time to call before raising its target."""
+        room = _room_with_device("living_room_abc12345", "climate.living_trv")
+        master_state = _make_master_state("heat")
+        master_state.attributes.update({"temperature": 18.5, "current_temperature": 18.0, "hvac_action": "idle"})
+        hass.states.get = MagicMock(return_value=master_state)
+        hass.services.async_call = AsyncMock()
+        hass.data = {"roommind": {"store": _make_store_mock({})}}
+
+        coordinator = _create_coordinator(hass, mock_config_entry)
+        coordinator._compressor_manager.load_groups(
+            [
+                {
+                    "id": "g1",
+                    "name": "G1",
+                    "members": ["climate.living_trv"],
+                    "master_entity": "climate.boiler",
+                    "master_control_mode": "setpoint_assist",
+                    "master_demand_offset": 1.0,
+                    "master_demand_dwell_profile": "custom",
+                    "master_demand_dwell_seconds": 60,
+                }
+            ]
+        )
+
+        await coordinator._async_control_master_devices(
+            {"living_room_abc12345": {"commanded_mode": "heating"}},
+            {"living_room_abc12345": room},
+            {"climate_control_active": True},
+        )
+        assert [
+            c for c in hass.services.async_call.call_args_list if c.args[2].get("entity_id") == "climate.boiler"
+        ] == []
+
+        state = coordinator._compressor_manager.get_state("g1")
+        assert state is not None
+        assert state.setpoint_assist_demand_since is not None
+        state.setpoint_assist_demand_since -= 61
+        await coordinator._async_control_master_devices(
+            {"living_room_abc12345": {"commanded_mode": "heating"}},
+            {"living_room_abc12345": room},
+            {"climate_control_active": True},
+        )
+
+        calls = [
+            c
+            for c in hass.services.async_call.call_args_list
+            if len(c.args) >= 3
+            and c.args[0] == "climate"
+            and c.args[1] == "set_temperature"
+            and c.args[2].get("entity_id") == "climate.boiler"
+        ]
+        assert len(calls) == 1
+        assert calls[0].args[2]["temperature"] == 19.0
+
+    @pytest.mark.asyncio
     async def test_setpoint_assist_restores_target_when_demand_ends(self, hass, mock_config_entry):
         """Setpoint assist returns the master to its pre-boost target after demand ends."""
         room = _room_with_device("living_room_abc12345", "climate.living_trv")
@@ -376,9 +432,7 @@ class TestMasterDeviceControl:
         assert calls[0].args[2]["temperature"] == 17.5
 
     @pytest.mark.asyncio
-    async def test_setpoint_assist_leaves_an_idle_master_unchanged_without_demand(
-        self, hass, mock_config_entry
-    ):
+    async def test_setpoint_assist_leaves_an_idle_master_unchanged_without_demand(self, hass, mock_config_entry):
         """Setpoint assist does not write an idle master target when no room needs heat."""
         room = _room_with_device("living_room_abc12345", "climate.living_trv")
         master_state = _make_master_state("heat")
@@ -455,9 +509,7 @@ class TestMasterDeviceControl:
         assert calls[0].args[2]["temperature"] == 17.5
 
     @pytest.mark.asyncio
-    async def test_setpoint_assist_boosts_above_current_temperature_for_heat_demand(
-        self, hass, mock_config_entry
-    ):
+    async def test_setpoint_assist_boosts_above_current_temperature_for_heat_demand(self, hass, mock_config_entry):
         """Setpoint assist raises the target above the current temperature to call for heat."""
         room = _room_with_device("living_room_abc12345", "climate.living_trv")
         master_state = _make_master_state("heat")

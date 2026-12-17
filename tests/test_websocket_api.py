@@ -3159,6 +3159,7 @@ async def test_save_settings_compressor_setpoint_assist_mode(ws_hass, store, con
                 "master_off_max_temperature": 14,
                 "master_on_min_temperature": 19,
                 "master_demand_offset": 3,
+                "master_demand_dwell_profile": "oil",
             },
         ],
     }
@@ -3169,6 +3170,7 @@ async def test_save_settings_compressor_setpoint_assist_mode(ws_hass, store, con
     assert saved["master_control_mode"] == "setpoint_assist"
     assert (saved["master_off_max_temperature"], saved["master_on_min_temperature"]) == (14.0, 19.0)
     assert saved["master_demand_offset"] == 3.0
+    assert saved["master_demand_dwell_profile"] == "oil"
 
 
 @pytest.mark.asyncio

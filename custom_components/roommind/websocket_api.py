@@ -26,6 +26,7 @@ from .const import (
     DOMAIN,
     HUMIDITY_DEVICE_DOMAINS,
     HUMIDITY_LIMIT_GAP,
+    MASTER_DEMAND_DWELL_PROFILES,
     MASTER_ENTITY_DOMAINS,
     MASTER_OFF_MODE_OFF,
     MASTER_OFF_MODES,
@@ -1126,6 +1127,10 @@ def _is_roommind_entity(hass: HomeAssistant, entity_id: str) -> bool:
                 ),
                 vol.Optional("master_on_min_temperature", default=DEFAULT_MASTER_ON_MIN_TEMPERATURE): vol.All(
                     vol.Coerce(float), vol.Range(min=0, max=30)
+                ),
+                vol.Optional("master_demand_dwell_profile", default="none"): vol.In(MASTER_DEMAND_DWELL_PROFILES),
+                vol.Optional("master_demand_dwell_seconds", default=0): vol.All(
+                    vol.Coerce(float), vol.Range(min=0, max=3600)
                 ),
                 vol.Optional("conflict_resolution", default=DEFAULT_CONFLICT_RESOLUTION): vol.In(CONFLICT_RESOLUTIONS),
                 vol.Optional("action_script", default=""): str,

@@ -48,6 +48,8 @@ class CompressorGroupConfig:
     master_demand_offset: float = 0.0
     master_off_max_temperature: float = DEFAULT_MASTER_OFF_MAX_TEMPERATURE
     master_on_min_temperature: float = DEFAULT_MASTER_ON_MIN_TEMPERATURE
+    master_demand_dwell_profile: str = "none"
+    master_demand_dwell_seconds: float = 0.0
     conflict_resolution: str = "heating_priority"
     action_script: str = ""
     enforce_uniform_mode: bool = False
@@ -94,6 +96,8 @@ class CompressorGroupState:
     master_last_active: str | None = None
     # Last target written by Setpoint assist; a matching low target may be raised again.
     setpoint_assist_owned_target_temperature: float | None = None
+    # When a heat demand started while the master TPI was idle.
+    setpoint_assist_demand_since: float | None = None
     # Start delay / run-on: the action the rooms want, and since when (monotonic)
     delay_wanted: str | None = None
     delay_wanted_since: float | None = None
@@ -136,6 +140,8 @@ class CompressorGroupManager:
                     "master_on_min_temperature",
                     DEFAULT_MASTER_ON_MIN_TEMPERATURE,
                 ),
+                master_demand_dwell_profile=g.get("master_demand_dwell_profile", "none"),
+                master_demand_dwell_seconds=float(g.get("master_demand_dwell_seconds", 0) or 0),
                 conflict_resolution=g.get("conflict_resolution", DEFAULT_CONFLICT_RESOLUTION),
                 action_script=g.get("action_script", ""),
                 enforce_uniform_mode=g.get("enforce_uniform_mode", False),

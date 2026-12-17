@@ -195,6 +195,8 @@ export interface CompressorGroup {
   master_demand_offset?: number;
   master_off_max_temperature?: number;
   master_on_min_temperature?: number;
+  master_demand_dwell_profile?: "none" | "gas" | "oil" | "electric" | "heat_pump" | "custom";
+  master_demand_dwell_seconds?: number;
   conflict_resolution: ConflictResolution;
   action_script: string;
   enforce_uniform_mode: boolean;

@@ -39,6 +39,7 @@ from .const import (
     HISTORY_WRITE_CYCLES,
     HUMIDITY_DEVICE_MIN_OFF_MINUTES,
     HUMIDITY_DEVICE_MIN_RUN_MINUTES,
+    MASTER_DEMAND_DWELL_SECONDS,
     MASTER_OFF_MODE_TEMPERATURE,
     MASTER_TEMPERATURE_TOLERANCE,
     MAX_PREDICTION_DELTA,
@@ -4683,16 +4684,34 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         if master_state.state == "off" or current <= group.master_off_max_temperature:
             if not target_owned_by_roommind:
+                state.setpoint_assist_demand_since = None
                 return
 
         if requested_action == "heat":
             if master_state.attributes.get("hvac_action") in ("heating", "preheating"):
+                state.setpoint_assist_demand_since = None
                 return
             if master_state.attributes.get("hvac_action") != "idle":
+                state.setpoint_assist_demand_since = None
                 return
 
+            profile = group.master_demand_dwell_profile
+            dwell_seconds = (
+                group.master_demand_dwell_seconds
+                if profile == "custom"
+                else MASTER_DEMAND_DWELL_SECONDS.get(profile, 0.0)
+            )
+            if dwell_seconds > 0:
+                if state.setpoint_assist_demand_since is None:
+                    state.setpoint_assist_demand_since = time.monotonic()
+                elapsed = time.monotonic() - state.setpoint_assist_demand_since
+                if elapsed < dwell_seconds:
+                    self._schedule_master_delay_refresh(group.id, dwell_seconds - elapsed)
+                    return
+            state.setpoint_assist_demand_since = None
             target = current_temperature + group.master_demand_offset
         elif requested_action == "idle":
+            state.setpoint_assist_demand_since = None
             if master_state.attributes.get("hvac_action") not in ("heating", "preheating"):
                 return
             if current < group.master_on_min_temperature:
