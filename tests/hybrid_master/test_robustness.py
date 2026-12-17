@@ -64,9 +64,11 @@ def test_guard_sends_a_new_value_at_once_and_resends_the_same_value_after_a_grow
 
 def test_guard_wait_is_capped_and_ends_when_the_device_shows_the_value():
     guard = WriteGuard()
-    for i in range(10):
+    waits = []
+    for i in range(4):
         guard.record_sent(ZONE, 19.0, T0 + timedelta(hours=i))
-    assert guard.pending[ZONE].wait() == MAX_WAIT
+        waits.append(guard.pending[ZONE].wait())
+    assert waits == [DWELL, 2 * DWELL, 4 * DWELL, 8 * DWELL] and max(waits) <= MAX_WAIT
     assert not guard.should_send(ZONE, 19.0, 19.0, T0 + timedelta(hours=10))
     assert ZONE not in guard.pending
 
@@ -181,7 +183,7 @@ async def test_shutdown_puts_a_raised_master_back_and_dry_run_never_writes():
 
 
 @pytest.mark.asyncio
-async def test_prepare_loads_held_valves_before_the_rooms_run():
+async def test_prepare_loads_config_and_held_valves_before_the_rooms_run():
     store = SimpleNamespace(schedule_save=lambda *a: None)
     circulation = CirculationState()
     from custom_components.roommind.hybrid_master.circulation import HeldTrv
@@ -197,39 +199,44 @@ async def test_prepare_loads_held_valves_before_the_rooms_run():
         return EscalationState(), circulation, HeatLossState()
 
     store.async_load = async_load
-    manager = HybridMasterManager(
-        _hass({}), HybridMasterConfig.from_dict({"enabled": True, "master_thermostat": MASTER}), state_store=store
-    )
+    # As in the coordinator: built without a config, which only arrives with the settings.
+    manager = HybridMasterManager(_hass({}), state_store=store)
     assert manager.held_valves() == set()  # nothing loaded yet: the race after a restart
-    await manager.async_prepare()
+    await manager.async_prepare({"enabled": True, "master_thermostat": MASTER})
     assert manager.held_valves() == {HALL}
 
 
 # --- another controller on the master-zone TRVs --------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_a_master_zone_trv_set_by_another_controller_is_reported():
-    manager, hass, states = _manager()
-    await manager.async_evaluate_and_apply(now=T0)  # raises, holds the zone TRV at basis 20.0
-    # An old automation sets the living-room TRV to the raised value.
-    states[ZONE] = _state(
-        {"temperature": 20.5, "current_temperature": 20.0},
-        context=SimpleNamespace(user_id=None, parent_id="01AUTOMATIONCONTEXT"),
+def _call(entity_id, *, user_id=None, parent_id=None, service="set_temperature", domain="climate"):
+    return SimpleNamespace(
+        data={"domain": domain, "service": service, "service_data": {"entity_id": entity_id, "temperature": 21}},
+        context=SimpleNamespace(user_id=user_id, parent_id=parent_id),
     )
-    decision = await manager.async_evaluate_and_apply(now=T0 + timedelta(minutes=1))
-    assert decision.metadata["foreign_writes"] == {ZONE: 1}
+
+
+@pytest.mark.asyncio
+async def test_a_service_call_by_an_automation_to_a_master_zone_trv_is_reported():
+    manager, _, _ = _manager()
+    manager._on_service_call(_call(ZONE, parent_id="01AUTOMATIONCONTEXT"))
+    manager._on_service_call(_call([ZONE, ROOM]))  # a script, entity list
+    decision = await manager.async_evaluate_and_apply(now=T0)
+    assert decision.metadata["foreign_writes"] == {ZONE: 2}
     assert decision.metadata["other_controller"] is True
 
-    # A person turning the dial is not another controller.
-    manager2, _, states2 = _manager()
-    await manager2.async_evaluate_and_apply(now=T0)
-    states2[ZONE] = _state(
-        {"temperature": 22.0, "current_temperature": 20.0},
-        context=SimpleNamespace(user_id="person", parent_id=None),
-    )
-    decision2 = await manager2.async_evaluate_and_apply(now=T0 + timedelta(minutes=1))
-    assert decision2.metadata["foreign_writes"] == {}
+
+@pytest.mark.asyncio
+async def test_people_roommind_and_other_entities_are_not_another_controller():
+    manager, _, _ = _manager()
+    manager._on_service_call(_call(ZONE, user_id="person"))
+    manager._on_service_call(_call(ZONE, parent_id="roommind"))
+    manager._on_service_call(_call(ROOM))
+    manager._on_service_call(_call(ZONE, domain="light"))
+    manager._on_service_call(SimpleNamespace(data={"domain": "climate", "service": "set_temperature"}, context=None))
+    # A TRV that rounds or reports late is no service call at all.
+    decision = await manager.async_evaluate_and_apply(now=T0)
+    assert decision.metadata["foreign_writes"] == {}
 
 
 # --- circulation v2 --------------------------------------------------------------------------------

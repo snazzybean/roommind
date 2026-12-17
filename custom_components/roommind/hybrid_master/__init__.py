@@ -8,7 +8,9 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_CALL_SERVICE
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.util import dt as dt_util
 
 from ..const import DEFAULT_OUTDOOR_HEATING_MAX, DOMAIN, ROOMMIND_CONTEXT_ID, make_roommind_context
 from ..utils.device_utils import get_trv_eids
@@ -64,6 +66,8 @@ _TOLERANCE = 0.15
 # Log a write by another controller the first time and then every this many times.
 _FOREIGN_LOG_EVERY = 10
 _FOREIGN_FORGET = timedelta(hours=24)
+# climate services that change what a master-zone TRV or the master does.
+_WATCHED_SERVICES = {"set_temperature", "set_hvac_mode", "set_preset_mode", "turn_on", "turn_off"}
 
 __all__ = [
     "DemandGroupConfig",
@@ -100,10 +104,14 @@ class HybridMasterManager:
         self._flow_low = False
         # Paced writes to the master and master-zone TRVs (write_guard.py).
         self.writes = WriteGuard()
-        # Master-zone TRV setpoints this layer expects to read back, and writes by others.
-        self._expected_trv: dict[str, float] = {}
+        # Service calls by another controller (an automation, a script) to master-zone TRVs.
         self.foreign_writes: dict[str, int] = {}
         self._foreign_last: dict[str, datetime] = {}
+        self._unsub_service_calls: Any = None
+        # A person set the master while this layer was putting it back on its basis.
+        self._master_set_by_person = False
+        # Dry-run circulation: never written, never saved, discarded when going live.
+        self._dry_circulation = CirculationState()
         # Last cycle's heating signal for the circulation (None = unknown).
         self._heating: bool | None = None
         # Room deficit (target - temperature, K) per TRV, from the last cycle's room states.
@@ -115,14 +123,53 @@ class HybridMasterManager:
             self._state_store = EscalationStateStore(hass, DOMAIN)
         self._state_restored = False
 
-    async def async_prepare(self) -> None:
-        """Load the saved state before RoomMind processes its rooms (fork hook in the coordinator).
+    async def async_prepare(self, settings: dict[str, Any] | None = None) -> None:
+        """Config and saved state before RoomMind processes its rooms (fork hook in the coordinator).
 
         Without this, the first cycle after a restart ran the rooms while ``held_valves()`` was
-        still empty: RoomMind wrote its own setpoint to held circulation TRVs, the takeover check
-        released them and they opened again after the open delay.
+        still empty (no config yet, so "disabled"): RoomMind wrote its own setpoint to held
+        circulation TRVs, the takeover check released them and they opened again later.
+        Never raises: a fault here must not stop RoomMind's own room control.
         """
-        await self._async_restore_state()
+        try:
+            if settings is not None:
+                self.update_config(HybridMasterConfig.from_dict(settings))
+            await self._async_restore_state()
+            self._listen_for_service_calls()
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Hybrid Master: preparing the cycle failed; RoomMind continues without it")
+
+    async def async_run_cycle(self, settings: dict[str, Any] | None, **kwargs: Any) -> HybridMasterDecision:
+        """One Hybrid Master cycle (fork hook in the coordinator); never raises.
+
+        A fault in this layer is logged and reported in the status, and RoomMind's own room
+        control carries on: before this guard one bad value stopped the whole integration.
+        """
+        try:
+            await self._async_apply_config(HybridMasterConfig.from_dict(settings))
+            return await self.async_evaluate_and_apply(**kwargs)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.exception("Hybrid Master: cycle failed; RoomMind continues without it")
+            decision = HybridMasterDecision(active=False, reason="error", metadata={"errors": [str(err)]})
+            self.last_decision = decision
+            return decision
+
+    async def _async_apply_config(self, config: HybridMasterConfig) -> None:
+        """Switch to a new config; between dry-run and live the held circulation TRVs change hands.
+
+        Live to dry-run: TRVs held for real are handed back first (dry-run writes nothing after).
+        Dry-run to live: the dry-run holds were never written, so they are simply dropped.
+        """
+        was_live = self.config.enabled and not self.config.dry_run
+        goes_dry = config.dry_run or not config.enabled
+        if was_live and goes_dry and self.circulation.held:
+            await self._async_release_circulation([], live=True)
+        if self.config.dry_run and not config.dry_run:
+            self._dry_circulation = CirculationState()
+        self.update_config(config)
+        if self.config.dry_run and self.circulation.held:
+            # Held live before a restart, dry-run since: hand them back once.
+            await self._async_release_circulation([], live=True)
 
     async def _async_restore_state(self) -> None:
         """Load the saved escalation state once, before the first evaluation."""
@@ -135,6 +182,66 @@ class HybridMasterManager:
     def _save_state(self) -> None:
         if self._state_store is not None:
             self._state_store.schedule_save(self.state, self.circulation, self.heat_loss)
+
+    @property
+    def circ(self) -> CirculationState:
+        """The circulation state in use: the saved one live, a throw-away one in dry-run."""
+        return self._dry_circulation if self.config.dry_run else self.circulation
+
+    # ---- other controllers -----------------------------------------------------------------------
+
+    def _listen_for_service_calls(self) -> None:
+        if self._unsub_service_calls is None and isinstance(self.hass, HomeAssistant):
+            self._unsub_service_calls = self.hass.bus.async_listen(EVENT_CALL_SERVICE, self._on_service_call)
+
+    @callback
+    def _on_service_call(self, event: Event) -> None:
+        """A climate service call to the master or a master-zone TRV that is not RoomMind's.
+
+        By a person (the call carries a user): the master is theirs again. By nobody (an
+        automation, a script, a blueprint): another controller fighting this layer. Judged on
+        the call itself, so a TRV that rounds or reports late is never mistaken for one.
+        """
+        data = event.data or {}
+        if data.get("domain") != "climate" or data.get("service") not in _WATCHED_SERVICES:
+            return
+        ctx = event.context
+        if getattr(ctx, "parent_id", None) == ROOMMIND_CONTEXT_ID:
+            return
+        targets = (data.get("service_data") or {}).get("entity_id")
+        if isinstance(targets, str):
+            targets = [targets]
+        if not isinstance(targets, list):
+            return
+        by_person = getattr(ctx, "user_id", None) is not None
+        if by_person and self.config.master_thermostat in targets:
+            self._master_set_by_person = True
+        if by_person or not self.config.enabled or self.config.dry_run:
+            return
+        watched = set(self.config.master_zone_trvs)
+        for eid in targets:
+            if isinstance(eid, str) and eid in watched:
+                self._count_foreign_write(eid, data.get("service"))
+
+    def _count_foreign_write(self, eid: str, service: Any) -> None:
+        count = self.foreign_writes.get(eid, 0) + 1
+        self.foreign_writes[eid] = count
+        self._foreign_last[eid] = datetime.now(UTC)
+        if count == 1 or count % _FOREIGN_LOG_EVERY == 0:
+            _LOGGER.warning(
+                "Hybrid Master: another controller called climate.%s on %s (%s times); "
+                "disable the automation or script that drives it",
+                service,
+                eid,
+                count,
+            )
+
+    def _forget_old_foreign_writes(self) -> None:
+        now = datetime.now(UTC)
+        for eid, last in list(self._foreign_last.items()):
+            if now - last > _FOREIGN_FORGET:
+                self._foreign_last.pop(eid, None)
+                self.foreign_writes.pop(eid, None)
 
     # ---- heat source (heat_source.py) -------------------------------------------------------
 
@@ -188,9 +295,13 @@ class HybridMasterManager:
             _LOGGER.error("Hybrid Master: climate.%s %s failed: %s", service, data.get("entity_id"), err)
             errors.append(f"{data.get('entity_id')}: {err}")
 
-    async def _async_apply_circulation(self, action: CirculationAction, errors: list[str]) -> None:
-        """Open or hand back circulation TRVs (dry-run: log only)."""
-        prefix = "[dry-run] " if self.config.dry_run else ""
+    async def _async_apply_circulation(
+        self, action: CirculationAction, errors: list[str], *, live: bool | None = None, state: Any = None
+    ) -> None:
+        """Open or hand back circulation TRVs (dry-run: log only, unless ``live``)."""
+        dry = (not live) if live is not None else self.config.dry_run
+        state = state if state is not None else self.circ
+        prefix = "[dry-run] " if dry else ""
         for entity_id, setpoint, mode in action.releases:
             if entity_id in self._room_trvs:
                 # RoomMind takes it back next cycle and writes the room's own setpoint.
@@ -204,7 +315,7 @@ class HybridMasterManager:
                 mode,
                 action.reason,
             )
-            if self.config.dry_run:
+            if dry:
                 continue
             if setpoint is not None:
                 await self._async_call("set_temperature", {"entity_id": entity_id, "temperature": setpoint}, errors)
@@ -218,18 +329,22 @@ class HybridMasterManager:
                 setpoint,
                 len(action.others_open),
             )
-            if self.config.dry_run:
+            if dry:
                 continue
-            held = self.circulation.held.get(entity_id)
+            held = state.held.get(entity_id)
             if held is not None and held.restore_hvac_mode == "off":
                 await self._async_call("set_hvac_mode", {"entity_id": entity_id, "hvac_mode": "heat"}, errors)
             await self._async_call("set_temperature", {"entity_id": entity_id, "temperature": setpoint}, errors)
 
-    async def _async_release_circulation(self, errors: list[str]) -> None:
-        """Hand every held circulation TRV back at once (layer off, boiler only, control off)."""
-        action = release_all(self.circulation)
+    async def _async_release_circulation(self, errors: list[str], *, live: bool = False) -> None:
+        """Hand every held circulation TRV back at once (layer off, boiler only, control off).
+
+        ``live``: the TRVs held for real, written even while the config says dry-run.
+        """
+        state = self.circulation if live else self.circ
+        action = release_all(state)
         if action is not None:
-            await self._async_apply_circulation(action, errors)
+            await self._async_apply_circulation(action, errors, live=True if live else None, state=state)
 
     def held_valves(self) -> set[str]:
         """Circulation TRVs held open live; the coordinator keeps RoomMind's room control off them.
@@ -253,12 +368,13 @@ class HybridMasterManager:
             # Flow check: too little water flows while the heat pump runs, keep one more open.
             cfg = replace(cfg, min_open=cfg.min_open + 1)
         candidates = [read_trv_flow(eid, self.hass.states.get(eid)) for eid in cfg.trvs]
+        state = self.circ
         monitored_ids = {t for g in self.config.demand_groups for t in g.trvs} | set(self.config.master_zone_trvs)
         monitored = [read_trv_flow(eid, self.hass.states.get(eid)) for eid in sorted(monitored_ids - set(cfg.trvs))]
         heating = self._heating_expected(heat_source)
         self._heating = heating
         action = evaluate_circulation(
-            self.circulation,
+            state,
             cfg,
             now,
             candidates,
@@ -271,7 +387,7 @@ class HybridMasterManager:
         return action
 
     def _circulation_metadata(self, action: CirculationAction | None) -> dict[str, Any]:
-        circ = self.circulation
+        circ = self.circ
         return {
             "circulation_entities": list(circ.held),
             "circulation_reason": action.reason if action else "off",
@@ -331,9 +447,23 @@ class HybridMasterManager:
                 return True
         if heat_source is not None and heat_source.mode is not None:
             known = True
-            if heat_source.mode in HEAT_REQUEST_MODES or heat_source.mode in PUMP_MODES:
+            if heat_source.mode in HEAT_REQUEST_MODES:
+                return True
+            if heat_source.mode in PUMP_MODES and self._pump_lacks_flow(heat_source):
                 return True
         return False if known else None
+
+    def _pump_lacks_flow(self, heat_source: HeatSourceReading) -> bool:
+        """Pump protection / antifreeze (no heat) needs the circulation only without enough flow.
+
+        Counting these modes as heating held the bathroom valves at their maximum for hours
+        while the pump already had flow; with no flow reading it is kept on the safe side.
+        """
+        flow = heat_source.flow_rate
+        if flow is None:
+            return True
+        min_flow = self.config.circulation.min_flow_lph
+        return min_flow > 0 and flow < min_flow
 
     def _update_deficits(
         self, rooms: dict[str, dict[str, Any]] | None, room_states: dict[str, dict[str, Any]] | None
@@ -352,57 +482,35 @@ class HybridMasterManager:
                 deficits[eid] = round(target - current, 2)
         self._trv_deficit = deficits
 
-    def _check_foreign_writes(self) -> None:
-        """A master-zone TRV set to something else, not by a person and not by RoomMind.
+    def _end_escalation(self) -> None:
+        self.state.escalated = False
+        self.state.written_targets.clear()
+        self.state.last_target = None
+        self._master_set_by_person = False
+        if self.config.master_thermostat:
+            self.writes.forget(self.config.master_thermostat)
 
-        That is another controller (an old automation, a blueprint) fighting this layer. An entity
-        with no such write for ``_FOREIGN_FORGET`` is dropped from the count again.
-        """
-        now = datetime.now(UTC)
-        for eid, last in list(self._foreign_last.items()):
-            if now - last > _FOREIGN_FORGET:
-                self._foreign_last.pop(eid, None)
-                self.foreign_writes.pop(eid, None)
-        for eid, expected in list(self._expected_trv.items()):
-            st = self.hass.states.get(eid)
-            if st is None or str(getattr(st, "state", "")).lower() in _UNAVAILABLE_STATES:
-                continue
-            sp = parse_float((getattr(st, "attributes", {}) or {}).get("temperature"))
-            if sp is None or abs(sp - expected) <= _TOLERANCE:
-                continue
-            ctx = getattr(st, "context", None)
-            by_person = getattr(ctx, "user_id", None) is not None
-            ours = getattr(ctx, "parent_id", None) == ROOMMIND_CONTEXT_ID
-            del self._expected_trv[eid]
-            if by_person or ours:
-                continue
-            count = self.foreign_writes.get(eid, 0) + 1
-            self.foreign_writes[eid] = count
-            self._foreign_last[eid] = datetime.now(UTC)
-            if count == 1 or count % _FOREIGN_LOG_EVERY == 0:
-                _LOGGER.warning(
-                    "Hybrid Master: %s was set to %s by another controller (expected %s, %s times); "
-                    "disable the automation that drives it",
-                    eid,
-                    sp,
-                    expected,
-                    count,
-                )
-
-    async def _async_restore_basis(self, errors: list[str]) -> bool:
+    async def _async_restore_basis(self, errors: list[str], now: datetime | None = None) -> bool:
         """Put a master this layer raised back on its basis (layer off, control off, unload).
 
-        Returns True while the master still shows a raised setpoint.
+        Returns True while the master still shows a raised setpoint. Stops, without a write, once
+        the master shows the basis, is switched off, was set by a person, or did not take the
+        basis after the write guard's attempts: the master is then left to its owner.
         """
         basis = self.state.tado_basis
-        if not self.state.escalated or basis is None or not self.config.master_thermostat or self.config.dry_run:
+        master = self.config.master_thermostat
+        if not self.state.escalated or basis is None or not master or self.config.dry_run:
             return False
         current = self._read_master_setpoint()
-        if current is not None and abs(current - basis) < _TOLERANCE:
-            self.state.escalated = False
-            self.state.written_targets.clear()
-            self.state.last_target = None
-            self.writes.forget(self.config.master_thermostat)
+        st = self.hass.states.get(master)
+        switched_off = st is not None and str(getattr(st, "state", "")).lower() == "off"
+        if (
+            (current is not None and abs(current - basis) < _TOLERANCE)
+            or switched_off
+            or self._master_set_by_person
+            or master in self.writes.not_accepting()
+        ):
+            self._end_escalation()
             return False
         sync = await async_sync_master_and_trvs(
             self.hass,
@@ -413,7 +521,7 @@ class HybridMasterManager:
             tado_basis=basis,
             dry_run=False,
             guard=self.writes,
-            now=datetime.now(UTC),
+            now=now or dt_util.now(),
             context=make_roommind_context(),
         )
         errors.extend(sync.errors)
@@ -422,12 +530,21 @@ class HybridMasterManager:
         return True
 
     async def async_shutdown(self) -> None:
-        """Integration unloaded: hand circulation TRVs back and put the master on its basis."""
-        await self._async_restore_state()
-        errors: list[str] = []
-        await self._async_release_circulation(errors)
-        await self._async_restore_basis(errors)
-        self._save_state()
+        """Integration unloaded: hand circulation TRVs back and put the master on its basis.
+
+        Never raises: the unload must go on.
+        """
+        try:
+            if self._unsub_service_calls is not None:
+                self._unsub_service_calls()
+                self._unsub_service_calls = None
+            await self._async_restore_state()
+            errors: list[str] = []
+            await self._async_release_circulation(errors)
+            await self._async_restore_basis(errors)
+            self._save_state()
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Hybrid Master: shutdown failed")
 
     def update_config(self, config: HybridMasterConfig) -> None:
         """Hot-reload configuration from RoomMind settings without losing state."""
@@ -523,9 +640,9 @@ class HybridMasterManager:
             await self._async_release_circulation(skip_errors)
             restoring = False
             if skip_reason in _RESTORE_BASIS_REASONS:
-                restoring = await self._async_restore_basis(skip_errors)
+                restoring = await self._async_restore_basis(skip_errors, now)
             skip_reading = self.read_heat_source() if self.config.enabled else None
-            self._track_heat_loss(now or datetime.now(UTC), skip_reading)
+            self._track_heat_loss(now or dt_util.now(), skip_reading)
             decision = HybridMasterDecision(
                 active=False,
                 reason=skip_reason,
@@ -541,14 +658,15 @@ class HybridMasterManager:
             self._save_state()
             return decision
 
-        eval_now = now or datetime.now(UTC)
-        if not self.config.dry_run:
-            self._check_foreign_writes()
+        eval_now = now or dt_util.now()
+        self._forget_old_foreign_writes()
+        if self.state.escalated:
+            self._master_set_by_person = False  # steering again: the escalation logic takes over
 
         circulation_errors: list[str] = []
         heat_source = self.read_heat_source()
         circulation_action = await self._async_run_circulation(eval_now, circulation_errors, heat_source)
-        held = set(self.circulation.held)
+        held = set(self.circ.held)
 
         room_demand: RoomDemandResult = evaluate_room_demand(
             rooms,
@@ -625,12 +743,6 @@ class HybridMasterManager:
             max_master_writes_per_day=self.config.escalation.max_master_writes_per_day,
             context=make_roommind_context(),
         )
-        if not self.config.dry_run and sync.trv_target_sent is not None:
-            for eid in self.config.master_zone_trvs:
-                self._expected_trv[eid] = sync.trv_target_sent
-        else:
-            self._expected_trv.clear()
-
         # In dry-run nothing was written, so there is no own echo to ignore next cycle.
         if sync.master_updated and sync.master_target_sent is not None and not self.config.dry_run:
             self.state.last_written_target = sync.master_target_sent

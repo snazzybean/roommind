@@ -24,6 +24,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from .models import parse_float
+
 QUATT_PLATFORM = "quatt"
 
 # Role -> Quatt sensor keys, in order of preference (the end of the entity's unique id).
@@ -161,10 +163,7 @@ def _number(state: Any) -> float | None:
     raw = str(getattr(state, "state", "")).strip().lower()
     if raw in _UNAVAILABLE:
         return None
-    try:
-        return float(raw)
-    except ValueError:
-        return None
+    return parse_float(raw)  # also refuses "nan" / "inf": they crashed the mode and the totals
 
 
 def read_heat_source(get_state: Callable[[str], Any], entities: dict[str, str]) -> HeatSourceReading:
@@ -187,7 +186,7 @@ def read_heat_source(get_state: Callable[[str], Any], entities: dict[str, str]) 
         gas_price=num("gas_price"),
     )
     mode = num("mode")
-    if mode is not None:
+    if mode is not None and mode.is_integer():
         reading.mode = int(mode)
         reading.mode_name = MODE_NAMES.get(reading.mode, "other")
     flame_eid = entities.get("boiler_flame")

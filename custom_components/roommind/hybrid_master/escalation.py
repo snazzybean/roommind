@@ -196,9 +196,13 @@ def _step_target(
 
 
 def _back_on_basis(state: EscalationState, ctx: EscalationContext, basis: float | None) -> bool:
-    """The master shows its basis again (or there is nothing to compare)."""
+    """The master shows its basis again (or there is no basis to go back to).
+
+    An unavailable master is not back: had it counted, a return lost during a cloud outage made
+    the raised setpoint, reported once the master was back, the new basis.
+    """
     current = ctx.current_master_setpoint
-    return basis is None or current is None or abs(current - basis) < _SETPOINT_TOLERANCE
+    return basis is None or (current is not None and abs(current - basis) < _SETPOINT_TOLERANCE)
 
 
 def evaluate_escalation(

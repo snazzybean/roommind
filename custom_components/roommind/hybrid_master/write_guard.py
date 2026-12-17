@@ -8,6 +8,9 @@ sends the same setpoint again. Like upstream's retry backoff for room devices (#
   passed without the device showing it, it is resent and the wait doubles (up to ``MAX_WAIT``);
 - a different value goes out at once (a new decision is never held back by an old one);
 - the device showing the value ends the wait;
+- after ``MAX_ATTEMPTS`` sends of the same value the device evidently does not take it (it
+  rounds, clamps, or the cloud quota is used up): no more resends for ``GIVE_UP_FOR``, and the
+  entity is reported as not accepting the value;
 - writes to the master are counted per day, for the status and the optional daily limit.
 
 Pure logic, no Home Assistant imports.
@@ -20,6 +23,8 @@ from datetime import date, datetime, timedelta
 
 DWELL = timedelta(minutes=3)
 MAX_WAIT = timedelta(minutes=30)
+MAX_ATTEMPTS = 5
+GIVE_UP_FOR = timedelta(hours=6)
 _TOLERANCE = 0.05
 
 
@@ -32,8 +37,15 @@ class PendingWrite:
     attempts: int = 1
 
     def wait(self) -> timedelta:
-        wait: timedelta = DWELL * (2 ** max(0, self.attempts - 1))
+        if self.gave_up:
+            return GIVE_UP_FOR
+        # Exponent capped: an uncapped one overflows timedelta after ~40 attempts.
+        wait: timedelta = DWELL * (2 ** min(max(0, self.attempts - 1), 4))
         return min(wait, MAX_WAIT)
+
+    @property
+    def gave_up(self) -> bool:
+        return self.attempts >= MAX_ATTEMPTS
 
 
 @dataclass
@@ -67,7 +79,8 @@ class WriteGuard:
         self._roll_day(now)
         pending = self.pending.get(entity_id)
         if pending is not None and abs(pending.value - value) <= _TOLERANCE:
-            pending.attempts += 1
+            # After the give-up pause a fresh round of attempts starts.
+            pending.attempts = 1 if pending.gave_up else pending.attempts + 1
             pending.sent_at = now
             self.resends_today += 1
         else:
@@ -83,9 +96,14 @@ class WriteGuard:
     def forget(self, entity_id: str) -> None:
         self.pending.pop(entity_id, None)
 
+    def not_accepting(self) -> list[str]:
+        """Entities that did not take a value after ``MAX_ATTEMPTS`` sends."""
+        return sorted(eid for eid, p in self.pending.items() if p.gave_up)
+
     def as_dict(self) -> dict[str, object]:
         return {
             "master_writes_today": self.master_writes_today,
             "resends_today": self.resends_today,
             "pending_writes": {eid: p.value for eid, p in self.pending.items()},
+            "not_accepting": self.not_accepting(),
         }

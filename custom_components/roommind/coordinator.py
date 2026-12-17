@@ -104,7 +104,7 @@ from .control.mpc_controller import (
 from .control.residual_heat import compute_residual_heat, mean_rebound, residual_tau
 from .control.solar import compute_q_solar_norm
 from .control.thermal_model import RoomModelManager
-from .hybrid_master import HybridMasterConfig, HybridMasterManager
+from .hybrid_master import HybridMasterManager
 from .hybrid_master.sensor import ensure_hybrid_master_sensors
 from .managers.ac_coil_dry_manager import AcCoilDryManager, CoilDryRoomResult
 from .managers.ac_dry_manager import AcDryManager, AcDryRoomResult, dry_stop_temp
@@ -603,7 +603,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         await self._async_switch_resting_rooms_off(stored_rooms, rooms, settings)
         await self._async_switch_deleted_rooms_off(settings)
-        await self._hybrid_master.async_prepare()  # fork extension: held valves known before rooms run
+        await self._hybrid_master.async_prepare(
+            settings.get("hybrid_master")
+        )  # fork extension: held valves known before rooms run
         for area_id, room in rooms.items():
             # Live, not this cycle's snapshot: an area or room deleted while the cycle awaited another room
             if not rooms_with_area(self.hass, {area_id: room}) or store.get_room(area_id) is None:
@@ -624,9 +626,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         # Control master devices based on aggregate room demand
         await self._async_control_master_devices(room_states, rooms, settings)
-        # Evaluate and apply Hybrid Master / Quatt + Tado escalation (fork extension)
-        self._hybrid_master.update_config(HybridMasterConfig.from_dict(settings.get("hybrid_master")))
-        await self._hybrid_master.async_evaluate_and_apply(
+        # Evaluate and apply Hybrid Master / Quatt + Tado escalation (fork extension; never raises)
+        await self._hybrid_master.async_run_cycle(
+            settings.get("hybrid_master"),
             now=dt_util.now(),
             fallback_outdoor_temp=self.outdoor_temp_effective,
             price_signal=self._price_manager.signal,

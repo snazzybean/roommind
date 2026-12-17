@@ -26,6 +26,8 @@ class SyncResult:
     budget_blocked: bool = False
     # Entities whose last write is not shown yet; not resent this cycle (write_guard.py).
     waiting_for_device: list[str] = field(default_factory=list)
+    # The setpoint each master-zone TRV should show (after its own step and limits).
+    trv_expected: dict[str, float] = field(default_factory=dict)
 
 
 def _safe_float(value: Any) -> float | None:
@@ -42,15 +44,22 @@ def _safe_float(value: Any) -> float | None:
 
 
 def _clamp_to_entity_bounds(target: float, attributes: dict[str, Any]) -> float:
-    """Clamp target temperature to min_temp / max_temp if exposed on the entity."""
+    """The setpoint the entity can show: its ``target_temp_step``, within min_temp / max_temp.
+
+    Sending a value the device rounds (20.3 to a 0.5-step TRV) made it look like the write never
+    arrived, so it was resent every few minutes.
+    """
     min_temp = _safe_float(attributes.get("min_temp"))
     max_temp = _safe_float(attributes.get("max_temp"))
+    step = _safe_float(attributes.get("target_temp_step"))
     value = target
+    if step is not None and 0.05 <= step <= 5:
+        value = round(round(value / step) * step, 2)
     if min_temp is not None:
         value = max(min_temp, value)
     if max_temp is not None:
         value = min(max_temp, value)
-    return round(value, 1)
+    return round(value, 2)
 
 
 def _current_setpoint(state: Any) -> float | None:
@@ -174,6 +183,7 @@ async def async_sync_master_and_trvs(
                 continue
             trv_attrs = getattr(trv_state, "attributes", {}) or {}
             clamped_trv = _clamp_to_entity_bounds(trv_desired, trv_attrs)
+            result.trv_expected[trv_eid] = clamped_trv
             current_trv_sp = _current_setpoint(trv_state)
             if not _needs_setpoint_update(current_trv_sp, clamped_trv):
                 if guard is not None:

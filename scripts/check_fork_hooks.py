@@ -52,7 +52,7 @@ HOOKS: tuple[Hook, ...] = (
     # --- backend hooks ----------------------------------------------------------------------
     Hook(
         "custom_components/roommind/coordinator.py",
-        "from .hybrid_master import HybridMasterConfig, HybridMasterManager",
+        "from .hybrid_master import HybridMasterManager",
         "coordinator import",
     ),
     Hook(
@@ -62,7 +62,7 @@ HOOKS: tuple[Hook, ...] = (
     ),
     Hook(
         "custom_components/roommind/coordinator.py",
-        "self._hybrid_master.async_evaluate_and_apply(",
+        "self._hybrid_master.async_run_cycle(",
         "evaluated every cycle",
     ),
     Hook(
@@ -72,7 +72,7 @@ HOOKS: tuple[Hook, ...] = (
     ),
     Hook(
         "custom_components/roommind/coordinator.py",
-        "await self._hybrid_master.async_prepare()",
+        'await self._hybrid_master.async_prepare(settings.get("hybrid_master"))',
         "Hybrid Master state loaded before the rooms run (held valves after a restart)",
     ),
     Hook(
