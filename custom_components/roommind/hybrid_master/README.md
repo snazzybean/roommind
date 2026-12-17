@@ -12,12 +12,16 @@ Modular extension layer for RoomMind that coordinates secondary TRV demand, step
 - `circulation.py` — Circulation TRVs (may be RoomMind room devices; the coordinator leaves held ones out of room control via `held_valves()`): with a heat pump at least `min_open` radiators (default 2) stay open; when fewer are, configured TRVs are opened fully in list order (not counted as demand) and handed back, newest first, once enough other radiators are open. Without circulation TRVs a heat-pump setup does not steer live (reason `circulation_required`).
 - `heat_source.py` — Quatt adapter (integration `quatt`, marcoboers/home-assistant-quatt): finds its entities in the entity registry by unique_id key, reads mode/supply/return/flow/heat power/COP/outdoor/prices, and tracks the house's daily heat loss in W/K. Used as fallback for the outdoor sensor, COP and energy prices when those fields are empty. Also the flow check for circulation, and daily figures kept 90 days (energy split, COP, boiler share, starts, run time, average supply/outdoor temperature) with heuristic health notes.
 - `room_demand.py` — Heat demand from the rooms RoomMind controls: a room RoomMind heats through its TRVs (power ≥ `min_power`) counts as demand; its TRVs skip the demand groups' threshold rule. Only while RoomMind's climate control is on.
-- `write_guard.py` — Paced writes to the master and master-zone TRVs: no resend while the device does not show a value yet (3 min, doubling up to 30 min), master writes counted per day with an optional daily limit.
+- `write_guard.py` — Paced writes to the master and master-zone TRVs: no resend while the device does not show a value yet (3 min, doubling up to 30 min), given up for 6 hours after 5 tries (`not_accepting`), master writes counted per day with an optional daily limit.
 - `persistence.py` — Keeps the escalation state (basis, written setpoints, timers) across restarts in `.storage/<domain>_hybrid_master_state`.
 - `sensor.py` — Status sensors (target, basis, status, demand, circulation, heat_loss), added once via the coordinator's dynamic entity callback.
 - `conflicts.py` — One controller per device: an enabled Hybrid Master's master thermostat, master-zone TRVs and circulation TRVs may not be RoomMind room devices (checked on room save and on settings save).
 - `schema.py` — Validates and normalizes `hybrid_master` settings sent by the frontend (types, ranges, entity domains, one role per entity, no RoomMind-owned entities). No Home Assistant imports, so it is unit-testable on its own.
-- `websocket.py` — Read-only `roommind/hybrid_master/status` command (last decision, escalation timers, found Quatt entities and their values) for the settings page.
+- `websocket.py` — Read-only commands: `roommind/hybrid_master/status` (last decision, escalation timers, found Quatt entities and their values) for the settings page, and `roommind/hybrid_master/insights` (energy-saving tips) for Analytics.
+- `radiators.py` — Optional radiator per TRV (type, size or datasheet output) and the EN 442 radiator physics. No Home Assistant imports.
+- `insights.py` — "Where to save energy": at most six tips from the last 14 days of daily figures and room history (ids and numbers only; texts in the frontend). No Home Assistant imports.
+
+The manager's hooks (`async_prepare`, `async_run_cycle`, `async_shutdown`) never raise: an error is logged and the cycle's decision says `error`, RoomMind's room control carries on.
 
 ## Settings page
 

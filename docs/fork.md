@@ -57,14 +57,15 @@ Upstream files the fork changes. `scripts/check_fork_hooks.py` checks each of th
 | `custom_components/roommind/const.py` | `DOMAIN = "roommind_hybrid"` | Own domain (section 3) |
 | `custom_components/roommind/manifest.json` | `domain`, `name` | Same |
 | `custom_components/roommind/__init__.py` | Card/panel URLs `f"/{DOMAIN}/…"`, `frontend_url_path=DOMAIN`, sidebar title by domain, `async_remove_panel(hass, DOMAIN)`; `await coordinator._hybrid_master.async_shutdown()` on unload | Works under any domain; upstream had `"roommind"` fixed. Unload hands circulation TRVs back and puts a raised master on its basis |
-| `custom_components/roommind/coordinator.py` | Hybrid Master imports, `self._hybrid_master = HybridMasterManager(hass)`, `async_evaluate_and_apply(..., rooms=rooms, room_states=room_states, outdoor_heating_max=_heating_max(settings))` and `ensure_hybrid_master_sensors(self)` each cycle; `await self._hybrid_master.async_prepare()` before the room loop; `cycling_eids \|= self._hybrid_master.held_valves() & …` in the room processing; history in `f".storage/{DOMAIN}_history"` | Runs the layer with the rooms' demand, keeps RoomMind off held circulation TRVs (state loaded before the rooms run, also right after a restart), adds its sensors once; own history folder |
-| `custom_components/roommind/websocket_api.py` | Imports; `"hybrid_master"` in `_SETTINGS_SAVE_FIELDS` and the save schema; `normalize_hybrid_master_settings(..., rooms=...)` in `websocket_save_settings`; `room_conflict_message(...)` in `websocket_save_room`; `async_register_hybrid_master_commands(hass)` | Saves the settings page, status command, one controller per device |
+| `custom_components/roommind/coordinator.py` | Hybrid Master imports, `self._hybrid_master = HybridMasterManager(hass)`, `async_run_cycle(settings.get("hybrid_master"), now=dt_util.now(), rooms=rooms, room_states=room_states, outdoor_heating_max=_heating_max(settings))` and `ensure_hybrid_master_sensors(self)` each cycle; `await self._hybrid_master.async_prepare(settings.get("hybrid_master"))` before the room loop (both never raise: an error skips the Hybrid Master part of the cycle, the rooms carry on); `cycling_eids \|= self._hybrid_master.held_valves() & …` in the room processing; history in `f".storage/{DOMAIN}_history"` | Runs the layer with the rooms' demand, keeps RoomMind off held circulation TRVs (state loaded before the rooms run, also right after a restart), adds its sensors once; own history folder |
+| `custom_components/roommind/websocket_api.py` | Imports; `"hybrid_master"` in `_SETTINGS_SAVE_FIELDS` and the save schema; `normalize_hybrid_master_settings(..., rooms=..., is_own=lambda eid: _is_roommind_entity(hass, eid))` in `websocket_save_settings`; `room_conflict_message(...)` in `websocket_save_room`; `async_register_hybrid_master_commands(hass)` | Saves the settings page, status and insights commands, one controller per device; RoomMind's own entities recognised by the entity registry, not by name |
 | `frontend/src/roommind-panel.ts` | Tab links, `_navigate`, `_navigateBack` use `panelUrl()` | Works under any domain |
 | `frontend/src/components/rs-settings.ts` | Category links via `panelUrl()`; import, `hybrid_master` entry in `SETTINGS`, `_hybridMaster` state, render case (with `.rooms`), summary case, `setHybridSettings(...)` in `_adopt` | Same; settings page wiring; room pages see changes |
 | `frontend/src/components/rs-device-section.ts` | `loadHybridWritten()` in `connectedCallback`; Hybrid Master devices left out of suggestions and picker; note `hybrid.room_devices_note` | One controller per device |
 | `frontend/src/components/dashboard/rs-room-card.ts`, `rs-presence-section.ts`, `settings/rs-settings-learning.ts`, `settings/rs-settings-notifications.ts` | Links via `panelUrl()` | Works under any domain |
 | `frontend/src/card/roommind-room-card.ts` | Room link via `panelBaseFromHass(this.hass)` | The dashboard card finds the panel's path in `hass.panels` |
 | `frontend/src/components/rs-analytics.ts` | Import and `<rs-analytics-hybrid>` below the room charts | Hybrid Master card in Analytics |
+| `frontend/src/utils/chart-builder.ts` | `export const escapeHtml`; unit, price unit and series name escaped in the tooltip markup | Security: an entity name with HTML ran as markup in the chart tooltip (also an upstream issue, worth a pull request) |
 | `frontend/src/components/settings/settings-categories.ts` | `"hybrid"` category id and entry | Settings page entry |
 | `frontend/src/types/index.ts` | `HybridMaster*` types, `GlobalSettings.hybrid_master` | Types |
 | `frontend/src/utils/localize.ts` | `nl` import and registration | Dutch texts |
@@ -229,6 +230,13 @@ in the changelog below.
   not by a person (`context.user_id`) and not by RoomMind, counts as a write by another
   controller (an old automation): logged as a warning, shown on the settings page
   (`foreign_writes`, `other_controller`), forgotten after 24 h without one.
+  Since hybrid.3 this is read from the service calls themselves (`call_service` events for
+  `climate` without RoomMind's context and without a person), so a TRV that rounds or limits a
+  value is no longer mistaken for another controller. A person changing the master stops the
+  return to basis for that escalation.
+- **Write guard gives up:** a value a device never shows is sent at most 5 times, then left
+  alone for 6 hours (`not_accepting` on the settings page); the wait between resends no longer
+  grows without bound (it overflowed after about 40 tries and stopped the whole integration).
 - **Room quorum:** *Minimum rooms* (default 1) and *Minimum total heating power* (sum of % of
   the asking rooms, default 0 = off): rooms only raise the master together. Below it the status
   says so (`rooms_below_quorum`).
@@ -252,7 +260,8 @@ in the changelog below.
   `sensor.<domain>_hybrid_master_circulation`. Circulation TRVs may also be in a demand group
   or be a RoomMind room device, not the master or a master-zone TRV.
   **Only while heating** (default on): held only while the heat source heats or is about to
-  (master `hvac_action: heating`, Hybrid Master raising, Quatt mode 1-4 or pump modes 95-98);
+  (master `hvac_action: heating`, Hybrid Master raising, Quatt mode 1-4; pump modes 95-98 only
+  while the flow sensor is missing or below *Minimum flow*);
   otherwise handed back after the close delay, and opened at once (no open delay) when heating
   starts. Without any of these signals the old behaviour applies. **Coldest rooms first**
   (default on): circulation TRVs of RoomMind rooms are ordered by target minus room
@@ -278,24 +287,38 @@ in the changelog below.
   - fallback when these fields are empty: outdoor temperature, COP, electricity and gas price;
   - *Boiler only* is disabled on the settings page while a Quatt is linked;
   - **heat loss of the house** in W/K: heat delivered (heat pump + boiler) ÷ kelvin-hours
-    (master's measured temperature − outdoor) per day; today's running value and yesterday's
+    (average temperature of the RoomMind rooms with radiator valves − outdoor; the master's
+    measured temperature when there are none) per day; today's running value and yesterday's
     value in `sensor.<domain>_hybrid_master_heat_loss` and on the settings page. Needs at least
     24 K·h per day; gaps over 15 min are not counted.
   - **daily figures**, kept 90 days in `.storage/<domain>_hybrid_master_state`: heat pump,
     boiler and electric energy (kWh), daily COP, boiler share, heat pump starts and average run
-    time, average outdoor and supply temperature. Yesterday's figures are on the settings page
+    time, average outdoor, indoor and supply temperature (supply only while the heat pump runs
+    alone, mode 2), degree hours, run hours and boiler kWh per hour of the day. A Quatt outage
+    is not counted as a heat pump start. Yesterday's figures are on the settings page
     and in the attribute `heat_day_yesterday`; Analytics shows the last 30 days (heat pump and
     boiler kWh stacked, heat loss W/K as a line).
   - **health notes** (heuristics, per day): `short_cycling` (≥ 6 starts with an average run
     under 15 min), `supply_high` (average supply temperature while the heat pump runs more than
-    5 K above a rough heating curve: 35 °C at 15 °C outdoor, +1 K per K colder), `low_carnot`
+    5 K above a low-temperature heating curve: 30 °C at 15 °C outdoor, +0.8 K per K colder), `low_carnot`
     (the day's COP below 35 % of the Carnot COP between outdoor − 6 K and supply + 2 K;
     typical 45–55 %, HeatpumpMonitor's convention). The live value is `carnot_pct` in the
     Quatt reading while the heat pump runs.
   Still set by hand: master thermostat, TRVs, heat pump capacity, system mode.
 - **Analytics:** while Hybrid Master is on, the Analytics tab shows a card with the master's real
   setpoint and measured temperature, Hybrid Master's target and basis, and an optional
-  *Compare with* entity, from Home Assistant's history.
+  *Compare with* entity, from Home Assistant's history. Below: the per-day chart for the
+  selected period (heat from heat pump and boiler, electricity, heat loss W/K, water on its own
+  axis) and **Where to save energy** (`insights.py`, command `roommind/hybrid_master/insights`,
+  read-only): at most six tips from the last 14 days — the room that decides the water
+  temperature (valve fully open, still below target) and what a larger radiator would gain,
+  a heating curve that can go lower, when and why the boiler helps and what it cost (night
+  setback), short cycling, heating with a window open, overshoot, what one degree cooler saves
+  per week with the weather-corrected trend, and a hint for RoomMind's flow sensor. The backend
+  sends ids and numbers only; texts are in the locales.
+- **Radiators (optional):** per TRV of a RoomMind room the radiator type (11/21/22/33,
+  convector, floor heating) and size, or the datasheet output at 75/65/20 °C
+  (`radiators.py`, EN 442 with exponent 1.3/1.4/1.1). Used only by the insights.
 
 ## 7. CI on the fork
 
@@ -315,6 +338,11 @@ in the changelog below.
   `master_sync.py` 72 %, `schema.py`/`conflicts.py` 100 %.
 - **hassfest** fails while the domain differs from the folder name (section 3).
 - **Side by side with upstream** only one may be active (section 3).
+- **Upstream, not changed in the fork** (low risk, worth an upstream issue): the compressor
+  master's domain is checked only when saving; a manual override duration has no upper bound.
+- **CI hardening (upstream workflows):** the PR workflow runs with write rights on the token,
+  actions are pinned by tag rather than commit SHA, and `release.yml` puts the tag name into a
+  shell line. Not exploitable on this fork (only the owner pushes), but worth a pull request.
 
 ## 9. Backlog and roadmap
 
@@ -363,6 +391,24 @@ separate targets) and keep the phone question as a small automation; then the tw
 features in bold.
 
 ## 10. Changelog (fork)
+
+### 2026-12-17 – Security review, fixes, energy-saving insights, radiators (hybrid.3)
+- Upstream efbc3838 merged (Netatmo heat mode; no effect on this setup).
+- Fixed, from a full review: the write guard overflowed after about 40 resends and stopped the
+  integration; errors in Hybrid Master could stop RoomMind (now caught per cycle); an
+  unavailable master made the raised setpoint the new basis; TRVs that round a value caused
+  endless resends and false "another controller" reports; `async_prepare` ran before the
+  settings were loaded; a dry-run hold was never released after going live, nor live holds when
+  switching to dry-run; the return to basis could loop for ever; UTC and local time were mixed;
+  a nan/inf from the Quatt crashed a cycle; pump modes 95-98 held the circulation TRVs open
+  while there was flow.
+- Security: chart tooltip escapes HTML (upstream file); settings lists bounded and entity ids
+  length-limited; RoomMind's own entities recognised by the registry; live readings kept out of
+  the recorder (smaller database).
+- Analytics: W/K on the house average, supply and Carnot only while the heat pump runs alone,
+  no false starts after an outage, per-day chart follows the period, clearer labels; status
+  shows a device that does not take a value and a skipped cycle.
+- New: radiator type and size per TRV (optional) and "Where to save energy" (section 6a).
 
 ### 2026-12-14 – Robustness, circulation v2, room quorum, Carnot
 - Fixed: after a restart RoomMind ran the rooms before Hybrid Master had loaded its state, so
