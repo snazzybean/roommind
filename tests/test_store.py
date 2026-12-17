@@ -797,7 +797,8 @@ async def test_migration_setpoint_offset_on_load(store):
     assert living["devices"][1]["setpoint_offset_heat"] == 4.0
     assert living["devices"][1]["setpoint_offset_cool"] == 0.0
 
+    # A cool-only room keeps the heating side too, for a later switch to auto
     bedroom = store.get_room("bedroom")
     assert "setpoint_offset" not in bedroom["devices"][0]
-    assert bedroom["devices"][0]["setpoint_offset_heat"] == 0.0
+    assert bedroom["devices"][0]["setpoint_offset_heat"] == -1.5
     assert bedroom["devices"][0]["setpoint_offset_cool"] == -1.5

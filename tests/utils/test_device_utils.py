@@ -846,9 +846,9 @@ class TestGetSetpointOffsets:
 
 
 class TestMigrateSetpointOffsets:
-    def test_auto_ac_copies_to_both_sides(self):
+    def test_ac_copies_to_both_sides(self):
         devices = [{"entity_id": "climate.ac", "type": "ac", "setpoint_offset": 1.5}]
-        assert migrate_setpoint_offsets(devices, "auto") is True
+        assert migrate_setpoint_offsets(devices) is True
         assert devices == [
             {
                 "entity_id": "climate.ac",
@@ -858,28 +858,25 @@ class TestMigrateSetpointOffsets:
             }
         ]
 
-    def test_cool_only_ac_migrates_to_cool_only(self):
-        devices = [{"entity_id": "climate.ac", "type": "ac", "setpoint_offset": -2.0}]
-        assert migrate_setpoint_offsets(devices, "cool_only") is True
-        assert devices[0]["setpoint_offset_heat"] == 0.0
-        assert devices[0]["setpoint_offset_cool"] == -2.0
-        assert "setpoint_offset" not in devices[0]
-
-    def test_heat_only_ac_migrates_to_heat_only(self):
-        devices = [{"entity_id": "climate.ac", "type": "ac", "setpoint_offset": 3.0}]
-        assert migrate_setpoint_offsets(devices, "heat_only") is True
-        assert devices[0]["setpoint_offset_heat"] == 3.0
-        assert devices[0]["setpoint_offset_cool"] == 0.0
-
     def test_trv_migrates_to_heat_only(self):
         devices = [{"entity_id": "climate.trv", "type": "trv", "setpoint_offset": 8.0}]
-        assert migrate_setpoint_offsets(devices, "auto") is True
+        assert migrate_setpoint_offsets(devices) is True
         assert devices[0]["setpoint_offset_heat"] == 8.0
         assert devices[0]["setpoint_offset_cool"] == 0.0
 
+    def test_existing_side_is_kept(self):
+        devices = [{"entity_id": "climate.ac", "type": "ac", "setpoint_offset": 2.0, "setpoint_offset_cool": -1.0}]
+        assert migrate_setpoint_offsets(devices) is True
+        assert devices[0] == {
+            "entity_id": "climate.ac",
+            "type": "ac",
+            "setpoint_offset_heat": 2.0,
+            "setpoint_offset_cool": -1.0,
+        }
+
     def test_none_legacy_migrates_to_zero(self):
         devices = [{"entity_id": "climate.ac", "type": "ac", "setpoint_offset": None}]
-        assert migrate_setpoint_offsets(devices, "auto") is True
+        assert migrate_setpoint_offsets(devices) is True
         assert devices[0]["setpoint_offset_heat"] == 0.0
         assert devices[0]["setpoint_offset_cool"] == 0.0
 
@@ -892,7 +889,7 @@ class TestMigrateSetpointOffsets:
                 "setpoint_offset_cool": -2.0,
             }
         ]
-        assert migrate_setpoint_offsets(devices, "auto") is False
+        assert migrate_setpoint_offsets(devices) is False
         assert devices[0]["setpoint_offset_heat"] == 3.0
         assert devices[0]["setpoint_offset_cool"] == -2.0
 

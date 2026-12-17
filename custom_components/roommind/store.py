@@ -92,7 +92,7 @@ def _migrate_room(room: dict) -> dict:
     _migrate_room_temps(room)
     _migrate_override_fields(room)
     migrate_heat_pump_devices(room.get("devices", []))
-    migrate_setpoint_offsets(room.get("devices", []), room.get("climate_mode", "auto"))
+    migrate_setpoint_offsets(room.get("devices", []))
     ensure_room_has_devices(room)
     return room
 
@@ -135,7 +135,7 @@ class RoomMindStore:
                 room["thermostats"] = t
                 room["acs"] = a
                 hp_migrated += 1
-            if migrate_setpoint_offsets(room.get("devices", []), room.get("climate_mode", "auto")):
+            if migrate_setpoint_offsets(room.get("devices", [])):
                 offset_migrated += 1
             if "override_temp" in room:
                 _migrate_room_temps(room)
