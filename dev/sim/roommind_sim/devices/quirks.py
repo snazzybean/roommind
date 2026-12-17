@@ -444,3 +444,37 @@ class LostValveWrites(Quirk):
             error = self.p.get("error")
             return CommandResult(False, error) if error else CommandResult(True)
         return None
+
+
+@register("heat_mode_boost")
+class HeatModeBoost(Quirk):
+    """HA's Netatmo integration (#562): ``set_hvac_mode(heat)`` is the boost preset (valves
+    manual at max_temp, thermostats max), a setpoint is the manual mode, which a poll reports as
+    "auto". The cloud applies the boost ``delay_s`` after the call, so it lands after the setpoint
+    sent right behind it and stays until the next setpoint (assumed order; the reporter saw the
+    device alternate between boost and RoomMind's setpoint every few minutes). Not modelled:
+    "heat" on a device already showing "heat" returns it to its schedule in HA."""
+
+    def __init__(self, params: dict[str, Any]) -> None:
+        super().__init__(params)
+        self.boost_at: float | None = None
+
+    def after_command(self, dev, service, data, now, result):  # noqa: ANN001, ANN201
+        if not result.ok:
+            return
+        if service == "set_hvac_mode" and data.get("hvac_mode") == "heat":
+            self.boost_at = now + float(self.p.get("delay_s", 60))
+        elif service == "set_temperature":
+            dev.force_mode("auto")
+
+    def on_step(self, dev, dt, now):  # noqa: ANN001, ANN201
+        if self.boost_at is not None and now >= self.boost_at:
+            dev.force_mode("heat")
+            dev.target = dev.limits()[1]
+            self.boost_at = None
+
+    def snapshot(self):  # noqa: ANN201
+        return {"boost_at": self.boost_at}
+
+    def restore(self, data):  # noqa: ANN001, ANN201
+        self.boost_at = data.get("boost_at")

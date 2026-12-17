@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+from datetime import timedelta
 from typing import Any
 
 from homeassistant.components.climate import ClimateEntity, ClimateEntityFeature, HVACAction, HVACMode
@@ -10,13 +12,15 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddEntitiesCallback, EntityPlatform
 
 from roommind_sim.devices import SimDevice
 
 from .const import DOMAIN
 from .entity import SimEntity
 from .number import valve_device_info
+
+_LOGGER = logging.getLogger(__name__)
 
 _ACTIONS = {
     "heating": HVACAction.HEATING,
@@ -30,7 +34,31 @@ _ACTIONS = {
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
     rt = hass.data[DOMAIN]
-    add([SimClimate(rt, dev) for dev in rt.world.devices.values()])
+    own: list[SimClimate] = []
+    foreign: dict[str, list[SimClimate]] = {}
+    for dev in rt.world.devices.values():
+        integration = dev.spec.capabilities.get("integration")
+        (foreign.setdefault(str(integration), []) if integration else own).append(SimClimate(rt, dev))
+    add(own)
+    for integration, entities in foreign.items():
+        await _add_as(hass, entry, integration, entities)
+
+
+async def _add_as(hass: HomeAssistant, entry: ConfigEntry, integration: str, entities: list[SimClimate]) -> None:
+    """Register *entities* under another integration's platform name: RoomMind tells some
+    integrations apart by the entity registry's ``platform`` (netatmo, #562)."""
+    platform = EntityPlatform(
+        hass=hass,
+        logger=_LOGGER,
+        domain="climate",
+        platform_name=integration,
+        platform=None,
+        scan_interval=timedelta(seconds=30),
+        entity_namespace=None,
+    )
+    platform.config_entry = entry
+    await platform.async_add_entities(entities)
+    entry.async_on_unload(platform.async_reset)
 
 
 class SimClimate(SimEntity, ClimateEntity):
