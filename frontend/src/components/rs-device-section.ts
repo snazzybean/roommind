@@ -676,7 +676,7 @@ export class RsDeviceSection extends LitElement {
               @value-changed=${(e: CustomEvent<{ value: number }>) =>
                 this._onSetpointOffsetChange(id, "cool", e.detail.value)}
             ></rs-number-field>`
-          : device.type === "ac"
+          : device.type === "ac" && device.setpoint_mode !== "direct"
             ? html`<rs-number-field
                 .hass=${this.hass}
                 kind="temperature-delta"
