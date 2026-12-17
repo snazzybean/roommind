@@ -1,0 +1,12 @@
+description: Netatmo Smart Radiator Valve through HA's netatmo integration (registered under that platform). "heat" is the boost preset, a setpoint the manual mode, reported as "auto"; no "off".
+extends: generic_trv
+capabilities:
+  hvac_modes: ["auto", "heat"]
+  min_temp: 7
+  max_temp: 30
+  integration: netatmo
+params:
+  initial_mode: auto
+  initial_target_c: 19.0
+quirks:
+  - {type: heat_mode_boost, delay_s: 60}
