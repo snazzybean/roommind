@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import statistics
 import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -42,6 +43,7 @@ from .heat_source import (
     update_daily,
     yesterday_record,
 )
+from .insights import Prices
 from .master_sync import SyncResult, async_sync_master_and_trvs
 from .models import (
     DemandGroupConfig,
@@ -272,6 +274,32 @@ class HybridMasterManager:
         if not entities:
             return None
         return read_heat_source(self.hass.states.get, entities)
+
+    def current_prices(self) -> Prices:
+        """Prices for the energy-saving insights: the configured sensors, else the Quatt's.
+
+        The COP is the median of the finished days (a live COP swings with every start).
+        """
+        eco = self.config.economic_boost
+        reading = self.read_heat_source()
+
+        def pick(sensor: str | None, from_quatt: float | None) -> float | None:
+            return self._read_numeric_entity(sensor) if sensor else from_quatt
+
+        gas = pick(eco.gas_price_sensor, reading.gas_price if reading else None)
+        elec = pick(eco.electricity_price_sensor, reading.electricity_price if reading else None)
+        day_cops = [c for d in self.heat_history()[-14:] if (c := parse_float(d.get("cop"))) and c > 0]
+        cop = statistics.median(day_cops) if day_cops else pick(eco.cop_sensor, reading.cop if reading else None)
+        boiler_heat = None
+        if gas is not None and gas >= 0:
+            efficiency = eco.boiler_efficiency if eco.boiler_efficiency > 0 else 0.95
+            per_kwh = gas if eco.gas_price_unit == "eur_per_kwh" else gas / (eco.gas_kwh_per_m3 or 9.77)
+            boiler_heat = per_kwh / efficiency
+        return Prices(
+            electricity_eur_kwh=elec if elec is not None and elec >= 0 else None,
+            boiler_heat_eur_kwh=boiler_heat,
+            cop=cop,
+        )
 
     # ---- circulation (circulation.py) --------------------------------------------------------
 

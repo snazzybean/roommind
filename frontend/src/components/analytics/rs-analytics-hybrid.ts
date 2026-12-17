@@ -4,7 +4,8 @@
  * Shown while Hybrid Master is on. Draws, for the selected period, the master thermostat's real
  * setpoint and measured temperature, Hybrid Master's target and basis (its status sensors) and
  * optionally a comparison entity, from Home Assistant's own history. Below the chart: the
- * current status and the circulation TRV.
+ * current status and the circulation TRV, the per-day figures and the energy-saving insights
+ * (roommind/hybrid_master/insights, fetched at most every 30 minutes: it reads the room files).
  *
  * The chart input is rebuilt only when the data or the period changes. A plain `hass` update
  * (several per second) only re-renders the text, so the chart does not keep redrawing itself.
@@ -26,7 +27,11 @@ import {
   type HybridLine,
   type SeriesKey,
 } from "../../utils/hybrid-analytics";
+import { insightText, type HybridInsights } from "../../utils/hybrid-insights";
 import "../shared/rs-list-card";
+import "../shared/rs-info-icon";
+
+const INSIGHTS_REFRESH_MS = 30 * 60 * 1000;
 
 // While the period ends "now", new history is fetched this often.
 const LIVE_REFRESH_MS = 5 * 60 * 1000;
@@ -58,6 +63,8 @@ export class RsAnalyticsHybrid extends LitElement {
   private _refreshTimer?: ReturnType<typeof setInterval>;
   private _quatt: Record<string, string> = {};
   @state() private _days: HybridHeatDay[] = [];
+  @state() private _insights: HybridInsights | null = null;
+  private _insightsAt = 0;
   private _daySeries: unknown[] = [];
   private _dayOptions: Record<string, unknown> = {};
 
@@ -126,6 +133,20 @@ export class RsAnalyticsHybrid extends LitElement {
         // eslint-disable-next-line no-console
         console.debug("[RoomMind Hybrid] status:", err);
       }
+    }
+    if (Date.now() - this._insightsAt > INSIGHTS_REFRESH_MS) {
+      this._insightsAt = Date.now();
+      this.hass
+        .callWS<HybridInsights>({ type: "roommind/hybrid_master/insights" })
+        .then((insights) => {
+          this._insights = insights;
+        })
+        .catch((err: unknown) => {
+          // The card works without tips; try again at the next refresh.
+          this._insightsAt = 0;
+          // eslint-disable-next-line no-console
+          console.debug("[RoomMind Hybrid] insights:", err);
+        });
     }
     const end = Date.now() - this.rangeEnd < LIVE_REFRESH_MS * 2 ? Date.now() : this.rangeEnd;
     try {
@@ -267,6 +288,52 @@ export class RsAnalyticsHybrid extends LitElement {
       ></ha-chart-base>`;
   }
 
+  private _renderInsights(l: string) {
+    const data = this._insights;
+    if (!data) return nothing;
+    const names = {
+      area: (id: string) => this.hass.areas?.[id]?.name ?? id,
+      entity: (id: string) => this._name(id),
+    };
+    const items = data.insights
+      .map((insight) => ({ insight, text: insightText(insight, l, names) }))
+      .filter((item) => item.text);
+    const tips = items.filter((item) => item.insight.level === "tip").length;
+    return html`<h4 class="title">
+        ${localize("hybrid.insights.title", l)}
+        <rs-info-icon .text=${localize("hybrid.insights.hint", l)}></rs-info-icon>
+      </h4>
+      ${
+        data.days < 3
+          ? html`<p class="note">
+              ${localize("hybrid.insights.waiting", l, { days: String(data.days) })}
+            </p>`
+          : nothing
+      }
+      ${
+        data.days >= 3 && !tips
+          ? html`<p class="note">
+              ${localize("hybrid.insights.none", l, { days: String(data.days) })}
+            </p>`
+          : nothing
+      }
+      ${
+        items.length
+          ? html`<ul class="insights">
+              ${items.map(
+                (item) =>
+                  html`<li class=${item.insight.level}>
+                    <ha-icon
+                      .icon=${item.insight.level === "tip" ? "mdi:lightbulb-on-outline" : "mdi:information-outline"}
+                    ></ha-icon>
+                    <span>${item.text}</span>
+                  </li>`,
+              )}
+            </ul>`
+          : nothing
+      }`;
+  }
+
   private _name(entityId: string): string {
     return (this.hass.states[entityId]?.attributes?.friendly_name as string) || entityId;
   }
@@ -324,7 +391,7 @@ export class RsAnalyticsHybrid extends LitElement {
                 ></ha-chart-base>`
               : html`<p class="note">${localize("hybrid.analytics.no_data", l)}</p>`
         }
-        ${this._renderDays(l)}
+        ${this._renderDays(l)} ${this._renderInsights(l)}
       </div>
     </rs-list-card>`;
   }
@@ -342,6 +409,36 @@ export class RsAnalyticsHybrid extends LitElement {
       margin: 16px 0 4px;
       font-size: 14px;
       font-weight: 500;
+    }
+    h4.title {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .insights {
+      list-style: none;
+      margin: 4px 0 0;
+      padding: 0;
+    }
+    .insights li {
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
+      padding: 6px 0;
+      font-size: 13px;
+      line-height: 1.45;
+      border-bottom: 1px solid var(--divider-color);
+    }
+    .insights li:last-child {
+      border-bottom: none;
+    }
+    .insights ha-icon {
+      --mdc-icon-size: 18px;
+      flex: none;
+      color: var(--secondary-text-color);
+    }
+    .insights li.tip ha-icon {
+      color: var(--warning-color, #ff9800);
     }
     .note {
       margin: 8px 0;

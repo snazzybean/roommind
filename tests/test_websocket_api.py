@@ -2043,7 +2043,7 @@ def test_register_websocket_commands(hass):
 
     with patch("custom_components.roommind.websocket_api.websocket_api.async_register_command") as mock_reg:
         async_register_websocket_commands(hass)
-        assert mock_reg.call_count == 14
+        assert mock_reg.call_count == 15  # fork: + hybrid_master status and insights
 
 
 @pytest.mark.asyncio

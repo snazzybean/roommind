@@ -70,7 +70,7 @@ Upstream files the fork changes. `scripts/check_fork_hooks.py` checks each of th
 | `frontend/src/utils/localize.ts` | `nl` import and registration | Dutch texts |
 | `frontend/src/locales/en.json` | Added `hybrid.*` keys | English texts |
 | `tests/conftest.py` | `from . import _fork_domain` as first import | Upstream tests run as `roommind` (section 3) |
-| `tests/test_websocket_api.py` | Registered command count 13 → 14; two `hybrid_master` save tests | Tests |
+| `tests/test_websocket_api.py` | Registered command count 13 → 15 (Hybrid Master status and insights); two `hybrid_master` save tests | Tests |
 
 Several of these (the fixed `"roommind"` in `__init__.py`, the history path, the frontend
 links) are generic improvements. Offering them upstream as a pull request would remove them
