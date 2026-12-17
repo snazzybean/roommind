@@ -462,10 +462,12 @@ def migrate_heat_pump_devices(devices: list[dict]) -> bool:
     return migrated
 
 
-def migrate_setpoint_offsets(devices: list[dict], climate_mode: str = "auto") -> bool:
+def migrate_setpoint_offsets(devices: list[dict]) -> bool:
     """Split legacy single setpoint_offset into setpoint_offset_heat / setpoint_offset_cool.
 
-    Returns True if any device was migrated.
+    The legacy value applied to both sides, so both keep it regardless of the room's
+    climate mode; a later switch to auto then behaves as before the split. TRVs never
+    cool and get no cooling offset. Returns True if any device was migrated.
     """
     migrated = False
     for d in devices:
@@ -473,14 +475,8 @@ def migrate_setpoint_offsets(devices: list[dict], climate_mode: str = "auto") ->
             continue
         raw = d.pop("setpoint_offset")
         legacy = 0.0 if raw is None else raw
-        if "setpoint_offset_heat" not in d:
-            d["setpoint_offset_heat"] = (
-                0.0 if (d.get("type") == DEVICE_TYPE_AC and climate_mode == "cool_only") else legacy
-            )
-        if "setpoint_offset_cool" not in d:
-            d["setpoint_offset_cool"] = (
-                0.0 if (d.get("type") == DEVICE_TYPE_TRV or climate_mode == "heat_only") else legacy
-            )
+        d.setdefault("setpoint_offset_heat", legacy)
+        d.setdefault("setpoint_offset_cool", 0.0 if d.get("type") == DEVICE_TYPE_TRV else legacy)
         migrated = True
     return migrated
 
