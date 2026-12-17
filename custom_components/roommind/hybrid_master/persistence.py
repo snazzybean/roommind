@@ -143,8 +143,12 @@ def heat_loss_to_dict(state: HeatLossState) -> dict[str, Any]:
         "run_seconds": state.run_seconds,
         "running": state.running,
         "supply_kh": state.supply_kh,
+        "supply_hours": state.supply_hours,
         "outdoor_kh": state.outdoor_kh,
         "hours": state.hours,
+        "indoor_kh": state.indoor_kh,
+        "indoor_hours": state.indoor_hours,
+        "boiler_by_hour": list(state.boiler_by_hour),
         "history": list(state.history),
     }
 
@@ -164,8 +168,22 @@ def heat_loss_from_dict(raw: Any) -> HeatLossState:
     state.last_tick = _parse_dt(raw.get("last_tick"))
     state.yesterday_w_per_k = _parse_float(raw.get("yesterday_w_per_k"))
     state.yesterday_heat_kwh = _parse_float(raw.get("yesterday_heat_kwh"))
-    for name in ("hp_wh", "boiler_wh", "elec_wh", "run_seconds", "supply_kh", "outdoor_kh", "hours"):
-        setattr(state, name, _parse_float(raw.get(name)) or 0.0)
+    for name in (
+        "hp_wh",
+        "boiler_wh",
+        "elec_wh",
+        "run_seconds",
+        "supply_kh",
+        "supply_hours",
+        "outdoor_kh",
+        "hours",
+        "indoor_kh",
+        "indoor_hours",
+    ):
+        setattr(state, name, max(0.0, _parse_float(raw.get(name)) or 0.0))
+    by_hour = raw.get("boiler_by_hour")
+    if isinstance(by_hour, list) and len(by_hour) == 24:
+        state.boiler_by_hour = [max(0.0, _parse_float(v) or 0.0) for v in by_hour]
     starts = raw.get("starts")
     state.starts = starts if isinstance(starts, int) and not isinstance(starts, bool) and starts >= 0 else 0
     state.running = raw.get("running") is True

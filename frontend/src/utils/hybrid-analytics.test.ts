@@ -46,7 +46,7 @@ describe("buildHybridLines", () => {
 });
 
 describe("Quatt lines", () => {
-  it("adds supply on the temperature axis and heat power on the power axis", () => {
+  it("puts supply on the water temperature axis and heat power on the power axis", () => {
     const ids = {
       master: "climate.master",
       ...hybridSensorIds("roommind_hybrid"),
@@ -64,7 +64,7 @@ describe("Quatt lines", () => {
       ids,
     );
     expect(lines.map((l) => [l.key, l.axis])).toEqual([
-      ["supply", 0],
+      ["supply", 2],
       ["heat_power", 1],
     ]);
   });
@@ -82,7 +82,24 @@ describe("dayColumns", () => {
       dates: ["2026-12-02", "2026-12-03"],
       hp: [22, 23],
       boiler: [2, 3],
+      elec: [null, null],
       wPerK: [null, 153],
     });
+  });
+
+  it("follows the selected period when it holds enough days", () => {
+    const history = Array.from({ length: 9 }, (_, i) => ({
+      date: `2026-12-0${i + 1}`,
+      w_per_k: 150,
+      hp_kwh: 20,
+      boiler_kwh: 1,
+      elec_kwh: 6,
+    }));
+    const at = (d: number) => new Date(2026, 11, d, 12).getTime();
+    const week = dayColumns(history, 30, { start: at(3), end: at(6) });
+    expect(week.dates).toEqual(["2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06"]);
+    expect(week.elec).toEqual([6, 6, 6, 6]);
+    // A single day: too few finished days, so the last 30 days.
+    expect(dayColumns(history, 30, { start: at(9), end: at(9) }).dates).toHaveLength(9);
   });
 });

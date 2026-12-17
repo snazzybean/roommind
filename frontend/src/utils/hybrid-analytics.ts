@@ -36,13 +36,15 @@ export type SeriesKey =
 export interface HybridLine {
   key: SeriesKey;
   points: [number, number | null][];
-  /** 0: temperature axis, 1: power axis (W). */
-  axis: 0 | 1;
+  /** 0: room temperature axis, 1: power axis (W), 2: water temperature axis. */
+  axis: 0 | 1 | 2;
 }
 
-const QUATT_LINES: [SeriesKey, string, 0 | 1][] = [
-  ["supply", "supply_temp", 0],
-  ["return", "return_temp", 0],
+// Water temperatures on their own axis: on the room axis (about 20 °C) a 45 °C supply squeezed
+// the room lines flat.
+const QUATT_LINES: [SeriesKey, string, 0 | 1 | 2][] = [
+  ["supply", "supply_temp", 2],
+  ["return", "return_temp", 2],
   ["heat_power", "heat_power", 1],
   ["boiler_power", "boiler_heat_power", 1],
 ];
@@ -102,22 +104,47 @@ export interface HeatDayLike {
   w_per_k: number | null;
   hp_kwh: number;
   boiler_kwh: number;
+  elec_kwh?: number;
 }
 
 export interface DayColumns {
   dates: string[];
   hp: number[];
   boiler: number[];
+  elec: (number | null)[];
   wPerK: (number | null)[];
 }
 
-/** Columns for the per-day chart: the last `days` days, oldest first. */
-export function dayColumns(history: HeatDayLike[], days = 30): DayColumns {
-  const recent = history.filter((d) => d.date).slice(-days);
+/** Local calendar date (YYYY-MM-DD) of a timestamp in ms. */
+export function isoDay(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
+ * Columns for the per-day chart, oldest first: the days within the selected period, or the
+ * last `days` days when the period holds fewer than `minDays` finished days (today, a day).
+ */
+export function dayColumns(
+  history: HeatDayLike[],
+  days = 30,
+  period?: { start: number; end: number },
+  minDays = 3,
+): DayColumns {
+  const known = history.filter((d) => d.date);
+  let recent = known.slice(-days);
+  if (period) {
+    const from = isoDay(period.start);
+    const to = isoDay(period.end);
+    const inPeriod = known.filter((d) => d.date >= from && d.date <= to);
+    if (inPeriod.length >= minDays) recent = inPeriod;
+  }
   return {
     dates: recent.map((d) => d.date),
     hp: recent.map((d) => d.hp_kwh),
     boiler: recent.map((d) => d.boiler_kwh),
+    elec: recent.map((d) => d.elec_kwh ?? null),
     wPerK: recent.map((d) => d.w_per_k),
   };
 }

@@ -165,8 +165,12 @@ def test_daily_figures_energy_split_starts_and_history():
     assert rec["starts"] == 24 and rec["avg_run_min"] == pytest.approx(50.0, abs=1)
     assert rec["cop"] == pytest.approx(3.0, abs=0.05)
     assert rec["boiler_share"] == pytest.approx(29, abs=1)  # 24 kWh boiler of ~84 kWh
-    assert rec["avg_outdoor"] == 0.0 and rec["avg_supply"] == pytest.approx(40.0)
-    assert rec["health"] == []  # 40 °C at 0 °C outdoor is below the curve (35 + 15 = 50 °C)
+    # The boiler assisted all day (mode 3): the supply says nothing about the heat pump alone.
+    assert rec["avg_outdoor"] == 0.0 and rec["avg_supply"] is None
+    assert rec["health"] == []
+    assert sum(rec["boiler_by_hour"]) == pytest.approx(24.0, abs=0.25) and rec["boiler_by_hour"][7] == pytest.approx(
+        1.0
+    )
     assert state.yesterday_w_per_k == rec["w_per_k"]
 
     restored = heat_loss_from_dict(heat_loss_to_dict(state))
@@ -184,8 +188,8 @@ def test_history_is_capped():
 def test_health_notes():
     assert health_notes({"starts": 20, "avg_run_min": 8.0}) == ["short_cycling"]
     assert health_notes({"starts": 3, "avg_run_min": 8.0}) == []
-    assert health_notes({"avg_supply": 45.0, "avg_outdoor": 5.0}) == []  # curve 45, margin 5
-    assert health_notes({"avg_supply": 56.0, "avg_outdoor": 5.0}) == ["supply_high"]
+    assert health_notes({"avg_supply": 43.0, "avg_outdoor": 5.0}) == []  # curve 30 + 8 = 38, margin 5
+    assert health_notes({"avg_supply": 44.0, "avg_outdoor": 5.0}) == ["supply_high"]
 
 
 @pytest.mark.asyncio
@@ -209,3 +213,16 @@ async def test_low_flow_keeps_one_more_radiator_open():
     decision = await manager.async_evaluate_and_apply(now=T0)
     assert decision.metadata["circulation_flow_low"] is True
     assert decision.metadata["circulation_entities"] == [hall, bath]
+
+
+def test_supply_counts_only_while_the_heat_pump_runs_alone_and_an_outage_is_no_start():
+    state = HeatLossState()
+    t = T0
+    for i in range(120):
+        reading = HeatSourceReading(mode=2, heat_power=3000.0, electric_power=800.0, supply_temp=35.0)
+        if i % 10 == 5:
+            reading = HeatSourceReading()  # Quatt briefly unavailable
+        update_daily(state, t, reading, 20.0, 5.0)
+        t += timedelta(minutes=1)
+    assert state.starts == 1
+    assert state.supply_hours == pytest.approx(108 / 60, abs=0.05)

@@ -116,6 +116,8 @@ class HybridMasterManager:
         self._heating: bool | None = None
         # Room deficit (target - temperature, K) per TRV, from the last cycle's room states.
         self._trv_deficit: dict[str, float] = {}
+        # Mean temperature of the rooms with a radiator valve (the house, for W/K).
+        self._house_temp: float | None = None
         self.last_decision: HybridMasterDecision = HybridMasterDecision()
         # Escalation state survives restarts (persistence.py); only with a real Home Assistant.
         self._state_store = state_store
@@ -402,14 +404,19 @@ class HybridMasterManager:
         }
 
     def _track_heat_loss(self, now: datetime, reading: HeatSourceReading | None, outdoor: float | None = None) -> None:
-        """Heat delivered vs. indoor (master's measurement) minus outdoor, per day."""
+        """Heat delivered vs. indoor minus outdoor, per day.
+
+        Indoor is the mean of the heated RoomMind rooms; the master's own room only without them
+        (a warm living room with cold bedrooms made the W/K too high).
+        """
         if reading is None:
             return
         if outdoor is None:
             outdoor = self._read_numeric_entity(self.config.outdoor_temp_sensor)
         if outdoor is None:
             outdoor = reading.outdoor_temp
-        update_daily(self.heat_loss, now, reading, self._read_master_measured_temp(), outdoor)
+        indoor = self._house_temp if self._house_temp is not None else self._read_master_measured_temp()
+        update_daily(self.heat_loss, now, reading, indoor, outdoor)
 
     def _heat_source_metadata(self, reading: HeatSourceReading | None) -> dict[str, Any]:
         return {
@@ -470,17 +477,22 @@ class HybridMasterManager:
     ) -> None:
         """Target minus temperature of each TRV's RoomMind room (larger = colder)."""
         deficits: dict[str, float] = {}
+        temps: list[float] = []
         for area_id, room in (rooms or {}).items():
             rs = (room_states or {}).get(area_id) or {}
             current = parse_float(rs.get("current_temp"))
+            trvs = get_trv_eids(room.get("devices") or [])
+            if current is not None and trvs:
+                temps.append(current)  # heated rooms only: a garden "room" is no part of the house
             target = parse_float(rs.get("heat_target"))
             if target is None:
                 target = parse_float(rs.get("target_temp"))
             if current is None or target is None:
                 continue
-            for eid in get_trv_eids(room.get("devices") or []):
+            for eid in trvs:
                 deficits[eid] = round(target - current, 2)
         self._trv_deficit = deficits
+        self._house_temp = round(sum(temps) / len(temps), 2) if temps else None
 
     def _end_escalation(self) -> None:
         self.state.escalated = False

@@ -281,3 +281,19 @@ def test_settings_refuse_long_lists_and_renamed_roommind_entities():
         )
     assert err.value.code == "own_entity"
     assert normalize_hybrid_master_settings({"master_thermostat": MASTER}, is_own=lambda eid: False)
+
+
+def test_heat_loss_uses_the_heated_rooms_not_the_garden():
+    manager = HybridMasterManager(_hass({}))
+    rooms = {
+        "living": {"devices": [{"entity_id": ZONE, "type": "trv"}]},
+        "bedroom": {"devices": [{"entity_id": ROOM, "type": "trv"}]},
+        "garden": {"devices": []},
+    }
+    states = {
+        "living": {"current_temp": 21.0, "heat_target": 21.0},
+        "bedroom": {"current_temp": 17.0, "heat_target": 18.0},
+        "garden": {"current_temp": 4.0},
+    }
+    manager._update_deficits(rooms, states)
+    assert manager._house_temp == 19.0

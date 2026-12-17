@@ -228,13 +228,17 @@ _MIN_DEGREE_HOURS_TODAY = 4.0
 # Finished days kept for the trend (Analytics).
 HISTORY_DAYS = 90
 # Health heuristics (see docs/fork.md): many short heat pump runs, and a supply temperature
-# well above a rough heating curve (35 °C at 15 °C outdoor, +1 K per K colder).
+# well above what a low-temperature system needs (30 °C at 15 °C outdoor, +0.8 K per K colder:
+# about 50 °C at -10 °C). The old curve (35 °C, +1 K/K) only warned above 55 °C at 0 °C.
 SHORT_CYCLE_MIN_STARTS = 6
 SHORT_CYCLE_MAX_AVG_RUN_MIN = 15.0
-SUPPLY_CURVE_BASE = 35.0
+SUPPLY_CURVE_BASE = 30.0
 SUPPLY_CURVE_BASE_OUTDOOR = 15.0
-SUPPLY_CURVE_SLOPE = 1.0
+SUPPLY_CURVE_SLOPE = 0.8
 SUPPLY_CURVE_MARGIN = 5.0
+# The heat pump alone (Quatt mode 2): only then do supply temperature and COP say something
+# about the heat pump; with the boiler assisting (mode 3) the supply is the boiler's.
+HEAT_PUMP_ALONE_MODES = {2}
 # Below this % of Carnot the day's COP points at cycling, hydraulics or a measuring error.
 LOW_CARNOT_PCT = 35
 
@@ -255,9 +259,15 @@ class HeatLossState:
     starts: int = 0
     run_seconds: float = 0.0
     running: bool = False
-    supply_kh: float = 0.0  # supply temperature × hours while the heat pump runs
+    supply_kh: float = 0.0  # supply temperature × hours while the heat pump runs alone
+    supply_hours: float = 0.0
     outdoor_kh: float = 0.0
     hours: float = 0.0
+    # House temperature (mean of the RoomMind rooms) × hours, for the day's average.
+    indoor_kh: float = 0.0
+    indoor_hours: float = 0.0
+    # Boiler heat per local hour of the day (Wh): when the boiler helps.
+    boiler_by_hour: list[float] = field(default_factory=lambda: [0.0] * 24)
     history: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -278,7 +288,11 @@ def _close_day(state: HeatLossState) -> dict[str, Any]:
         "starts": state.starts,
         "avg_run_min": round(state.run_seconds / 60 / state.starts, 1) if state.starts else None,
         "avg_outdoor": round(state.outdoor_kh / state.hours, 1) if state.hours >= 1 else None,
-        "avg_supply": round(state.supply_kh / run_hours, 1) if run_hours >= 0.5 else None,
+        "avg_supply": round(state.supply_kh / state.supply_hours, 1) if state.supply_hours >= 0.5 else None,
+        "avg_indoor": round(state.indoor_kh / state.indoor_hours, 1) if state.indoor_hours >= 1 else None,
+        "degree_hours": round(state.degree_hours, 1),
+        "run_hours": round(run_hours, 2),
+        "boiler_by_hour": [round(wh / 1000, 2) for wh in state.boiler_by_hour],
     }
     record["carnot_pct"] = carnot_percent(record["cop"], record["avg_supply"], record["avg_outdoor"])
     record["health"] = health_notes(record)
@@ -327,7 +341,9 @@ def update_daily(
             setattr(state, name, value)
         state.history, state.yesterday_w_per_k, state.yesterday_heat_kwh, state.running = kept
         state.day = today
-    running = heat_pump_running(reading)
+    # Unknown (Quatt unavailable): keep the last state, or every outage counted a new start.
+    known = reading is not None and (reading.mode is not None or reading.heat_power is not None)
+    running = heat_pump_running(reading) if known else state.running
     if running and not state.running:
         state.starts += 1
     state.running = running
@@ -342,15 +358,24 @@ def update_daily(
     if heat is not None:
         state.heat_wh += max(0.0, heat) * hours
     state.hp_wh += max(0.0, reading.heat_power or 0.0) * hours
-    state.boiler_wh += max(0.0, reading.boiler_heat_power or 0.0) * hours
+    boiler = max(0.0, reading.boiler_heat_power or 0.0) * hours
+    state.boiler_wh += boiler
+    if len(state.boiler_by_hour) != 24:
+        state.boiler_by_hour = [0.0] * 24
+    state.boiler_by_hour[now.hour] += boiler
     state.elec_wh += max(0.0, reading.electric_power or 0.0) * hours
     if running:
         state.run_seconds += step.total_seconds()
-        if reading.supply_temp is not None:
+        alone = reading.mode in HEAT_PUMP_ALONE_MODES if reading.mode is not None else boiler <= 0
+        if alone and reading.supply_temp is not None:
             state.supply_kh += reading.supply_temp * hours
+            state.supply_hours += hours
     if outdoor is not None:
         state.outdoor_kh += outdoor * hours
         state.hours += hours
+    if indoor is not None:
+        state.indoor_kh += indoor * hours
+        state.indoor_hours += hours
     if heat is not None and indoor is not None and outdoor is not None:
         state.degree_hours += (indoor - outdoor) * hours
 

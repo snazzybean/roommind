@@ -82,7 +82,9 @@ export class RsAnalyticsHybrid extends LitElement {
     if (changed.has("_lines") || changed.has("rangeStart") || changed.has("rangeEnd")) {
       this._buildChart();
     }
-    if (changed.has("_days")) this._buildDayChart();
+    if (changed.has("_days") || changed.has("rangeStart") || changed.has("rangeEnd")) {
+      this._buildDayChart();
+    }
   }
 
   protected updated(changed: PropertyValues): void {
@@ -164,31 +166,44 @@ export class RsAnalyticsHybrid extends LitElement {
       };
     });
     const hasPower = this._lines.some((line) => line.axis === 1);
+    const hasWater = this._lines.some((line) => line.axis === 2);
     this._options = {
       animation: false,
       xAxis: { type: "time", min: this.rangeStart, max: Math.max(this.rangeEnd, Date.now()) },
       yAxis: [
         { type: "value", scale: true, axisLabel: { formatter: `{value} ${unit}` } },
-        ...(hasPower
-          ? [
-              {
-                type: "value",
-                min: 0,
-                splitLine: { show: false },
-                axisLabel: { formatter: "{value} W" },
-              },
-            ]
-          : []),
+        {
+          type: "value",
+          show: hasPower,
+          min: 0,
+          splitLine: { show: false },
+          axisLabel: { formatter: "{value} W" },
+        },
+        {
+          type: "value",
+          show: hasWater,
+          scale: true,
+          position: "right",
+          offset: hasPower ? 56 : 0,
+          splitLine: { show: false },
+          axisLabel: { formatter: `{value} ${unit}` },
+        },
       ],
       tooltip: { trigger: "axis" },
       legend: { show: true, top: 0, type: "scroll" },
-      grid: { top: 36, left: 8, right: 16, bottom: 8, containLabel: true },
+      grid: {
+        top: 36,
+        left: 8,
+        right: hasWater && hasPower ? 64 : 16,
+        bottom: 8,
+        containLabel: true,
+      },
     };
   }
 
   private _buildDayChart() {
     const l = this.hass.language;
-    const cols = dayColumns(this._days);
+    const cols = dayColumns(this._days, 30, { start: this.rangeStart, end: this.rangeEnd });
     this._daySeries = [
       {
         type: "bar",
@@ -203,6 +218,14 @@ export class RsAnalyticsHybrid extends LitElement {
         name: localize("hybrid.analytics.day_boiler", l),
         data: cols.boiler,
         color: "#795548",
+      },
+      {
+        type: "line",
+        name: localize("hybrid.analytics.day_elec", l),
+        data: cols.elec,
+        color: "#ffc107",
+        connectNulls: false,
+        showSymbol: true,
       },
       {
         type: "line",

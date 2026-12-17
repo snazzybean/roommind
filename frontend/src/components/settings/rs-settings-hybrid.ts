@@ -199,6 +199,7 @@ export class RsSettingsHybrid extends RsSettingsBase {
       (d.metadata?.foreign_writes as Record<string, number> | undefined) ?? {},
     );
     const belowQuorum = Boolean(d.metadata?.rooms_below_quorum);
+    const notAccepting = (d.metadata?.not_accepting as string[] | undefined) ?? [];
     const notHeating = d.metadata?.circulation_heating === false;
     return html`<div class="status" role="status">
       <div class="status-head">
@@ -248,6 +249,24 @@ export class RsSettingsHybrid extends RsSettingsBase {
       ${
         d.metadata?.budget_blocked
           ? html`<p class="warn">${localize("hybrid.status_budget_blocked", l)}</p>`
+          : nothing
+      }
+      ${
+        notAccepting.length
+          ? html`<p class="warn">
+              ${localize("hybrid.status_not_accepting", l, {
+                names: notAccepting.map((e) => this._name(e)).join(", "),
+              })}
+            </p>`
+          : nothing
+      }
+      ${
+        d.reason === "error"
+          ? html`<p class="warn">
+              ${localize("hybrid.status_error", l, {
+                error: String((d.metadata?.errors as string[] | undefined)?.[0] ?? ""),
+              })}
+            </p>`
           : nothing
       }
       ${
