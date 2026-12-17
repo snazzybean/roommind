@@ -96,6 +96,7 @@ async def test_list_rooms_empty(ws_hass, store, connection):
             "floor_order": [],
             "ha_floor_order": [],
             "control_mode": "mpc",
+            "learning_enabled": True,
             "climate_control_active": True,
             "presence_enabled": False,
             "price_entity": "",
@@ -3108,6 +3109,119 @@ async def test_save_settings_compressor_valid_action_script(ws_hass, store, conn
     result = connection.send_result.call_args[0][1]
     saved = result["settings"]["compressor_groups"][0]
     assert saved["action_script"] == "script.boiler_control"
+
+
+@pytest.mark.asyncio
+async def test_save_settings_compressor_target_temperature_mode(ws_hass, store, connection):
+    """Target-temperature master settings save successfully."""
+    await store.async_load()
+
+    msg = {
+        "id": 361,
+        "type": "roommind/settings/save",
+        "compressor_groups": [
+            {
+                "id": "g1",
+                "name": "Test",
+                "members": ["climate.ac1"],
+                "master_entity": "climate.boiler",
+                "master_schedule_entity": "schedule.heating",
+                "master_control_mode": "target_temperature",
+                "master_idle_temperature": 5,
+                "master_demand_offset": 4,
+            },
+        ],
+    }
+    await _save_settings(ws_hass, connection, msg)
+
+    connection.send_result.assert_called_once()
+    saved = connection.send_result.call_args[0][1]["settings"]["compressor_groups"][0]
+    assert saved["master_control_mode"] == "target_temperature"
+    assert saved["master_idle_temperature"] == 5
+    assert saved["master_demand_offset"] == 4
+
+
+@pytest.mark.asyncio
+async def test_save_settings_compressor_setpoint_assist_mode(ws_hass, store, connection):
+    """Setpoint-assist thresholds and demand boost save successfully."""
+    await store.async_load()
+
+    msg = {
+        "id": 362,
+        "type": "roommind/settings/save",
+        "compressor_groups": [
+            {
+                "id": "g1",
+                "name": "Test",
+                "members": ["climate.ac1"],
+                "master_entity": "climate.boiler",
+                "master_control_mode": "setpoint_assist",
+                "master_off_max_temperature": 14,
+                "master_on_min_temperature": 19,
+                "master_demand_offset": 3,
+                "master_demand_dwell_profile": "oil",
+            },
+        ],
+    }
+    await _save_settings(ws_hass, connection, msg)
+
+    connection.send_result.assert_called_once()
+    saved = connection.send_result.call_args[0][1]["settings"]["compressor_groups"][0]
+    assert saved["master_control_mode"] == "setpoint_assist"
+    assert (saved["master_off_max_temperature"], saved["master_on_min_temperature"]) == (14.0, 19.0)
+    assert saved["master_demand_offset"] == 3.0
+    assert saved["master_demand_dwell_profile"] == "oil"
+
+
+@pytest.mark.asyncio
+async def test_save_settings_rejects_reversed_setpoint_assist_thresholds(ws_hass, store, connection):
+    """The boiler off threshold must be lower than its on threshold."""
+    await store.async_load()
+
+    msg = {
+        "id": 363,
+        "type": "roommind/settings/save",
+        "compressor_groups": [
+            {
+                "id": "g1",
+                "name": "Test",
+                "members": ["climate.ac1"],
+                "master_entity": "climate.boiler",
+                "master_control_mode": "setpoint_assist",
+                "master_off_max_temperature": 18,
+                "master_on_min_temperature": 18,
+            },
+        ],
+    }
+    await _save_settings(ws_hass, connection, msg)
+
+    connection.send_error.assert_called_once()
+    assert connection.send_error.call_args[0][1] == "invalid_master_temperature_thresholds"
+
+
+@pytest.mark.asyncio
+async def test_save_settings_rejects_monitor_master_schedule(ws_hass, store, connection):
+    """Monitor-only masters leave schedule control to the external controller."""
+    await store.async_load()
+
+    msg = {
+        "id": 362,
+        "type": "roommind/settings/save",
+        "compressor_groups": [
+            {
+                "id": "g1",
+                "name": "Test",
+                "members": ["climate.ac1"],
+                "master_entity": "climate.boiler",
+                "master_schedule_entity": "schedule.heating",
+                "master_control_mode": "monitor",
+            },
+        ],
+    }
+    await _save_settings(ws_hass, connection, msg)
+
+    connection.send_error.assert_called_once()
+    assert connection.send_error.call_args[0][1] == "invalid_master_schedule_mode"
 
 
 @pytest.mark.asyncio

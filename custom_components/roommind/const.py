@@ -8,7 +8,7 @@ from homeassistant.const import Platform
 from homeassistant.core import Context, HomeAssistant
 
 DOMAIN = "roommind"
-VERSION = "2.2.0"
+VERSION = "2.2.1"
 
 # Platforms
 PLATFORMS = [Platform.SENSOR, Platform.SWITCH, Platform.BINARY_SENSOR, Platform.CLIMATE]
@@ -488,6 +488,17 @@ MAX_MASTER_DELAY_S = 3600
 # Setpoints sent to a climate master (its own unit, e.g. a boiler's flow temperature)
 MIN_MASTER_TEMPERATURE = 5.0
 MAX_MASTER_TEMPERATURE = 90.0
+# Setpoint-assist state thresholds for thermostat masters.
+DEFAULT_MASTER_OFF_MAX_TEMPERATURE = 15.0
+DEFAULT_MASTER_ON_MIN_TEMPERATURE = 18.0
+MASTER_DEMAND_DWELL_SECONDS = {
+    "none": 0.0,
+    "gas": 600.0,
+    "oil": 1200.0,
+    "electric": 300.0,
+    "heat_pump": 1200.0,
+}
+MASTER_DEMAND_DWELL_PROFILES = [*MASTER_DEMAND_DWELL_SECONDS, "custom"]
 # Setpoints closer than this count as already set
 MASTER_TEMPERATURE_TOLERANCE = 0.05
 # Master options at these values are not stored: groups without them stay readable for older releases
@@ -498,6 +509,10 @@ MASTER_OPTION_DEFAULTS: dict[str, object] = {
     "on_temperature": None,
     "off_temperature": None,
     "off_mode": MASTER_OFF_MODE_OFF,
+    "master_off_max_temperature": DEFAULT_MASTER_OFF_MAX_TEMPERATURE,
+    "master_on_min_temperature": DEFAULT_MASTER_ON_MIN_TEMPERATURE,
+    "master_demand_dwell_profile": "none",
+    "master_demand_dwell_seconds": 0,
 }
 
 

@@ -15,6 +15,8 @@ from ..const import (
     DEFAULT_COMPRESSOR_MIN_OFF_MINUTES,
     DEFAULT_COMPRESSOR_MIN_RUN_MINUTES,
     DEFAULT_CONFLICT_RESOLUTION,
+    DEFAULT_MASTER_OFF_MAX_TEMPERATURE,
+    DEFAULT_MASTER_ON_MIN_TEMPERATURE,
     MASTER_OFF_MODE_OFF,
     UNIFORM_SWITCH_MAX_WAIT_S,
 )
@@ -39,6 +41,15 @@ class CompressorGroupConfig:
     min_run_seconds: float
     min_off_seconds: float
     master_entity: str = ""
+    master_schedule_entity: str = ""
+    master_control_mode: str = "hvac_mode"
+    master_comfort_temperature: float = 19.0
+    master_eco_temperature: float = 5.0
+    master_demand_offset: float = 0.0
+    master_off_max_temperature: float = DEFAULT_MASTER_OFF_MAX_TEMPERATURE
+    master_on_min_temperature: float = DEFAULT_MASTER_ON_MIN_TEMPERATURE
+    master_demand_dwell_profile: str = "none"
+    master_demand_dwell_seconds: float = 0.0
     conflict_resolution: str = "heating_priority"
     action_script: str = ""
     enforce_uniform_mode: bool = False
@@ -77,11 +88,16 @@ class CompressorGroupState:
     switch_ignored: dict[str, str] = field(default_factory=dict)
     # Uniform-mode group whose master can't be read: its applied mode is not trusted meanwhile
     master_unreadable: bool = False
+    master_schedule_blocked: bool = False
     master_on_since: float | None = None
     master_off_since: float | None = None
     member_started_at: dict[str, float] = field(default_factory=dict)
     # The last heat or cool the master was really sent (in memory, None after a restart)
     master_last_active: str | None = None
+    # Last target written by Setpoint assist; a matching low target may be raised again.
+    setpoint_assist_owned_target_temperature: float | None = None
+    # When a heat demand started while the master TPI was idle.
+    setpoint_assist_demand_since: float | None = None
     # Start delay / run-on: the action the rooms want, and since when (monotonic)
     delay_wanted: str | None = None
     delay_wanted_since: float | None = None
@@ -108,6 +124,24 @@ class CompressorGroupManager:
                 min_run_seconds=g.get("min_run_minutes", DEFAULT_COMPRESSOR_MIN_RUN_MINUTES) * 60,
                 min_off_seconds=g.get("min_off_minutes", DEFAULT_COMPRESSOR_MIN_OFF_MINUTES) * 60,
                 master_entity=g.get("master_entity", ""),
+                master_schedule_entity=g.get("master_schedule_entity", ""),
+                master_control_mode=g.get("master_control_mode", "hvac_mode"),
+                master_comfort_temperature=g.get("master_comfort_temperature", 19.0),
+                master_eco_temperature=g.get(
+                    "master_eco_temperature",
+                    g.get("master_idle_temperature", 5.0),
+                ),
+                master_demand_offset=g.get("master_demand_offset", 0.0),
+                master_off_max_temperature=g.get(
+                    "master_off_max_temperature",
+                    DEFAULT_MASTER_OFF_MAX_TEMPERATURE,
+                ),
+                master_on_min_temperature=g.get(
+                    "master_on_min_temperature",
+                    DEFAULT_MASTER_ON_MIN_TEMPERATURE,
+                ),
+                master_demand_dwell_profile=g.get("master_demand_dwell_profile", "none"),
+                master_demand_dwell_seconds=float(g.get("master_demand_dwell_seconds", 0) or 0),
                 conflict_resolution=g.get("conflict_resolution", DEFAULT_CONFLICT_RESOLUTION),
                 action_script=g.get("action_script", ""),
                 enforce_uniform_mode=g.get("enforce_uniform_mode", False),
@@ -449,6 +483,12 @@ class CompressorGroupManager:
             state.desired_action = action
             if action in UNIFORM_MODE_CONFLICTS:
                 state.last_mode_action = action
+
+    def set_master_schedule_blocked(self, group_id: str, blocked: bool) -> None:
+        """Record whether the group's master schedule blocks shared-system demand."""
+        state = self._states.get(group_id)
+        if state is not None:
+            state.master_schedule_blocked = blocked
 
     def set_master_action(self, group_id: str, action: str) -> None:
         """Record the master entity's resolved action after commands are sent."""
