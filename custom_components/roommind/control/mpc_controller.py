@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
 
 from ..const import (
@@ -883,6 +884,9 @@ async def async_idle_device(
             and "heat" in (state.attributes.get("hvac_modes") or [] if state else [])
         )
         side_hvac = "heat" if set_mode else current_hvac
+        if set_mode and heat_mode_is_boost(hass, entity_id):
+            # Its "auto" is manual heating on the setpoint, its "heat" a boost (#562)
+            set_mode = False
 
         if side_hvac in release_setback:
             _LOGGER.debug(
@@ -1118,7 +1122,14 @@ async def async_idle_device(
             elif probing and current_temp_attr is not None:
                 # may be the device refusing the value
                 setback_limits.sent(
-                    entity_id, side, probe_start, ha_t, sent_at, before=float(current_temp_attr), ok=False
+                    entity_id,
+                    side,
+                    probe_start,
+                    ha_t,
+                    sent_at,
+                    before=float(current_temp_attr),
+                    ok=False,
+                    invalid=isinstance(err, ServiceValidationError),
                 )
             return False
         if probing and current_temp_attr is not None:
@@ -1216,7 +1227,10 @@ async def async_climate_command(
     For managers that drive a device outside ``async_apply`` (AC dry, #440): the cache then
     knows the device left its idle state, so an IR unit still gets the idle action afterwards.
     """
-    payload = {"entity_id": entity_id, **data}
+    stripped = without_boost_heat_mode(hass, service, {"entity_id": entity_id, **data})
+    if stripped is None:
+        return True
+    payload = stripped
     if _backed_off(service, payload):
         return False
     try:
@@ -1224,7 +1238,7 @@ async def async_climate_command(
     except Exception:  # noqa: BLE001
         _LOGGER.warning("Area '%s': climate.%s%s failed on '%s'", area_id, service, data, entity_id, exc_info=True)
         return False
-    _remember_command(entity_id, service, data)
+    _remember_command(entity_id, service, {k: v for k, v in payload.items() if k != "entity_id"})
     return True
 
 
@@ -1312,6 +1326,37 @@ def below_max_temp(hass: HomeAssistant, state: Any, data: dict[str, Any]) -> dic
         # A capped high side under a low one HA rejects as an inverted range
         data = {**data, "target_temp_low": high}
     return data
+
+
+# Integrations whose HVAC mode "heat" is a boost to the maximum, not plain heating; their
+# devices heat on a bare setpoint (#562)
+HEAT_MODE_BOOST_PLATFORMS = frozenset({"netatmo"})
+
+
+def heat_mode_is_boost(hass: HomeAssistant, entity_id: str) -> bool:
+    """Whether switching *entity_id* to "heat" would boost it instead (Netatmo, #562)."""
+    from homeassistant.helpers import entity_registry as er
+
+    try:
+        entry = er.async_get(hass).async_get(entity_id)
+    except (KeyError, AttributeError, TypeError):
+        return False
+    return entry is not None and entry.platform in HEAT_MODE_BOOST_PLATFORMS
+
+
+def without_boost_heat_mode(hass: HomeAssistant, service: str, data: dict) -> dict | None:
+    """*data* without the "heat" mode for a device that boosts on it; None when nothing is left to send.
+
+    Netatmo maps "heat" to its boost preset (valves 30 °C, thermostats max) and a setpoint to
+    its manual mode, which it reports as "auto": switching to "heat" every run started a
+    boost/manual loop (#562). A setpoint alone switches such a device to manual heating.
+    """
+    eid = data.get("entity_id")
+    if not eid or data.get("hvac_mode") != "heat" or not heat_mode_is_boost(hass, eid):
+        return data
+    if service == "set_hvac_mode":
+        return None
+    return {k: v for k, v in data.items() if k != "hvac_mode"}
 
 
 def resolve_hvac_mode(desired: str, hvac_modes: list[str]) -> str | None:
@@ -3895,6 +3940,13 @@ class MPCController:
                 room_running=True,
             )
             return _CALL_SKIPPED
+
+        # Before redundancy and dwell: a mode the device never shows would otherwise resend every cycle
+        if eid:
+            stripped = without_boost_heat_mode(self.hass, service, data)
+            if stripped is None:
+                return _CALL_SKIPPED
+            data = stripped
 
         # Resolve hvac_mode to a supported mode (handles auto-only devices)
         if service == "set_hvac_mode" and state:

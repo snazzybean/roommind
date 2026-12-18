@@ -6,6 +6,7 @@ import time
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from homeassistant.helpers.entity import Entity
 
 from custom_components.roommind.const import DOMAIN, VACATION_SENTINEL_UNTIL
 from custom_components.roommind.switch import (
@@ -16,6 +17,14 @@ from custom_components.roommind.switch import (
     _create_room_switches,
     async_setup_entry,
 )
+
+
+@pytest.fixture(autouse=True)
+def write_state(monkeypatch):
+    """Entities here are not added to hass: record state writes instead of performing them."""
+    written = MagicMock()
+    monkeypatch.setattr(Entity, "async_write_ha_state", written)
+    return written
 
 
 @pytest.fixture
@@ -353,3 +362,44 @@ async def test_global_climate_control_switch_saves_the_setting(mock_vacation_coo
     await (switch.async_turn_on() if turn_on else switch.async_turn_off())
     store.async_save_settings.assert_awaited_once_with({"climate_control_active": value})
     coordinator.async_request_refresh.assert_awaited_once()
+
+
+_ALL_SWITCHES = [
+    pytest.param(lambda c: RoomMindCoverAutoSwitch(c, "living_room"), id="cover_auto"),
+    pytest.param(lambda c: RoomMindClimateControlSwitch(c, "living_room"), id="room_climate_control"),
+    pytest.param(RoomMindVacationSwitch, id="vacation"),
+    pytest.param(RoomMindGlobalClimateControlSwitch, id="global_climate_control"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turn_on", [True, False])
+@pytest.mark.parametrize("make_switch", _ALL_SWITCHES)
+async def test_switch_writes_state_before_refresh(mock_coordinator, write_state, make_switch, turn_on):
+    """The new state is written at once, not after the debounced refresh."""
+    coordinator, store = mock_coordinator
+    store.get_settings.return_value = {}
+    store.async_update_room = AsyncMock()
+    store.async_save_settings = AsyncMock()
+    order = []
+    write_state.side_effect = lambda *a: order.append("write")
+    coordinator.async_request_refresh.side_effect = lambda: order.append("refresh")
+    switch = make_switch(coordinator)
+    await (switch.async_turn_on() if turn_on else switch.async_turn_off())
+    assert order == ["write", "refresh"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turn_on", [True, False])
+@pytest.mark.parametrize("make_switch", _ALL_SWITCHES)
+async def test_switch_failed_save_writes_no_state(mock_coordinator, write_state, make_switch, turn_on):
+    """A save that raises leaves state and refresh to the next cycle, as before."""
+    coordinator, store = mock_coordinator
+    store.get_settings.return_value = {}
+    store.async_update_room = AsyncMock(side_effect=OSError("disk full"))
+    store.async_save_settings = AsyncMock(side_effect=OSError("disk full"))
+    switch = make_switch(coordinator)
+    with pytest.raises(OSError):
+        await (switch.async_turn_on() if turn_on else switch.async_turn_off())
+    write_state.assert_not_called()
+    coordinator.async_request_refresh.assert_not_awaited()

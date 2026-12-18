@@ -49,6 +49,25 @@ def test_a_floor_per_mode_below_the_reported_min_temp_624():
     assert d.target == 10 and d.hvac_mode == "heat"
 
 
+def test_a_push_integration_reports_only_changes_628():
+    w, d = _one(
+        "generic_split_ac",
+        quirks=[
+            {"type": "no_state_feedback", "beep_per_command": False},
+            {"type": "reject_values", "mode_min": {"heat": 18}, "validation": True},
+            {"type": "report_on_change"},
+        ],
+    )
+    assert d.reports(w.now)
+    assert not d.reports(w.now + 30)
+    d.call("set_temperature", {"temperature": 20, "hvac_mode": "heat"}, w.now + 60)
+    assert d.reports(w.now + 60)
+    res = d.call("set_temperature", {"temperature": 16}, w.now + 90)
+    assert not res.ok and res.invalid
+    assert not d.reports(w.now + 90)
+    assert not d.reports(w.now + 900)
+
+
 def test_midea_set_temperature_right_after_mode_turns_off_337():
     w, d = _one("midea_ac_lan")
     d.call("set_hvac_mode", {"hvac_mode": "cool"}, w.now)
@@ -475,3 +494,17 @@ def test_demand_controlled_supply_follows_the_most_open_valve_251():
 def test_supply_sensor_needs_a_boiler_251():
     with pytest.raises(ValueError, match="boiler"):
         world({"r": {"devices": [], "sensors": {"supply": {"entity_id": "sensor.flow", "device": "climate.none"}}}})
+
+
+def test_netatmo_heat_is_a_boost_and_a_setpoint_manual_562():
+    w, d = _one("netatmo_valve")
+    assert d.spec.capabilities["integration"] == "netatmo"
+    d.call("set_temperature", {"temperature": 21}, w.now)
+    assert (d.state(w.now), d.target) == ("auto", 21)
+    d.call("set_hvac_mode", {"hvac_mode": "heat"}, w.now)
+    d.call("set_temperature", {"temperature": 21, "hvac_mode": "heat"}, w.now)
+    assert (d.state(w.now), d.target) == ("auto", 21)
+    run(w, 90)
+    assert (d.state(w.now), d.target) == ("heat", 30)
+    d.call("set_temperature", {"temperature": 20}, w.now)
+    assert (d.state(w.now), d.target) == ("auto", 20)

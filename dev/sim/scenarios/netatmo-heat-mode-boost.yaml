@@ -1,0 +1,66 @@
+name: netatmo-heat-mode-boost
+description: >
+  Two rooms with Netatmo valves (HA's netatmo integration). Netatmo maps the HVAC mode "heat"
+  to its boost preset (valve at 30 °C) and a setpoint to its manual mode, which it reports as
+  "auto". RoomMind switched the valves to "heat" on every heating send, so they alternated
+  between boost and RoomMind's setpoint and overheated (#562). RoomMind must send setpoints only.
+tags: [trv, mpc, device-quirk]
+refs: [562]
+start: 2026-01-12T00:00
+duration: 3d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: temperate}
+house:
+  building: bestand_teilsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    wohnzimmer:
+      name: Wohnzimmer
+      floor_area_m2: 24
+      exterior_wall_m2: 14
+      initial: {temperature: 18.0}
+      windows: [{orientation: S, area_m2: 3.0}]
+      devices:
+        - {entity_id: climate.wohnzimmer_ventil, profile: netatmo_valve}
+      sensors:
+        temperature: {entity_id: sensor.wohnzimmer_temp}
+    buero:
+      name: Büro
+      floor_area_m2: 12
+      exterior_wall_m2: 9
+      initial: {temperature: 18.0}
+      windows: [{orientation: E, area_m2: 1.5}]
+      devices:
+        - {entity_id: climate.buero_ventil, profile: netatmo_valve}
+      sensors:
+        temperature: {entity_id: sensor.buero_temp}
+helpers:
+  schedule:
+    plan: {weekdays: ["06:30-22:00"], weekend: ["07:30-22:00"]}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+    weather_entity: weather.simhome
+    control_mode: mpc
+  rooms:
+    wohnzimmer:
+      devices: [{entity_id: climate.wohnzimmer_ventil, type: trv, heating_system_type: radiator, idle_action: low}]
+      temperature_sensor: sensor.wohnzimmer_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan}]
+      comfort_temp: 21.0
+      eco_temp: 17.0
+    buero:
+      devices: [{entity_id: climate.buero_ventil, type: trv, heating_system_type: radiator, idle_action: low, setpoint_mode: direct}]
+      temperature_sensor: sensor.buero_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan}]
+      comfort_temp: 20.0
+      eco_temp: 17.0
+expect:
+  - {invariant: no_rejected_commands}
+  # v2.2.0: 15.5 / 34.6 h at 30 °C in 3 d, 37.9 / 57.6 commands/h; after 0 h, 1.33 / 0.07
+  - {metric: device.at_max_h, entity_id: climate.wohnzimmer_ventil, max: 0.1}
+  - {metric: device.at_max_h, entity_id: climate.buero_ventil, max: 0.1}
+  - {metric: device.commands_per_hour, entity_id: climate.wohnzimmer_ventil, max: 3}
+  - {metric: device.commands_per_hour, entity_id: climate.buero_ventil, max: 1}

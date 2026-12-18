@@ -8,7 +8,7 @@ from homeassistant.const import Platform
 from homeassistant.core import Context, HomeAssistant
 
 DOMAIN = "roommind"
-VERSION = "2.2.0"
+VERSION = "2.2.1"
 
 # Platforms
 PLATFORMS = [Platform.SENSOR, Platform.SWITCH, Platform.BINARY_SENSOR, Platform.CLIMATE]
@@ -288,6 +288,7 @@ DEFAULT_MOLD_HUMIDITY_THRESHOLD = 70.0  # room air RH % — notification trigger
 DEFAULT_MOLD_SUSTAINED_MINUTES = 30  # minutes risk must persist before notification
 DEFAULT_MOLD_COOLDOWN_MINUTES = 60  # minimum minutes between two notifications per room
 MOLD_NOTIFY_REMIND_HOURS = 24  # a lasting risk is reported again after this (or the cooldown if longer)
+MOLD_NOTIFY_CLEAR_HOURS = 12  # a risk counts as over (next one notifies anew) after this long clear
 MOLD_PREVENTION_DELTAS = {"light": 1.0, "medium": 2.0, "strong": 3.0}
 MOLD_HYSTERESIS = 5.0  # surface RH must drop this much below warning to clear
 # ...and stay there this long: the estimate follows the air, which a heater warms in minutes
