@@ -6,8 +6,11 @@ AC that reports 16 heats on at its last boost setpoint when sent 16, another kee
 17 instead. RoomMind then believes the unit idles while it heats the room for hours.
 
 Every setback send is watched until the device reports again at least
-``SETBACK_CONFIRM_SECONDS`` later. Shown as sent: taken. Shown between the send and
-the target: the unit holds its own limit, that value is taken. Still the value from
+``SETBACK_CONFIRM_SECONDS`` later; a call refused as invalid (``ServiceValidationError``)
+is judged after that time even without a report, since an integration writing state
+only on change leaves none for it (#628).
+Shown as sent: taken. Shown between the send and the target: the unit holds its own
+limit, that value is taken. Still the value from
 before the send: refused, the next send is one step closer to the target, at most
 target - one step; past that the device is turned off. Any other value (a remote, the
 device's own program) is no answer. The value a device took after refusing one is kept
@@ -41,6 +44,7 @@ class _Probe:
     sent: list[float] = field(default_factory=list)
     at: float = 0.0  # monotonic time of the last send
     ok: bool = True  # the last send's service call went through
+    invalid: bool = False  # it was refused as invalid, not lost: no report has to follow
     before: float | None = None  # the device's setpoint when the last value went out
     retried: bool = False  # the last value went out once more after an error
     failed: bool = False  # a call of the series raised: what it learns needs a second series
@@ -120,10 +124,10 @@ class SetbackLimits:
         last = probe.sent[-1]
         waited = now - probe.at >= SETBACK_CONFIRM_SECONDS
         fresh = reported_at is None or reported_at >= probe.at + SETBACK_CONFIRM_SECONDS
-        if not (waited and (fresh or not probe.ok)):
+        if not (waited and (fresh or probe.invalid)):
             # An echo right after the send proves nothing: clamping integrations show the sent value first.
             # After the longer window a device that reported since the send is judged by what it shows.
-            # A failed call (ok=False) was rejected before reaching the device and may never trigger a report.
+            # Any other error may be an outage: a device that stays silent is not judged for it.
             if now - probe.at < SETBACK_PROBE_RESEND_SECONDS:
                 return WAIT, last
             if reported_at is not None and reported_at <= probe.at:
@@ -169,8 +173,12 @@ class SetbackLimits:
         *,
         before: float,
         ok: bool = True,
+        invalid: bool = False,
     ) -> None:
-        """Note a setback send (also one the device answered with an error: the report decides)."""
+        """Note a setback send (also one the device answered with an error: the report decides).
+
+        ``invalid``: the call was refused as invalid (``ServiceValidationError``).
+        """
         probe = self._probes.get(entity_id)
         if probe is None or probe.side != side or abs(probe.start - start) >= _EPS:
             probe = self._probes[entity_id] = _Probe(side, start)
@@ -182,6 +190,7 @@ class SetbackLimits:
             probe.retried = True
         probe.at = now
         probe.ok = ok
+        probe.invalid = invalid
         probe.failed = probe.failed or not ok
         probe.held = None
 

@@ -6,6 +6,7 @@ from datetime import timedelta
 from unittest.mock import MagicMock
 
 import pytest
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
 
 from custom_components.roommind.const import COMMAND_BACKOFF_FIRST_SECONDS, TargetTemps
@@ -258,14 +259,14 @@ async def test_a_retry_held_back_by_the_backoff_is_still_sent_before_the_next_st
 
 @pytest.mark.asyncio
 async def test_a_unit_rejecting_below_heat_min_without_reporting_steps_and_turns_off(clock):
-    """#628: HA validation error does not update last_reported; unit must step to 17 then turn off."""
+    """#628: a value refused as invalid leaves no report on some integrations; step to 17, then off."""
     unit = _Unit(20.0, clock, reported=False)
     unit.report_at = clock[0] - 10.0
     hass = _setup(unit)
 
     async def reject_below_18(_domain, service, data, **_kwargs):
         if service == "set_temperature" and data["temperature"] < 18.0:
-            raise Exception("below the 18.0 °C minimum for hvac_mode heat")
+            raise ServiceValidationError("below the 18.0 °C minimum for hvac_mode heat")
 
     hass.services.async_call.side_effect = reject_below_18
 
@@ -286,14 +287,14 @@ async def test_a_unit_rejecting_below_heat_min_without_reporting_steps_and_turns
 
 @pytest.mark.asyncio
 async def test_a_unit_rejecting_16_without_reporting_accepts_17_and_holds(clock):
-    """#628: when 16 fails validation without a state report but 17 is accepted, 17 is sent and held."""
+    """#628: 16 refused as invalid without a report, 17 taken: 17 is held."""
     unit = _Unit(20.0, clock, reported=False)
     unit.report_at = clock[0] - 10.0
     hass = _setup(unit)
 
     async def reject_below_17(_domain, service, data, **_kwargs):
         if service == "set_temperature" and data["temperature"] < 17.0:
-            raise Exception("below the 17.0 °C minimum for hvac_mode heat")
+            raise ServiceValidationError("below the 17.0 °C minimum for hvac_mode heat")
         if service == "set_temperature":
             unit.setpoint = data["temperature"]
             unit.report_at = clock[0]
@@ -307,3 +308,24 @@ async def test_a_unit_rejecting_16_without_reporting_accepts_17_and_holds(clock)
     assert await _idle(hass)
     assert [d["temperature"] for d in _sent(hass)] == [16.0, 16.0, 17.0]
     assert _sent(hass, "set_hvac_mode") == []
+
+
+@pytest.mark.asyncio
+async def test_a_silent_unit_failing_with_another_error_is_not_stepped(clock):
+    """An outage, not a refusal: without a report the unit gets the same value again, never off."""
+    unit = _Unit(20.0, clock, reported=False)
+    unit.report_at = clock[0] - 10.0
+    hass = _setup(unit)
+
+    async def unreachable(_domain, service, data, **_kwargs):
+        if service == "set_temperature":
+            raise HomeAssistantError("connection lost")
+
+    hass.services.async_call.side_effect = unreachable
+
+    for _ in range(12):
+        assert not await _idle(hass)
+        clock[0] += C + 1
+    assert {d["temperature"] for d in _sent(hass)} == {16.0}
+    assert _sent(hass, "set_hvac_mode") == []
+    assert setback_limits.limit(EID, "heat") is None
