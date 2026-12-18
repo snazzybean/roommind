@@ -15,6 +15,7 @@ from ..const import (
     DEFAULT_MOLD_HUMIDITY_THRESHOLD,
     DEFAULT_MOLD_SUSTAINED_MINUTES,
     MOLD_HYSTERESIS,
+    MOLD_NOTIFY_CLEAR_HOURS,
     MOLD_NOTIFY_REMIND_HOURS,
     MOLD_PREVENTION_RELEASE_MINUTES,
     MOLD_RISK_CRITICAL,
@@ -68,6 +69,7 @@ class MoldManager:
         self._risk_since: dict[str, float] = {}
         self._prevention_active: dict[str, bool] = {}
         self._clear_since: dict[str, float] = {}
+        self._dry_since: dict[str, float] = {}
         self._throttler = NotificationThrottler()
         # "<area>_<suffix>" of messages that went to notify targets -> those targets (in memory: a restart forgets them)
         self._pushed: dict[str, list[dict]] = {}
@@ -111,8 +113,14 @@ class MoldManager:
 
         if not (settings.get("mold_detection_enabled") or settings.get("mold_prevention_enabled")):
             # Switched off (globally or for this room): drop a running risk
-            # timer and its notifications so they don't outlive the setting.
-            if area_id in self._risk_since or self._prevention_active.get(area_id):
+            # timer and its notifications so they don't outlive the setting;
+            # these stay up through a dip or a boost end while their episode runs
+            if (
+                area_id in self._risk_since
+                or self._prevention_active.get(area_id)
+                or self._throttler.is_open(f"detect_{area_id}")
+                or self._throttler.is_open(f"prevent_{area_id}")
+            ):
                 await self._dismiss_all(area_id)
             self._forget_run(area_id)
             # Off and on again must not skip the cooldown of the last message
@@ -144,6 +152,7 @@ class MoldManager:
             "mold_sustained_minutes",
             DEFAULT_MOLD_SUSTAINED_MINUTES,
         )
+        dry_long = self._dry_long(area_id, is_risky, surface_rh, now)
 
         if is_risky:
             if area_id not in self._risk_since:
@@ -193,9 +202,10 @@ class MoldManager:
 
         else:
             # Risk cleared -- use hysteresis for deactivation
-            if surface_rh is not None and surface_rh < (MOLD_SURFACE_RH_WARNING - MOLD_HYSTERESIS):
+            if surface_rh < (MOLD_SURFACE_RH_WARNING - MOLD_HYSTERESIS):
                 self._risk_since.pop(area_id, None)
-                self._throttler.end_episode(f"detect_{area_id}")
+                if dry_long:
+                    await self._end_episode(area_id, "detect", "risk")
 
         await self._apply_prevention(
             result,
@@ -207,8 +217,23 @@ class MoldManager:
             celsius_delta_to_ha_fn,
             ha_temp_unit_str_fn,
             can_heat,
+            dry_long,
         )
         return result
+
+    def _dry_long(self, area_id: str, is_risky: bool, surface_rh: float, now: float) -> bool:
+        """Whether the room has been clear for MOLD_NOTIFY_CLEAR_HOURS, which ends its message episodes.
+
+        Clear is below the warning minus the hysteresis: an airing, a heating cycle or a boost lowers
+        the estimate for a few hours while the wall stays damp; ending the episode at the first such
+        reading sent a new message after every dip (#592). A sensor outage (no evaluation) does not
+        restart the hold.
+        """
+        clear = not is_risky and surface_rh < MOLD_SURFACE_RH_WARNING - MOLD_HYSTERESIS
+        if not clear:
+            self._dry_since.pop(area_id, None)
+            return False
+        return now - self._dry_since.setdefault(area_id, now) >= MOLD_NOTIFY_CLEAR_HOURS * 3600
 
     async def _apply_prevention(
         self,
@@ -221,6 +246,7 @@ class MoldManager:
         celsius_delta_to_ha_fn: Callable[[float], float] | None,
         ha_temp_unit_str_fn: Callable[[], str] | None,
         can_heat: bool,
+        dry_long: bool,
     ) -> None:
         """Raise the target while the wall is at risk, with hysteresis on the way out.
 
@@ -240,12 +266,13 @@ class MoldManager:
         else:
             self._clear_since.pop(area_id, None)
         if not wanted:
-            # Also after a restart, when the boost ended while HA was down
-            self._throttler.end_episode(f"prevent_{area_id}")
+            # The next boost of the same risk sends no new notice, and the messages stay up until
+            # the risk is over (#592); not on can_heat, an AC whose state is not there yet reads unable
+            if dry_long or not settings.get("mold_prevention_enabled"):
+                await self._end_episode(area_id, "prevent", "prevention")
             if was_active:
                 self._prevention_active[area_id] = False
                 self._clear_since.pop(area_id, None)
-                await self._dismiss_all(area_id)
             return
 
         intensity = settings.get("mold_prevention_intensity", "medium")
@@ -261,7 +288,9 @@ class MoldManager:
             and settings.get("mold_notifications_enabled", True)
             and celsius_delta_to_ha_fn is not None
             and ha_temp_unit_str_fn is not None
-            and self._throttler.should_send(f"prevent_{area_id}", cooldown, now)
+            and self._throttler.should_send(
+                f"prevent_{area_id}", cooldown, now, remind_after=max(cooldown, MOLD_NOTIFY_REMIND_HOURS * 3600)
+            )
         ):
             targets = settings.get("mold_prevention_notify_targets", [])
             task = await async_send_mold_notification(
@@ -294,6 +323,13 @@ class MoldManager:
         if targets is not None:
             await async_clear_mold_notification(self.hass, area_id, targets, tag_suffix)
 
+    async def _end_episode(self, area_id: str, key_prefix: str, tag_suffix: str) -> None:
+        """End a running message episode and take its message down, sidebar and push."""
+        key = f"{key_prefix}_{area_id}"
+        if self._throttler.is_open(key):
+            self._throttler.end_episode(key)
+            await self._dismiss(area_id, tag_suffix)
+
     async def _dismiss_all(self, area_id: str) -> None:
         await self._dismiss(area_id, "risk")
         await self._dismiss(area_id, "prevention")
@@ -306,6 +342,7 @@ class MoldManager:
         self._risk_since.pop(area_id, None)
         self._prevention_active.pop(area_id, None)
         self._clear_since.pop(area_id, None)
+        self._dry_since.pop(area_id, None)
 
     def remove_room(self, area_id: str) -> None:
         """Clean up state for a removed room."""

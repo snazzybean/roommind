@@ -49,6 +49,10 @@ class Quirk:
     def state_override(self, dev: SimDevice, now: float) -> str | None:
         return None
 
+    def suppress_report(self, dev: SimDevice, now: float) -> bool:
+        """True: the integration writes no state now (``last_reported`` stays)."""
+        return False
+
     def snapshot(self) -> dict[str, Any]:
         return {}
 
@@ -64,13 +68,15 @@ def _temps(data: dict[str, Any]) -> list[float]:
 class RejectValues(Quirk):
     """Device-side validation (#396 Dyson Kelvin range, #162 Sonoff rejects 0). ``silent``: the
     integration takes the call without error and the device keeps its setpoint (#619).
-    ``mode_min``: a floor per hvac mode below the reported ``min_temp`` (#624, #628)."""
+    ``mode_min``: a floor per hvac mode below the reported ``min_temp`` (#624, #628).
+    ``validation``: the refusal is a ``ServiceValidationError`` (Mitsubishi WF-RAC, #628)."""
 
     def before_command(self, dev, service, data, now):  # noqa: ANN001, ANN201
         if service != "set_temperature":
             return None
         message = self.p.get("message", "value rejected by device")
-        refuse = CommandResult(True) if self.p.get("silent") else CommandResult(False, message)
+        invalid = bool(self.p.get("validation"))
+        refuse = CommandResult(True) if self.p.get("silent") else CommandResult(False, message, invalid=invalid)
         floor = self.p.get("mode_min", {}).get(data.get("hvac_mode") or dev.hvac_mode)
         for value in _temps(data):
             if value in [float(v) for v in self.p.get("values", [])]:
@@ -186,6 +192,25 @@ class NoStateFeedback(Quirk):
 
     def state_override(self, dev, now):  # noqa: ANN001, ANN201
         return "unknown" if self.p.get("state") == "unknown" else None
+
+
+@register("report_on_change")
+class ReportOnChange(Quirk):
+    """Push integration that writes the HA state only when state or attributes change: a call
+    the integration refuses and a unit holding its values leave ``last_reported`` where it was.
+    Without ``current_temperature`` (``no_state_feedback``) the entity stays silent for as long
+    as nothing changes on it (#628 follow-up; polling integrations write on every poll)."""
+
+    def __init__(self, params: dict[str, Any]) -> None:
+        super().__init__(params)
+        self.shown: tuple[str, str] | None = None
+
+    def suppress_report(self, dev, now):  # noqa: ANN001, ANN201
+        shown = (dev.state(now), repr(sorted(dev.attributes(now).items())))
+        if shown == self.shown:
+            return True
+        self.shown = shown
+        return False
 
 
 @register("availability")
@@ -444,3 +469,37 @@ class LostValveWrites(Quirk):
             error = self.p.get("error")
             return CommandResult(False, error) if error else CommandResult(True)
         return None
+
+
+@register("heat_mode_boost")
+class HeatModeBoost(Quirk):
+    """HA's Netatmo integration (#562): ``set_hvac_mode(heat)`` is the boost preset (valves
+    manual at max_temp, thermostats max), a setpoint is the manual mode, which a poll reports as
+    "auto". The cloud applies the boost ``delay_s`` after the call, so it lands after the setpoint
+    sent right behind it and stays until the next setpoint (assumed order; the reporter saw the
+    device alternate between boost and RoomMind's setpoint every few minutes). Not modelled:
+    "heat" on a device already showing "heat" returns it to its schedule in HA."""
+
+    def __init__(self, params: dict[str, Any]) -> None:
+        super().__init__(params)
+        self.boost_at: float | None = None
+
+    def after_command(self, dev, service, data, now, result):  # noqa: ANN001, ANN201
+        if not result.ok:
+            return
+        if service == "set_hvac_mode" and data.get("hvac_mode") == "heat":
+            self.boost_at = now + float(self.p.get("delay_s", 60))
+        elif service == "set_temperature":
+            dev.force_mode("auto")
+
+    def on_step(self, dev, dt, now):  # noqa: ANN001, ANN201
+        if self.boost_at is not None and now >= self.boost_at:
+            dev.force_mode("heat")
+            dev.target = dev.limits()[1]
+            self.boost_at = None
+
+    def snapshot(self):  # noqa: ANN201
+        return {"boost_at": self.boost_at}
+
+    def restore(self, data):  # noqa: ANN001, ANN201
+        self.boost_at = data.get("boost_at")

@@ -17,10 +17,10 @@ def _decide(limits, want, reported, now, *, side="heat", reported_at=None, step=
     )
 
 
-def _send(limits, want, now, *, side="heat", reported=29.0, ok=True, **kw):
+def _send(limits, want, now, *, side="heat", reported=29.0, ok=True, invalid=False, **kw):
     action, value = _decide(limits, want, reported, now, side=side, **kw)
     assert action == SEND
-    limits.sent(EID, side, want, value, now, before=reported, ok=ok)
+    limits.sent(EID, side, want, value, now, before=reported, ok=ok, invalid=invalid)
     return value
 
 
@@ -98,8 +98,8 @@ def test_no_setback_short_of_the_target_turns_the_device_off():
     assert _decide(limits, 18.0, 29.0, 5000.0, last_allowed=19.0) == (SEND, 18.0)
 
 
-def _fail(limits, want, value, now, before=29.0):
-    limits.sent(EID, "heat", want, value, now, before=before, ok=False)
+def _fail(limits, want, value, now, before=29.0, invalid=False):
+    limits.sent(EID, "heat", want, value, now, before=before, ok=False, invalid=invalid)
 
 
 def test_off_after_a_failed_call_is_not_kept():
@@ -276,3 +276,32 @@ def test_a_series_with_an_error_learns_only_once_a_second_series_agrees():
     assert limits.limit(EID, "heat") == 17.0
     limits.prune(set())
     assert limits.get_state() == {}
+
+
+def test_a_value_refused_as_invalid_is_judged_without_a_report():
+    """#628: an integration writing state only on change leaves no report for a refused call."""
+    limits = SetbackLimits()
+    _send(limits, 16.0, 100.0, ok=False, invalid=True)
+    assert _decide(limits, 16.0, 29.0, 100.0 + C - 1, reported_at=50.0) == (WAIT, 16.0)
+    assert _decide(limits, 16.0, 29.0, 100.0 + C, reported_at=50.0) == (SEND, 16.0)
+    _fail(limits, 16.0, 16.0, 100.0 + C, invalid=True)
+    assert _decide(limits, 16.0, 29.0, 100.0 + 2 * C, reported_at=50.0) == (SEND, 17.0)
+    _fail(limits, 16.0, 17.0, 100.0 + 2 * C, invalid=True)
+    assert _decide(limits, 16.0, 29.0, 100.0 + 3 * C, reported_at=50.0) == (SEND, 17.0)
+    _fail(limits, 16.0, 17.0, 100.0 + 3 * C, invalid=True)
+    assert _decide(limits, 16.0, 29.0, 100.0 + 4 * C, reported_at=50.0) == (OFF, 18.0)
+
+
+def test_another_error_on_a_silent_device_is_not_judged():
+    """An outage on a device that stays silent: the same value again after the resend window, no step."""
+    limits = SetbackLimits()
+    for series in range(2):
+        start = 100.0 + series * 10 * RESEND
+        _send(limits, 16.0, start, ok=False)
+        assert _decide(limits, 16.0, 29.0, start + C, reported_at=50.0) == (WAIT, 16.0)
+        assert _decide(limits, 16.0, 29.0, start + RESEND, reported_at=50.0) == (SEND, 16.0)
+        _fail(limits, 16.0, 16.0, start + RESEND)
+        assert _decide(limits, 16.0, 29.0, start + 2 * RESEND, reported_at=50.0) == (SEND, 16.0)
+        limits.forget_probe(EID)
+    assert limits.limit(EID, "heat") is None
+    assert not limits.dirty
