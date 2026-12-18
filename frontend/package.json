@@ -14,7 +14,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "home-assistant-js-websocket": "^9.9.0",
+    "home-assistant-js-websocket": "^9.10.0",
     "lit": "^3.3.3"
   },
   "devDependencies": {
