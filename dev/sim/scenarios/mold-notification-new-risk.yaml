@@ -1,0 +1,53 @@
+name: mold-notification-new-risk
+description: >
+  Counter-check for mold-notification-airing: a kitchen that is dry most of the day, with two
+  cooking spells that put its wall at risk. After the morning one the room is clear for more
+  than 12 h, so the midnight spell is a new risk and must be reported although the last
+  message is less than a day old (a risk that never ended would send one message here: the
+  daily reminder is not due before the spell is over).
+tags: [mold, humidity, notifications]
+refs: [592]
+start: 2026-01-12T00:00
+duration: 2d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: winter-cold}
+house:
+  building: altbau_unsaniert
+  notify: [notify.handy]
+  outdoor:
+    sensors: {temperature: sensor.aussen_temp, humidity: sensor.aussen_feuchte}
+  rooms:
+    kueche:
+      name: Küche
+      floor_area_m2: 10
+      exterior_wall_m2: 8
+      initial: {temperature: 20.0, humidity: 45}
+      thermal: {base_moisture_g_h_per_m2: 3}
+      devices: [{entity_id: climate.kueche_trv, profile: generic_trv}]
+      sensors:
+        temperature: {entity_id: sensor.kueche_temp}
+        humidity: {entity_id: sensor.kueche_feuchte}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+    outdoor_humidity_sensor: sensor.aussen_feuchte
+    mold_detection_enabled: true
+    mold_prevention_enabled: false
+    mold_f_rsi: 0.8
+    mold_sustained_minutes: 30
+    mold_notification_cooldown: 60
+    mold_notification_targets: [{entity_id: notify.handy, person_entity: "", notify_when: always}]
+  rooms:
+    kueche:
+      devices: [{entity_id: climate.kueche_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.kueche_temp
+      humidity_sensor: sensor.kueche_feuchte
+      climate_mode: heat_only
+      comfort_temp: 20.0
+      eco_temp: 20.0
+timeline:
+  - {at: "+0d07h", do: humidity.event, room: kueche, grams: 900, for: 90m}
+  - {at: "+1d00h", do: humidity.event, room: kueche, grams: 900, for: 90m}
+expect:
+  # 2026-12-18: v2.2.0 2, after 2 (13 h clear, the second 17 h after the first); hold never ending: 1
+  - {metric: notification.messages, entity_id: notify.handy, min: 2, max: 2, label: a new risk after 12 h clear is reported (#592)}
