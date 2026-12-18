@@ -21,6 +21,7 @@ from .const import (
     DEFAULT_CONFLICT_RESOLUTION,
     DEFAULT_CONTROL_MODE,
     DEFAULT_OUTDOOR_HEATING_MAX,
+    DEFAULT_OVERHEAT_HOLD_S,
     DOMAIN,
     HUMIDITY_DEVICE_DOMAINS,
     HUMIDITY_LIMIT_GAP,
@@ -33,6 +34,7 @@ from .const import (
     MAX_HUMIDITY_MIN,
     MAX_MASTER_DELAY_S,
     MAX_MASTER_TEMPERATURE,
+    MAX_OVERHEAT_HOLD_S,
     MAX_OVERRIDE_DURATION_MINUTES,
     MAX_PRICE_SHIFT_K,
     MAX_TARGET_TEMP,
@@ -41,6 +43,7 @@ from .const import (
     MIN_HUMIDITY_MIN,
     MIN_MASTER_TEMPERATURE,
     MIN_OCCUPANCY_ECO_DELAY_MINUTES,
+    MIN_OVERHEAT_HOLD_S,
     MIN_OVERRIDE_DURATION_MINUTES,
     MIN_TARGET_TEMP,
     OVERRIDE_CUSTOM,
@@ -459,6 +462,8 @@ async def websocket_list_rooms(
             "mold_surface_temp": live.get("mold_surface_temp"),
             "mold_prevention_active": live.get("mold_prevention_active", False),
             "mold_prevention_delta": live.get("mold_prevention_delta", 0),
+            "overheat_hold_active": live.get("overheat_hold_active", False),
+            "overheat_hold_until": live.get("overheat_hold_until"),
             "n_observations": live.get("n_observations", 0),
             # A paused room does not fade the boost, so no countdown for it
             "boost_applied_at": None if area_id in learning_disabled else boost_anchors.get(area_id),
@@ -1109,6 +1114,10 @@ def _is_roommind_entity(hass: HomeAssistant, entity_id: str) -> bool:
                     vol.All(vol.Coerce(float), vol.Range(min=MIN_MASTER_TEMPERATURE, max=MAX_MASTER_TEMPERATURE)),
                 ),
                 vol.Optional("off_mode", default=MASTER_OFF_MODE_OFF): vol.In(MASTER_OFF_MODES),
+                vol.Optional("overheat_protection", default=False): bool,
+                vol.Optional("overheat_hold_seconds", default=DEFAULT_OVERHEAT_HOLD_S): vol.All(
+                    vol.Coerce(int), vol.Range(min=MIN_OVERHEAT_HOLD_S, max=MAX_OVERHEAT_HOLD_S)
+                ),
             }
         ],
     }
