@@ -1,0 +1,80 @@
+name: forced-air-shared-thermostat
+description: >
+  One forced-air furnace behind an Ecobee heats three rooms through its ducts (no dampers, equal
+  split). The thermostat hangs in the kitchen, which runs warmer from its own gains; the bedroom
+  upstairs has the most exterior wall. Every room lists the same climate entity with climate
+  control on, as users set it up today: each room's cycle commands the one thermostat on its
+  own, the last write wins and the setpoint flips every cycle (#276). Target design: RoomMind
+  sees the shared device and sends one command from all three rooms' needs.
+refs: [276, 307]
+tags: [fahrenheit, shared-device, forced-air]
+start: 2026-01-12T00:00
+duration: 3d
+location: {latitude: 44.9, longitude: -93.3, time_zone: America/Chicago, unit_system: us_customary, country: US}
+weather: {profile: winter-cold}
+house:
+  building: us_wood_frame
+  outdoor: {sensors: {temperature: sensor.outdoor_temp}}
+  rooms:
+    kitchen:
+      floor_area_m2: 25
+      exterior_wall_m2: 14
+      initial: {temperature: 20.5}
+      thermal: {base_internal_w_per_m2: 6}
+      neighbors: {living: open_door}
+      windows: [{orientation: S, area_m2: 3}]
+      devices:
+        - entity_id: climate.furnace
+          profile: ecobee
+          heat_capacity_w: 6000
+          cool_capacity_w: 6000
+          defrost_interval_s: 0
+          heat_output_tau_s: 120
+          serves_rooms: [living, bedroom]
+          initial_mode: heat
+      sensors: {temperature: {entity_id: sensor.kitchen_temp}}
+    living:
+      floor_area_m2: 30
+      exterior_wall_m2: 20
+      initial: {temperature: 20.5}
+      windows: [{orientation: W, area_m2: 4}]
+      neighbors: {bedroom: closed_door}
+      sensors: {temperature: {entity_id: sensor.living_temp}}
+    bedroom:
+      floor_area_m2: 20
+      exterior_wall_m2: 16
+      initial: {temperature: 20.0}
+      windows: [{orientation: N, area_m2: 3}]
+      sensors: {temperature: {entity_id: sensor.bedroom_temp}}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.outdoor_temp
+  rooms:
+    kitchen:
+      devices: [{entity_id: climate.furnace, type: ac}]
+      temperature_sensor: sensor.kitchen_temp
+      climate_mode: heat_only
+      comfort_temp: 21.0
+      eco_temp: 18.0
+    living:
+      devices: [{entity_id: climate.furnace, type: ac}]
+      temperature_sensor: sensor.living_temp
+      climate_mode: heat_only
+      comfort_temp: 21.0
+      eco_temp: 18.0
+    bedroom:
+      devices: [{entity_id: climate.furnace, type: ac}]
+      temperature_sensor: sensor.bedroom_temp
+      climate_mode: heat_only
+      comfort_temp: 21.0
+      eco_temp: 18.0
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  # v2.2.1: 321 commands/h (last write wins every cycle), kitchen up to 26.3 °C, in band kitchen
+  # 81 %, living 71 %, bedroom 100 %
+  - {metric: device.commands_per_hour, entity_id: climate.furnace, max: 15, known_failure: 'shared thermostat: every room commands it on its own (#276)'}
+  - {metric: room.temp_max, room: kitchen, max: 23.5, known_failure: 'shared thermostat: the coldest room keeps the furnace on past the kitchen target (#276)'}
+  - {metric: comfort.in_band_pct, room: kitchen, min: 85, known_failure: 'shared thermostat: no arbitration across rooms (#276)'}
+  - {metric: comfort.in_band_pct, room: living, min: 85, known_failure: 'shared thermostat: no arbitration across rooms (#276)'}
+  - {metric: comfort.in_band_pct, room: bedroom, min: 85}
