@@ -396,8 +396,10 @@ export class RsRoomDetail extends LitElement {
         /* sticky only while it fits; a taller column scrolls with the page */
         .col.left {
           position: sticky;
-          top: var(--rs-sticky-top, 72px);
-          max-height: calc(100vh - var(--rs-sticky-top, 72px) - 16px);
+          top: calc(72px + var(--rs-safe-top, 0px));
+          max-height: calc(
+            100vh - 72px - var(--rs-safe-top, 0px) - 16px - var(--rs-safe-bottom, 0px)
+          );
           overflow-y: auto;
           overscroll-behavior: contain;
           scrollbar-width: thin;
