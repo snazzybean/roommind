@@ -126,8 +126,20 @@ export class RoomMindPanel extends LitElement {
         color: var(--primary-text-color);
         background: var(--primary-background-color);
         min-height: 100vh;
+        box-sizing: border-box;
         --rs-safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
         --rs-safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+        /* the panel registers with handle_safe_area, so HA leaves these insets to it */
+        padding: 0
+          var(
+            --safe-area-content-inset-right,
+            var(--safe-area-inset-right, env(safe-area-inset-right, 0px))
+          )
+          var(--rs-safe-bottom)
+          var(
+            --safe-area-content-inset-left,
+            var(--safe-area-inset-left, env(safe-area-inset-left, 0px))
+          );
 
         /* Round the corners of all MDC-based inputs (ha-textfield, ha-select,
          ha-entity-picker, ha-combo-box) to match the rest of the design.
@@ -138,13 +150,11 @@ export class RoomMindPanel extends LitElement {
         --md-outlined-text-field-container-shape: 8px;
       }
 
-      /* HA pads the panel by the top inset; pulled up into that padding, the stuck toolbar
-         covers the status bar strip instead of sliding under it */
+      /* covers the status bar strip, so content stuck under it can't show through */
       .toolbar {
         display: flex;
         align-items: center;
         height: calc(56px + var(--rs-safe-top));
-        margin-top: calc(-1 * var(--rs-safe-top));
         padding: var(--rs-safe-top) 12px 0;
         font-size: 20px;
         background-color: var(--app-header-background-color, var(--primary-background-color));

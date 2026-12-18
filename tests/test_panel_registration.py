@@ -41,3 +41,16 @@ async def test_the_panel_url_carries_the_version(hass):
     (config,) = hass.http.async_register_static_paths.await_args.args[0]
     js_url = register.call_args.kwargs["config"]["_panel_custom"]["js_url"]
     assert js_url == f"{config.url_path}?v={VERSION}"
+
+
+async def test_the_panel_handles_the_safe_area_itself(hass):
+    """Same layout on every HA version: newer HA would pad the panel, older HA never did."""
+    hass.data[DOMAIN] = {}
+    hass.http.async_register_static_paths = AsyncMock()
+    with (
+        patch.object(Path, "exists", return_value=True),
+        patch("custom_components.roommind.async_register_built_in_panel") as register,
+    ):
+        await _async_register_panel(hass)
+
+    assert register.call_args.kwargs["config"]["_panel_custom"]["handle_safe_area"] is True

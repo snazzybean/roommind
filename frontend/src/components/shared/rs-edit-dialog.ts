@@ -99,7 +99,7 @@ export class RsEditDialog extends LitElement {
     tokens,
     alertStyles,
     css`
-      /* position: fixed escapes the safe-area padding HA puts on the panel container */
+      /* position: fixed escapes the safe-area padding of the panel host */
       :host {
         display: contents;
         --rs-safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
