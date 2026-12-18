@@ -5,7 +5,6 @@ from __future__ import annotations
 from unittest.mock import ANY, MagicMock
 
 import pytest
-from homeassistant.const import UnitOfTemperature
 
 from custom_components.roommind.const import COMMAND_BACKOFF_FIRST_SECONDS, MODE_IDLE, TargetTemps
 from custom_components.roommind.control.mpc_controller import (
@@ -1075,131 +1074,6 @@ async def test_async_idle_device_setback_clamp_max():
     temp_calls = [c for c in calls if c[0][1] == "set_temperature"]
     assert len(temp_calls) == 1
     assert temp_calls[0][0][2]["temperature"] == 35.0
-
-
-@pytest.mark.asyncio
-async def test_async_idle_device_setback_clamps_to_equal_min_temp():
-    """Setback target below min_temp == heat target clamps to min_temp without rejection (#628)."""
-    clear_command_cache()
-    hass = build_hass()
-    state = MagicMock()
-    state.state = "heat"
-    state.attributes = {
-        "hvac_modes": ["heat", "off"],
-        "min_temp": 18.0,
-        "max_temp": 30.0,
-        "target_temp_step": 1.0,
-        "temperature": 20.0,
-    }
-    hass.states.get = MagicMock(return_value=state)
-
-    devices = [
-        {"entity_id": "climate.ac1", "type": "ac", "role": "auto", "idle_action": "setback", "idle_fan_mode": ""}
-    ]
-    await async_idle_device(
-        hass, "climate.ac1", devices, area_id="living_room", targets=TargetTemps(heat=18.0, cool=None)
-    )
-
-    temp_calls = [c for c in hass.services.async_call.call_args_list if c[0][1] == "set_temperature"]
-    assert len(temp_calls) == 1
-    assert temp_calls[0][0][2]["temperature"] == 18.0
-    assert [c for c in hass.services.async_call.call_args_list if c[0][1] == "set_hvac_mode"] == []
-
-
-@pytest.mark.asyncio
-async def test_async_idle_device_setback_falls_back_to_off_when_min_temp_exceeds_target():
-    """If device min_temp exceeds heat target, setback falls back to off rather than heating above target (#628)."""
-    clear_command_cache()
-    hass = build_hass()
-    state = MagicMock()
-    state.state = "heat"
-    state.attributes = {"hvac_modes": ["heat", "off"], "min_temp": 18.0, "max_temp": 30.0, "temperature": 20.0}
-    hass.states.get = MagicMock(return_value=state)
-
-    devices = [
-        {"entity_id": "climate.ac1", "type": "ac", "role": "auto", "idle_action": "setback", "idle_fan_mode": ""}
-    ]
-    held = await async_idle_device(
-        hass, "climate.ac1", devices, area_id="living_room", targets=TargetTemps(heat=16.0, cool=None)
-    )
-
-    assert not held
-    hvac_calls = [c for c in hass.services.async_call.call_args_list if c[0][1] == "set_hvac_mode"]
-    assert hvac_calls[-1][0][2]["hvac_mode"] == "off"
-    # Only the turn-off path's defense-in-depth min_temp (18.0), never a setback call above target
-    temp_calls = [c for c in hass.services.async_call.call_args_list if c[0][1] == "set_temperature"]
-    assert [c[0][2]["temperature"] for c in temp_calls] == [18.0]
-
-
-@pytest.mark.asyncio
-async def test_async_idle_device_setback_falls_back_to_off_when_max_temp_below_target():
-    """If device max_temp is below cool target, setback falls back to off rather than cooling below target."""
-    clear_command_cache()
-    hass = build_hass()
-    state = MagicMock()
-    state.state = "cool"
-    state.attributes = {"hvac_modes": ["cool", "off"], "min_temp": 16.0, "max_temp": 26.0, "temperature": 24.0}
-    hass.states.get = MagicMock(return_value=state)
-
-    devices = [
-        {"entity_id": "climate.ac1", "type": "ac", "role": "auto", "idle_action": "setback", "idle_fan_mode": ""}
-    ]
-    held = await async_idle_device(
-        hass, "climate.ac1", devices, area_id="living_room", targets=TargetTemps(heat=None, cool=28.0)
-    )
-
-    assert not held
-    hvac_calls = [c for c in hass.services.async_call.call_args_list if c[0][1] == "set_hvac_mode"]
-    assert hvac_calls[-1][0][2]["hvac_mode"] == "off"
-    assert [c for c in hass.services.async_call.call_args_list if c[0][1] == "set_temperature"] == []
-
-
-@pytest.mark.asyncio
-async def test_async_idle_device_setback_ignores_non_numeric_bounds():
-    """Non-numeric min_temp/max_temp attributes do not crash setback clamping."""
-    clear_command_cache()
-    hass = build_hass()
-    state = MagicMock()
-    state.state = "heat"
-    state.attributes = {
-        "hvac_modes": ["heat", "off"],
-        "min_temp": "unavailable",
-        "max_temp": True,
-        "temperature": 20.0,
-    }
-    hass.states.get = MagicMock(return_value=state)
-
-    devices = [
-        {"entity_id": "climate.ac1", "type": "ac", "role": "auto", "idle_action": "setback", "idle_fan_mode": ""}
-    ]
-    assert await async_idle_device(
-        hass, "climate.ac1", devices, area_id="living_room", targets=TargetTemps(heat=18.0, cool=None)
-    )
-    temp_calls = [c for c in hass.services.async_call.call_args_list if c[0][1] == "set_temperature"]
-    assert [c[0][2]["temperature"] for c in temp_calls] == [16.0]
-
-
-@pytest.mark.asyncio
-async def test_async_idle_device_setback_fahrenheit_min_temp_exceeds_target():
-    """In Fahrenheit, min_temp above converted heat target falls back to off."""
-    clear_command_cache()
-    hass = build_hass()
-    hass.config.units.temperature_unit = UnitOfTemperature.FAHRENHEIT
-    state = MagicMock()
-    state.state = "heat"
-    state.attributes = {"hvac_modes": ["heat", "off"], "min_temp": 62.0, "max_temp": 86.0, "temperature": 68.0}
-    hass.states.get = MagicMock(return_value=state)
-
-    devices = [
-        {"entity_id": "climate.ac1", "type": "ac", "role": "auto", "idle_action": "setback", "idle_fan_mode": ""}
-    ]
-    # 16.0 °C = 60.8 °F < min_temp 62.0 °F
-    held = await async_idle_device(
-        hass, "climate.ac1", devices, area_id="living_room", targets=TargetTemps(heat=16.0, cool=None)
-    )
-    assert not held
-    hvac_calls = [c for c in hass.services.async_call.call_args_list if c[0][1] == "set_hvac_mode"]
-    assert hvac_calls[-1][0][2]["hvac_mode"] == "off"
 
 
 @pytest.mark.asyncio

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
 
 from ..const import (
@@ -397,17 +398,6 @@ def _learned_setback_step(hass: HomeAssistant, attributes: Any) -> float:
     except (TypeError, ValueError):
         pass
     return 1.0 if hass.config.units.temperature_unit == UnitOfTemperature.FAHRENHEIT else 0.5
-
-
-def _attr_float(attributes: Any, key: str) -> float | None:
-    """Numeric state attribute as float, or None if missing/non-numeric."""
-    raw = attributes.get(key)
-    if raw is None or isinstance(raw, bool):
-        return None
-    try:
-        return float(raw)
-    except (TypeError, ValueError):
-        return None
 
 
 def _reported_at(state: Any) -> float | None:
@@ -938,25 +928,25 @@ async def async_idle_device(
         # Convert to HA units FIRST, then clamp to device min/max
         # (device attributes min_temp/max_temp are in HA units, not Celsius)
         ha_t = celsius_to_ha_temp(hass, setback_temp)
-        min_t = _attr_float(state.attributes, "min_temp")
-        max_t = _attr_float(state.attributes, "max_temp")
+        min_t = state.attributes.get("min_temp")
+        max_t = state.attributes.get("max_temp")
         if window_open and side_hvac == "heat" and min_t is not None:
-            ha_t = min_t
+            ha_t = float(min_t)
         elif window_open and side_hvac == "cool" and max_t is not None:
-            ha_t = max_t
+            ha_t = float(max_t)
         if min_t is not None:
-            ha_t = max(ha_t, min_t)
+            ha_t = max(ha_t, float(min_t))
         if max_t is not None:
-            ha_t = min(ha_t, max_t)
+            ha_t = min(ha_t, float(max_t))
         step = _resolve_step(hass, state.attributes)
         if step is None and head_offset:
             step = _learned_setback_step(hass, state.attributes)
         if step is not None:
             ha_t = _snap_to_step(ha_t, step)
             if min_t is not None:
-                ha_t = max(ha_t, min_t)
+                ha_t = max(ha_t, float(min_t))
             if max_t is not None:
-                ha_t = min(ha_t, max_t)
+                ha_t = min(ha_t, float(max_t))
 
         current_temp_attr = state.attributes.get("temperature")
         side = "heat" if side_hvac == "heat" else "cool"
@@ -964,24 +954,6 @@ async def async_idle_device(
         min_step = 1.0 if hass.config.units.temperature_unit == UnitOfTemperature.FAHRENHEIT else 0.5
         probe_step = max(step, min_step) if step else _learned_setback_step(hass, state.attributes)
         target_ha = celsius_to_ha_temp(hass, device_target)
-        # If the device's own min/max forces the setback past the room target
-        # (e.g. target 16 °C on an AC with min_temp 18 °C), keeping it on would
-        # actively fight the target — fall back to off (#628).
-        if (side_hvac == "heat" and min_t is not None and min_t > target_ha + 1e-6) or (
-            side_hvac == "cool" and max_t is not None and max_t < target_ha - 1e-6
-        ):
-            _LOGGER.debug(
-                "Area '%s': device range for '%s' (min=%s, max=%s) cannot keep setback at or %s target %.1f, "
-                "falling back to off",
-                area_id,
-                entity_id,
-                min_t,
-                max_t,
-                "below" if side_hvac == "heat" else "above",
-                target_ha,
-            )
-            await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
-            return False
         # Under an open window a device's own value counts only down to the normal setback
         own_bound = (
             celsius_to_ha_temp(hass, device_target - offset if side == "heat" else device_target + offset)
@@ -1149,7 +1121,14 @@ async def async_idle_device(
             elif probing and current_temp_attr is not None:
                 # may be the device refusing the value
                 setback_limits.sent(
-                    entity_id, side, probe_start, ha_t, sent_at, before=float(current_temp_attr), ok=False
+                    entity_id,
+                    side,
+                    probe_start,
+                    ha_t,
+                    sent_at,
+                    before=float(current_temp_attr),
+                    ok=False,
+                    invalid=isinstance(err, ServiceValidationError),
                 )
             return False
         if probing and current_temp_attr is not None:
