@@ -1,0 +1,31 @@
+name: ac-heat-mode-min-refused-no-report
+extends: ac-heat-mode-min-refused-with-error
+description: >
+  The unit of ac-heat-mode-min-refused-with-error (reports min_temp 10, refuses every setpoint
+  below 18 in heat as invalid, ServiceValidationError like the Mitsubishi WF-RAC integration
+  in #628), behind a push integration that writes its state only when something changes and
+  reports no room temperature: a refused call leaves no new report. v2.2.0 waited for a report
+  after the refused 16 that never came and sent 16 again every 10 minutes, never a step
+  towards the target, never off; the unit heated on at the setpoint of the run before through
+  every eco evening. Since #665 a value refused as invalid is judged without a report: 16
+  once more, then 17 twice, then off. Other errors on a silent unit are still not judged
+  (an outage must not learn off).
+refs: [628, 665]
+tags: [ac]
+house:
+  rooms:
+    wohnzimmer:
+      devices:
+        - entity_id: climate.wz_ac
+          profile: generic_split_ac
+          heat_capacity_w: 2500
+          capabilities: {min_temp: 10}
+          quirks:
+            - {type: no_state_feedback, beep_per_command: false, current_temperature: false}
+            - {type: reject_values, mode_min: {heat: 18}, message: "below the 18.0 °C minimum for hvac_mode heat", validation: true}
+            - {type: report_on_change}
+expect:
+  - {invariant: target_never_empty}
+  - {metric: comfort.heat_overshoot_kh, room: wohnzimmer, max: 8, label: the unit stops after an eco run}
+  - {metric: comfort.temp_max, room: wohnzimmer, max: 22.0, label: the room stays near its target}
+  - {check: "dev('climate.wz_ac').mode == 'off'", at: "+0d22h40m", label: the unit is off in the first eco evening}

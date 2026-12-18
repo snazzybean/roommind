@@ -10,8 +10,8 @@ from typing import Any
 from homeassistant.components.climate import ClimateEntity, ClimateEntityFeature, HVACAction, HVACMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback, EntityPlatform
 
 from roommind_sim.devices import SimDevice
@@ -79,6 +79,12 @@ class SimClimate(SimEntity, ClimateEntity):
         if dev.spec.valve_numbers() or dev.spec.battery_entity():
             self._attr_device_info = valve_device_info(dev)
 
+    @callback
+    def async_write_ha_state(self) -> None:
+        # The first write after (re)adding the entity always goes out
+        if self.dev.reports(self.now) or self.hass.states.get(self.entity_id) is None:
+            super().async_write_ha_state()
+
     @property
     def available(self) -> bool:
         return self.dev.state(self.now) != "unavailable"
@@ -143,6 +149,8 @@ class SimClimate(SimEntity, ClimateEntity):
         self.rt.log_command(self.entity_id, service, data, result.status)
         self.async_write_ha_state()
         if not result.ok:
+            if result.invalid:
+                raise ServiceValidationError(f"{self.entity_id}: {result.reason}")
             raise HomeAssistantError(f"{self.entity_id}: {result.reason}")
 
     async def _async_command(self, service: str, data: dict[str, Any]) -> None:

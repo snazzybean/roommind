@@ -49,6 +49,25 @@ def test_a_floor_per_mode_below_the_reported_min_temp_624():
     assert d.target == 10 and d.hvac_mode == "heat"
 
 
+def test_a_push_integration_reports_only_changes_628():
+    w, d = _one(
+        "generic_split_ac",
+        quirks=[
+            {"type": "no_state_feedback", "beep_per_command": False},
+            {"type": "reject_values", "mode_min": {"heat": 18}, "validation": True},
+            {"type": "report_on_change"},
+        ],
+    )
+    assert d.reports(w.now)
+    assert not d.reports(w.now + 30)
+    d.call("set_temperature", {"temperature": 20, "hvac_mode": "heat"}, w.now + 60)
+    assert d.reports(w.now + 60)
+    res = d.call("set_temperature", {"temperature": 16}, w.now + 90)
+    assert not res.ok and res.invalid
+    assert not d.reports(w.now + 90)
+    assert not d.reports(w.now + 900)
+
+
 def test_midea_set_temperature_right_after_mode_turns_off_337():
     w, d = _one("midea_ac_lan")
     d.call("set_hvac_mode", {"hvac_mode": "cool"}, w.now)

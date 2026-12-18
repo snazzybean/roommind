@@ -18,6 +18,7 @@ class CommandResult:
     ok: bool
     reason: str = ""
     changed: bool = False
+    invalid: bool = False  # refused as invalid: the entity raises ServiceValidationError
 
     @property
     def status(self) -> str:
@@ -160,6 +161,10 @@ class SimDevice:
         for q in self.quirks:
             attrs = q.transform_attributes(self, attrs, now)
         return attrs
+
+    def reports(self, now: float) -> bool:
+        """Whether the integration writes the HA state now (quirk ``report_on_change``)."""
+        return not any([q.suppress_report(self, now) for q in self.quirks])
 
     # --- commands ---------------------------------------------------------------------
 
