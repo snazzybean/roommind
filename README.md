@@ -52,7 +52,7 @@
 | custom\_components/roommind/services/analytics\_stats.py           |      205 |        4 |     98% |80, 109, 117, 159 |
 | custom\_components/roommind/services/model\_backtest.py            |       77 |        0 |    100% |           |
 | custom\_components/roommind/store.py                               |      186 |        0 |    100% |           |
-| custom\_components/roommind/switch.py                              |      114 |        0 |    100% |           |
+| custom\_components/roommind/switch.py                              |      122 |        0 |    100% |           |
 | custom\_components/roommind/utils/\_\_init\_\_.py                  |        0 |        0 |    100% |           |
 | custom\_components/roommind/utils/area\_utils.py                   |       36 |        0 |    100% |           |
 | custom\_components/roommind/utils/device\_utils.py                 |      240 |        0 |    100% |           |
@@ -65,7 +65,7 @@
 | custom\_components/roommind/utils/sensor\_utils.py                 |       29 |        1 |     97% |        25 |
 | custom\_components/roommind/utils/temp\_utils.py                   |       26 |        0 |    100% |           |
 | custom\_components/roommind/websocket\_api.py                      |      417 |        3 |     99% |866, 1134-1139 |
-| **TOTAL**                                                          | **13463** |  **224** | **98%** |           |
+| **TOTAL**                                                          | **13471** |  **224** | **98%** |           |
 
 
 ## Setup coverage badge
