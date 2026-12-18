@@ -47,6 +47,7 @@ DETAIL_FIELDS = [
     # What the model learned from (analytics backtest): signed delivered power share
     # (+ heating, - cooling), sun behind the covers, residual heat share, occupancy
     *MODEL_INPUT_FIELDS,
+    "device_heat",
     # Boiler flow temperature (global sensor), display only (#251)
     "flow_temp",
 ]
@@ -144,6 +145,7 @@ class HistoryStore:
                     **{field: data.get(field, "") for field in MODEL_INPUT_FIELDS},
                     "flow_temp": data.get("flow_temp", ""),
                     **{key: int(mode == run and previous != run) for run, key in START_FIELDS.items()},
+                    "device_heat": data.get("device_heat", ""),
                 }
             )
 
@@ -286,6 +288,7 @@ class HistoryStore:
                 "price",
                 "price_shift",
                 "co2",
+                "device_heat",
                 *MODEL_INPUT_FIELDS,
                 "flow_temp",
             ):
