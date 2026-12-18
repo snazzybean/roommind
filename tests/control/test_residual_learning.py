@@ -371,10 +371,16 @@ def test_learner_finds_the_real_rooms_stored_heat():
 
 
 def test_real_room_stops_early_on_its_learned_scale():
-    """With the learned scale a run stops ~0.8 K short and the stored heat carries it to the target."""
+    """With the learned scale a run stops ~0.8 K short and the stored heat carries it to the target.
+
+    The stored heat is capped at the heating rate, so it carries the room this far only with the
+    slow decay such rooms learn (30-60 min), not with the profile's 10 min.
+    """
 
     def plan(scale: float):
-        opt = MPCOptimizer(REAL_ROOM, can_cool=False, heating_system_type="radiator", residual_scale=scale)
+        opt = MPCOptimizer(
+            REAL_ROOM, can_cool=False, heating_system_type="radiator", residual_scale=scale, residual_tau=30.0
+        )
         return opt.optimize(
             T_room=19.2,
             T_outdoor_series=[8.0] * 24,
@@ -400,19 +406,25 @@ BEDROOM = RCModel(C=1.0, U=0.005, Q_heat=1.935, Q_cool=4.0)
 SHORT_BLOCK = [18.5] * 2 + [20.0] * 2 + [12.0] * 20
 
 
-def _deadline(scale: float, **kwargs) -> int:
+def _deadline(scale: float, T_room: float = 19.3, **kwargs) -> int:
     opt = MPCOptimizer(BEDROOM, can_cool=False, heating_system_type="radiator", residual_scale=scale)
     return opt._preheat_deadline(
-        0, 19.3, [6.4] * 24, SHORT_BLOCK, 5.0, q_solar=[], q_occupancy=[], continuing=True, **kwargs
+        0, T_room, [6.4] * 24, SHORT_BLOCK, 5.0, q_solar=[], q_occupancy=[], continuing=True, **kwargs
     )
 
 
 def test_deadline_lets_stored_heat_carry_the_room_to_the_block():
-    """A run whose stored heat reaches the coming target is not forced on (it overshot by ~1 K)."""
-    assert _deadline(15.0) == 2  # blind to the afterglow: forced on
-    assert _deadline(15.0, glow=(30.0, 1.0)) == 0
+    """A run whose stored heat reaches the coming target is not forced on (it overshot by ~1 K).
+
+    0.4 K short with the block 10 min away: the stored heat is capped at the heating rate, so
+    it cannot cover more than heating on would (the 0.7 K of the real morning it cannot).
+    """
+    assert _deadline(15.0, T_room=19.6) == 2  # blind to the afterglow: forced on
+    assert _deadline(15.0, T_room=19.6, glow=(30.0, 1.0)) == 0
     # Little stored heat does not carry the room: still forced on
-    assert _deadline(1.0, glow=(30.0, 1.0)) == 2
+    assert _deadline(1.0, T_room=19.6, glow=(30.0, 1.0)) == 2
+    # Faster than heating on it cannot be: 0.7 K short stays forced on
+    assert _deadline(15.0, glow=(30.0, 1.0)) == 2
 
 
 def test_deadline_uses_the_rooms_residual_without_a_run():
@@ -422,7 +434,7 @@ def test_deadline_uses_the_rooms_residual_without_a_run():
 
 
 def test_preheat_stops_earlier_with_large_stored_heat():
-    """The morning that overshot by 0.9 K: with the learned heat the plan stops sooner and peaks lower."""
+    """The morning that overshot by 0.9 K: with the learned heat the plan stops sooner and stays below it."""
 
     def plan(scale: float):
         opt = MPCOptimizer(BEDROOM, can_cool=False, heating_system_type="radiator", residual_scale=scale)
@@ -439,5 +451,47 @@ def test_preheat_stops_earlier_with_large_stored_heat():
 
     learned = plan(15.0)
     heated = learned.actions[:10].count(MODE_HEATING)
-    assert heated <= 2
+    assert heated < plan(1.0).actions[:10].count(MODE_HEATING)
     assert max(learned.temperatures[:13]) < 20.8
+
+
+def _controller_series(scale: float, tau: float, elapsed: float, run: float) -> list[float] | None:
+    ctrl = MPCController(
+        build_hass(),
+        make_room(heating_system_type="radiator"),
+        model_manager=RoomModelManager(),
+        outdoor_temp=8.0,
+        settings={},
+        has_external_sensor=True,
+        heating_system_type="radiator",
+        residual_scale=scale,
+        residual_tau=tau,
+        q_residual=compute_residual_heat(elapsed, "radiator", 1.0, run, scale, tau),
+        q_residual_uncapped=compute_residual_heat(elapsed, "radiator", 1.0, run, scale, tau, capped=False),
+    )
+    return ctrl._build_residual_series(24)
+
+
+def test_controller_series_keeps_the_capped_afterglow():
+    """The cycles after a stop see the curve the stopping plan saw: at the cap until the decay falls below it."""
+    for scale, tau, elapsed, run in ((11.0, 30.0, 0.5, 20.0), (15.0, 40.0, 7.0, 30.0), (3.0, 10.0, 0.5, 10.0)):
+        expected = build_residual_series(elapsed, "radiator", 24, 5.0, 1.0, run, scale, tau)
+        assert _controller_series(scale, tau, elapsed, run) == pytest.approx(expected)
+
+
+def test_a_stop_on_the_afterglow_is_not_undone_in_the_next_cycle():
+    """A run stopped on its afterglow stays stopped 30 s later (it restarted when the next cycle saw a plain decay)."""
+    scale, tau, run = 11.0, 30.0, 20.0
+    opt = MPCOptimizer(
+        REAL_ROOM, can_cool=False, heating_system_type="radiator", residual_scale=scale, residual_tau=tau
+    )
+    kwargs = {
+        "T_outdoor_series": [8.0] * 24,
+        "heat_target_series": [20.0] * 24,
+        "cool_target_series": [24.0] * 24,
+        "dt_minutes": 5,
+    }
+    stop = opt.optimize(T_room=19.2, initial_mode=MODE_HEATING, heat_run=(run, 1.0), **kwargs)
+    assert stop.actions[0] == MODE_IDLE
+    series = _controller_series(scale, tau, 0.5, run)
+    assert opt.optimize(T_room=19.2, initial_mode=MODE_IDLE, residual_series=series, **kwargs).actions[0] == MODE_IDLE
