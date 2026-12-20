@@ -3315,6 +3315,24 @@ class TestUniformModeRound5:
         assert coordinator._compressor_manager.get_state("g1").last_mode_action == "heat"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(("other_mode", "fan_only"), [("off", True), ("heat", False)])
+    async def test_an_idle_group_keeps_its_last_mode_only_while_a_unit_rests_in_it(
+        self, hass, mock_config_entry, other_mode, fan_only
+    ):
+        """Long after heating, no unit left in heat: an idle fan_only unit gets its fan (#681)."""
+        coordinator = self._house(
+            hass, mock_config_entry, living_temp="22.0", sun_temp="22.0", modes={"climate.ac_sun": other_mode}
+        )
+        for room in hass.data["roommind"]["store"].get_rooms().values():
+            room["devices"][0]["idle_action"] = "fan_only"
+        manager = coordinator._compressor_manager
+        manager.load_groups(hass.data["roommind"]["store"].get_settings()["compressor_groups"])
+        manager.set_master_action("g1", "heat")
+        manager.set_master_action("g1", "idle")
+        await coordinator._async_update_data()
+        assert ("fan_only" in self._modes_sent(hass, "climate.ac_living")) is fan_only
+
+    @pytest.mark.asyncio
     async def test_no_fan_only_wake_before_a_uniform_group_heats(self, hass, mock_config_entry):
         coordinator = self._house(
             hass,

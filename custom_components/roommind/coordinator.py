@@ -2182,7 +2182,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         compressor_conflicting_modes: dict[str, frozenset[str]] = {}
         if climate_active:
             for eid in all_device_eids:
-                conflicting = self._compressor_manager.conflicting_modes(eid)
+                conflicting = self._compressor_manager.conflicting_modes(
+                    eid, resting=self._uniform_unit_rests_in_last_mode(eid)
+                )
                 if conflicting:
                     compressor_conflicting_modes[eid] = conflicting
 
@@ -4607,6 +4609,19 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 if action in modes or (action == "cool" and "dry" in modes):
                     self._compressor_manager.seed_last_mode(gid, action)
                     break
+
+    def _uniform_unit_rests_in_last_mode(self, eid: str) -> bool:
+        """Whether another unit of the uniform-mode group still holds the mode the group last ran in (#681).
+
+        Only such a unit can start the outdoor unit that way again; with none, an idle group has no way.
+        """
+        gid = self._compressor_manager.get_group_for_entity(eid)
+        group = self._compressor_manager.get_groups().get(gid) if gid is not None else None
+        state = self._compressor_manager.get_state(gid) if gid is not None else None
+        if group is None or state is None or state.last_mode_action is None:
+            return False
+        resting = {"cool", "dry"} if state.last_mode_action == "cool" else {state.last_mode_action}
+        return any(_uniform_mode(self.hass.states.get(m)) in resting for m in group.members if m != eid)
 
     def _held_by_uniform_group(self, eid: str, action: str, own_eids: set[str]) -> bool:
         """Whether a uniform-mode group keeps ``eid`` from running ``action`` (#533).
