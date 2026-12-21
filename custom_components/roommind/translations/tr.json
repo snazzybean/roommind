@@ -1,0 +1,93 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "RoomMind",
+        "description": "Oda iklimlendirme kontrolü için RoomMind kurulumunu yapın. Odaları daha sonra kenar çubuğundaki RoomMind panelinden yapılandırabilirsiniz."
+      }
+    },
+    "abort": {
+      "already_configured": "RoomMind zaten yapılandırılmış."
+    }
+  },
+  "issues": {
+    "restart_required": {
+      "title": "Yeniden başlatma gerekli",
+      "fix_flow": {
+        "step": {
+          "confirm_restart": {
+            "title": "Home Assistant yeniden başlatılsın mı?",
+            "description": "RoomMind {version} yüklendi ancak Home Assistant hâlâ eski sürümü çalıştırıyor. Güncelleme yeniden başlatma sonrasında tamamlanır."
+          }
+        }
+      }
+    },
+    "deprecated_entities": {
+      "title": "Değiştirilmesi gereken RoomMind varlıkları",
+      "description": "Artık her odanın, odayı gösteren ve kontrol eden tek bir iklimlendirme varlığı (`climate.roommind_` ve oda kimliği) vardır: hedef sıcaklık, konfor/eko ön ayarları, mod ve RoomMind'in şu an ne yaptığı. Eski oda bazlı varlıklar şimdilik çalışmaya devam eder ancak gelecekteki bir sürümde kaldırılacaktır. Aşağıdakiler hâlâ otomasyonlar veya betikler tarafından doğrudan kullanılıyor:\n\n{entities}\n\nBunun yerine ne kullanılmalı:\n- hedef sıcaklık sensörü → iklimlendirme varlığının hedef sıcaklığı\n- mod sensörü → iklimlendirme varlığının `hvac_action` özniteliği\n- geçersiz kılma varlığı → `climate.set_temperature` veya iklimlendirme varlığında bir ön ayar (Manuel değişiklikler altında oda için ayarlandığı şekilde tutulur; varsayılan olarak bir sonraki program değişikliğine kadar sürer, Program (`none`) ön ayarı programa geri döner)\n\nHiçbir şey bunları artık kullanmadığında bu uyarı otomatik olarak kalkar (Home Assistant başlarken kontrol edilir)."
+    }
+  },
+  "entity": {
+    "climate": {
+      "room": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "none": "Program",
+              "manual": "Manuel"
+            }
+          }
+        }
+      }
+    },
+    "binary_sensor": {
+      "air_quality": {
+        "name": "{room} hava kalitesi düşük"
+      }
+    }
+  },
+  "services": {
+    "set_override": {
+      "name": "Geçersiz kılma ayarla",
+      "description": "Bir RoomMind odasında seçtiğiniz bitiş zamanına kadar belirli bir sıcaklığı veya ön ayarı sabit tutar. Hedef verilmezse yürürlükteki aralığı korur; böylece sürmekte olan bir geçersiz kılmayı uzatabilir veya kısaltabilir.",
+      "fields": {
+        "preset": {
+          "name": "Ön ayar",
+          "description": "Odanın konfor veya eko hedefleri. Sıcaklık belirlemek veya mevcut ayarı korumak için boş bırakın."
+        },
+        "temperature": {
+          "name": "Sıcaklık",
+          "description": "Yalnızca Isıtma veya Yalnızca Soğutma modundaki hedef. Otomatik modda ısıtma tarafını ayarlar."
+        },
+        "target_temp_low": {
+          "name": "Isıtma hedefi",
+          "description": "Aralığın ısıtma hedefi (Otomatik)."
+        },
+        "target_temp_high": {
+          "name": "Soğutma hedefi",
+          "description": "Aralığın soğutma hedefi (Otomatik)."
+        },
+        "duration": {
+          "name": "Süre",
+          "description": "Geçersiz kılmanın ne kadar süre geçerli kalacağı."
+        },
+        "until": {
+          "name": "Bitiş zamanı",
+          "description": "Geçersiz kılmanın ne zaman sona ereceği."
+        },
+        "until_next_change": {
+          "name": "Bir sonraki program değişikliğine kadar",
+          "description": "Etkin program bir sonraki kez değişene kadar tutar. Program yoksa değiştirilene kadar tutar; okunamayan bir programda 6 saat sonra sona erer."
+        }
+      }
+    }
+  },
+  "selector": {
+    "override_preset": {
+      "options": {
+        "comfort": "Konfor",
+        "eco": "Eko"
+      }
+    }
+  }
+}
