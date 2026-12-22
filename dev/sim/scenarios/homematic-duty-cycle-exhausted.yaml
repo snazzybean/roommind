@@ -1,0 +1,26 @@
+name: homematic-duty-cycle-exhausted
+extends: homematic-duty-cycle
+description: >
+  The Homematic IP room of homematic-duty-cycle on a CCU whose radio budget is shared with
+  five more valves: this valve's share is 8 frames an hour, and a refused frame still costs
+  airtime (the CCU retries it; assumption from #626, where the CCU kept its duty-cycle alarm
+  on for a day). v2.1.0 sent the refused off again every 30 s, the budget never recovered,
+  and the heating commands after it were refused too: 8067 refused commands in 3 days, the
+  room fell to 4.6 °C. Since the fix a failed command goes out again after 1, 2, 4 ... at
+  most 30 min, another command of the same kind after 1 to 2 min.
+refs: [626, 317]
+tags: [trv, commands]
+house:
+  rooms:
+    schlafzimmer:
+      devices:
+        - entity_id: climate.schlafzimmer_trv
+          profile: homematic_ip_trv
+          quirks: [{type: duty_cycle, budget_per_hour: 8, charge_rejected: true, reject_message: "DUTY_CYCLE exhausted"}]
+        - {entity_id: climate.kessel, profile: generic_boiler}
+expect:
+  # v2.1.0 8067; after 379 / 159 (seeds 1/2; budget 8/h lies below the room's normal traffic in a heating morning)
+  - {metric: device.rejected_commands, entity_id: climate.schlafzimmer_trv, max: 800, label: a refused command is not repeated every cycle}
+  # v2.1.0 4.62 °C, 7.5 % in band; after 15.86 / 16.18 °C, 75.0 / 86.9 % (the same room on a free radio: 16.61 °C, 85.4 %)
+  - {metric: comfort.temp_min, room: schlafzimmer, min: 15.0, label: the room is still heated}
+  - {metric: comfort.in_band_pct, room: schlafzimmer, min: 70, label: the room is still heated}

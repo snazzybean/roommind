@@ -2,6 +2,7 @@ import { LitElement, html, css, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { tokens, srOnly } from "../../styles/tokens";
 import { DAY_MINUTES, type ScheduleBlock } from "../../utils/schedule-week";
+import { axisHour, type TimeLocale } from "../../utils/time-format";
 
 const AXIS_HOURS = [0, 6, 12, 18, 24];
 
@@ -16,6 +17,10 @@ export class RsDayTimeline extends LitElement {
   @property({ type: Number }) public nowMinute = -1;
   @property({ type: String }) public color = "var(--rs-heat)";
   @property({ type: String }) public label = "";
+  @property({ attribute: false }) public timeLocale: TimeLocale = {
+    language: "en",
+    time_format: "24",
+  };
 
   static styles = [
     tokens,
@@ -104,7 +109,7 @@ export class RsDayTimeline extends LitElement {
             html`<span
               class=${h === 0 ? "first" : h === 24 ? "last" : ""}
               style="left:${pct(h * 60)}"
-              >${h}</span
+              >${axisHour(h, this.timeLocale)}</span
             >`,
         )}
       </div>

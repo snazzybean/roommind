@@ -1,0 +1,27 @@
+name: mold-notification-boost-cycles
+description: >
+  The laundry day of mold-prevention-hysteresis with messages on: risk to one phone, the
+  prevention notice to another. The boost lowers the surface RH below 65 %, after the release
+  the wall cools back and the next boost starts. Up to v2.2.0 every boost end ended the
+  prevention notice's episode and the dip under the boost ended the risk's, so each cycle more
+  than an hour apart sent both again. Now one risk and one prevention message per risk, again
+  only when it turns critical, after a day, or after the room was clear for 12 h.
+refs: [592, 218]
+tags: [mold, humidity, notifications]
+extends: mold-prevention-hysteresis
+house:
+  notify: [notify.handy, notify.tablet]
+roommind:
+  settings:
+    mold_sustained_minutes: 30
+    mold_notification_cooldown: 60
+    mold_notification_targets: [{entity_id: notify.handy, person_entity: "", notify_when: always}]
+    mold_prevention_notify_enabled: true
+    mold_prevention_notify_targets: [{entity_id: notify.tablet, person_entity: "", notify_when: always}]
+expect:
+  - {metric: room.mold_prevention_h, room: wohnzimmer, min: 1, label: prevention ran}
+  # 2026-12-18 v2.2.0: risk 3 (Mon warning + critical, Tue), prevention 4 (two on Wednesday evening);
+  # after: risk 3, prevention 3 (Mon, then the daily reminder Tue and Wed)
+  - {metric: notification.max_messages_per_day, entity_id: notify.handy, max: 2, label: one risk message a day plus the critical one}
+  - {metric: notification.max_messages_per_day, entity_id: notify.tablet, max: 1, label: one prevention notice a day, not one per boost (#592)}
+  - {metric: notification.messages, entity_id: notify.tablet, min: 1, max: 3, label: prevention notices}

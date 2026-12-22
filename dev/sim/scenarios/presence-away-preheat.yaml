@@ -1,0 +1,25 @@
+name: presence-away-preheat
+extends: presence-away-temperature
+description: >
+  Evidence for #530 (e): the house empties in the evening and stays empty past the block start
+  at 06:00. Away level 19 sits between eco 17 and comfort 21, so the empty room may at most be
+  pre-heated to 19 (the schedule capped by the away temperature), never to the 21 of the home
+  case on the day before.
+refs: [530, 531]
+duration: 3d
+house:
+  rooms:
+    wohnzimmer:
+      initial: {temperature: 17.0}
+roommind:
+  rooms:
+    wohnzimmer:
+      comfort_temp: 21.0
+      eco_temp: 17.0
+      away_heat: 19.0
+timeline:
+  - {at: "+1d20h", do: person.leave, person: anna, for: 16h}
+expect:
+  - {invariant: no_rejected_commands}
+  - {invariant: target_never_empty}
+  - {check: "room.wohnzimmer.presence_away == true and room.wohnzimmer.target_temp == 19.0", at: "+2d07h", label: empty at the block start -> away 19, not comfort}

@@ -166,8 +166,9 @@ async def test_cycle_dual_setpoint_trv(vm):
     assert "target_temp_low" in data
     assert "target_temp_high" in data
     assert "temperature" not in data
-    assert data["target_temp_low"] == 30.0
-    assert data["target_temp_high"] == 30.0
+    # One step below max_temp, which itself can be rejected (#544)
+    assert data["target_temp_low"] == 29.0
+    assert data["target_temp_high"] == 29.0
 
 
 @pytest.mark.asyncio
@@ -368,6 +369,29 @@ async def test_finish_cycles_happy_path(vm):
     assert vm.actuation_dirty is True
 
 
+@pytest.mark.asyncio
+async def test_finish_cycles_close_does_not_wait_for_an_earlier_failure(vm):
+    """The close goes out once (#626): an earlier failed off must not hold it back."""
+    from custom_components.roommind.control import mpc_controller
+
+    data = {"entity_id": "climate.trv1", "hvac_mode": "off"}
+    mpc_controller.command_backoff.failed("climate.trv1", "set_hvac_mode", data, mpc_controller._now())
+    vm._cycling["climate.trv1"] = time.time() - 100
+    free_at_send = []
+
+    async def _off(*_a, **_kw):
+        free_at_send.append(
+            not mpc_controller.command_backoff.waiting("climate.trv1", "set_hvac_mode", data, mpc_controller._now())
+        )
+
+    with patch(
+        "custom_components.roommind.managers.valve_manager.async_turn_off_climate",
+        new=AsyncMock(side_effect=_off),
+    ):
+        await vm.async_finish_cycles()
+    assert free_at_send == [True]
+
+
 # --- record_heating updates actuation ---
 
 
@@ -453,3 +477,47 @@ class TestPublicAPI:
         assert vm.is_entity_cycling("climate.test") is False
         vm._cycling["climate.test"] = 123.0
         assert vm.is_entity_cycling("climate.test") is True
+
+
+_STALE_ROOMS = {
+    "living": {
+        "thermostats": ["climate.trv1"],
+        "devices": [{"entity_id": "climate.trv1", "type": "trv", "role": "auto", "heating_system_type": ""}],
+    }
+}
+_STALE_SETTINGS = {"valve_protection_enabled": True, "valve_protection_interval_days": 0}
+
+
+@pytest.mark.asyncio
+async def test_cycle_start_waits_for_an_earlier_failure(vm):
+    """A TRV whose commands fail is not started at the hourly check while the backoff waits (#626)."""
+    from custom_components.roommind.control import mpc_controller
+
+    data = {"entity_id": "climate.trv1", "hvac_mode": "heat"}
+    mpc_controller.command_backoff.failed("climate.trv1", "set_hvac_mode", data, mpc_controller._now())
+    state = MagicMock()
+    state.attributes = {"hvac_modes": ["heat", "off"]}
+    vm.hass.states.get = MagicMock(return_value=state)
+    vm.hass.services.async_call = AsyncMock()
+
+    await vm.async_check_and_cycle(_STALE_ROOMS, _STALE_SETTINGS)
+
+    vm.hass.services.async_call.assert_not_called()
+    assert "climate.trv1" not in vm._cycling
+
+
+@pytest.mark.asyncio
+async def test_failed_cycle_start_holds_back_the_next_command(vm):
+    """A start that fails counts for the backoff like a failed command of the room."""
+    from custom_components.roommind.control import mpc_controller
+
+    state = MagicMock()
+    state.attributes = {"hvac_modes": ["heat", "off"]}
+    vm.hass.states.get = MagicMock(return_value=state)
+    vm.hass.services.async_call = AsyncMock(side_effect=Exception("call failed"))
+
+    await vm.async_check_and_cycle(_STALE_ROOMS, _STALE_SETTINGS)
+
+    assert "climate.trv1" not in vm._cycling
+    data = {"entity_id": "climate.trv1", "hvac_mode": "heat"}
+    assert mpc_controller.command_backoff.waiting("climate.trv1", "set_hvac_mode", data, mpc_controller._now())

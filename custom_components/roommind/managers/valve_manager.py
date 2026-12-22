@@ -14,9 +14,15 @@ from ..const import (
     VALVE_PROTECTION_CHECK_CYCLES,
     VALVE_PROTECTION_CYCLE_DURATION,
     TargetTemps,
-    async_device_call,
 )
-from ..control.mpc_controller import async_idle_device, async_turn_off_climate, resolve_hvac_mode
+from ..control.mpc_controller import (
+    async_climate_command,
+    async_idle_device,
+    async_turn_off_climate,
+    below_max_temp,
+    command_backoff,
+    resolve_hvac_mode,
+)
 from ..utils.device_utils import build_rooms_devices_map, get_trv_eids
 from ..utils.temp_utils import celsius_to_ha_temp
 
@@ -82,9 +88,12 @@ class ValveManager:
         """Close a valve respecting the device's idle_action when possible.
 
         When rooms_devices provides the device list for this entity, delegates
-        to async_idle_device so idle_action="low" TRVs stay awake. Otherwise
-        falls back to async_turn_off_climate for backward compatibility.
+        to async_idle_device so idle_action="low" TRVs stay awake; any other idle
+        action ends in off (a setback would hold heat in a room nobody controls).
+        Otherwise falls back to async_turn_off_climate for backward compatibility.
         """
+        # sent once at the end of the cycle: it must not wait for an earlier failure (#626)
+        command_backoff.forget(eid)
         try:
             devices = rooms_devices.get(eid) if rooms_devices else None
             if devices is not None:
@@ -100,6 +109,7 @@ class ValveManager:
                     devices,
                     area_id="valve_protection",
                     targets=fallback_targets,
+                    force_off=True,
                 )
             else:
                 await async_turn_off_climate(self.hass, eid, area_id="valve_protection")
@@ -172,37 +182,28 @@ class ValveManager:
                             eid,
                         )
                         continue
-                    await async_device_call(
-                        self.hass,
-                        "climate",
-                        "set_hvac_mode",
-                        {"entity_id": eid, "hvac_mode": vp_resolved},
-                    )
+                    # A TRV whose commands fail waits like in the room's control (#626), checked again next hour
+                    if not await async_climate_command(
+                        self.hass, eid, "set_hvac_mode", {"hvac_mode": vp_resolved}, area_id="valve_protection"
+                    ):
+                        continue
                     boost_temp = celsius_to_ha_temp(self.hass, HEATING_BOOST_TARGET)
                     if eid_state:
-                        dev_max = eid_state.attributes.get("max_temp")
-                        if dev_max is not None and boost_temp > dev_max:
-                            boost_temp = dev_max
+                        boost_temp = below_max_temp(self.hass, eid_state, {"temperature": boost_temp})["temperature"]
                     is_range = eid_state and eid_state.attributes.get("target_temp_low") is not None
                     if is_range:
                         cur_high = eid_state.attributes.get("target_temp_high", boost_temp)
-                        await async_device_call(
+                        boost = below_max_temp(
                             self.hass,
-                            "climate",
-                            "set_temperature",
-                            {
-                                "entity_id": eid,
-                                "target_temp_low": boost_temp,
-                                "target_temp_high": max(boost_temp, cur_high),
-                            },
+                            eid_state,
+                            {"target_temp_low": boost_temp, "target_temp_high": max(boost_temp, cur_high)},
                         )
                     else:
-                        await async_device_call(
-                            self.hass,
-                            "climate",
-                            "set_temperature",
-                            {"entity_id": eid, "temperature": boost_temp},
-                        )
+                        boost = {"temperature": boost_temp}
+                    if not await async_climate_command(
+                        self.hass, eid, "set_temperature", boost, area_id="valve_protection"
+                    ):
+                        continue
                     self._cycling[eid] = now
                     idle_days = int((now - last) / 86400) if last else 0
                     _LOGGER.info(

@@ -1,0 +1,20 @@
+name: forced-air-shared-thermostat-one-room
+extends: forced-air-shared-thermostat
+description: >
+  The workaround users run today for a thermostat serving several rooms (#276): only the kitchen,
+  where the thermostat hangs, has climate control on; living room and bedroom list the device
+  with climate control off and only learn. The kitchen's own gains stop the furnace while the
+  other rooms are still below their target.
+refs: [276, 307]
+roommind:
+  rooms:
+    living: {climate_control_enabled: false}
+    bedroom: {climate_control_enabled: false}
+# v2.2.1: kitchen in band 100 %, living 6 % (min 17.9 °C), bedroom 27 % (min 15.6 °C), 10 commands/h
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  - {metric: device.commands_per_hour, entity_id: climate.furnace, max: 15}
+  - {metric: comfort.in_band_pct, room: kitchen, min: 85}
+  - {metric: comfort.in_band_pct, room: bedroom, min: 85, known_failure: 'only the kitchen drives the shared thermostat (#276)'}
+  - {metric: comfort.in_band_pct, room: living, min: 85, known_failure: 'only the kitchen drives the shared thermostat (#276)'}

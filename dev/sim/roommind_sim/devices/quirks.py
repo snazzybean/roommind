@@ -49,6 +49,10 @@ class Quirk:
     def state_override(self, dev: SimDevice, now: float) -> str | None:
         return None
 
+    def suppress_report(self, dev: SimDevice, now: float) -> bool:
+        """True: the integration writes no state now (``last_reported`` stays)."""
+        return False
+
     def snapshot(self) -> dict[str, Any]:
         return {}
 
@@ -62,15 +66,23 @@ def _temps(data: dict[str, Any]) -> list[float]:
 
 @register("reject_values")
 class RejectValues(Quirk):
-    """Device-side validation (#396 Dyson Kelvin range, #162 Sonoff rejects 0)."""
+    """Device-side validation (#396 Dyson Kelvin range, #162 Sonoff rejects 0). ``silent``: the
+    integration takes the call without error and the device keeps its setpoint (#619).
+    ``mode_min``: a floor per hvac mode below the reported ``min_temp`` (#624, #628).
+    ``validation``: the refusal is a ``ServiceValidationError`` (Mitsubishi WF-RAC, #628)."""
 
     def before_command(self, dev, service, data, now):  # noqa: ANN001, ANN201
         if service != "set_temperature":
             return None
         message = self.p.get("message", "value rejected by device")
+        invalid = bool(self.p.get("validation"))
+        refuse = CommandResult(True) if self.p.get("silent") else CommandResult(False, message, invalid=invalid)
+        floor = self.p.get("mode_min", {}).get(data.get("hvac_mode") or dev.hvac_mode)
         for value in _temps(data):
             if value in [float(v) for v in self.p.get("values", [])]:
-                return CommandResult(False, message)
+                return refuse
+            if floor is not None and value < float(floor):
+                return refuse
             kelvin = self.p.get("kelvin_range")
             if kelvin and not (kelvin[0] <= dev.to_c(value) + 273.15 <= kelvin[1]):
                 return CommandResult(False, message)
@@ -79,7 +91,9 @@ class RejectValues(Quirk):
 
 @register("duty_cycle")
 class DutyCycle(Quirk):
-    """Radio duty-cycle budget (#317 Homematic): too many frames per hour get rejected."""
+    """Radio duty-cycle budget (#317 Homematic): too many frames per hour get rejected.
+    ``charge_rejected``: a refused command still costs airtime (the CCU retries it, #626), so a
+    sender that repeats it keeps the budget exhausted."""
 
     def __init__(self, params: dict[str, Any]) -> None:
         super().__init__(params)
@@ -89,6 +103,8 @@ class DutyCycle(Quirk):
         while self.sent and now - self.sent[0] > 3600:
             self.sent.popleft()
         if len(self.sent) >= int(self.p.get("budget_per_hour", 30)):
+            if self.p.get("charge_rejected"):
+                self.sent.append(now)
             return CommandResult(False, self.p.get("reject_message", "duty cycle exhausted"))
         self.sent.append(now)
         return None
@@ -176,6 +192,25 @@ class NoStateFeedback(Quirk):
 
     def state_override(self, dev, now):  # noqa: ANN001, ANN201
         return "unknown" if self.p.get("state") == "unknown" else None
+
+
+@register("report_on_change")
+class ReportOnChange(Quirk):
+    """Push integration that writes the HA state only when state or attributes change: a call
+    the integration refuses and a unit holding its values leave ``last_reported`` where it was.
+    Without ``current_temperature`` (``no_state_feedback``) the entity stays silent for as long
+    as nothing changes on it (#628 follow-up; polling integrations write on every poll)."""
+
+    def __init__(self, params: dict[str, Any]) -> None:
+        super().__init__(params)
+        self.shown: tuple[str, str] | None = None
+
+    def suppress_report(self, dev, now):  # noqa: ANN001, ANN201
+        shown = (dev.state(now), repr(sorted(dev.attributes(now).items())))
+        if shown == self.shown:
+            return True
+        self.shown = shown
+        return False
 
 
 @register("availability")
@@ -416,3 +451,55 @@ class WriteCache(Quirk):
     def restore(self, data):  # noqa: ANN001, ANN201
         self.shown, self.held = data.get("shown"), data.get("held")
         self.until = data.get("until", 0.0)
+
+
+@register("lost_valve_writes")
+class LostValveWrites(Quirk):
+    """Valve degree writes from ``after_s`` to ``after_s + for_s`` after HA start never reach the
+    TRV, while the call returns without error and the number entities keep the old degrees
+    (Zigbee2MQTT publishes the write, the Zigbee delivery fails behind a dead router; #640).
+    ``error``: the call fails with this message instead (ZHA waits for the answer, #626)."""
+
+    def before_command(self, dev, service, data, now):  # noqa: ANN001, ANN201
+        if not service.startswith("set_valve_"):
+            return None
+        since_start = now - dev.boot_time
+        after = float(self.p.get("after_s", 0))
+        if after <= since_start < after + float(self.p.get("for_s", 0)):
+            error = self.p.get("error")
+            return CommandResult(False, error) if error else CommandResult(True)
+        return None
+
+
+@register("heat_mode_boost")
+class HeatModeBoost(Quirk):
+    """HA's Netatmo integration (#562): ``set_hvac_mode(heat)`` is the boost preset (valves
+    manual at max_temp, thermostats max), a setpoint is the manual mode, which a poll reports as
+    "auto". The cloud applies the boost ``delay_s`` after the call, so it lands after the setpoint
+    sent right behind it and stays until the next setpoint (assumed order; the reporter saw the
+    device alternate between boost and RoomMind's setpoint every few minutes). Not modelled:
+    "heat" on a device already showing "heat" returns it to its schedule in HA."""
+
+    def __init__(self, params: dict[str, Any]) -> None:
+        super().__init__(params)
+        self.boost_at: float | None = None
+
+    def after_command(self, dev, service, data, now, result):  # noqa: ANN001, ANN201
+        if not result.ok:
+            return
+        if service == "set_hvac_mode" and data.get("hvac_mode") == "heat":
+            self.boost_at = now + float(self.p.get("delay_s", 60))
+        elif service == "set_temperature":
+            dev.force_mode("auto")
+
+    def on_step(self, dev, dt, now):  # noqa: ANN001, ANN201
+        if self.boost_at is not None and now >= self.boost_at:
+            dev.force_mode("heat")
+            dev.target = dev.limits()[1]
+            self.boost_at = None
+
+    def snapshot(self):  # noqa: ANN201
+        return {"boost_at": self.boost_at}
+
+    def restore(self, data):  # noqa: ANN001, ANN201
+        self.boost_at = data.get("boost_at")

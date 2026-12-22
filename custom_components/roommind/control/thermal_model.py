@@ -243,6 +243,24 @@ class RCModel:
 # ---------------------------------------------------------------------------
 
 
+# EKF states of the solar and occupancy gains
+SOLAR_STATE = 4
+OCCUPANCY_STATE = 5
+# A gain counts as learned once its variance fell below this share of its start value
+LEARNED_VARIANCE_SHARE = 0.25
+
+
+def p_gain_observed(P: list[list[float]], state: int) -> bool:
+    """Whether a gain's variance fell below its start value, i.e. the gain was observed.
+
+    With gain gating a state that was never excited (no sun, no occupancy) gets no Kalman gain
+    and no drift noise, so its variance stays exactly at the start value until it is observed.
+    """
+    if len(P) <= state:
+        return False
+    return bool(P[state][state] < LEARNED_VARIANCE_SHARE * ThermalEKF._p_init_diag()[state])
+
+
 CONFIDENCE_HISTORY_DAYS = 60  # daily confidence snapshots kept per room
 
 
@@ -395,6 +413,10 @@ class ThermalEKF:
             cls._P_INIT_BETA_O,
             cls._P_INIT_BETA_F,
         ]
+
+    def gain_observed(self, state: int) -> bool:
+        """Whether this gain was seen in the data, not just its start value."""
+        return p_gain_observed(self._P, state)
 
     # -- public API ----------------------------------------------------------
 
@@ -1297,6 +1319,11 @@ class RoomModelManager:
             q_residual=q_residual,
             q_occupancy=q_occupancy,
         )
+
+    def is_solar_learned(self, area_id: str) -> bool:
+        """Whether *area_id*'s solar gain was observed in sun data."""
+        est = self._estimators.get(area_id)
+        return est is not None and est.gain_observed(SOLAR_STATE)
 
     def get_mode_counts(self, area_id: str) -> tuple[int, int, int]:
         """Return (n_idle, n_heating, n_cooling) for *area_id*."""

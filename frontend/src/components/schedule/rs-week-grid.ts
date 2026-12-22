@@ -7,14 +7,15 @@ import {
   DAY_MINUTES,
   SNAP_MINUTES,
   createBlock,
-  hm,
   moveBlock,
   resizeBlock,
   snap,
+  timeRange,
   weeksEqual,
   type ScheduleBlock,
   type Week,
 } from "../../utils/schedule-week";
+import { axisHour, formatMinuteOfDay, timeLocale, useAmPm } from "../../utils/time-format";
 import type { RsMenuItem } from "../shared/rs-menu";
 import "../shared/rs-menu";
 
@@ -103,6 +104,7 @@ export class RsWeekGrid extends LitElement {
         position: absolute;
         top: 0;
         transform: translateX(-50%);
+        white-space: nowrap;
       }
 
       .axis span:first-child {
@@ -283,8 +285,12 @@ export class RsWeekGrid extends LitElement {
     ];
     const showNow = this.nowDay >= 0 && this.nowMinute >= 0;
     const nowPct = (this.nowMinute / DAY_MINUTES) * 100;
-    // The now label would collide with an hour label: hide hour labels close to it.
-    const nearNow = (h: number) => showNow && Math.abs(h * 60 - this.nowMinute) < 75;
+    // The now label would collide with an hour label: hide hour labels close to it
+    // (wider apart with AM/PM, "12:55 PM" next to "12 PM").
+    const clock = timeLocale(this.hass);
+    const gap = useAmPm(clock) ? 135 : 75;
+    const edge = useAmPm(clock) ? 90 : 45;
+    const nearNow = (h: number) => showNow && Math.abs(h * 60 - this.nowMinute) < gap;
     return html`
       <div class="grid ${this._drag?.moved ? "dragging" : ""}">
         <div class="axis" aria-hidden="true">
@@ -294,15 +300,15 @@ export class RsWeekGrid extends LitElement {
                 class=${h === 24 ? "last" : ""}
                 style="left:${(h / 24) * 100}%"
                 ?hidden=${nearNow(h)}
-                >${h}</span
+                >${axisHour(h, clock)}</span
               >`,
           )}
           ${
             showNow
               ? html`<span
-                  class="now-label ${this.nowMinute < 45 ? "start" : this.nowMinute > DAY_MINUTES - 45 ? "end" : ""}"
+                  class="now-label ${this.nowMinute < edge ? "start" : this.nowMinute > DAY_MINUTES - edge ? "end" : ""}"
                   style="left:${nowPct}%"
-                  >${hm(this.nowMinute)}</span
+                  >${formatMinuteOfDay(this.nowMinute, clock)}</span
                 >`
               : nothing
           }
@@ -475,7 +481,8 @@ export class RsWeekGrid extends LitElement {
       created: drag.mode === "create",
     });
     const block = preview[drag.day][index];
-    if (block) this._announce = `${this.dayNames[drag.day]} ${hm(block.start)}–${hm(block.end)}`;
+    if (block)
+      this._announce = `${this.dayNames[drag.day]} ${timeRange(block.start, block.end, timeLocale(this.hass))}`;
   }
 
   private _onPointerCancel() {
@@ -510,7 +517,7 @@ export class RsWeekGrid extends LitElement {
       : moveBlock(this.week, day, index, block.start + delta);
     if (next === this.week) return;
     const moved = next[day][index];
-    this._announce = `${this.dayNames[day]} ${hm(moved.start)}–${hm(moved.end)}`;
+    this._announce = `${this.dayNames[day]} ${timeRange(moved.start, moved.end, timeLocale(this.hass))}`;
     this._fire("week-change", { week: next, day, index, created: false });
   }
 

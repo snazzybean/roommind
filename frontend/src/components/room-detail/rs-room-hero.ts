@@ -19,6 +19,7 @@ import {
   priceShiftInfo,
 } from "../../utils/room-state";
 import { localize } from "../../utils/localize";
+import { displayTimeZone } from "../../utils/time-format";
 import { formatTempLocale, tempUnit, toDisplayDelta } from "../../utils/temperature";
 import { formatMinutes, formatNumber, formatPercent } from "../../utils/format";
 import { buildSparkline, type RecentTemp, type SparklinePaths } from "../../utils/sparkline";
@@ -627,6 +628,8 @@ export class RsRoomHero extends LitElement {
       climateControlActive: this.climateControlActive,
       controlMode: this.controlMode,
       language: l,
+      timeFormat: this.hass.locale?.time_format,
+      timeZone: displayTimeZone(this.hass),
       displayDelta: (d) => toDisplayDelta(d, this.hass),
       formatTemp: (c) => formatTempLocale(c, this.hass, 0, 1),
       unit: tempUnit(this.hass),
@@ -646,10 +649,12 @@ export class RsRoomHero extends LitElement {
               ? localize("hero.uniform_mode_info", l)
               : h.id === "setback"
                 ? localize("hero.setback_info", l)
-                : h.id === "learning_paused" &&
-                    live.learning_paused_reason === "outdoor_unavailable"
-                  ? localize("hero.mpc_learning_paused.outdoor_unavailable", l)
-                  : undefined,
+                : h.id === "battery"
+                  ? localize("hero.battery_info", l)
+                  : h.id === "learning_paused" &&
+                      live.learning_paused_reason === "outdoor_unavailable"
+                    ? localize("hero.mpc_learning_paused.outdoor_unavailable", l)
+                    : undefined,
       }));
     // Compressor protection without a known end has no card hint; the hero names it anyway.
     if (
@@ -743,6 +748,8 @@ export class RsRoomHero extends LitElement {
         }
       : targetReason(this.config!, ov, {
           language: l,
+          timeFormat: this.hass.locale?.time_format,
+          timeZone: displayTimeZone(this.hass),
           states: this.hass.states,
           vacationActive: this.vacationActive,
           vacationUntil: this.vacationUntil,

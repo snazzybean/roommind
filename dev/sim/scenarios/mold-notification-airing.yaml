@@ -1,0 +1,66 @@
+name: mold-notification-airing
+description: >
+  Damp bathroom in an uninsulated old building, mold detection on, prevention off. The wall
+  stays at risk for days, but the room is aired three times a day for 10 minutes: each airing
+  drops the estimated surface RH below 65 % for a moment, the wall is as damp as before. Up to
+  v2.2.0 such a dip ended the risk, so the next reading sent a new message after every airing.
+  Now a risk only counts as over after the room was clear for MOLD_NOTIFY_CLEAR_HOURS (12 h).
+tags: [mold, humidity, notifications, window]
+refs: [592]
+start: 2026-01-12T00:00
+duration: 3d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: winter-cold}
+house:
+  building: altbau_unsaniert
+  notify: [notify.handy]
+  outdoor:
+    sensors: {temperature: sensor.aussen_temp, humidity: sensor.aussen_feuchte}
+  rooms:
+    bad:
+      name: Bad
+      floor_area_m2: 6
+      exterior_wall_m2: 7
+      initial: {temperature: 18.0, humidity: 62}
+      thermal: {base_moisture_g_h_per_m2: 8}  # damp room, laundry drying
+      windows: [{orientation: N, area_m2: 0.8, sensor: binary_sensor.bad_fenster}]
+      devices: [{entity_id: climate.bad_trv, profile: generic_trv}]
+      sensors:
+        temperature: {entity_id: sensor.bad_temp}
+        humidity: {entity_id: sensor.bad_feuchte}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+    outdoor_humidity_sensor: sensor.aussen_feuchte
+    mold_detection_enabled: true
+    mold_prevention_enabled: false
+    mold_f_rsi: 0.65
+    mold_sustained_minutes: 30
+    mold_notification_cooldown: 60
+    mold_notification_targets: [{entity_id: notify.handy, person_entity: "", notify_when: always}]
+  rooms:
+    bad:
+      devices: [{entity_id: climate.bad_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.bad_temp
+      humidity_sensor: sensor.bad_feuchte
+      climate_mode: heat_only
+      comfort_temp: 18.0
+      eco_temp: 17.0
+timeline:
+  - {at: "+0d07h", do: humidity.event, room: bad, grams: 450, for: 15m}
+  - {at: "+0d08h", do: window.open, entity_id: binary_sensor.bad_fenster, for: 10m}
+  - {at: "+0d13h", do: window.open, entity_id: binary_sensor.bad_fenster, for: 10m}
+  - {at: "+0d20h", do: window.open, entity_id: binary_sensor.bad_fenster, for: 10m}
+  - {at: "+1d07h", do: humidity.event, room: bad, grams: 450, for: 15m}
+  - {at: "+1d08h", do: window.open, entity_id: binary_sensor.bad_fenster, for: 10m}
+  - {at: "+1d13h", do: window.open, entity_id: binary_sensor.bad_fenster, for: 10m}
+  - {at: "+1d20h", do: window.open, entity_id: binary_sensor.bad_fenster, for: 10m}
+  - {at: "+2d07h", do: humidity.event, room: bad, grams: 450, for: 15m}
+  - {at: "+2d08h", do: window.open, entity_id: binary_sensor.bad_fenster, for: 10m}
+  - {at: "+2d13h", do: window.open, entity_id: binary_sensor.bad_fenster, for: 10m}
+  - {at: "+2d20h", do: window.open, entity_id: binary_sensor.bad_fenster, for: 10m}
+expect:
+  - {check: "room.bad.mold_risk_level != 'ok'", at: "+1d10h", label: the bathroom wall is still at risk}
+  # 2026-12-18 v2.2.0: 5 (airing leaves the room clear for 2-4.5 h, the risk after it was new);
+  # after: 3, the first one and the daily reminder
+  - {metric: notification.messages, entity_id: notify.handy, min: 1, max: 3, label: airing does not start a new risk (#592)}

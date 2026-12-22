@@ -7,7 +7,13 @@ from unittest.mock import MagicMock
 import pytest
 from homeassistant.const import UnitOfTemperature
 
-from custom_components.roommind.const import MODE_HEATING, MODE_IDLE, TargetTemps
+from custom_components.roommind.const import (
+    COMMAND_BACKOFF_FIRST_SECONDS,
+    COMMAND_BACKOFF_MAX_SECONDS,
+    MODE_HEATING,
+    MODE_IDLE,
+    TargetTemps,
+)
 from custom_components.roommind.control.mpc_controller import MPCController, _active_targets
 from custom_components.roommind.control.thermal_model import RoomModelManager
 from custom_components.roommind.managers.heat_source_orchestrator import DeviceCommand, HeatSourcePlan
@@ -381,7 +387,8 @@ async def test_range_device_gets_the_band():
 async def test_range_device_parks_a_missing_side_on_its_limit():
     hass, ctrl = _setup(_state("heat_cool", target_temp_low=20.0, target_temp_high=24.0))
     (call,) = await _start_then_hold(hass, ctrl, TargetTemps(heat=17.0, cool=None), current_temp=21.0)
-    assert (call["target_temp_low"], call["target_temp_high"]) == (17.0, 30.0)
+    # Parked one step below max_temp, which itself can be rejected (#544)
+    assert (call["target_temp_low"], call["target_temp_high"]) == (17.0, 29.5)
 
 
 @pytest.mark.asyncio
@@ -393,7 +400,7 @@ async def test_range_device_in_fahrenheit_mixes_no_units():
     )
     (call,) = await _start_then_hold(hass, ctrl, TargetTemps(heat=17.0, cool=None), current_temp=21.0)
     assert call["target_temp_low"] == pytest.approx(62.6)
-    assert call["target_temp_high"] == 86.0
+    assert call["target_temp_high"] == pytest.approx(85.1)
 
 
 @pytest.mark.asyncio
@@ -496,8 +503,8 @@ async def test_failed_send_does_not_move_the_reference():
 
 
 @pytest.mark.asyncio
-async def test_failed_hold_send_is_retried_once_per_cycle():
-    """Like before the hold: one attempt per cycle while it fails, a single send once it works."""
+async def test_failed_hold_send_is_retried_until_it_goes_through(mono_clock):
+    """One attempt per wait while it fails (#626), a single send once it works."""
     hass, ctrl = _setup(_state("heat"))
     eco = TargetTemps(heat=17.0, cool=27.0)
     await _run_active(hass, ctrl, MODE_HEATING, COMFORT, current_temp=19.0)
@@ -508,7 +515,12 @@ async def test_failed_hold_send_is_retried_once_per_cycle():
         hass.services.async_call.reset_mock()
         await ctrl.async_apply(MODE_IDLE, eco, current_temp=19.5, compressor_forced_on=HELD)
         attempts.append(len(_sent(hass)))
-    assert attempts == [1, 1, 1]
+        mono_clock["now"] += 30
+        hass.services.async_call.reset_mock()
+        await ctrl.async_apply(MODE_IDLE, eco, current_temp=19.5, compressor_forced_on=HELD)
+        attempts.append(len(_sent(hass)))
+        mono_clock["now"] += COMMAND_BACKOFF_MAX_SECONDS
+    assert attempts == [1, 0, 1, 0, 1, 0]
 
     hass.services.async_call.side_effect = None
     hass.services.async_call.reset_mock()
@@ -584,7 +596,7 @@ async def test_overshoot_may_be_sent_again_in_the_next_hold():
 
 
 @pytest.mark.asyncio
-async def test_failed_overshoot_send_is_retried_once_per_cycle():
+async def test_failed_overshoot_send_is_retried_until_it_goes_through(mono_clock):
     hass, ctrl = _setup(_state("heat"))
     band = TargetTemps(heat=21.0, cool=22.5)
     await _run_active(hass, ctrl, MODE_HEATING, band, current_temp=19.0)
@@ -593,6 +605,7 @@ async def test_failed_overshoot_send_is_retried_once_per_cycle():
         hass.services.async_call.reset_mock()
         await ctrl.async_apply(MODE_IDLE, band, current_temp=22.8, compressor_forced_on=HELD)
         assert len(_sent(hass)) == 1
+        mono_clock["now"] += COMMAND_BACKOFF_MAX_SECONDS
     hass.services.async_call.side_effect = None
     hass.services.async_call.reset_mock()
     await ctrl.async_apply(MODE_IDLE, band, current_temp=22.8, compressor_forced_on=HELD)
@@ -669,13 +682,14 @@ async def test_throttle_is_sent_once_per_hold_and_again_in_the_next_one():
 
 
 @pytest.mark.asyncio
-async def test_failed_throttle_is_retried_next_cycle():
+async def test_failed_throttle_is_retried_once_its_wait_ran_out(mono_clock):
     hass, ctrl = _setup(_state("heat", current_temperature=23.0), room=_heat_only())
     await _run_active(hass, ctrl, MODE_HEATING, COMFORT, current_temp=19.0)
     hass.services.async_call.side_effect = RuntimeError("device offline")
     hass.services.async_call.reset_mock()
     await ctrl.async_apply(MODE_IDLE, COMFORT, current_temp=21.6, compressor_forced_on=HELD)
     assert len(_sent(hass)) == 1
+    mono_clock["now"] += COMMAND_BACKOFF_FIRST_SECONDS
     hass.services.async_call.side_effect = None
     hass.services.async_call.reset_mock()
     await ctrl.async_apply(MODE_IDLE, COMFORT, current_temp=21.6, compressor_forced_on=HELD)

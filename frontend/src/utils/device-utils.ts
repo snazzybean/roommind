@@ -22,6 +22,27 @@ export function resolveHeatingSystemType(devices: DeviceConfig[]): string {
   return best;
 }
 
+/**
+ * The room's ACs never heat although orchestration is on: the AC limit is at or above the
+ * outdoor heating limit, so above it nothing heats and the AC could only cool. Mirrors
+ * `ac_heating_excluded` (mpc_controller.py) for orchestrated rooms; the heat-only rule
+ * without orchestration never hides anything here (thermostats keep the heat side).
+ */
+export function acHeatingLocked(room: {
+  devices: DeviceConfig[];
+  heatSourceOrchestration: boolean;
+  tempSensor: string;
+  acMinOutdoor: number;
+  outdoorHeatingMax: number;
+}): boolean {
+  return (
+    room.heatSourceOrchestration &&
+    !!room.tempSensor &&
+    room.devices.some((d) => d.type === "trv") &&
+    room.acMinOutdoor >= room.outdoorHeatingMax
+  );
+}
+
 const ACTIVE_HVAC_MODES = ["heat", "cool", "heat_cool", "auto"];
 
 export interface DeviceAbilities {

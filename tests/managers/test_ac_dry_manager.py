@@ -122,6 +122,19 @@ async def test_too_humid_idle_room_starts_dry_with_the_stop_point_as_setpoint(no
 
 
 @pytest.mark.asyncio
+async def test_the_dry_start_does_not_wait_for_an_earlier_failed_mode_switch(now):
+    """Sent once per spell (#626): a refused off just before must not swallow it."""
+    from custom_components.roommind.control import mpc_controller
+
+    mpc_controller.command_backoff.failed(
+        AC, "set_hvac_mode", {"entity_id": AC, "hvac_mode": "off"}, mpc_controller._now()
+    )
+    hass, ac, calls = _hass()
+    await _process(AcDryManager(hass))
+    assert calls[0] == ("set_hvac_mode", {"hvac_mode": "dry"})
+
+
+@pytest.mark.asyncio
 async def test_unit_already_in_dry_only_gets_the_setpoint(now):
     hass, _, calls = _hass(state="dry")
     await _process(AcDryManager(hass))
@@ -580,10 +593,58 @@ async def test_prune_and_remove_room(now):
     mgr = AcDryManager(hass)
     await _process(mgr)
     mgr.state_dirty = False
-    mgr.prune({AC})
+    await mgr.async_release_unconfigured({AC}, send=True)
     assert mgr.is_running(AC) and not mgr.state_dirty
-    mgr.prune(set())
+    await mgr.async_release_unconfigured(set(), send=False)
     assert not mgr.is_running(AC) and mgr.state_dirty
     await _process(mgr)
     mgr.remove_room(AREA)
+    assert mgr.is_running(AC)
+
+
+@pytest.mark.asyncio
+async def test_unit_removed_from_the_config_while_drying_goes_off(now):
+    hass, ac, calls = _hass()
+    mgr = AcDryManager(hass)
+    await _process(mgr)
+    assert ac.state == "dry"
+    calls.clear()
+    await mgr.async_release_unconfigured(set(), send=True)
+    assert calls == [("set_hvac_mode", {"hvac_mode": "off"})]
+    assert not mgr.is_running(AC)
+
+
+@pytest.mark.asyncio
+async def test_setback_unit_removed_from_the_config_while_drying_gets_its_setback_back(now):
+    hass, _, calls = _hass(state="cool", temperature=27.0)
+    mgr = AcDryManager(hass)
+    room = _room(idle_action="setback")
+    await _process(mgr, room=room)
+    calls.clear()
+    await mgr.async_release_unconfigured(set(), send=True)
+    assert calls == [("set_temperature", {"hvac_mode": "cool", "temperature": 27.0})]
+
+
+@pytest.mark.asyncio
+async def test_removed_unit_not_in_dry_any_more_is_left_alone(now):
+    hass, ac, calls = _hass()
+    mgr = AcDryManager(hass)
+    await _process(mgr)
+    ac.state = "cool"
+    calls.clear()
+    await mgr.async_release_unconfigured(set(), send=True)
+    assert calls == [] and not mgr.is_running(AC)
+
+
+@pytest.mark.asyncio
+async def test_unit_of_a_deleted_room_is_given_back_when_no_room_has_it_any_more(now):
+    hass, _, calls = _hass(state="cool", temperature=27.0)
+    mgr = AcDryManager(hass)
+    await _process(mgr, room=_room(idle_action="setback"))
+    calls.clear()
+    mgr.remove_room(AREA)
+    await mgr.async_release_unconfigured({AC}, send=True)
+    assert calls == [] and mgr.is_running(AC)
+    await mgr.async_release_unconfigured(set(), send=True)
+    assert calls == [("set_temperature", {"hvac_mode": "cool", "temperature": 27.0})]
     assert not mgr.is_running(AC)

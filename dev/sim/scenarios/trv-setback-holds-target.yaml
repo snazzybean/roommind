@@ -1,0 +1,88 @@
+name: trv-setback-holds-target
+description: >
+  Setback as idle action on TRVs. The living room's TRV runs in Direct mode next to a room
+  sensor: without an own distance its setback is the target itself, so the head evens out
+  small dips on its own between RoomMind's runs instead of closing fully (D594). The
+  bedroom's proportional TRV keeps a setback of 1 K below the target (D490). Both rooms air
+  for 45 min on cold mornings: a setback device then goes to its minimum instead of heating
+  into the open window, and a head that heats on its own while the room idles is not
+  learned as idle.
+refs: [594, 490, 492]
+tags: [trv, setback, direct, window]
+start: 2026-01-12T00:00
+duration: 4d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: temperate}
+house:
+  building: bestand_teilsaniert
+  outdoor:
+    sensors:
+      temperature: sensor.aussen_temp
+  rooms:
+    wohnzimmer:
+      name: Wohnzimmer
+      floor_area_m2: 24
+      exterior_wall_m2: 14
+      initial: {temperature: 20.0}
+      windows:
+        - {orientation: S, area_m2: 3.0, sensor: binary_sensor.wohnzimmer_fenster}
+      devices:
+        - {entity_id: climate.wohnzimmer_trv, profile: generic_trv}
+      sensors:
+        temperature: {entity_id: sensor.wohnzimmer_temp, profile: aqara_th}
+    schlafzimmer:
+      name: Schlafzimmer
+      floor_area_m2: 14
+      exterior_wall_m2: 10
+      initial: {temperature: 18.0}
+      windows:
+        - {orientation: N, area_m2: 1.8, sensor: binary_sensor.schlafzimmer_fenster}
+      devices:
+        - {entity_id: climate.schlafzimmer_trv, profile: generic_trv}
+      sensors:
+        temperature: {entity_id: sensor.schlafzimmer_temp, profile: aqara_th}
+helpers:
+  schedule:
+    plan_wohnen: {weekdays: ["06:00-08:00", "16:30-22:30"], weekend: ["07:30-23:00"]}
+    plan_schlafen: {weekdays: ["06:00-07:00", "21:00-23:00"], weekend: ["08:00-09:00", "21:30-23:30"]}
+timeline:
+  - {at: "+1d7h", do: window.open, entity_id: binary_sensor.wohnzimmer_fenster, for: 45m}
+  - {at: "+2d6h30m", do: window.open, entity_id: binary_sensor.schlafzimmer_fenster, for: 45m}
+  - {at: "+3d17h", do: window.open, entity_id: binary_sensor.wohnzimmer_fenster, for: 45m}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+    weather_entity: weather.simhome
+    control_mode: mpc
+  rooms:
+    wohnzimmer:
+      devices:
+        - {entity_id: climate.wohnzimmer_trv, type: trv, heating_system_type: radiator, setpoint_mode: direct, idle_action: setback}
+      temperature_sensor: sensor.wohnzimmer_temp
+      window_sensors: [binary_sensor.wohnzimmer_fenster]
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_wohnen}]
+      comfort_temp: 21.0
+      eco_temp: 18.0
+    schlafzimmer:
+      devices:
+        - {entity_id: climate.schlafzimmer_trv, type: trv, heating_system_type: radiator, idle_action: setback, setback_offset: 1.0}
+      temperature_sensor: sensor.schlafzimmer_temp
+      window_sensors: [binary_sensor.schlafzimmer_fenster]
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_schlafen}]
+      comfort_temp: 19.0
+      eco_temp: 17.0
+expect:
+  # 2026-12-09, seeds 1/2, against both TRVs on "off": living room (direct, 0 K) undershoot
+  # 55.3/56.5 -> 55.2/56.5 Kh, heat overshoot 15.2 -> 11.0 Kh (seed 1), 0.50/0.42 -> 0.25/0.23
+  # commands/h; bedroom (1 K) undershoot 18.2/17.8 -> 18.2/16.8 Kh, 1.44/1.42 -> 0.74/0.76
+  # commands/h; heat +-1 %. v2.1.0 (setback 2 K, no window rule) heats into all three airings.
+  # A proportional heating run reaches 7 commands in an hour on "off" too; a setback resent every
+  # cycle would be ~120.
+  - {invariant: no_rejected_commands}
+  - {invariant: window_open_pauses}
+  - {invariant: no_device_heat_over_open_window}
+  - {invariant: max_commands_per_hour, limit: 8}
+  - {metric: comfort.undershoot_kh, room: wohnzimmer, max: 58}
+  - {metric: device.commands_per_hour, entity_id: climate.schlafzimmer_trv, max: 1.0}

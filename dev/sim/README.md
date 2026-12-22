@@ -100,10 +100,12 @@ Invariants: `min_run_respected` (physical compressor), `min_run_commanded`,
 `min_run_hold_keeps_setpoint` (#436: no setpoint cut while the min run holds a unit),
 `min_off_respected`, `target_never_empty`, `no_cooling_below_outdoor_min`,
 `setpoints_within_device_range`, `no_full_cooling_at_target` (#450: no lowest AC
-setpoint once the room is at its cool target), `no_rejected_commands`, `window_open_pauses`,
+setpoint once the room is at its cool target), `no_full_ac_heating_at_target` (#601: no
+highest AC heating setpoint within 0.3 K of the heat target), `no_rejected_commands`, `window_open_pauses`,
 `no_heat_and_cool_same_group`, `uniform_group_one_mode` (#533: no unit or master in heat while
 another is in cool, dry or fan in a group with "All in the same mode"), `no_commands_when_climate_off`, `max_commands_per_hour`.
-Check expressions see `room.<area>.<live field>`, `dev('<entity_id>')`,
+Check expressions see `room.<area>.<live field>`, `at('<offset>').<area>.<live field>` (the same
+at another time, e.g. to show a counter did not move), `dev('<entity_id>')`,
 `cover('<entity_id>')`, `appliance('<entity_id>')` (ground truth: `on`, `running`, `pct`,
 `target_rh`, `electric_w`, `heat_w`, `moisture_g_h`), `sensor('<entity_id>')` (reported value
 of a solar sensor), `state('<entity_id>')` (HA state of helpers, fans and the sim appliances),
@@ -193,8 +195,12 @@ clean signal (with a comment why).
 | Zigbee sensor reporting in 0.2 K steps | profile `sonoff_snzb02d` (opt-in) | |
 | TRV valve flow linear in the valve position | `generic_trv` | `valve_flow_exponent` (< 1 = concave, low valve authority), `valve_dead_zone` (no flow below it) |
 | Direct valve control: `number.<trv object_id>_valve_opening_degree` / `_valve_closing_degree` (0-100 %, default 100 = the TRV's own control; open position = opening, closed position = 100 - closing, also in `off`) | capability `valve_numbers` (`sonoff_trvzb`) | metrics `device.valve_travel_per_day` (full strokes), `device.valve_commands_per_hour` |
+| Battery: `battery_pct` on a climate device adds `sensor.<object_id>_battery` (device class battery, %, on the device like Zigbee2MQTT, unavailable with the device); lower it with `sim.param` (`device.<entity_id>.battery_pct`), a dead device with `entity.unavailable` (#229) | any climate device | default none |
 | Thermostat that falls back to its previous setpoint `delay_s` after being switched on from off (tado X over Matter) | quirk `mode_switch_restores_setpoint`, profile `tado_x_matter` | metric `device.setpoint_lost_h` (heating, RoomMind's setpoint above the room, the device's not) |
+| Netatmo valve through HA's `netatmo` integration: `heat` = boost preset (setpoint at max_temp, applied `delay_s` after the call, so after the setpoint sent behind it), a setpoint = manual mode shown as `auto`; the entity is registered under platform `netatmo` (capability `integration`) | quirk `heat_mode_boost`, profile `netatmo_valve` (#562) | metric `device.at_max_h` |
 | Integration that shows a written setpoint as sent while the TRV keeps it on its own grid and reports that `report_after_s` later; no `target_temp_step` (`target_temp_step: null`) | quirk `write_cache`, profile `sonoff_trvzb_zha` | |
+| Push integration that writes the HA state only when state or attributes change, so a refused call leaves `last_reported` where it was (with `no_state_feedback` `current_temperature: false` the entity stays silent while nothing changes); `reject_values` `validation: true` raises `ServiceValidationError` instead of `HomeAssistantError` | quirk `report_on_change` (#628) | |
+| Valve degree writes that never reach the TRV between `after_s` and `after_s + for_s` after HA start, while the call succeeds and the number entities keep the old degrees (Zigbee2MQTT behind a dead router, #640) | quirk `lost_valve_writes` | |
 
 The heating curve was checked against a real radiator room in October (rate 20-30 min into a
 run 0.75-0.8 K/h, real 0.78-0.92; before: 1.8-2.0). Forecast error sizes, defrost timing and

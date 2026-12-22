@@ -6,9 +6,20 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from custom_components.roommind.const import VALVE_DWELL_SECONDS, VALVE_SINGLE_RESEND_SECONDS, TargetTemps
+from custom_components.roommind.const import (
+    COMMAND_BACKOFF_MAX_SECONDS,
+    VALVE_DWELL_SECONDS,
+    VALVE_RELEASE_UNCONFIGURED_RESENDS,
+    VALVE_RESEND_MAX_SECONDS,
+    VALVE_SINGLE_RESEND_SECONDS,
+    TargetTemps,
+)
 from custom_components.roommind.control import direct_valve
-from custom_components.roommind.control.direct_valve import async_release_valve, async_set_valve
+from custom_components.roommind.control.direct_valve import (
+    async_release_orphaned_valves,
+    async_release_valve,
+    async_set_valve,
+)
 from custom_components.roommind.control.mpc_controller import MODE_COOLING, MODE_HEATING, MODE_IDLE, MPCController
 from custom_components.roommind.control.thermal_model import RoomModelManager
 from custom_components.roommind.managers.heat_source_orchestrator import DeviceCommand, HeatSourcePlan
@@ -173,6 +184,53 @@ async def test_failed_call_is_not_remembered():
     await async_set_valve(hass, TRV, OPEN, CLOSE, 30, area_id="a")
 
     assert TRV not in direct_valve._valve_sent
+
+
+@pytest.mark.asyncio
+async def test_a_write_that_keeps_failing_is_not_sent_every_cycle():
+    """A held position whose write raises (ZHA) goes out again after 1, 2 ... min, not every 30 s (#626)."""
+    hass = _hass({OPEN: _number(), CLOSE: _number()})
+    hass.services.async_call.side_effect = RuntimeError("zigbee timeout")
+    sent_at = []
+    for t in range(0, 600, 30):
+        hass.services.async_call.reset_mock()
+        with patch.object(direct_valve, "_now", return_value=1000.0 + t):
+            await async_set_valve(hass, TRV, OPEN, CLOSE, 30, area_id="a")
+        if _number_calls(hass):
+            sent_at.append(t)
+    assert sent_at == [0, 60, 180, 420]
+
+    hass.services.async_call.side_effect = None
+    hass.services.async_call.reset_mock()
+    with patch.object(direct_valve, "_now", return_value=1000.0 + 420 + COMMAND_BACKOFF_MAX_SECONDS):
+        await async_set_valve(hass, TRV, OPEN, CLOSE, 30, area_id="a")
+    assert _number_calls(hass) == [(OPEN, 30.0), (CLOSE, 70.0)]
+    assert direct_valve.held_opening(TRV) == 0.3
+
+
+@pytest.mark.asyncio
+async def test_a_release_that_keeps_failing_is_not_sent_every_cycle():
+    """A held valve whose release raises is asked for every cycle (climate control off): it waits (#626)."""
+    hass = _hass({OPEN: _number(30), CLOSE: _number(70)})
+    with patch.object(direct_valve, "_now", return_value=1000.0):
+        await async_set_valve(hass, TRV, OPEN, CLOSE, 30, area_id="a")
+    hass.services.async_call.side_effect = RuntimeError("zigbee timeout")
+    sent_at = []
+    for t in range(30, 300, 30):
+        hass.services.async_call.reset_mock()
+        with patch.object(direct_valve, "_now", return_value=1000.0 + t):
+            await async_release_valve(hass, TRV, OPEN, CLOSE, area_id="a")
+        if _number_calls(hass):
+            sent_at.append(t)
+    assert sent_at == [30, 90, 210]
+    assert direct_valve.held_opening(TRV) == 0.3
+
+    # a release nobody asks for again (unload, a save dropping the valve) goes out at once
+    hass.services.async_call.side_effect = None
+    hass.services.async_call.reset_mock()
+    with patch.object(direct_valve, "_now", return_value=1300.0):
+        await async_release_valve(hass, TRV, OPEN, CLOSE, area_id="a", once=True)
+    assert _number_calls(hass) == [(OPEN, 100.0), (CLOSE, 100.0)]
 
 
 @pytest.mark.asyncio
@@ -839,6 +897,318 @@ async def test_two_entity_valve_is_not_sent_again():
 
 
 @pytest.mark.asyncio
+async def test_two_entity_valve_resends_a_position_that_never_arrived():
+    states = {OPEN: _number(9), CLOSE: _number(91)}
+    hass = _hass(states)
+    with patch.object(direct_valve, "_now", return_value=1000.0):
+        await async_set_valve(hass, TRV, OPEN, CLOSE, 100, area_id="a", target=21.0, urgent=True)
+    hass.services.async_call.reset_mock()
+
+    with patch.object(direct_valve, "_now", return_value=1000.0 + VALVE_DWELL_SECONDS - 1):
+        await async_set_valve(hass, TRV, OPEN, CLOSE, 100, area_id="a", target=21.0)
+    assert _number_calls(hass) == []
+
+    with patch.object(direct_valve, "_now", return_value=1000.0 + VALVE_DWELL_SECONDS):
+        await async_set_valve(hass, TRV, OPEN, CLOSE, 100, area_id="a", target=21.0)
+    assert _number_calls(hass) == [(OPEN, 100.0), (CLOSE, 0.0)]
+
+
+async def _set_at(hass, t, pct=100, **kwargs):
+    with patch.object(direct_valve, "_now", return_value=t):
+        await async_set_valve(hass, TRV, OPEN, CLOSE, pct, area_id="a", target=21.0, **kwargs)
+    calls = _number_calls(hass)
+    hass.services.async_call.reset_mock()
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_a_resend_only_writes_the_entity_that_differs():
+    states = {OPEN: _number(9), CLOSE: _number(91)}
+    hass = _hass(states)
+    await _set_at(hass, 1000.0, urgent=True)
+    states[OPEN] = _number(100)
+
+    assert await _set_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == [(CLOSE, 0.0)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["unavailable", "unknown"])
+async def test_no_resend_while_the_degrees_have_no_state(state):
+    states = {OPEN: _number(9), CLOSE: _number(91)}
+    hass = _hass(states)
+    await _set_at(hass, 1000.0, urgent=True)
+    states[OPEN], states[CLOSE] = _number(state=state), _number(state=state)
+
+    assert await _set_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == []
+    assert direct_valve.held_opening(TRV) == 1.0
+
+    # Back with the old degrees: the position the TRV missed goes out
+    states[OPEN], states[CLOSE] = _number(9), _number(91)
+    assert await _set_at(hass, 1000.0 + VALVE_DWELL_SECONDS + 30) == [(OPEN, 100.0), (CLOSE, 0.0)]
+
+
+@pytest.mark.asyncio
+async def test_a_resend_within_the_deadband_keeps_the_held_position():
+    hass = _hass({OPEN: _number(9), CLOSE: _number(91)})
+    await _set_at(hass, 1000.0, urgent=True)
+
+    assert await _set_at(hass, 1000.0 + VALVE_DWELL_SECONDS, pct=97) == [(OPEN, 100.0), (CLOSE, 0.0)]
+    assert direct_valve.held_opening(TRV) == 1.0
+
+
+@pytest.mark.asyncio
+async def test_idle_opening_resends_both_positions_at_the_opening():
+    states = {OPEN: _number(100), CLOSE: _number(0)}
+    hass = _hass(states)
+    await _set_at(hass, 1000.0, pct=30, idle_opening=True)
+
+    assert await _set_at(hass, 1000.0 + VALVE_DWELL_SECONDS, pct=30, idle_opening=True) == [
+        (OPEN, 30.0),
+        (CLOSE, 30.0),
+    ]
+    states[OPEN], states[CLOSE] = _number(30), _number(30)
+    assert await _set_at(hass, 1000.0 + 3 * VALVE_RESEND_MAX_SECONDS, pct=30, idle_opening=True) == []
+
+
+@pytest.mark.asyncio
+async def test_resends_of_a_position_that_keeps_failing_get_rarer():
+    """A broken path gets a write every dwell at first, then every VALVE_RESEND_MAX_SECONDS, and never gives up."""
+    hass = _hass({OPEN: _number(9), CLOSE: _number(91)})
+    await _set_at(hass, 0.0, urgent=True)
+
+    sent = [t for t in range(0, 6 * 3600, 30) if await _set_at(hass, float(t))]
+
+    gaps = [b - a for a, b in zip([0, *sent], sent, strict=False)]
+    assert gaps[:2] == [VALVE_DWELL_SECONDS, 2 * VALVE_DWELL_SECONDS]
+    assert set(gaps[2:]) == {VALVE_RESEND_MAX_SECONDS}
+
+
+@pytest.mark.asyncio
+async def test_a_new_position_starts_the_resends_from_the_dwell_again():
+    hass = _hass({OPEN: _number(9), CLOSE: _number(91)})
+    await _set_at(hass, 0.0, urgent=True)
+    t = 0.0
+    for t in (VALVE_DWELL_SECONDS, 3 * VALVE_DWELL_SECONDS):
+        assert await _set_at(hass, float(t))
+
+    assert await _set_at(hass, t + VALVE_DWELL_SECONDS, pct=50) == [(OPEN, 50.0), (CLOSE, 50.0)]
+    assert await _set_at(hass, t + 2 * VALVE_DWELL_SECONDS, pct=50) == [(OPEN, 50.0), (CLOSE, 50.0)]
+
+
+@pytest.mark.asyncio
+async def test_a_degree_the_entity_shows_rounded_counts_as_arrived():
+    """An entity on 0-99 in 0.01 steps gets 8.91 for 9 %; the TRV reports whole degrees back."""
+    states = {OPEN: _number(100, hi=99, step=0.01), CLOSE: _number(100, hi=99, step=0.01)}
+    hass = _hass(states)
+    assert await _set_at(hass, 1000.0, pct=9) == [(OPEN, 8.91), (CLOSE, 90.09)]
+    states[OPEN], states[CLOSE] = _number(9, hi=99, step=0.01), _number(90, hi=99, step=0.01)
+
+    assert await _set_at(hass, 1000.0 + VALVE_DWELL_SECONDS, pct=9) == []
+
+
+@pytest.mark.asyncio
+async def test_no_resend_while_one_degree_has_no_state():
+    """Half a resend would drop the held position and retry the other entity every cycle."""
+    states = {OPEN: _number(9), CLOSE: _number(91)}
+    hass = _hass(states)
+    await _set_at(hass, 1000.0, urgent=True)
+    states[OPEN] = _number(state="unavailable")
+
+    assert await _set_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == []
+    assert direct_valve.held_opening(TRV) == 1.0
+
+
+@pytest.mark.asyncio
+async def test_a_failing_resend_warns_once(caplog):
+    hass = _hass({OPEN: _number(9), CLOSE: _number(91)})
+    await _set_at(hass, 0.0, urgent=True)
+
+    with caplog.at_level("DEBUG", logger=direct_valve.__name__):
+        for t in (VALVE_DWELL_SECONDS, 3 * VALVE_DWELL_SECONDS):
+            assert await _set_at(hass, float(t))
+
+    levels = [r.levelname for r in caplog.records if "sending it again" in r.getMessage()]
+    assert levels == ["WARNING", "DEBUG"]
+
+
+async def _release_at(hass, t, **kwargs):
+    with patch.object(direct_valve, "_now", return_value=t):
+        await async_release_valve(hass, TRV, OPEN, CLOSE, area_id="a", **kwargs)
+    calls = _number_calls(hass)
+    hass.services.async_call.reset_mock()
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_a_release_the_trv_never_got_is_sent_again():
+    states = {OPEN: _number(30), CLOSE: _number(70)}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    assert await _release_at(hass, 1000.0) == [(OPEN, 100.0), (CLOSE, 100.0)]
+
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS - 1) == []
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == [(OPEN, 100.0), (CLOSE, 100.0)]
+    assert await _release_at(hass, 1000.0 + 2 * VALVE_DWELL_SECONDS) == []
+    assert await _release_at(hass, 1000.0 + 3 * VALVE_DWELL_SECONDS) == [(OPEN, 100.0), (CLOSE, 100.0)]
+
+    states[OPEN], states[CLOSE] = _number(100), _number(100)
+    assert await _release_at(hass, 1000.0 + 10 * VALVE_DWELL_SECONDS) == []
+    assert TRV not in direct_valve._releasing
+
+
+@pytest.mark.asyncio
+async def test_a_lost_release_after_a_lost_position_is_sent_again():
+    """The degrees still show the position before the lost one: the release has to go out again too."""
+    states = {OPEN: _number(19), CLOSE: _number(81)}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 9, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 1000.0)
+
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == [(OPEN, 100.0), (CLOSE, 100.0)]
+
+
+@pytest.mark.asyncio
+async def test_a_lost_release_is_sent_again_when_the_position_shows_up_late():
+    """The release went out before the state showed the position; then the position arrives, the release not."""
+    states = {OPEN: _number(100), CLOSE: _number(100)}
+    hass = _hass(states)
+    await _set_at(hass, 1000.0, pct=30, urgent=True)
+    await _release_at(hass, 1010.0)
+    states[OPEN], states[CLOSE] = _number(30), _number(70)
+
+    assert await _release_at(hass, 1040.0) == []
+    assert await _release_at(hass, 1010.0 + VALVE_DWELL_SECONDS) == [(OPEN, 100.0), (CLOSE, 100.0)]
+
+
+@pytest.mark.asyncio
+async def test_a_lost_idle_opening_release_goes_out_in_its_mode():
+    hass = _hass({OPEN: _number(30), CLOSE: _number(30)})
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, None, OPEN, CLOSE, True)
+    assert await _release_at(hass, 1000.0, idle_opening=True) == [(OPEN, 100.0), (CLOSE, 0.0)]
+
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS, idle_opening=True) == [(OPEN, 100.0), (CLOSE, 0.0)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("idle_opening", "held", "half_released", "resent"),
+    [(False, (30, 70), (100, 70), [(CLOSE, 100.0)]), (True, (30, 30), (100, 30), [(CLOSE, 0.0)])],
+)
+async def test_only_the_degree_that_missed_the_release_gets_it_again(idle_opening, held, half_released, resent):
+    states = {OPEN: _number(held[0]), CLOSE: _number(held[1])}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE, idle_opening)
+    await _release_at(hass, 1000.0, idle_opening=idle_opening)
+    states[OPEN], states[CLOSE] = _number(half_released[0]), _number(half_released[1])
+
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS, idle_opening=idle_opening) == resent
+
+    states[CLOSE] = _number(resent[0][1])
+    assert await _release_at(hass, 1000.0 + 10 * VALVE_DWELL_SECONDS, idle_opening=idle_opening) == []
+    assert TRV not in direct_valve._releasing
+
+
+@pytest.mark.asyncio
+async def test_a_degree_held_at_its_release_value_does_not_keep_the_release_going():
+    """Held fully open: the opening degree is 100 before and after the release."""
+    states = {OPEN: _number(100), CLOSE: _number(0)}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 100, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 1000.0)
+
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == [(CLOSE, 100.0)]
+    states[CLOSE] = _number(100)
+    assert await _release_at(hass, 1000.0 + 10 * VALVE_DWELL_SECONDS) == []
+    assert TRV not in direct_valve._releasing
+
+
+@pytest.mark.asyncio
+async def test_a_failing_release_resend_waits_like_a_lost_one():
+    states = {OPEN: _number(30), CLOSE: _number(70)}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 1000.0)
+    hass.services.async_call.side_effect = RuntimeError("delivery failed")
+
+    with patch.object(direct_valve, "_now", return_value=1000.0 + VALVE_DWELL_SECONDS):
+        await async_release_valve(hass, TRV, OPEN, CLOSE, area_id="a")
+    hass.services.async_call.reset_mock()
+    hass.services.async_call.side_effect = None
+
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS + 30) == []
+    assert await _release_at(hass, 1000.0 + 3 * VALVE_DWELL_SECONDS) == [(OPEN, 100.0), (CLOSE, 100.0)]
+
+
+@pytest.mark.asyncio
+async def test_a_release_that_reads_like_the_held_position_ends():
+    """On a 0-10 scale 97 % and 100 % both show as 10: nothing tells them apart, nothing goes out."""
+    states = {OPEN: _number(10, hi=10), CLOSE: _number(0, hi=10)}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 97, 21.0, OPEN, CLOSE)
+    assert await _release_at(hass, 1000.0) == [(OPEN, 10.0), (CLOSE, 10.0)]
+    states[CLOSE] = _number(10, hi=10)
+
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == []
+    assert TRV not in direct_valve._releasing
+
+
+@pytest.mark.asyncio
+async def test_a_resend_leaves_a_degree_alone_that_shows_the_position_rounded():
+    states = {OPEN: _number(100, hi=99, step=0.01), CLOSE: _number(100, hi=99, step=0.01)}
+    hass = _hass(states)
+    await _set_at(hass, 1000.0, pct=9)
+    states[OPEN] = _number(9, hi=99, step=0.01)
+
+    assert await _set_at(hass, 1000.0 + VALVE_DWELL_SECONDS, pct=9) == [(CLOSE, 90.09)]
+
+
+@pytest.mark.asyncio
+async def test_degrees_set_by_hand_after_a_release_stay():
+    states = {OPEN: _number(30), CLOSE: _number(70)}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 1000.0)
+    states[OPEN], states[CLOSE] = _number(50), _number(80)
+
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == []
+    assert TRV not in direct_valve._releasing
+
+
+@pytest.mark.asyncio
+async def test_a_new_position_ends_the_release_resend():
+    states = {OPEN: _number(30), CLOSE: _number(70)}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 1000.0)
+    await _set_at(hass, 1030.0, pct=30)
+
+    assert TRV not in direct_valve._releasing
+
+
+@pytest.mark.asyncio
+async def test_a_release_record_for_other_entities_is_dropped():
+    hass = _hass({OPEN: _number(30), CLOSE: _number(70), "number.other": _number(30)})
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 1000.0)
+
+    with patch.object(direct_valve, "_now", return_value=1000.0 + VALVE_DWELL_SECONDS):
+        await async_release_valve(hass, TRV, "number.other", CLOSE, area_id="a")
+    assert TRV not in direct_valve._releasing
+
+
+@pytest.mark.asyncio
+async def test_no_release_resend_while_the_degrees_have_no_state():
+    states = {OPEN: _number(30), CLOSE: _number(70)}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 1000.0)
+    states[OPEN] = _number(state="unavailable")
+
+    assert await _release_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == []
+    assert TRV in direct_valve._releasing
+
+
+@pytest.mark.asyncio
 async def test_single_entity_release_closes_the_valve():
     """100 % is no device default here, it is a fully open valve."""
     hass = _hass({PI: _number(30)})
@@ -1223,6 +1593,94 @@ async def test_compressor_hold_of_a_valve_only_trv_keeps_it_off():
     assert _climate_calls(hass, "set_hvac_mode") == []
 
 
+@pytest.mark.asyncio
+async def test_orchestrated_valve_only_trv_is_switched_off_and_gets_the_valve_only():
+    hass = _hass({TRV: _trv("heat"), VP: _number(0)})
+    ctrl = _controller(hass, _off_room())
+
+    await ctrl.async_apply(
+        MODE_HEATING, TargetTemps(heat=21.0, cool=24.0), current_temp=20.5, heat_source_plan=_plan(True, 0.4)
+    )
+
+    calls = [(c[0][0], c[0][1]) for c in hass.services.async_call.call_args_list]
+    assert calls.index(("climate", "set_hvac_mode")) < calls.index(("number", "set_value"))
+    assert _hvac_modes(hass) == ["off"]
+    assert _number_calls(hass) == [(VP, 40.0)]
+    # Only the minimum that goes out before the off, no heating setpoint
+    assert [c["temperature"] for c in _climate_calls(hass, "set_temperature")] == [5.0]
+    assert direct_valve._valve_sent[TRV].thermostat_off
+
+
+@pytest.mark.asyncio
+async def test_orchestrated_parked_valve_only_trv_closes_the_valve_and_stays_off():
+    hass = _hass({TRV: _trv("off"), VP: _number(40)})
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 40, 21.0, VP, "", False, True)
+    ctrl = _controller(hass, _off_room())
+
+    await ctrl.async_apply(
+        MODE_HEATING, TargetTemps(heat=21.0, cool=24.0), current_temp=20.5, heat_source_plan=_plan(False)
+    )
+
+    assert _number_calls(hass) == [(VP, 0.0)]
+    assert "heat" not in _hvac_modes(hass)
+    assert _climate_calls(hass, "set_temperature") == []
+    assert TRV not in direct_valve._valve_sent
+
+
+@pytest.mark.asyncio
+async def test_orchestrated_parked_valve_only_trv_in_a_hold_stays_off_at_the_minimum():
+    hass = _hass({TRV: _trv("off"), VP: _number(40)})
+    ctrl = _controller(hass, _off_room())
+
+    await ctrl.async_apply(
+        MODE_HEATING,
+        TargetTemps(heat=21.0, cool=24.0),
+        current_temp=20.5,
+        heat_source_plan=_plan(False),
+        compressor_forced_on={TRV},
+    )
+
+    assert _number_calls(hass) == [(VP, 15.0)]
+    assert _climate_calls(hass, "set_hvac_mode") == []
+    assert direct_valve._valve_sent[TRV].thermostat_off
+
+
+@pytest.mark.asyncio
+async def test_orchestrated_forced_off_valve_only_trv_closes_the_valve():
+    hass = _hass({TRV: _trv("off"), VP: _number(40)})
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 40, 21.0, VP, "", False, True)
+    ctrl = _controller(hass, _off_room())
+
+    await ctrl.async_apply(
+        MODE_HEATING,
+        TargetTemps(heat=21.0, cool=24.0),
+        current_temp=20.5,
+        heat_source_plan=_plan(True),
+        compressor_forced_off={TRV},
+    )
+
+    assert _number_calls(hass) == [(VP, 0.0)]
+    assert "heat" not in _hvac_modes(hass)
+
+
+@pytest.mark.asyncio
+async def test_valve_protection_ends_a_valve_only_trv_in_off():
+    """The cycle heats through the TRV's own control; afterwards it is kept off again, not left in heat."""
+    from custom_components.roommind.managers.valve_manager import ValveManager
+
+    room = _off_room()
+    room["devices"][0]["idle_action"] = "low"
+    hass = _hass({TRV: _trv("heat"), VP: _number(100)})
+    vm = ValveManager(hass)
+    vm._cycling[TRV] = 0.0
+
+    await vm.async_finish_cycles({TRV: room["devices"]})
+
+    assert _hvac_modes(hass) == ["off"]
+    assert _number_calls(hass) == []
+    assert TRV not in vm.cycling_eids
+
+
 def test_valve_keeps_thermostat_off_needs_a_valve():
     trv = {"entity_id": TRV, "type": "trv", "valve_thermostat_off": True}
     single = {**trv, "valve_opening_entity": VP, "valve_closing_mode": "single"}
@@ -1259,3 +1717,62 @@ async def test_switching_the_option_on_while_held_reaches_the_hand_back():
     assert _number_calls(hass) == []
     assert direct_valve._valve_sent[TRV].thermostat_off
     assert direct_valve._valve_sent[TRV].target == 21.0
+
+
+async def _sweep_at(hass, t, configured=None):
+    with patch.object(direct_valve, "_now", return_value=t):
+        await async_release_orphaned_valves(hass, configured or {})
+    calls = _number_calls(hass)
+    hass.services.async_call.reset_mock()
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_a_release_sent_once_is_sent_again_by_the_next_cycles():
+    """Room deleted while the valve was held: nobody releases it every cycle, the cycle check does (#640)."""
+    states = {OPEN: _number(30), CLOSE: _number(70)}
+    hass = _hass(states)
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    assert await _release_at(hass, 1000.0, once=True) == [(OPEN, 100.0), (CLOSE, 100.0)]
+
+    assert await _sweep_at(hass, 1000.0 + VALVE_DWELL_SECONDS - 1) == []
+    assert await _sweep_at(hass, 1000.0 + VALVE_DWELL_SECONDS) == [(OPEN, 100.0), (CLOSE, 100.0)]
+    states[OPEN], states[CLOSE] = _number(100), _number(100)
+    assert await _sweep_at(hass, 1000.0 + 10 * VALVE_DWELL_SECONDS) == []
+    assert TRV not in direct_valve._releasing
+
+
+@pytest.mark.asyncio
+async def test_a_release_of_an_unconfigured_valve_ends_after_a_few_sends():
+    """Degrees that never show a written value get no release every 30 min for good once no room has them."""
+    hass = _hass({OPEN: _number(30), CLOSE: _number(70)})
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 0.0, once=True)
+
+    sent = [t for t in range(0, 12 * 3600, 30) if await _sweep_at(hass, float(t))]
+
+    assert len(sent) == VALVE_RELEASE_UNCONFIGURED_RESENDS
+    assert TRV not in direct_valve._releasing
+
+
+@pytest.mark.asyncio
+async def test_a_configured_valve_keeps_getting_its_lost_release():
+    """A resting room still has the valve: its release goes out again like one the room sends every cycle."""
+    hass = _hass({OPEN: _number(30), CLOSE: _number(70)})
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 0.0, once=True)
+    configured = {TRV: ValveEntities(OPEN, CLOSE, False)}
+
+    sent = [t for t in range(0, 12 * 3600, 30) if await _sweep_at(hass, float(t), configured)]
+
+    assert len(sent) > VALVE_RELEASE_UNCONFIGURED_RESENDS
+
+
+@pytest.mark.asyncio
+async def test_no_release_resend_after_unload():
+    hass = _hass({OPEN: _number(30), CLOSE: _number(70)})
+    direct_valve._valve_sent[TRV] = direct_valve._Held(0.0, 30, 21.0, OPEN, CLOSE)
+    await _release_at(hass, 0.0, once=True)
+    direct_valve._stopped = True
+
+    assert await _sweep_at(hass, float(VALVE_RESEND_MAX_SECONDS)) == []

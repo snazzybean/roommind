@@ -27,6 +27,47 @@ def test_sonoff_rejects_zero_162():
     assert d.counters.rejected == 1
 
 
+def test_a_silent_refusal_keeps_the_setpoint_without_error_619():
+    w, d = _one("generic_split_ac", quirks=[{"type": "reject_values", "values": [16], "silent": True}])
+    d.call("set_temperature", {"temperature": 29, "hvac_mode": "heat"}, w.now)
+    res = d.call("set_temperature", {"temperature": 16}, w.now + 1)
+    assert res.ok and not res.changed
+    assert d.target == 29 and d.counters.rejected == 0
+
+
+def test_a_floor_per_mode_below_the_reported_min_temp_624():
+    w, d = _one(
+        "generic_split_ac",
+        capabilities={"min_temp": 8},
+        quirks=[{"type": "reject_values", "mode_min": {"cool": 16}, "silent": True}],
+    )
+    assert d.limits()[0] == 8
+    d.call("set_temperature", {"temperature": 24, "hvac_mode": "cool"}, w.now)
+    assert d.call("set_temperature", {"temperature": 8}, w.now + 1).ok
+    assert d.target == 24
+    d.call("set_temperature", {"temperature": 10, "hvac_mode": "heat"}, w.now + 2)
+    assert d.target == 10 and d.hvac_mode == "heat"
+
+
+def test_a_push_integration_reports_only_changes_628():
+    w, d = _one(
+        "generic_split_ac",
+        quirks=[
+            {"type": "no_state_feedback", "beep_per_command": False},
+            {"type": "reject_values", "mode_min": {"heat": 18}, "validation": True},
+            {"type": "report_on_change"},
+        ],
+    )
+    assert d.reports(w.now)
+    assert not d.reports(w.now + 30)
+    d.call("set_temperature", {"temperature": 20, "hvac_mode": "heat"}, w.now + 60)
+    assert d.reports(w.now + 60)
+    res = d.call("set_temperature", {"temperature": 16}, w.now + 90)
+    assert not res.ok and res.invalid
+    assert not d.reports(w.now + 90)
+    assert not d.reports(w.now + 900)
+
+
 def test_midea_set_temperature_right_after_mode_turns_off_337():
     w, d = _one("midea_ac_lan")
     d.call("set_hvac_mode", {"hvac_mode": "cool"}, w.now)
@@ -50,6 +91,17 @@ def test_homematic_duty_cycle_317():
     results = [d.call("set_temperature", {"temperature": 20 + (i % 2)}, w.now + i) for i in range(35)]
     assert sum(not r.ok for r in results) == 5
     assert d.call("set_temperature", {"temperature": 19}, w.now + 3700).ok
+
+
+def test_duty_cycle_refused_frames_cost_airtime_626():
+    quirks = [{"type": "duty_cycle", "budget_per_hour": 2, "charge_rejected": True}]
+    w, d = _one("generic_trv", quirks=quirks)
+    assert d.call("set_hvac_mode", {"hvac_mode": "off"}, w.now).ok
+    assert d.call("set_hvac_mode", {"hvac_mode": "heat"}, w.now + 10).ok
+    assert not d.call("set_hvac_mode", {"hvac_mode": "off"}, w.now + 3000).ok
+    # the first frame aged out, the refused one at +3000 still counts
+    assert not d.call("set_hvac_mode", {"hvac_mode": "off"}, w.now + 3605).ok
+    assert d.call("set_hvac_mode", {"hvac_mode": "off"}, w.now + 6700).ok
 
 
 def test_state_lag_shows_old_state():
@@ -120,6 +172,19 @@ def test_ecobee_fahrenheit_range_and_whole_degrees():
     assert attrs["current_temperature"] == round(attrs["current_temperature"])
     run(w, 60)
     assert d.running_mode == "heat"  # 18 °C = 64.4 °F < 70 °F
+
+
+def test_furnace_heat_output_lags_the_burner_610():
+    w, d = _one("ecobee_homekit", temp=18.0, heat_output_tau_s=90, defrost_interval_s=0)
+    d.call("set_temperature", {"temperature": 30, "hvac_mode": "heat"}, w.now)
+    run(w, 30)
+    assert d.running_mode == "heat"
+    assert 0 < d.lagged_heat_w < 0.5 * d.spec.params["heat_capacity_w"]  # exchanger still warming up
+    run(w, 600)
+    d.call("set_hvac_mode", {"hvac_mode": "off"}, w.now)
+    run(w, 60)
+    assert d.running_mode is None
+    assert d.lagged_heat_w > 0.3 * d.spec.params["heat_capacity_w"]  # blower run-on and duct heat
 
 
 def test_split_ac_holds_internal_min_run_and_reads_warm_while_heating():
@@ -390,3 +455,56 @@ def test_device_hang_needs_a_duration_and_a_device_567():
         w.apply_action("device.hang", {"entity_id": "climate.d"}, w.now)
     with pytest.raises(WorldError):
         w.apply_action("device.hang", {"entity_id": "climate.none", "for": 60}, w.now)
+
+
+def _boiler_house(**boiler):  # noqa: ANN003
+    return world(
+        {
+            "r": {
+                "initial": {"temperature": 18.0},
+                "devices": [
+                    {"entity_id": "climate.trv", "profile": "generic_trv"},
+                    {"entity_id": "climate.boiler", "profile": "generic_boiler", "initial_mode": "heat", **boiler},
+                ],
+                "sensors": {"supply": {"entity_id": "sensor.flow", "device": "climate.boiler"}},
+            }
+        }
+    )
+
+
+def test_supply_sensor_reports_the_boiler_water_251():
+    w = _boiler_house()
+    trv, boiler = w.devices["climate.trv"], w.devices["climate.boiler"]
+    trv.call("set_temperature", {"temperature": 22, "hvac_mode": "heat"}, w.now)
+    run(w, 900)
+    assert w.sensors["sensor.flow"].value == pytest.approx(boiler.t_water, abs=0.6)
+    assert boiler.t_water > 40
+
+
+def test_demand_controlled_supply_follows_the_most_open_valve_251():
+    w = _boiler_house(supply_control="demand", supply_min_c=30)
+    trv, boiler = w.devices["climate.trv"], w.devices["climate.boiler"]
+    run(w, 900)
+    assert boiler.t_water == pytest.approx(30, abs=1)  # no valve open: minimum
+    trv.call("set_temperature", {"temperature": 25, "hvac_mode": "heat"}, w.now)
+    run(w, 900)
+    assert boiler.t_water > 40  # wide open: towards the curve
+
+
+def test_supply_sensor_needs_a_boiler_251():
+    with pytest.raises(ValueError, match="boiler"):
+        world({"r": {"devices": [], "sensors": {"supply": {"entity_id": "sensor.flow", "device": "climate.none"}}}})
+
+
+def test_netatmo_heat_is_a_boost_and_a_setpoint_manual_562():
+    w, d = _one("netatmo_valve")
+    assert d.spec.capabilities["integration"] == "netatmo"
+    d.call("set_temperature", {"temperature": 21}, w.now)
+    assert (d.state(w.now), d.target) == ("auto", 21)
+    d.call("set_hvac_mode", {"hvac_mode": "heat"}, w.now)
+    d.call("set_temperature", {"temperature": 21, "hvac_mode": "heat"}, w.now)
+    assert (d.state(w.now), d.target) == ("auto", 21)
+    run(w, 90)
+    assert (d.state(w.now), d.target) == ("heat", 30)
+    d.call("set_temperature", {"temperature": 20}, w.now)
+    assert (d.state(w.now), d.target) == ("auto", 20)

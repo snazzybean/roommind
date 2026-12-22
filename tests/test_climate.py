@@ -102,6 +102,25 @@ def test_hvac_mode_heat_cool_when_permanent_override(mock_coordinator):
     assert entity.hvac_mode == HVACMode.HEAT_COOL
 
 
+def test_deprecated_override_entity_is_off_in_an_off_override(mock_coordinator):
+    coordinator, store = mock_coordinator
+    store.get_room.return_value = _active_auto_room(override_heat=None, override_cool=None, override_type="off")
+    entity = RoomMindOverrideClimate(coordinator, "living_room")
+    assert entity.hvac_mode == HVACMode.OFF
+
+
+@pytest.mark.asyncio
+async def test_deprecated_override_entity_switched_on_ends_an_off_override(mock_coordinator):
+    coordinator, store = mock_coordinator
+    store.get_room.return_value = _active_auto_room(override_heat=None, override_cool=None, override_type="off")
+    store.async_update_room = AsyncMock()
+    entity = RoomMindOverrideClimate(coordinator, "living_room")
+    await entity.async_set_hvac_mode(HVACMode.HEAT_COOL)
+    changes = store.async_update_room.await_args.args[1]
+    assert changes["override_type"] != "off"
+    assert changes["override_heat"] is not None
+
+
 def test_hvac_mode_heat_cool_when_timed_override_active(mock_coordinator):
     """hvac_mode returns HEAT_COOL when timed override is still active."""
     coordinator, store = mock_coordinator
