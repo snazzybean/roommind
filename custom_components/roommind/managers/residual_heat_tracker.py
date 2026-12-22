@@ -37,12 +37,28 @@ class ResidualHeatTracker:
         tau_minutes: float | None = None,
     ) -> float:
         """Compute residual heat from previous cycle state."""
+        return self.get_afterglow(area_id, system_type, previous_mode, scale, tau_minutes)[0]
+
+    def get_afterglow(
+        self,
+        area_id: str,
+        system_type: str,
+        previous_mode: str,
+        scale: float = 1.0,
+        tau_minutes: float | None = None,
+    ) -> tuple[float, float]:
+        """Residual heat now as (capped, uncapped), both from the same moment.
+
+        The uncapped value lets the controller rebuild the capped curve ahead, which stays at
+        the cap until the plain decay falls below it.
+        """
         if not system_type or area_id not in self._off_since or previous_mode == MODE_HEATING:
-            return 0.0
+            return 0.0, 0.0
         elapsed = (time.time() - self._off_since[area_id]) / 60.0
         heat_dur = self.last_run_minutes(area_id)
         last_pf = self._off_power.get(area_id, 1.0)
-        return compute_residual_heat(elapsed, system_type, last_pf, heat_dur, scale, tau_minutes)
+        args = (elapsed, system_type, last_pf, heat_dur, scale, tau_minutes)
+        return compute_residual_heat(*args), compute_residual_heat(*args, capped=False)
 
     def get_run_state(self, area_id: str, previous_mode: str) -> tuple[float, float] | None:
         """(minutes heated, power fraction) of the heating run in progress, None when not heating.

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 
+import pytest
+
 from custom_components.roommind.control.residual_heat import (
     build_residual_series,
     compute_residual_heat,
@@ -160,3 +162,32 @@ def test_tau_zero_returns_zero():
     with patch.object(rh, "HEATING_SYSTEM_PROFILES", fake_profiles):
         result = rh.compute_residual_heat(5.0, "zero_tau", 1.0, 60.0)
     assert result == 0.0
+
+
+def test_afterglow_never_exceeds_the_run_power():
+    """A closed valve cannot release more than the run delivered."""
+    from custom_components.roommind.control.residual_heat import compute_residual_heat
+
+    assert compute_residual_heat(0.0, "radiator", 1.0, 30.0, scale=11.0) == 1.0
+    assert compute_residual_heat(0.0, "radiator", 0.6, 30.0, scale=11.0) == 0.6
+    # Below the cap the profile is unchanged, and the decay still applies
+    assert compute_residual_heat(0.0, "radiator", 1.0, 30.0) == 0.3 * (1.0 - math.exp(-2.0))
+    assert compute_residual_heat(60.0, "radiator", 1.0, 30.0, scale=11.0, tau_minutes=40.0) < 1.0
+
+
+def test_afterglow_rise_follows_the_capped_curve():
+    """The whole afterglow of a capped run: full power until the uncapped decay falls below it."""
+    from custom_components.roommind.control.residual_heat import afterglow_rise_k, compute_residual_heat
+
+    def integral(scale: float, tau: float, run: float) -> float:
+        step = 0.05
+        return (
+            sum(
+                compute_residual_heat((i + 0.5) * step, "radiator", 1.0, run, scale, tau) * step
+                for i in range(int(tau * 15 / step))
+            )
+            / 60.0
+        )
+
+    for scale, tau, run in ((11.0, 40.0, 10.0), (15.0, 20.0, 18.0), (6.5, 40.0, 10.0), (3.0, 20.0, 10.0)):
+        assert afterglow_rise_k("radiator", 1.0, run, scale, tau) == pytest.approx(integral(scale, tau, run), abs=0.02)
