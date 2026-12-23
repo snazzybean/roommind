@@ -109,6 +109,7 @@ from .managers.ac_coil_dry_manager import AcCoilDryManager, CoilDryRoomResult
 from .managers.ac_dry_manager import AcDryManager, AcDryRoomResult, dry_stop_temp
 from .managers.air_quality_manager import AirQualityTracker, VentilationController
 from .managers.battery_manager import BatteryManager
+from .managers.circulation_manager import CirculationController
 from .managers.compressor_group_manager import (
     UNIFORM_MODE_CONFLICTS,
     CompressorGroupConfig,
@@ -461,6 +462,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._shared_homes: dict[str, str | None] = {}
         self._shared_changes: dict[str, tuple[str | None, dict[str, tuple[float, float]]]] = {}
         self._dampers = DamperController(hass)
+        self._circulation = CirculationController(hass)
         self._shared = SharedDeviceController(
             hass,
             compressor=self._compressor_manager,
@@ -470,6 +472,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             dry_coil=self._async_dry_shared_coil,
             dry_air=self._async_dry_shared_air,
             dampers=self._dampers,
+            circulation=self._circulation,
         )
         # Heat source orchestration state (per room)
         self._heat_source_states: dict[str, str] = {}
@@ -603,6 +606,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._solar_sensors.load_state(settings.get("solar_sensor_state", {}))
             self._room_fans.load_state(settings.get("room_fan_state", {}))
             self._dampers.load_state(settings.get("held_dampers"))
+            self._circulation.load_state(settings.get("circulating_devices"))
             self._mold_manager.load_state(settings.get("mold_notify_state", {}))
             self._batteries.load_state(settings.get("battery_notify_state", {}))
             self._batteries.load_low_state(settings.get("battery_low"))
@@ -1140,7 +1144,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
     def _shared_air_drying(self, eids: frozenset[str], delivered_mode: str) -> bool:
         return any(
-            o.ac_dry.active or (o.ac_dry.settling and delivered_mode == MODE_IDLE)
+            o.circulating or o.ac_dry.active or (o.ac_dry.settling and delivered_mode == MODE_IDLE)
             for eid in eids
             if (o := self._shared.outcomes.get(eid))
         )
@@ -1279,12 +1283,22 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Shared device '%s': room states not updated", eid)
         await self._async_settle_dampers(store)
+        await self._async_settle_circulation(store)
+
+    async def _async_settle_circulation(self, store: Any) -> None:
+        """Stop fans of devices that no longer serve several rooms and remember the running ones."""
+        shared = {eid for eid, areas in self._drivers.items() if len(areas) > 1}
+        await self._circulation.async_release(set(self._drivers), shared, time.time())
+        if self._circulation.dirty:
+            await store.async_save_settings({"circulating_devices": self._circulation.get_state()})
+            self._circulation.dirty = False
 
     def dampers_diagnostics(self) -> dict[str, dict[str, Any]]:
         return self._dampers.diagnostics()
 
-    async def async_open_dampers(self) -> None:
-        """Without RoomMind nobody opens a closed damper; a reload closes them again."""
+    async def async_release_shared(self) -> None:
+        """Without RoomMind nobody opens a closed damper or stops the fan; a reload goes on from there."""
+        await self._circulation.async_release(set(), set(), time.time())
         await self._dampers.async_release(set(), time.time())
 
     async def _async_settle_dampers(self, store: Any) -> None:
@@ -1367,6 +1381,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 "reason": outcome.decision.reason,
                 "lead": outcome.lead,
                 "blocker": outcome.decision.blocker,
+                "circulating": outcome.circulating,
                 "rooms": [
                     {
                         "area_id": vote.area_id,

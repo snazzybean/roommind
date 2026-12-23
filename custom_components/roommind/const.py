@@ -270,6 +270,18 @@ DAMPER_MIN_DWELL_S = 300  # A damper that just moved closes no earlier than this
 DAMPER_START_WAIT_S = 180  # Then the device runs without the last confirmation if enough others are open
 DAMPER_CLOSE_GRACE_S = DAMPER_MIN_DWELL_S + DAMPER_START_WAIT_S  # A damper still open after this counts as open
 DAMPER_BLIND_S = 1800  # Then one open or unreadable duct is enough: a cold house is worse than a hot furnace
+
+# The fan of a shared device evens out its rooms (#276): opt-in, a furnace blower draws 300-500 W
+CIRCULATE_GAIN_START_K = 1.0  # The mixed air must be this much better for a room than its own
+CIRCULATE_GAIN_STOP_K = 0.5
+CIRCULATE_NEAR_TARGET_K = 0.5  # Only a room closer to its limit than this needs help
+CIRCULATE_MIN_RUN_S = 600
+CIRCULATE_MAX_RUN_S = 3600  # Mostly the rooms are even before
+CIRCULATE_REST_S = 900
+CIRCULATE_AFTER_RUN_S = 900  # After heating or cooling: ducts and a wet coil settle first
+CIRCULATE_QUIET_HOURS = (21, 7)  # Not next to a room on its eco target
+CIRCULATE_CONFIRM_S = 180  # Thermostats in the cloud show a new fan mode minutes later
+CIRCULATE_REFUSED_S = 21600  # A fan that refused in this hvac mode (Nest while off) is asked again after this
 # Comfort-weighted cost (°C² equivalent) of starting a run, for slow heating systems (UFH) only.
 # Fast systems get a start hysteresis in the controller; UFH keeps the optimizer's decisions
 # and toggled heat/idle every 30 s cycle at the target without it (#429).

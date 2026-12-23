@@ -602,6 +602,8 @@ async def websocket_list_rooms(
                     vol.Optional("valve_closing_mode"): vol.In(VALVE_CLOSING_MODES),
                     # The TRV stays off while its valve is held (#537); no default, as above
                     vol.Optional("valve_thermostat_off"): bool,
+                    # The fan alone evens out the rooms of a shared device; no default, as above
+                    vol.Optional("circulate"): bool,
                     vol.Optional("damper_entities"): vol.All([_damper_entity], vol.Unique()),
                     # Rooms that stay open while the shared device runs, in %; missing = the default
                     vol.Optional("damper_min_open"): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=0, max=100))),

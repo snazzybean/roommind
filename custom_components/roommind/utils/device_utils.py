@@ -306,6 +306,7 @@ _DEVICE_DEFAULTS = {
     "coil_dry_minutes": 0,
     "coil_dry_mode": "",
     "coil_dry_fan_mode": "",
+    "circulate": False,
 }
 
 

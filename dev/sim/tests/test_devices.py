@@ -569,6 +569,26 @@ def test_a_damper_sends_the_heat_to_the_open_rooms_and_can_jam():
         w._set_param("cover.unknown.stuck_at", 0)
 
 
+def test_the_blower_alone_evens_out_the_served_rooms():
+    unit = {"entity_id": "climate.ofen", "profile": "ecobee", "defrost_interval_s": 0, "serves_rooms": ["wohnen"]}
+    unit |= {"mix_w_per_k": 400, "fan_w": 400, "capabilities": {"fan_modes": ["auto", "on"]}}
+    w = world({"kueche": {"devices": [unit]}, "wohnen": {}})
+    d = w.devices["climate.ofen"]
+    w.zones["kueche"].t_air, w.zones["wohnen"].t_air = 24.0, 20.0
+
+    def gains() -> dict[str, float]:
+        env = DeviceEnv(now=w.now, zone=w.zones["kueche"], outdoor=w.weather.at(w.now), zones=w.zones)
+        return {r: g.conv_w for r, g in d.step(10.0, env).items()}
+
+    assert gains() == {"kueche": 0.0, "wohnen": 0.0}
+    d.call("set_fan_mode", {"fan_mode": "on"}, w.now)
+    # 200 W/K per room against the mixture at 22 °C, plus half the blower's own heat
+    assert gains() == pytest.approx({"kueche": -200.0, "wohnen": 600.0})
+    assert d.hvac_action == "fan"
+    d.spec.params["fan_needs_mode"] = True
+    assert gains() == {"kueche": 0.0, "wohnen": 0.0}
+
+
 def test_a_floor_heating_manifold_warms_every_room_it_serves():
     rooms = {
         "wohnen": {"devices": [{"entity_id": "climate.fbh", "profile": "ufh_zone", "serves_rooms": ["bad"]}]},

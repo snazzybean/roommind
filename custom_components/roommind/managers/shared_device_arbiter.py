@@ -80,6 +80,8 @@ class RoomVote:
     # How far the room's duct is open while the device heats (cools) for the others (0-1)
     open_heating: float = 1.0
     open_cooling: float = 1.0
+    # On its eco target: nobody uses the room, or somebody sleeps there
+    resting: bool = False
 
     def opening(self, mode: str) -> float:
         return self.open_heating if mode == MODE_HEATING else self.open_cooling
@@ -337,6 +339,13 @@ class SharedDeviceArbiter:
             power_fraction=power,
             targets=(heat, cool),
         )
+
+    def idle_for(self, eid: str, now: float) -> float:
+        """Seconds since the device last heated or cooled, 0 while it does."""
+        run = self._runs.get(eid)
+        if run is None or run.mode != MODE_IDLE:
+            return 0.0
+        return now - run.ended if run.ended is not None else float("inf")
 
     def setpoint_bound(self, eid: str, *, reading: float | None, running: bool, now: float) -> float | None:
         """Lowest heating (highest cooling) setpoint (°C) that keeps the thermostat running in this run.

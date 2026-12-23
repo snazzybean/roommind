@@ -153,7 +153,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         coordinator = hass.data[DOMAIN].pop("coordinator", None)
         if coordinator is not None:
             coordinator.cancel_master_delay_timers()
-            await coordinator.async_open_dampers()
+            await coordinator.async_release_shared()
         hass.data[DOMAIN].pop(entry.entry_id)
 
     # Remove panel if no entries remain

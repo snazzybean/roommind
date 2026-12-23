@@ -13,13 +13,19 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.util import dt as dt_util
+
 from ..const import (
+    CIRCULATE_AFTER_RUN_S,
     CLIMATE_MODE_COOL_ONLY,
     CLIMATE_MODE_HEAT_ONLY,
     COMPRESSOR_STATE_SETTLE_SECONDS,
     DAMPER_SHUT,
+    DAMPER_TOLERANCE,
     DEFAULT_COMFORT_COOL,
     DEFAULT_COMFORT_HEAT,
+    DEFAULT_ECO_COOL,
+    DEFAULT_ECO_HEAT,
     MAX_SENSOR_STALENESS,
     MODE_COOLING,
     MODE_HEATING,
@@ -31,10 +37,18 @@ from ..const import (
 from ..control.direct_valve import held_off_opening
 from ..control.mpc_controller import PLAN_DT_MINUTES, MPCController, infer_running_mode
 from ..control.residual_heat import ac_heat_min_run_blocks, get_min_run_blocks
-from ..utils.device_utils import get_dampers, get_min_open, get_room_heating_system_type, is_ac_type, is_trv_type
+from ..utils.device_utils import (
+    IDLE_ACTION_FAN_ONLY,
+    get_dampers,
+    get_min_open,
+    get_room_heating_system_type,
+    is_ac_type,
+    is_trv_type,
+)
 from ..utils.temp_utils import ha_temp_to_celsius
 from .ac_coil_dry_manager import CoilDryRoomResult
 from .ac_dry_manager import AcDryRoomResult
+from .circulation_manager import CirculationController
 from .damper_manager import DamperController, DamperRoom
 from .head_offset_tracker import HeadOffsetTracker
 from .shared_device_arbiter import (
@@ -44,6 +58,7 @@ from .shared_device_arbiter import (
     REASON_COMPRESSOR,
     REASON_DAMPER,
     REASON_HELD_BACK,
+    REASON_IDLE,
     RoomVote,
     SharedDecision,
     SharedDeviceArbiter,
@@ -93,6 +108,8 @@ class SharedOutcome:
     setback: dict[str, Any] | None = None
     # How far each room's duct is open (0-1), only rooms with a damper
     openings: dict[str, float] = field(default_factory=dict)
+    # Only the fan runs, to even out the rooms
+    circulating: bool = False
 
     @property
     def lead(self) -> str | None:
@@ -139,7 +156,25 @@ def room_vote(
         power_fraction=power_fraction,
         abstain=abstain,
         self_regulated=not has_sensor,
+        resting=_rests(room, heat, cool),
     )
+
+
+def _comfort(room: dict) -> tuple[float, float]:
+    return (
+        float(room.get("comfort_heat", room.get("comfort_temp", DEFAULT_COMFORT_HEAT))),
+        float(room.get("comfort_cool", DEFAULT_COMFORT_COOL)),
+    )
+
+
+def _rests(room: dict, heat: float | None, cool: float | None) -> bool:
+    """The room is on its eco target, or closer to it than to its comfort target."""
+    comfort_heat, comfort_cool = _comfort(room)
+    eco_heat = float(room.get("eco_heat", room.get("eco_temp", DEFAULT_ECO_HEAT)))
+    eco_cool = float(room.get("eco_cool", DEFAULT_ECO_COOL))
+    if heat is not None and eco_heat < comfort_heat:
+        return heat <= (eco_heat + comfort_heat) / 2
+    return cool is not None and eco_cool > comfort_cool and cool >= (eco_cool + comfort_cool) / 2
 
 
 def _comfort_limit(room: dict, target: float | None, other: float | None, *, heating: bool) -> float | None:
@@ -149,8 +184,7 @@ def _comfort_limit(room: dict, target: float | None, other: float | None, *, hea
     target: nobody asked for a cold bedroom while the living room heats, only for no heating of
     its own. Such a room counts from its comfort temperatures, one-sided a little past them.
     """
-    comfort_heat = float(room.get("comfort_heat", room.get("comfort_temp", DEFAULT_COMFORT_HEAT)))
-    comfort_cool = float(room.get("comfort_cool", DEFAULT_COMFORT_COOL))
+    comfort_heat, comfort_cool = _comfort(room)
     if heating:
         if other is not None:
             return max(min(other, comfort_cool), target if target is not None else other)
@@ -178,6 +212,7 @@ class SharedDeviceController:
         dry_coil: Callable[..., Awaitable[CoilDryRoomResult]],
         dry_air: Callable[..., Awaitable[AcDryRoomResult]],
         dampers: DamperController,
+        circulation: CirculationController,
     ) -> None:
         self.hass = hass
         self.arbiter = SharedDeviceArbiter()
@@ -189,8 +224,10 @@ class SharedDeviceController:
         self._dry_coil = dry_coil
         self._dry_air = dry_air
         self._dampers = dampers
+        self._circulation = circulation
         self._idle_since: dict[str, float] = {}
         self._missing_since: dict[str, float] = {}
+        self._dried_at: dict[str, float] = {}
         # The room a drying run began for
         self.dry_lead: dict[str, str] = {}
 
@@ -199,8 +236,9 @@ class SharedDeviceController:
         self._dampers.prune(shared)
         for eid in set(self.outcomes) - shared:
             del self.outcomes[eid]
-        for eid in set(self._idle_since) - shared:
-            del self._idle_since[eid]
+        for since in (self._idle_since, self._dried_at):
+            for eid in set(since) - shared:
+                del since[eid]
 
     async def async_run(
         self,
@@ -249,15 +287,40 @@ class SharedDeviceController:
             heating, cooling = (self._dampers.expected(rooms, plans[m], now) for m in (MODE_HEATING, MODE_COOLING))
             votes = [replace(v, open_heating=heating[v.area_id], open_cooling=cooling[v.area_id]) for v in votes]
         decision = self.arbiter.decide(eid, votes, now, min_run_s=self._min_run_s(eid, device, settings))
+        before = self.outcomes.get(eid)
         outcome = SharedOutcome(decision, votes, running=self.arbiter.mode(eid))
         self.outcomes[eid] = outcome
         if not decision.send:
+            outcome.circulating = before is not None and before.circulating
             return outcome
         by_area = {s.area_id: s for s in shares}
         voting = [s for s in shares if s.votes[eid].abstain is None]
         lead = by_area.get(decision.lead or "") or shares[0]
         has_sensor = any(s.has_sensor for s in voting or shares)
 
+        if before is not None and before.ac_dry.active:
+            self._dried_at[eid] = now
+        reached, air = {v.area_id: 1.0 for v in votes}, True
+        if has_dampers:
+            reached = self._dampers.expected(rooms, reached, now)
+            air = sum(reached.values()) >= min_open * len(rooms) - DAMPER_TOLERANCE
+        outcome.circulating = self._circulation.decide(
+            eid,
+            [v for v in votes if reached[v.area_id] >= DAMPER_SHUT or v.abstain is not None],
+            now,
+            allowed=bool(device.get("circulate"))
+            and air
+            and self._fan_allowed(eid)
+            and not exclude
+            and decision.mode == MODE_IDLE
+            and decision.reason in (REASON_IDLE, REASON_HELD_BACK)
+            and self.arbiter.idle_for(eid, now) >= CIRCULATE_AFTER_RUN_S
+            # A coil still wet from drying would give the moisture back
+            and now - self._dried_at.get(eid, float("-inf")) >= CIRCULATE_AFTER_RUN_S
+            and self._observed(eid) in (None, MODE_IDLE)
+            and not (before is not None and (before.coil_dry.active or before.ac_dry.active)),
+            hour=dt_util.now().hour,
+        )
         passable = True
         if has_dampers:
             humid = {s.area_id for s in voting if s.too_humid and s.room.get("ac_dry_enabled", True)}
@@ -289,6 +352,14 @@ class SharedDeviceController:
             )
             excluded |= outcome.coil_dry.controlled_eids | outcome.ac_dry.excluded_eids
 
+        if outcome.circulating and eid in excluded:
+            self._circulation.cancel(eid, now)
+            outcome.circulating = False
+        if not outcome.circulating:
+            await self._circulation.async_stop(eid, now, idle=mode == MODE_IDLE)
+        elif self._circulation.has_fan_only(eid):
+            # The fan speed stays the user's: heating would run on with whatever is sent here
+            device_room["devices"] = [{**device, "idle_action": IDLE_ACTION_FAN_ONLY, "idle_fan_mode": ""}]
         controller = self._make_controller(
             device_room,
             settings,
@@ -327,10 +398,20 @@ class SharedDeviceController:
             )
         except Exception:  # noqa: BLE001
             _LOGGER.warning("Shared device '%s': climate service call failed", eid, exc_info=True)
+        if outcome.circulating:
+            outcome.circulating = await self._circulation.async_start(eid, now)
         outcome.setback = controller.setback_display()
         if not exclude:
             self._report_to_group(eid, outcome, forced_on)
         return outcome
+
+    def _fan_allowed(self, eid: str) -> bool:
+        """Nothing in its compressor group speaks against the fan running alone."""
+        if self._compressor.get_group_for_entity(eid) is None:
+            return True
+        if self._circulation.has_fan_only(eid) and "fan_only" in self._compressor.conflicting_modes(eid):
+            return False
+        return not self._compressor.check_must_stay_active(eid)
 
     async def _async_move_dampers(
         self,
@@ -347,7 +428,11 @@ class SharedDeviceController:
         decision = outcome.decision
         observed = self._observed(eid)
         ready = True
-        if decision.mode != MODE_IDLE:
+        if outcome.circulating:
+            await self._dampers.async_set(
+                eid, rooms, {r.vote.area_id: 1.0 for r in rooms}, min_open, now, starting=False
+            )
+        elif decision.mode != MODE_IDLE:
             starting = (self.arbiter.since(eid) or 0.0) >= now and observed != decision.mode
             starting = starting and not (adopted and observed is None)
             ready = await self._dampers.async_set(eid, rooms, plans[decision.mode], min_open, now, starting=starting)

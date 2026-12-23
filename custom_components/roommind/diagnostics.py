@@ -80,6 +80,7 @@ def _build_device_states(hass: HomeAssistant, devices: list[dict]) -> list[dict[
             "valve_thermostat_off": dev.get("valve_thermostat_off", False),
             "damper_entities": dev.get("damper_entities", []),
             "damper_min_open": dev.get("damper_min_open"),
+            "circulate": dev.get("circulate", False),
         }
         if state:
             attrs = state.attributes

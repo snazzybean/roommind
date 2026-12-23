@@ -520,6 +520,12 @@ class HeatPump(SimDevice):
     still leaks ``damper_leak`` (0.05); the unit's output goes to the open rooms by their shares.
     ``duct_open`` is the share of the duct area that is open: with too little of it a real unit
     overheats or ices up.
+
+    ``mix_w_per_k`` (0 = off): the blower draws the return air from all served rooms and hands every
+    room the mixture, this much heat per K between them (air flow x heat capacity, ~400 W/K for an
+    8 kW furnace). Applies while the unit runs and with the fan alone (``fan_only`` or fan mode
+    ``on``, also while the thermostat is off unless ``fan_needs_mode``); ``fan_w`` is what the blower
+    draws, it ends up in the air.
     """
 
     model = "heat_pump"
@@ -532,6 +538,7 @@ class HeatPump(SimDevice):
         self.defrost_until = -1e12
         self.lagged_heat_w = 0.0
         self.duct_open = 1.0
+        self.fan_j = 0.0  # drawn by the blower on its own
 
     def _room_shares(self, openings: dict[str, float]) -> dict[str, float]:
         shares = self.spec.room_shares()
@@ -601,14 +608,28 @@ class HeatPump(SimDevice):
             heat_w = -q * shr
             moisture = -q * (1 - shr) / LATENT_HEAT
         self.active = self.running_mode is not None
+        fan_alone = not self.active and self.available and (mode == "fan_only" or self.fan_mode == "on")
+        if mode == "off" and p.get("fan_needs_mode"):
+            fan_alone = False
         heating_action = str(p.get("defrost_action", "heating")) if defrosting else "heating"
         self.hvac_action = {"heat": heating_action, "cool": "cooling"}.get(
-            self.running_mode or "", "off" if mode == "off" else "idle"
+            self.running_mode or "", "fan" if fan_alone else "off" if mode == "off" else "idle"
         )
-        self._account(dt, heat_w, electric + (40 if self.active else 3))
+        blowing = self.active or fan_alone
+        fan_w = float(p.get("fan_w", 40)) if blowing else 0.0
+        self.fan_j += fan_w * dt if fan_alone else 0.0
+        self._account(dt, heat_w, electric + (fan_w if blowing else 3))
+        shares = self._room_shares(env.openings)
+        mix = float(p.get("mix_w_per_k", 0.0)) * self.duct_open if blowing else 0.0
+        if mix:
+            heat_w += fan_w
+        supply = sum(share * env.zones[r].t_air for r, share in shares.items()) if mix else 0.0
         return {
-            r: Gains(conv_w=heat_w * share, moisture_kg_s=moisture * share)
-            for r, share in self._room_shares(env.openings).items()
+            r: Gains(
+                conv_w=heat_w * share + (mix * share * (supply - env.zones[r].t_air) if mix else 0.0),
+                moisture_kg_s=moisture * share,
+            )
+            for r, share in shares.items()
         }
 
     def _model_state(self) -> dict[str, Any]:
@@ -618,6 +639,7 @@ class HeatPump(SimDevice):
             "frost": self.frost,
             "defrost_until": self.defrost_until,
             "lagged_heat_w": self.lagged_heat_w,
+            "fan_j": self.fan_j,
         }
 
     def _restore_model_state(self, data: dict[str, Any]) -> None:
@@ -626,6 +648,7 @@ class HeatPump(SimDevice):
         self.frost = data.get("frost", 0.0)
         self.defrost_until = data.get("defrost_until", -1e12)
         self.lagged_heat_w = data.get("lagged_heat_w", 0.0)
+        self.fan_j = data.get("fan_j", 0.0)
 
 
 @dataclass

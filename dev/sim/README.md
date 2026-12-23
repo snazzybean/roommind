@@ -122,7 +122,9 @@ and `device.rooms_off_target_kh` the kelvin hours outside +-0.5 K, summed over t
 `dampers: {kitchen: cover.kitchen_vent}` puts a damper (a cover of the room, `windows: []`, profile
 `duct_damper` or `flair_vent`, or a switch) into a served room's duct: the output goes to the open
 rooms, a closed damper still leaks `damper_leak` (0.05). `device.duct_open_min` is the smallest open
-share of the ducts while the unit ran. `sim.param` with `path: cover.kitchen_vent.stuck_at`
+share of the ducts while the unit ran. `mix_w_per_k` (default 0, ~400 for a furnace)
+lets the blower mix the air of the served rooms, while the unit runs and with the fan alone (`fan_only` or
+fan mode `on`); `fan_w` is what the blower draws. `sim.param` with `path: cover.kitchen_vent.stuck_at`
 jams a damper at that opening (0-100) whatever it is told, `value: null` frees it.
 
 Metric groups for `metric:` expectations: `room.*` / `comfort.*` (with `room:`), `device.*`,

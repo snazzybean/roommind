@@ -93,6 +93,8 @@ class House:
         self.states[eid] = self._state(state, **{**base, **attributes})
 
     async def _call(self, domain: str, service: str, data: dict, *args, **kwargs) -> None:
+        if service == "turn_off":
+            data = {**data, "hvac_mode": "off"}
         eid = data["entity_id"]
         if domain == "cover":
             self.sent.append((eid, service, data))
@@ -110,6 +112,8 @@ class House:
             )
         if data.get("temperature") is not None:
             state.attributes["temperature"] = data["temperature"]
+        if "fan_mode" in data:
+            state.attributes["fan_mode"] = data["fan_mode"]
 
     @contextmanager
     def clock(self):
@@ -740,5 +744,127 @@ async def test_unloading_opens_the_dampers(hass, mock_config_entry):
     house.vent("cover.bedroom", 100)
     await house.cycle()
     assert house.coordinator.dampers_diagnostics()["cover.kitchen"]["target"] == 0.0
-    await house.coordinator.async_open_dampers()
+    await house.coordinator.async_release_shared()
     assert house.states["cover.kitchen"].attributes["current_position"] == 100
+
+
+# --- circulation ----------------------------------------------------------------
+
+
+def _airy(**kw) -> list[dict]:
+    return [room(area, devices=[device(circulate=True, **kw)]) for area in ("kitchen", "bedroom")]
+
+
+async def test_the_fan_evens_out_rooms_the_furnace_may_not_heat(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, _airy(), kitchen=24.0, bedroom=20.0)
+    await house.cycle()
+    live = house.coordinator.shared_devices_live()[0]
+    assert (live["reason"], live["circulating"]) == ("held_back", True)
+    assert house.states[FURNACE].state == "fan_only"
+    await house.cycle()
+    assert house.commands() == []
+    # The cold room may be heated now: at once, whatever the fan's least run time
+    house.temp("kitchen", 21.0)
+    await house.cycle()
+    assert house.states[FURNACE].state == "heat"
+    assert not house.coordinator.shared_devices_live()[0]["circulating"]
+
+
+async def test_a_thermostat_without_fan_only_uses_its_fan_setting(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, _airy(), kitchen=24.0, bedroom=20.0)
+    house.climate(FURNACE, hvac_modes=["off", "heat"], fan_modes=["auto", "on"], fan_mode="auto")
+    await house.cycle()
+    assert (house.states[FURNACE].state, house.states[FURNACE].attributes["fan_mode"]) == ("off", "on")
+    house.temp("kitchen", 21.0)
+    await house.cycle()
+    assert (house.states[FURNACE].state, house.states[FURNACE].attributes["fan_mode"]) == ("heat", "auto")
+
+
+async def test_without_the_option_the_fan_stays_off(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [room("kitchen"), room("bedroom")], kitchen=24.0, bedroom=20.0)
+    await house.cycle()
+    assert house.states[FURNACE].state == "off"
+
+
+async def test_all_ducts_open_while_the_fan_mixes(hass, mock_config_entry):
+    devices = [[device(circulate=True, damper_entities=[f"cover.{a}"])] for a in ("kitchen", "bedroom", "office")]
+    rooms = [room(a, devices=d) for a, d in zip(("kitchen", "bedroom", "office"), devices, strict=True)]
+    house = House(hass, mock_config_entry, rooms, kitchen=25.0, bedroom=21.3, office=21.3)
+    for area, position in (("kitchen", 0), ("bedroom", 100), ("office", 100)):
+        house.vent(f"cover.{area}", position)
+    await house.cycle()
+    assert house.states[FURNACE].state == "fan_only"
+    assert house.states["cover.kitchen"].attributes["current_position"] == 100
+
+
+async def test_a_room_behind_a_jammed_damper_gets_no_air_and_starts_none(hass, mock_config_entry):
+    areas = ("kitchen", "bedroom", "office")
+    rooms = [room(a, devices=[device(circulate=True, damper_entities=[f"cover.{a}"])]) for a in areas]
+    house = House(hass, mock_config_entry, rooms, kitchen=22.0, bedroom=19.0, office=22.0)
+    for area, position in (("kitchen", 100), ("bedroom", 0), ("office", 100)):
+        house.vent(f"cover.{area}", position)
+    house.coordinator._dampers.stuck = lambda eid: eid == "cover.bedroom"
+    await house.cycle()
+    assert not house.coordinator.shared_devices_live()[0]["circulating"]
+
+
+async def test_the_fan_keeps_the_speed_the_user_chose(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, _airy(), kitchen=24.0, bedroom=20.0)
+    house.climate(FURNACE, hvac_modes=["off", "heat", "fan_only"], fan_modes=["auto", "low", "high"], fan_mode="auto")
+    await house.cycle()
+    assert (house.states[FURNACE].state, house.states[FURNACE].attributes["fan_mode"]) == ("fan_only", "auto")
+
+
+@pytest.mark.parametrize("block", ["conflict", "min_run"])
+async def test_the_compressor_group_may_keep_the_fan_off(hass, mock_config_entry, block):
+    house = House(hass, mock_config_entry, _airy(), kitchen=24.0, bedroom=20.0)
+    group = {"id": "g", "name": "g", "members": [FURNACE], "min_run_minutes": 5, "min_off_minutes": 1}
+    house.store.get_settings.return_value = {**house.store.get_settings.return_value, "compressor_groups": [group]}
+    manager = house.coordinator._compressor_manager
+    manager.load_groups([group])
+    if block == "conflict":
+        manager.conflicting_modes = lambda eid, **_kw: frozenset({"cool", "dry", "fan_only"})
+    else:
+        manager.check_must_stay_active = lambda _eid: True
+    await house.cycle()
+    assert not house.coordinator.shared_devices_live()[0]["circulating"]
+    assert house.states[FURNACE].state != "fan_only"
+
+
+async def test_no_air_over_a_coil_still_wet_from_drying(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, _airy(), kitchen=24.0, bedroom=20.0)
+    house.coordinator._shared._dried_at[FURNACE] = house.now - 60
+    await house.cycle()
+    assert house.states[FURNACE].state != "fan_only"
+
+
+@pytest.mark.parametrize(
+    ("heat", "cool", "rests"),
+    [(17.0, 24.0, True), (18.0, None, True), (20.5, 24.0, False), (21.0, None, False), (None, 27.0, True)],
+)
+def test_a_room_rests_near_its_eco_target(heat, cool, rests):
+    from custom_components.roommind.managers.shared_device_controller import _rests
+
+    config = {"comfort_heat": 21.0, "eco_heat": 17.0, "comfort_cool": 24.0, "eco_cool": 24.0 if heat else 27.0}
+    assert _rests(config, heat, cool) is rests
+
+
+async def test_unloading_stops_the_fan(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, _airy(), kitchen=24.0, bedroom=20.0)
+    await house.cycle()
+    await house.coordinator.async_release_shared()
+    assert house.states[FURNACE].state == "off"
+
+
+async def test_the_fan_is_quiet_at_night_next_to_an_eco_bedroom(hass, mock_config_entry):
+    rooms = _airy()
+    rooms.append(room("office", devices=[device(circulate=True)]))
+    rooms[1].update(ECO)
+    house = House(hass, mock_config_entry, rooms, kitchen=25.0, bedroom=19.0, office=20.0)
+    for hour, state in ((23, "off"), (12, "fan_only")):
+        with patch(
+            "custom_components.roommind.managers.shared_device_controller.dt_util.now",
+            return_value=SimpleNamespace(hour=hour),
+        ):
+            await house.cycle()
+        assert house.states[FURNACE].state == state
