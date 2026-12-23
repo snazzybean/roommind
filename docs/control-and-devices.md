@@ -293,7 +293,7 @@ Drying time, the minimum cooling time before a run is worth it, an optional drai
 
 ### Relation to `When idle`
 
-If a drain delay is configured, a run normally holds the device off first so condensate can drain, then switches to the fan. With `When idle` set to `Setback` the device is never actually off, so the drain step is skipped and the run starts directly in the fan phase.
+If a drain delay is configured, a run normally holds the device off first so condensate can drain, then switches to the fan. With `When idle` set to `Setback` the device is never actually off, so the drain step is skipped and the run starts directly in the fan phase. Once the run is over, the device goes back to the heat or cool mode it was in, and the setback continues.
 
 ### Relation to an explicit shutdown
 

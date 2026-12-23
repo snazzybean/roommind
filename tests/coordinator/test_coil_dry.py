@@ -426,6 +426,32 @@ async def test_coil_dry_device_excluded_from_async_apply(hass, mock_config_entry
 
 
 @pytest.mark.asyncio
+async def test_setback_device_is_back_in_cool_after_the_run(hass, mock_config_entry, frozen_time):
+    """A setback unit is not switched off because the run left it in fan_only (#685)."""
+    device = {**AC_ROOM["devices"][0], "idle_action": "setback", "setback_offset": 0, "setpoint_mode": "direct"}
+    _setup(hass, {"living_room": {**AC_ROOM, "devices": [device]}}, dict(COIL_DRY_SETTINGS))
+    coordinator = _create_coordinator(hass, mock_config_entry)
+
+    def sent() -> list[tuple]:
+        return [(c.args[1], c.args[2]) for c in hass.services.async_call.call_args_list if c.args[0] == "climate"]
+
+    await _run_cycle(coordinator, COOLING_TEMP)
+    frozen_time[0] += COOLING_RUN_SECONDS
+    rs = await _run_cycle(coordinator, IDLE_TEMP)
+    assert rs["coil_dry_phase"] == "blow"
+
+    frozen_time[0] += 20 * 60 + 1
+    hass.services.async_call.reset_mock()
+    rs = await _run_cycle(coordinator, IDLE_TEMP, state="fan_only")
+    assert rs["coil_dry_active"] is False
+    assert sent() == [("set_hvac_mode", {"entity_id": AC_EID, "hvac_mode": "cool"})]
+
+    hass.services.async_call.reset_mock()
+    await _run_cycle(coordinator, IDLE_TEMP, state="cool")
+    assert sent() == [("set_temperature", {"entity_id": AC_EID, "temperature": 24.0})]
+
+
+@pytest.mark.asyncio
 async def test_force_off_lets_a_fan_only_device_run_the_ritual(hass, mock_config_entry, frozen_time):
     """The hook must forward force_off, not a hardcoded False.
 
