@@ -118,7 +118,7 @@ from .managers.compressor_group_manager import (
 from .managers.cover_orchestrator import CoverOrchestrator, CoverResult
 from .managers.device_setpoint_tracker import DeviceSetpointTracker
 from .managers.ekf_training_manager import EkfTrainingManager
-from .managers.head_offset_tracker import HeadOffsetTracker
+from .managers.head_offset_tracker import HeadOffsetTracker, shared_offset_key
 from .managers.heat_source_orchestrator import HeatSourcePlan, evaluate_heat_sources
 from .managers.humidity_manager import (
     HUMIDITY_HIGH,
@@ -138,11 +138,19 @@ from .managers.residual_heat_tracker import (
     ResidualHeatTracker,
 )
 from .managers.room_fan_manager import RoomFanTracker, room_fan_claims
+from .managers.shared_device_arbiter import (
+    ABSTAIN_OFF,
+    ABSTAIN_PENDING,
+    ABSTAIN_WINDOW,
+    SharedDecision,
+    device_drivers,
+)
+from .managers.shared_device_controller import RoomShare, SharedDeviceController, SharedOutcome, room_vote
 from .managers.solar_sensor_manager import RoomSolar, SolarSensorManager
 from .managers.valve_manager import ValveManager
 from .managers.weather_manager import WeatherManager
 from .managers.window_manager import WindowManager
-from .utils.area_utils import REST_SWITCHED_OFF, rooms_with_area
+from .utils.area_utils import REST_SWITCHED_OFF, entity_area_id, rooms_with_area
 from .utils.device_utils import (
     build_rooms_devices_map,
     configured_valves,
@@ -151,11 +159,13 @@ from .utils.device_utils import (
     get_coil_dry_config,
     get_direct_setpoint_eids,
     get_max_boosts,
+    get_room_heating_system_type,
     get_setpoint_offset,
     get_setpoint_offsets,
     get_trv_eids,
     get_valve_entities,
     room_contributes_to_group,
+    shared_device_entry,
 )
 from .utils.history_store import HistoryStore
 from .utils.presence_utils import PRESENCE_AWAY, PRESENCE_HOME, is_room_vacant, presence_state
@@ -362,6 +372,10 @@ def _orchestrated_training_power(heat_source_plan: HeatSourcePlan) -> float:
     return sum(active) / len(active) if active else 0.0
 
 
+# Marks a room without a shared device in _observe_and_train(): it gets what it commands
+_OWN_MODE = object()
+
+
 class RoomMindCoordinator(DataUpdateCoordinator):
     """Central coordinator for RoomMind room data and state."""
 
@@ -434,6 +448,24 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._coil_dry_manager = AcCoilDryManager(hass)
         # ACs in dry while a room is too humid and needs neither heating nor cooling (#440)
         self._ac_dry = AcDryManager(hass)
+        # Devices several rooms control (#276): which rooms drive each device this cycle, their shares of
+        # the shared ones, and what the shared devices brought each room last cycle
+        self._drivers: dict[str, list[str]] = {}
+        self._shared_shares: dict[str, RoomShare] = {}
+        self._delivered_modes: dict[str, str] = {}
+        # The room each shared device hangs in, None when that room does not drive it; and what was
+        # changed on it since the last cycle, read once for all its rooms (#259)
+        self._shared_homes: dict[str, str | None] = {}
+        self._shared_changes: dict[str, tuple[str | None, dict[str, tuple[float, float]]]] = {}
+        self._shared = SharedDeviceController(
+            hass,
+            compressor=self._compressor_manager,
+            head_offsets=self._head_offsets,
+            held_by_group=self._held_by_uniform_group,
+            make_controller=self._make_shared_controller,
+            dry_coil=self._async_dry_shared_coil,
+            dry_air=self._async_dry_shared_air,
+        )
         # Heat source orchestration state (per room)
         self._heat_source_states: dict[str, str] = {}
         # Track which rooms already have entity platform entities registered
@@ -599,6 +631,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         await self._async_switch_resting_rooms_off(stored_rooms, rooms, settings)
         await self._async_switch_deleted_rooms_off(settings)
+        rooms = self._assign_shared_devices(rooms, settings)
         for area_id, room in rooms.items():
             # Live, not this cycle's snapshot: an area or room deleted while the cycle awaited another room
             if not rooms_with_area(self.hass, {area_id: room}) or store.get_room(area_id) is None:
@@ -612,6 +645,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 continue
             room_states[area_id] = room_state
 
+        await self._async_control_shared_devices(room_states, settings)
         await self._async_reconcile_ventilation(settings, room_states)
         await self._async_reconcile_humidity_devices(settings, room_states)
         await self._async_reconcile_room_fans(settings, room_states)
@@ -760,7 +794,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._valve_manager.actuation_dirty = False
 
         # Against every stored room: a resting room keeps what it learned (#494)
-        self._head_offsets.prune(set(build_rooms_devices_map(stored_rooms)))
+        self._head_offsets.prune(
+            set(build_rooms_devices_map(stored_rooms))
+            | {shared_offset_key(eid, a) for a, r in stored_rooms.items() for eid in get_all_entity_ids(r["devices"])}
+        )
         self._mold_manager.prune(set(stored_rooms))
         if self._mold_manager.dirty:
             await store.async_save_settings({"mold_notify_state": self._mold_manager.get_state()})
@@ -1036,6 +1073,283 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return
         await store.async_update_room(area_id, dict(_OVERRIDE_CLEARED))
 
+    # ------------------------------------------------------------------
+    # Devices serving several rooms (#276)
+    # ------------------------------------------------------------------
+
+    def _assign_shared_devices(self, rooms: dict[str, dict], settings: dict) -> dict[str, dict]:
+        """Note which rooms drive which device; every room of a shared one sees the same device settings.
+
+        Those of the room the device hangs in, else of the first room: with one entry per room a
+        setpoint mode or idle action would change with the room that happens to lead.
+        """
+        self._shared_shares.clear()
+        self._shared_homes.clear()
+        self._shared_changes.clear()
+        self._drivers = device_drivers(rooms) if settings.get("climate_control_active", True) else {}
+        shared = {eid: areas for eid, areas in self._drivers.items() if len(areas) > 1}
+        self._shared.prune(set(shared))
+        if not shared:
+            return rooms
+        entries: dict[str, dict] = {}
+        for eid, areas in shared.items():
+            home = entity_area_id(self.hass, eid)
+            self._shared_homes[eid] = home if home in areas else None
+            source = rooms[home if home in areas else areas[0]]
+            entries[eid] = next(d for d in source["devices"] if d.get("entity_id") == eid)
+        result: dict[str, dict] = {}
+        for area_id, room in rooms.items():
+            devices = [shared_device_entry(d, entries.get(d.get("entity_id", ""))) for d in room.get("devices", [])]
+            result[area_id] = (
+                room
+                if devices == room.get("devices", [])
+                else {**room, "devices": devices, "heating_system_type": get_room_heating_system_type(devices)}
+            )
+        return result
+
+    def _shared_eids(self, area_id: str, room: dict) -> frozenset[str]:
+        """The room's devices that other rooms control as well."""
+        return frozenset(
+            eid
+            for eid in get_all_entity_ids(room.get("devices", []))
+            if len(areas := self._drivers.get(eid, [])) > 1 and area_id in areas
+        )
+
+    def _driven_elsewhere(self, area_id: str, room: dict) -> frozenset[str]:
+        """Devices this room only watches while another room controls them."""
+        return frozenset(
+            eid
+            for eid in get_all_entity_ids(room.get("devices", []))
+            if (areas := self._drivers.get(eid)) and area_id not in areas
+        )
+
+    @staticmethod
+    def _without_devices(room: dict, eids: frozenset[str]) -> dict:
+        if not eids:
+            return room
+        return {**room, "devices": [d for d in room.get("devices", []) if d.get("entity_id") not in eids]}
+
+    def _shared_coil_drying(self, eids: frozenset[str]) -> bool:
+        return any(o.coil_dry.skip_ekf_training for eid in eids if (o := self._shared.outcomes.get(eid)))
+
+    def _shared_air_drying(self, eids: frozenset[str], delivered_mode: str) -> bool:
+        return any(
+            o.ac_dry.active or (o.ac_dry.settling and delivered_mode == MODE_IDLE)
+            for eid in eids
+            if (o := self._shared.outcomes.get(eid))
+        )
+
+    def _make_shared_controller(self, device_room: dict, settings: dict, **kwargs: Any) -> MPCController:
+        return MPCController(
+            self.hass,
+            device_room,
+            model_manager=self._model_manager,
+            outdoor_temp=self.outdoor_temp_effective,
+            settings=settings,
+            heating_system_type=get_room_heating_system_type(device_room["devices"]),
+            device_setpoints=self.device_setpoints,
+            **kwargs,
+        )
+
+    async def _async_dry_shared_coil(
+        self,
+        eid: str,
+        device_room: dict,
+        settings: dict,
+        decision: SharedDecision,
+        *,
+        forced_on: set[str],
+        conflicts: frozenset[str],
+        exclude: set[str],
+    ) -> CoilDryRoomResult:
+        """Coil drying once for the device, not once per room: an idle room would end the others' run."""
+        held_off = {
+            e
+            for share in self._shared_shares.values()
+            if decision.force_off and eid in share.votes
+            for e in _held_off_acs(share.room)
+        }
+        return await self._coil_dry_manager.async_process_room(
+            area_id=eid,
+            room=device_room,
+            settings=settings,
+            mode=decision.mode,
+            commandable=True,
+            compressor_forced_on=forced_on,
+            compressor_forced_off=set(),
+            exclude_eids=exclude | held_off,
+            force_off=decision.force_off,
+            can_activate=self._compressor_manager.check_can_activate,
+            group_conflicts={eid: conflicts} if conflicts else {},
+            drying_eids={eid} if self._ac_dry.is_running(eid) else set(),
+        )
+
+    async def _async_dry_shared_air(
+        self,
+        eid: str,
+        device: dict,
+        voting: list[RoomShare],
+        settings: dict,
+        decision: SharedDecision,
+        *,
+        forced_on: set[str],
+        blocked: set[str],
+    ) -> AcDryRoomResult:
+        """Dry for the most humid room, down to the point where the first of all rooms gets too cool."""
+        shares = voting or [s for s in self._shared_shares.values() if eid in s.votes]
+        if not shares:
+            return AcDryRoomResult()
+        humid = next((s for s in shares if s.too_humid and s.room.get("ac_dry_enabled", True)), None)
+        # Dry enough now: the room the run began for says when it may end
+        limited = [s for s in shares if s.room.get("humidity_max") and s.room.get("ac_dry_enabled", True)]
+        began = next((s for s in shares if s.area_id == self._shared.dry_lead.get(eid)), None)
+        lead = humid or began or (limited or shares)[0]
+        if humid is not None:
+            self._shared.dry_lead[eid] = humid.area_id
+        margins = []
+        for share in shares:
+            heat = share.controller.direct_target(MODE_HEATING, share.targets.heat) if share.targets.heat else None
+            stop = dry_stop_temp(heat, share.targets.cool, share.room.get("climate_mode", "auto"))
+            if share.temp is not None and stop is not None:
+                margins.append((share.temp - stop, share.temp, stop))
+        coolest = min(margins, default=None)
+        return await self._async_process_ac_dry(
+            eid,
+            {**lead.room, "devices": [device]},
+            settings,
+            lead.controller,
+            lead.targets,
+            mode=decision.mode,
+            too_humid=humid is not None,
+            has_external_sensor=lead.has_sensor,
+            climate_active=True,
+            waiting_for_data=False,
+            window_open=decision.window_open,
+            force_off=decision.force_off,
+            current_temp=coolest[1] if coolest else None,
+            compressor_forced_on=forced_on,
+            blocked_eids=blocked,
+            stop_temp=coolest[2] if coolest else None,
+        )
+
+    async def _async_control_shared_devices(self, room_states: dict[str, dict], settings: dict) -> None:
+        """One command per shared device from what all its rooms want, then the rooms' states follow it."""
+        store = self.hass.data[DOMAIN]["store"]
+        for eid, areas in self._drivers.items():
+            if len(areas) < 2:
+                continue
+            shares = [s for a in areas if a in room_states and (s := self._shared_shares.get(a)) and eid in s.votes]
+            missing = [a for a in areas if a not in room_states and store.get_room(a) is not None]
+            cycling = self._valve_manager.is_entity_cycling(eid)
+            try:
+                outcome = await self._shared.async_run(
+                    eid,
+                    shares,
+                    missing,
+                    settings,
+                    outdoor_heating_max=_heating_max(settings),
+                    startup_ts=self._startup_ts,
+                    starting_up=time.monotonic() - self._startup_ts < MAX_SENSOR_STALENESS,
+                    exclude=cycling,
+                )
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Shared device '%s': control failed, skipping", eid)
+                continue
+            if outcome is None:
+                continue
+            try:
+                self._follow_shared_device(eid, shares, outcome, room_states)
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Shared device '%s': room states not updated", eid)
+
+    def _follow_shared_device(
+        self, eid: str, shares: list[RoomShare], outcome: SharedOutcome, room_states: dict[str, dict]
+    ) -> None:
+        if outcome.decision.mode == MODE_HEATING and eid not in {
+            e for s in shares for e in s.room.get("valve_protection_exclude", [])
+        }:
+            self._valve_manager.record_heating([e for e in [eid] if e in get_trv_eids(shares[0].room["devices"])])
+        for share in shares:
+            self._show_shared_device(room_states[share.area_id], share, eid, outcome)
+
+    def _show_shared_device(self, rs: dict, share: RoomShare, eid: str, outcome: SharedOutcome) -> None:
+        """Bring a room's live state in line with what its shared device does."""
+        vote = share.votes[eid]
+        decision = outcome.decision
+        only_shared = all(e in share.votes for e in get_all_entity_ids(share.room.get("devices", [])))
+        served = decision.mode != MODE_IDLE and (vote.mode == decision.mode or decision.lead == share.area_id)
+        if not served:
+            rs.setdefault("shared_idle_devices", []).append(eid)
+        if only_shared:
+            rs["commanded_mode"] = decision.mode if served else MODE_IDLE
+        if share.has_sensor and (only_shared or rs["mode"] == MODE_IDLE):
+            rs["mode"] = outcome.running
+            power = decision.power_fraction if decision.mode != MODE_IDLE else MIN_POWER_FRACTION
+            rs["heating_power"] = round(power * 100) if outcome.running != MODE_IDLE else 0
+            rs["device_setpoint"] = self._shown_setpoint(eid) if outcome.running != MODE_IDLE else None
+        if rs.get("preheat") and decision.mode != rs["preheat"]["mode"]:
+            rs["preheat"] = None
+        if outcome.protection is not None and not rs["compressor_protection_active"] and vote.abstain is None:
+            rs["compressor_protection_active"] = True
+            rs["compressor_protection_reason"], rs["compressor_protection_until"] = outcome.protection
+        if outcome.wanted is not None and vote.mode == outcome.wanted:
+            # Held by its group's common mode: the wish still counts for turning the group (#533)
+            rs["group_wanted_mode"] = outcome.wanted
+            wanted = "heat" if outcome.wanted == MODE_HEATING else "cool"
+            running = self._compressor_manager.group_mode(eid, resting=False)
+            rs["uniform_group_mode"] = None if running == wanted else running
+        if outcome.setback is not None and rs.get("setback") is None:
+            rs["setback"] = outcome.setback
+        if outcome.coil_dry.active:
+            rs["coil_dry_active"] = True
+            rs["coil_dry_phase"] = outcome.coil_dry.phase
+            rs["coil_dry_until"] = outcome.coil_dry.until
+            rs["coil_dry_entities"] = sorted({*rs["coil_dry_entities"], eid})
+        if outcome.ac_dry.active:
+            rs["ac_dry_active"] = True
+            rs["ac_dry_entities"] = sorted({*rs["ac_dry_entities"], eid})
+
+    def previous_delivered_mode(self, area_id: str) -> str:
+        """What the room got last cycle: from its shared device, else its own mode."""
+        return self._delivered_modes.get(area_id) or self._previous_modes.get(area_id, MODE_IDLE)
+
+    def shared_devices_live(self) -> list[dict[str, Any]]:
+        """The devices serving several rooms: what they do, for whom, and what every room wants (#276)."""
+        return [
+            {
+                "entity_id": eid,
+                "mode": outcome.running,
+                "reason": outcome.decision.reason,
+                "lead": outcome.lead,
+                "blocker": outcome.decision.blocker,
+                "rooms": [
+                    {
+                        "area_id": vote.area_id,
+                        "mode": vote.mode,
+                        "abstain": vote.abstain,
+                        "temp": vote.temp,
+                        "heat_target": vote.heat_target,
+                        "cool_target": vote.cool_target,
+                    }
+                    for vote in outcome.votes
+                ],
+            }
+            for eid, outcome in sorted(self._shared.outcomes.items())
+        ]
+
+    def _shown_setpoint(self, eid: str) -> float | None:
+        """The setpoint a device shows for the side it works on (°C)."""
+        state = self.hass.states.get(eid)
+        if state is None:
+            return None
+        side = "target_temp_low" if self._shared.arbiter.mode(eid) == MODE_HEATING else "target_temp_high"
+        value = state.attributes.get("temperature")
+        value = state.attributes.get(side) if value is None else value
+        try:
+            return round(ha_temp_to_celsius(self.hass, float(value)), 1) if value is not None else None
+        except (TypeError, ValueError):
+            return None
+
     async def _async_adopt_device_setpoints(self, room: dict, settings: dict) -> dict:
         """Take a change made on a device over until the schedule changes next (#259, #637).
 
@@ -1062,19 +1376,27 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if state is None or state.state in ("unavailable", "unknown"):
                 self.device_setpoints.forget_readings(eid)
                 continue
-            switch = self.device_setpoints.observe_mode(eid, state.state, _changed_age(state))
+            shared = eid in self._shared_homes
+            if shared and eid in self._shared_changes:
+                switch, changes = self._shared_changes[eid]
+            else:
+                switch = self.device_setpoints.observe_mode(eid, state.state, _changed_age(state))
+                changes = self.device_setpoints.observe(
+                    eid,
+                    state.state,
+                    state.attributes,
+                    *self._setpoint_tolerances(state),
+                    narrower_range=device.get("type") == "ac",
+                )
+                if shared:
+                    self._shared_changes[eid] = (switch, changes)
             if switch == "off" and device.get("type") == "ac":
                 switched_off.append(eid)
             elif switch == "on":
                 switched_on.append(eid)
             running = running or state.state != "off"
-            changes = self.device_setpoints.observe(
-                eid,
-                state.state,
-                state.attributes,
-                *self._setpoint_tolerances(state),
-                narrower_range=device.get("type") == "ac",
-            )
+            if shared and not self._takes_shared_setpoint(eid, area_id):
+                continue
             if state.state == "dry" and self._ac_dry.is_running(eid):
                 # RoomMind's dry runs to its stop point: the remote moves how far it dries, not the room band
                 continue
@@ -1138,6 +1460,14 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         await store.async_update_room(area_id, override)
         self.clear_override_seed(area_id)
         return {**room, **override}
+
+    def _takes_shared_setpoint(self, eid: str, area_id: str) -> bool:
+        """Whether a setpoint turned on a shared device means this room: the one it hangs in, if that follows it."""
+        home = self._shared_homes.get(eid)
+        if home is None or home == area_id:
+            return True
+        room = self.hass.data[DOMAIN]["store"].get_room(home) or {}
+        return not room.get("follow_device_setpoint", False)
 
     def _offset_taken(self, room: dict, state: Any, side: str, before: float, offset: float, tolerance: float) -> float:
         """The offset (°C) that was in effect on the setpoint *before* the turn (#543).
@@ -1247,13 +1577,17 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 **_NO_HUMIDITY_CONTROL,
             }
 
+        # Devices this room shares with others get their command after all rooms (#276)
+        shared_eids = self._shared_eids(area_id, room)
+        own_room = self._without_devices(room, shared_eids | self._driven_elsewhere(area_id, room))
+
         air_quality = self._evaluate_air_quality(area_id, room)
         humidity_control = self._evaluate_humidity(
             area_id, room, current_temp, current_humidity, settings.get("climate_control_active", True)
         )
 
         if has_external_sensor:
-            self._observe_head_offsets(room, current_temp_raw)
+            self._observe_head_offsets(room, current_temp_raw, shared_eids)
 
         # --- Mold risk calculation ---
         (
@@ -1369,10 +1703,20 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             and self._previous_modes.get(area_id, MODE_IDLE) == MODE_IDLE
         ):
             seeded = infer_running_mode(
-                self.hass, room, before=self._startup_ts, outdoor_heating_max=_heating_max(settings)
+                self.hass, own_room, before=self._startup_ts, outdoor_heating_max=_heating_max(settings)
             )
             # A device without a usable state yet (Zigbee after a restart): ask again in
             # the next cycle, within the startup grace period of the temperature sensors.
+            if shared_eids and seeded == MODE_IDLE and current_temp is not None:
+                # The shared device runs and this room still needs it: within the start hysteresis
+                # it would vote idle and end the run
+                shared_run = infer_running_mode(
+                    self.hass, room, before=self._startup_ts, outdoor_heating_max=_heating_max(settings)
+                )
+                if (shared_run == MODE_HEATING and targets.heat is not None and current_temp < targets.heat) or (
+                    shared_run == MODE_COOLING and targets.cool is not None and current_temp > targets.cool
+                ):
+                    seeded = shared_run
             seed_pending = seeded is None and time.monotonic() - self._startup_ts < MAX_SENSOR_STALENESS
             if seeded not in (None, MODE_IDLE):
                 self._previous_modes[area_id] = seeded
@@ -1388,21 +1732,22 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         residual_scale = self._model_manager.get_residual_scale(area_id) if radiator else 1.0
         # Learned afterglow decay time (radiators); None uses the profile's
         residual_tau_learned = self._model_manager.get_residual_tau(area_id) if radiator else None
+        # What the room got last cycle: its own mode, unless a shared device brings the heat
+        previous_mode = self._previous_modes.get(area_id, MODE_IDLE)
+        if shared_eids:
+            previous_mode = self._delivered_modes.get(area_id, MODE_IDLE)
+        else:
+            self._delivered_modes.pop(area_id, None)
         q_residual = self._residual_tracker.get_q_residual(
             area_id,
             system_type,
-            self._previous_modes.get(area_id, MODE_IDLE),
+            previous_mode,
             residual_scale,
             residual_tau_learned,
         )
         # Heating run in progress: the controller weighs the heat it would leave if it stopped now
-        heat_run = (
-            self._residual_tracker.get_run_state(area_id, self._previous_modes.get(area_id, MODE_IDLE))
-            if radiator
-            else None
-        )
+        heat_run = self._residual_tracker.get_run_state(area_id, previous_mode) if radiator else None
         q_rebound = self._rebound_tracker.get_charge(area_id)
-        previous_mode = self._previous_modes.get(area_id, MODE_IDLE)
         planning_temp = None
         if radiator and current_temp is not None:
             self._afterglow_reading.observe(area_id, current_temp)
@@ -1474,7 +1819,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if radiator:
             if mode == MODE_HEATING:
                 self._afterglow_reading.clear(area_id)
-            elif previous_mode == MODE_HEATING and controller.last_plan is not None and current_temp is not None:
+            elif (
+                previous_mode == MODE_HEATING
+                and controller.last_plan is not None
+                and current_temp is not None
+                and not shared_eids
+            ):
                 self._afterglow_reading.note_stop(
                     area_id, current_temp, controller.last_plan.temperatures, controller.last_plan.dt_minutes
                 )
@@ -1597,7 +1947,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             and not ac_heating_excluded(room, outdoor_heating_max=_heating_max(settings))
         ):
             heat_source_plan = evaluate_heat_sources(
-                room_config=room,
+                # A shared AC the other rooms keep off cannot be the source, the radiators heat then
+                room_config=self._without_devices(room, frozenset(self._shared.held_back(shared_eids))),
                 mode=mode,
                 power_fraction=power_fraction,
                 current_temp=current_temp,
@@ -1620,8 +1971,46 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             # so re-enabling starts fresh.
             self._heat_source_states.pop(area_id, None)
 
-        # Compressor group constraints
-        all_device_eids = get_all_entity_ids(room.get("devices", []))
+        if shared_eids:
+            heating_excluded = ac_heating_excluded(room, outdoor_heating_max=_heating_max(settings))
+            abstain = (
+                ABSTAIN_PENDING
+                if waiting_for_data
+                else ABSTAIN_WINDOW
+                if window_open
+                else ABSTAIN_OFF
+                if force_off
+                else None
+            )
+            self._shared_shares[area_id] = RoomShare(
+                area_id=area_id,
+                room=room,
+                controller=controller,
+                targets=targets,
+                temp=current_temp,
+                votes={
+                    eid: room_vote(
+                        eid,
+                        room=room,
+                        controller=controller,
+                        mode=mode,
+                        power_fraction=power_fraction,
+                        temp=current_temp,
+                        targets=targets,
+                        has_sensor=has_external_sensor,
+                        plan=heat_source_plan,
+                        sitting_out=heating_excluded and eid in get_ac_eids(room.get("devices", [])),
+                        abstain=abstain,
+                        can_cool=self._shared.can_cool(eid),
+                    )
+                    for eid in sorted(shared_eids)
+                },
+                too_humid=humidity_control["humidity_high"],
+                has_sensor=has_external_sensor,
+            )
+
+        # Compressor group constraints, for the devices only this room drives
+        all_device_eids = get_all_entity_ids(own_room.get("devices", []))
         compressor_forced_on: set[str] = set()
         compressor_forced_off: set[str] = set()
         compressor_protection_reason: str | None = None
@@ -1713,7 +2102,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             # transition when all cooling-capable devices are blocked.  In heating
             # mode both TRVs and ACs can contribute, so the full device set applies.
             _mode_relevant_eids = (
-                set(get_ac_eids(room.get("devices", [])))
+                set(get_ac_eids(own_room.get("devices", [])))
                 if mode == MODE_COOLING
                 else set(all_device_eids) - sitting_out
             )
@@ -1735,11 +2124,20 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             and has_external_sensor
             and mode in (MODE_HEATING, MODE_COOLING)
             and self._compressor_manager.supply_withheld(
-                self._delivering_eids(room, mode, heat_source_plan, _heating_max(settings)),
+                [
+                    eid
+                    for eid in self._delivering_eids(room, mode, heat_source_plan, _heating_max(settings))
+                    if eid not in shared_eids
+                ],
                 "heat" if mode == MODE_HEATING else "cool",
             )
         )
         delivered_mode = MODE_IDLE if supply_withheld else mode
+        shared_mode = self._shared.delivered(shared_eids) if shared_eids else None
+        if shared_eids:
+            if delivered_mode == MODE_IDLE or not own_room["devices"]:
+                delivered_mode = shared_mode or MODE_IDLE
+            self._delivered_modes[area_id] = delivered_mode
 
         # --- Residual heat transition tracking ---
         # After compressor constraints may have changed mode to IDLE.
@@ -1790,12 +2188,20 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             # A radiator's stored heat follows how long it ran, not the commanded pf: a TRV
             # with a boosted setpoint opens fully from a low pf on, and many never report
             # hvac_action. Its runs count at full power; the learned scale covers the rest.
-            residual_pf = 0.0 if supply_withheld else 1.0 if radiator and mode == MODE_HEATING else power_fraction
+            residual_pf = (
+                (1.0 if delivered_mode != MODE_IDLE else 0.0)
+                if shared_eids
+                else 0.0
+                if supply_withheld
+                else 1.0
+                if radiator and mode == MODE_HEATING
+                else power_fraction
+            )
             self._residual_tracker.update(
                 area_id,
                 delivered_mode,
                 residual_pf,
-                MODE_IDLE if area_id in self._supply_withheld_rooms else self._previous_modes.get(area_id, MODE_IDLE),
+                previous_mode if shared_eids or area_id not in self._supply_withheld_rooms else MODE_IDLE,
                 q_residual=q_residual,
             )
 
@@ -1813,7 +2219,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # it can end phases and hold the pending fan restore.
         coil_dry = await self._coil_dry_manager.async_process_room(
             area_id=area_id,
-            room=room,
+            room=own_room,
             settings=settings,
             mode=mode,
             commandable=climate_active and not waiting_for_data,
@@ -1828,7 +2234,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         )
         ac_dry = await self._async_process_ac_dry(
             area_id,
-            room,
+            own_room,
             settings,
             controller,
             targets,
@@ -1861,10 +2267,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             mode = MODE_IDLE
             power_fraction = 0.0
             if switch_off:
-                await self._async_switch_devices_off(area_id, room.get("devices", []), targets)
+                await self._async_switch_devices_off(area_id, own_room.get("devices", []), targets)
             # The room target would make a TRV switched off or to min_temp heat on by itself
             await self._async_release_valves(
-                area_id, room.get("devices", []), hand_back=area_id not in self._rooms_switched_off
+                area_id, own_room.get("devices", []), hand_back=area_id not in self._rooms_switched_off
             )
         elif waiting_for_data:
             mode = MODE_IDLE
@@ -1893,6 +2299,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     compressor_group_modes=compressor_group_modes or None,
                     force_off=force_off,
                     window_open=window_open,
+                    shared_eids=shared_eids,
                 )
             except Exception:  # noqa: BLE001
                 _LOGGER.warning(
@@ -1961,7 +2368,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # Track valve actuation during normal heating (skip excluded entities)
         if mode == MODE_HEATING:
             excluded = set(room.get("valve_protection_exclude", []))
-            heating_eids = [eid for eid in get_trv_eids(room.get("devices", [])) if eid not in excluded]
+            heating_eids = [eid for eid in get_trv_eids(own_room.get("devices", [])) if eid not in excluded]
             self._valve_manager.record_heating(heating_eids)
 
         mpc_active = False
@@ -2011,10 +2418,18 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             has_external_sensor=has_external_sensor,
             heat_source_plan=heat_source_plan,
             climate_active=climate_active,
-            coil_dry_skip_training=coil_dry.skip_ekf_training,
+            coil_dry_skip_training=coil_dry.skip_ekf_training or self._shared_coil_drying(shared_eids),
             supply_withheld=supply_withheld,
-            ac_drying=ac_dry.active or (ac_dry.settling and mode == MODE_IDLE),
+            ac_drying=ac_dry.active
+            or (ac_dry.settling and mode == MODE_IDLE)
+            or self._shared_air_drying(shared_eids, delivered_mode),
             compressor_held=compressor_forced_on,
+            delivered_mode=(delivered_mode if own_room["devices"] or shared_mode is not None else None)
+            if shared_eids
+            else _OWN_MODE,
+            shared_power=self._shared.power(shared_eids, delivered_mode)
+            if shared_eids and (delivered_mode != mode or not own_room["devices"])
+            else None,
         )
 
         room_state = self._build_room_state_dict(
@@ -2175,8 +2590,13 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         supply_withheld: bool = False,
         ac_drying: bool = False,
         compressor_held: set[str] | None = None,
+        delivered_mode: Any = _OWN_MODE,
+        shared_power: float | None = None,
     ) -> tuple[str, float]:
         """Observe device state, train EKF, compute display mode.
+
+        ``delivered_mode``: what a room with a shared device really gets (#276), None when unknown;
+        ``shared_power``: the power that device was told, not the one this room wished for.
 
         Returns (display_mode, display_pf).
         """
@@ -2228,6 +2648,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 # heating).
                 if heat_source_plan is not None and heat_source_plan.commands:
                     ekf_pf = _orchestrated_training_power(heat_source_plan)
+                if delivered_mode is not _OWN_MODE and shared_power is not None:
+                    ekf_mode = delivered_mode
+                    ekf_pf = 0.0 if delivered_mode in (None, MODE_IDLE) else shared_power
             else:
                 # Managed Mode: device self-regulates, use observed/inferred
                 # state to avoid training "always heating" (#69).
@@ -2703,11 +3126,14 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         return None
 
-    def _observe_head_offsets(self, room: dict, room_temp: float | None) -> None:
+    def _observe_head_offsets(
+        self, room: dict, room_temp: float | None, shared_eids: frozenset[str] = frozenset()
+    ) -> None:
         """Feed each AC's own reading against a fresh room reading into the offset tracker."""
         now = time.time()
-        for eid in get_ac_eids(room.get("devices", [])):
-            state = self.hass.states.get(eid)
+        for device_eid in get_ac_eids(room.get("devices", [])):
+            state = self.hass.states.get(device_eid)
+            eid = shared_offset_key(device_eid, room["area_id"]) if device_eid in shared_eids else device_eid
             if state is None or state.state in ("unavailable", "unknown"):
                 self._head_offsets.observe(eid, None, None, None, now)
                 continue
@@ -3396,6 +3822,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 and self._ventilation.is_running(room.get("ventilation_entity") or "")
             )
             or bool(self._ac_dry.running_eids(area_id))
+            or any(self._ac_dry.is_running(eid) for eid in self._shared_eids(area_id, room))
         ):
             assume = HUMIDITY_HIGH
         level = self._humidity.evaluate(area_id, current_humidity, low, high, time.time(), assume=assume)
@@ -3430,6 +3857,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         current_temp: float | None,
         compressor_forced_on: set[str],
         blocked_eids: set[str],
+        stop_temp: float | None = None,
     ) -> AcDryRoomResult:
         """Run the room's ACs in dry while it is too humid and needs neither heating nor cooling (#440).
 
@@ -3476,7 +3904,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             dehumidifier_reads=dehumidifier_reads,
             waiting=waiting_for_data,
             room_temp=current_temp,
-            stop_temp=dry_stop_temp(heat, targets.cool, room.get("climate_mode", "auto")),
+            stop_temp=stop_temp
+            if stop_temp is not None
+            else dry_stop_temp(heat, targets.cool, room.get("climate_mode", "auto")),
             compressor_forced_on=compressor_forced_on,
             blocked_eids=blocked_eids,
             group_conflicts=group_conflicts,
@@ -3761,6 +4191,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # Clean up in-memory state
         self._window_manager.remove_room(area_id)
         self._previous_modes.pop(area_id, None)
+        self._delivered_modes.pop(area_id, None)
         self._override_seeded_at.pop(area_id, None)
         self._rooms_to_switch_off.discard(area_id)
         self._rooms_switched_off.discard(area_id)
@@ -3915,6 +4346,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if not rs:
                 continue
             commanded = rs.get("group_wanted_mode") or rs.get("commanded_mode", rs.get("mode", MODE_IDLE))
+            if not rs.get("group_wanted_mode") and device_eids & member_set <= set(rs.get("shared_idle_devices") or ()):
+                # Its other rooms keep the shared device from running for this one (#276)
+                commanded = MODE_IDLE
             if commanded == MODE_IDLE and member_set & set(rs.get("ac_dry_entities") or ()):
                 drying = True
             if rs.get("managed_follows_group"):
@@ -4174,7 +4608,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             sources = self._heating_sources(room, rs, heating_max) if commanded == MODE_HEATING else None
             for dev in devices:
                 eid = dev.get("entity_id", "")
-                if eid not in member_set or not room_contributes_to_group(devices, {eid}, sources):
+                if (
+                    eid not in member_set
+                    or eid in (rs.get("shared_idle_devices") or ())
+                    or not room_contributes_to_group(devices, {eid}, sources)
+                ):
                     continue
                 zone_state = self.hass.states.get(eid)
                 if zone_state and "fan_only" in (zone_state.attributes.get("hvac_modes") or []):

@@ -239,20 +239,24 @@ class Trv(SimDevice):
 
 @dataclass
 class Ufh(SimDevice):
-    """Underfloor zone: on/off room thermostat, thermal actuator, screed slab node."""
+    """Underfloor zone: on/off room thermostat, thermal actuator, screed slab node.
+
+    ``serves_rooms`` (a list): a manifold without zone valves. The one thermostat opens the
+    loops of all these rooms, each with a slab of its own.
+    """
 
     model = "ufh"
 
     def __post_init__(self) -> None:
         super().__post_init__()
         self.t_slab: float | None = None
+        self.t_slabs: dict[str, float] = {}  # served rooms besides the home room
         self.actuator = 0.0
         self.calling = False
 
     def _physics(self, dt: float, env: DeviceEnv) -> dict[str, Gains]:
         p = self.spec.params
         z = env.zone
-        area = z.params.floor_area_m2 * float(p.get("coverage", 0.9))
         if self.t_slab is None:
             self.t_slab = z.t_air
         reading = z.t_air + float(p.get("sensor_bias_k", 0.0))
@@ -266,22 +270,36 @@ class Ufh(SimDevice):
             self.calling = False
         self.actuator = approach(self.actuator, 1.0 if self.calling else 0.0, 1.0 / UFH_ACTUATOR_TRAVEL_S, dt)
         supply = env.supply_temp_c if env.supply_temp_c is not None else curve_supply_c(p, env.outdoor.temp_c, 35.0)
-        q_in = self.actuator * float(p.get("flow_w_per_m2k", 8)) * area * max(0.0, supply - self.t_slab)
-        q_up = float(p.get("h_slab_air_w_per_m2k", 10.8)) * area * (self.t_slab - z.t_air)
-        q_down = float(p.get("h_slab_ground_w_per_m2k", 0.5)) * area * (self.t_slab - GROUND_TEMP_C)
-        cap = float(p.get("slab_capacity_kj_k_per_m2", 90)) * 1000 * area
-        self.t_slab += dt * (q_in - q_up - q_down) / cap
+        self.t_slab, q_in, q_up = self._slab_step(dt, z, self.t_slab, supply)
+        gains = {self.room: _gains(q_up, float(p.get("radiant_fraction", 0.6)))}
+        for room in p.get("serves_rooms") or []:
+            zone = env.zones[room]
+            self.t_slabs[room], room_in, room_up = self._slab_step(dt, zone, self.t_slabs.get(room, zone.t_air), supply)
+            gains[room] = _gains(room_up, float(p.get("radiant_fraction", 0.6)))
+            q_in += room_in
+            q_up += room_up
         self.active = self.actuator > 0.5
         self.hvac_action = "off" if self.hvac_mode == "off" else ("heating" if self.active else "idle")
         self.water_draw_w = q_in
         self._account(dt, q_up, 0.0)
-        return {self.room: _gains(q_up, float(p.get("radiant_fraction", 0.6)))}
+        return gains
+
+    def _slab_step(self, dt: float, zone: Any, t_slab: float, supply: float) -> tuple[float, float, float]:
+        """(new slab temperature, heat from the water, heat to the room) of one room's loop."""
+        p = self.spec.params
+        area = zone.params.floor_area_m2 * float(p.get("coverage", 0.9))
+        q_in = self.actuator * float(p.get("flow_w_per_m2k", 8)) * area * max(0.0, supply - t_slab)
+        q_up = float(p.get("h_slab_air_w_per_m2k", 10.8)) * area * (t_slab - zone.t_air)
+        q_down = float(p.get("h_slab_ground_w_per_m2k", 0.5)) * area * (t_slab - GROUND_TEMP_C)
+        cap = float(p.get("slab_capacity_kj_k_per_m2", 90)) * 1000 * area
+        return t_slab + dt * (q_in - q_up - q_down) / cap, q_in, q_up
 
     def _model_state(self) -> dict[str, Any]:
-        return {"t_slab": self.t_slab, "actuator": self.actuator, "calling": self.calling}
+        return {"t_slab": self.t_slab, "t_slabs": self.t_slabs, "actuator": self.actuator, "calling": self.calling}
 
     def _restore_model_state(self, data: dict[str, Any]) -> None:
         self.t_slab = data.get("t_slab")
+        self.t_slabs = dict(data.get("t_slabs") or {})
         self.actuator = data.get("actuator", 0.0)
         self.calling = data.get("calling", False)
 

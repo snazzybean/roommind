@@ -86,6 +86,7 @@ async def test_list_rooms_empty(ws_hass, store, connection):
             "rooms_without_area": [],
             "server_time": 1_700_000_000.0,
             "outdoor_temp": None,
+            "shared_devices": [],
             "outdoor_humidity": None,
             "vacation_active": False,
             "vacation_temp": None,

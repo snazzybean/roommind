@@ -504,6 +504,8 @@ async def websocket_list_rooms(
             # Countdowns in the browser compare against this, not against the device's own clock
             "server_time": time.time(),
             "outdoor_temp": coordinator.outdoor_temp_effective if coordinator else None,
+            # Devices serving several rooms: what they do, for whom, who holds them back (#276)
+            "shared_devices": coordinator.shared_devices_live() if coordinator else [],
             "outdoor_humidity": coordinator.outdoor_humidity if coordinator else None,
             "vacation_active": vacation_active,
             "vacation_temp": settings.get("vacation_temp") if vacation_active else None,

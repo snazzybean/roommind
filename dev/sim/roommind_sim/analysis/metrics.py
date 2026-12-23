@@ -23,7 +23,9 @@ def compute_metrics(run: RunData) -> dict[str, Any]:
     return {
         "duration_h": round(duration_h, 3),
         "rooms": {area: _room_metrics(run, area) for area in run.scenario.rooms},
-        "devices": {eid: _device_metrics(run, eid, duration_h) for eid in _device_ids(run)},
+        "devices": {
+            eid: _device_metrics(run, eid, duration_h) | _shared_device_metrics(run, eid) for eid in _device_ids(run)
+        },
         "covers": {c.entity_id: _cover_metrics(run, c.entity_id, c.room) for c in _covers(run)},
         "model": _model_metrics(run),
         "appliances": {
@@ -463,6 +465,44 @@ def _air_quality_metrics(run: RunData, area: str) -> dict[str, Any]:
         "ventilation_ended_by_hand": by_hand,
         "co2_max": co2_max,
         "co2_over_1000_h": round(over_h, 2),
+    }
+
+
+def _shared_device_metrics(run: RunData, eid: str) -> dict[str, Any]:
+    """How evenly a device in several rooms' configs (#276) serves them; empty for any other device.
+
+    A room's deviation: from its heat target (heat only) or cool target (cool only), in auto
+    rooms from the band. ``worst_room_p95_k`` is the 95th percentile of the largest one,
+    ``rooms_off_target_kh`` all rooms' Kelvin hours more than ``HEAT_BAND_K`` off.
+    """
+    modes = {
+        area: room.get("climate_mode", "auto")
+        for area, room in run.rooms_config().items()
+        if area in run.scenario.rooms and eid in {d.get("entity_id") for d in room.get("devices", [])}
+    }
+    if len(modes) < 2 or not run.samples:
+        return {}
+    worst: list[float] = []
+    off_kh = 0.0
+    prev_t = run.samples[0]["t"]
+    for s in run.samples:
+        dt_h, prev_t = (s["t"] - prev_t) / 3600, s["t"]
+        observed = (run.observer_at(s["t"]) or {}).get("rooms") or {}
+        largest = 0.0
+        for area, mode in modes.items():
+            live = observed.get(area) or {}
+            heat, cool = live.get("heat_target"), live.get("cool_target")
+            t_air = s["rooms"][area]["t_air"]
+            low = cool if mode == "cool_only" else heat
+            high = heat if mode == "heat_only" else cool
+            off = max(0.0, low - t_air if low is not None else 0.0, t_air - high if high is not None else 0.0)
+            largest = max(largest, off)
+            off_kh += max(0.0, off - HEAT_BAND_K) * dt_h
+        worst.append(largest)
+    worst.sort()
+    return {
+        "worst_room_p95_k": round(worst[int(len(worst) * 0.95)], 2),
+        "rooms_off_target_kh": round(off_kh, 1),
     }
 
 

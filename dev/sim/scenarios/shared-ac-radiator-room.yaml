@@ -1,0 +1,59 @@
+name: shared-ac-radiator-room
+description: >
+  One hallway AC heats the kitchen and a bedroom that also has a radiator, with the heat source
+  choice on (#276). On mild days the choice is the AC alone; while the warm kitchen keeps it off
+  the radiator has to take over instead of leaving the bedroom cold.
+refs: [276]
+tags: [shared-device, ac, radiator]
+start: 2026-10-20T00:00
+duration: 3d
+weather: {profile: temperate}
+house:
+  building: bestand_teilsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    kueche:
+      floor_area_m2: 16
+      exterior_wall_m2: 8
+      initial: {temperature: 21.0}
+      thermal: {base_internal_w_per_m2: 18}
+      windows: [{orientation: S, area_m2: 3}]
+      devices:
+        - entity_id: climate.flur_ac
+          profile: generic_heat_cool_hp
+          heat_capacity_w: 3000
+          cool_capacity_w: 3000
+          serves_rooms: {schlafzimmer: 0.4}
+      sensors: {temperature: {entity_id: sensor.kueche_temp}}
+    schlafzimmer:
+      floor_area_m2: 16
+      exterior_wall_m2: 16
+      initial: {temperature: 19.0}
+      windows: [{orientation: N, area_m2: 2}]
+      devices:
+        - {entity_id: climate.schlafzimmer_trv, profile: generic_trv}
+      sensors: {temperature: {entity_id: sensor.schlafzimmer_temp}}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+  rooms:
+    kueche:
+      devices: [{entity_id: climate.flur_ac, type: ac}]
+      temperature_sensor: sensor.kueche_temp
+      climate_mode: heat_only
+      comfort_temp: 21.0
+      eco_temp: 18.0
+    schlafzimmer:
+      devices:
+        - {entity_id: climate.schlafzimmer_trv, type: trv, heating_system_type: radiator}
+        - {entity_id: climate.flur_ac, type: ac}
+      heat_source_orchestration: true
+      temperature_sensor: sensor.schlafzimmer_temp
+      climate_mode: auto
+      comfort_heat: 21.0
+      comfort_cool: 25.0
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  - {metric: comfort.in_band_pct, room: schlafzimmer, min: 85}
+  - {metric: device.commands_per_hour, entity_id: climate.flur_ac, max: 15}

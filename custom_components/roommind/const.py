@@ -245,6 +245,19 @@ HEAD_OFFSET_MIN_SAMPLES = 10  # Readings before the offset is applied to setpoin
 HEAD_OFFSET_MAX_K = 4.0  # Larger differences are a misplaced or broken sensor, not a bias to correct
 HEAD_OFFSET_GRID_K = 0.5  # Applied offsets are multiples of this; below a quarter of a degree nothing changes
 HEAD_OFFSET_HYSTERESIS_K = 0.375  # The applied offset moves only once the learned one is this far from it
+# One climate device for several rooms (#276), see SharedDeviceArbiter
+SHARED_BALANCE_HYSTERESIS_K = 0.3  # Between starting and stopping while one room is too cold and another too warm
+SHARED_LEAD_HYSTERESIS_K = 0.3  # Another room takes the lead only once it is this much further from its target
+SHARED_SETBACK_TOLERANCE_K = 1.0  # A room on its eco target may get this much past comfort for the others
+SHARED_MIN_RUN_S = 600  # As the rooms' own runs of fast systems (two plan blocks)
+SHARED_MAX_EXCESS_K = 1.0  # A room getting this much further past its limit ends the min run
+SHARED_MAX_EXCESS_COOL_K = 2.0  # ... while cooling: 1 K is gone in 4 min, too short a run for a compressor
+SHARED_MIN_OFF_S = 300  # Pause between two runs of the device
+SHARED_CHANGEOVER_S = 900  # Pause between heating and cooling
+SHARED_START_MARGIN_K = 1.0  # A run's setpoint starts this far past the thermostat's own reading
+SHARED_START_STEP_K = 0.5  # ... and moves on by this while the thermostat does not start
+SHARED_START_WAIT_S = 150  # Time the thermostat gets to start before the next step
+SHARED_START_MAX_MARGIN_K = 3.0
 # Comfort-weighted cost (°C² equivalent) of starting a run, for slow heating systems (UFH) only.
 # Fast systems get a start hysteresis in the controller; UFH keeps the optimizer's decisions
 # and toggled heat/idle every 30 s cycle at the target without it (#429).

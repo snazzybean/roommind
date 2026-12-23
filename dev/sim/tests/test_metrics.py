@@ -10,6 +10,7 @@ from roommind_sim.analysis.metrics import (
     _cover_metrics,
     _device_metrics,
     _room_metrics,
+    _shared_device_metrics,
     _truth_beta_device,
     _truth_beta_s,
 )
@@ -401,3 +402,27 @@ def test_truth_beta_device_counts_the_share_of_a_ducted_unit_in_another_room():
     # 1000 W x 0.6 to the living room per full label, 3.6 MJ/K -> 0.6 K/h; the kitchen keeps 0.4
     assert _truth_beta_device(run, "wohnen", 3.6e6, "heating") == pytest.approx(0.6)
     assert _truth_beta_device(run, "kueche", 3.6e6, "heating") == pytest.approx(0.4)
+
+
+def test_a_shared_device_reports_how_far_its_worst_room_is_off():
+    rooms = {
+        "kueche": {"devices": [{"entity_id": "climate.ofen", "profile": "ecobee", "serves_rooms": ["schlafen"]}]},
+        "schlafen": {},
+    }
+    scn = load_scenario_dict(scenario(rooms))
+    t0 = scn.start
+    samples = [
+        {"t": t0 + i * 3600, "rooms": {"kueche": {"t_air": 23.0}, "schlafen": {"t_air": 20.0}}} for i in range(3)
+    ]
+    live = {"heat_target": 21.0, "cool_target": 24.0}
+    observer = [{"t": t0, "rooms": {"kueche": live, "schlafen": live}}]
+
+    def config(mode: str) -> dict:
+        devices = [{"entity_id": "climate.ofen"}]
+        return {"rooms": {a: {"climate_mode": mode, "devices": devices} for a in ("kueche", "schlafen")}}
+
+    run = RunData(None, scn, samples, observer, [], t0 + 7200, config("heat_only"))  # type: ignore[arg-type]
+    assert _shared_device_metrics(run, "climate.ofen") == {"worst_room_p95_k": 2.0, "rooms_off_target_kh": 4.0}
+    run = RunData(None, scn, samples, observer, [], t0 + 7200, config("auto"))  # type: ignore[arg-type]
+    assert _shared_device_metrics(run, "climate.ofen") == {"worst_room_p95_k": 1.0, "rooms_off_target_kh": 1.0}
+    assert _shared_device_metrics(run, "climate.other") == {}

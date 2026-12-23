@@ -1,0 +1,554 @@
+"""One climate device in several rooms: one command from all their needs (#276)."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from custom_components.roommind.const import MODE_COOLING, MODE_HEATING, MODE_IDLE
+from custom_components.roommind.control import mpc_controller
+from custom_components.roommind.managers.shared_device_arbiter import SharedDecision
+
+from .conftest import SAMPLE_ROOM, _create_coordinator, _make_store_mock
+
+FURNACE = "climate.furnace"
+TRV = "climate.bedroom_trv"
+
+
+def device(eid: str = FURNACE, kind: str = "ac", **kw) -> dict:
+    return {"entity_id": eid, "type": kind, "role": "auto", "heating_system_type": "", **kw}
+
+
+def room(area: str, *, devices: list[dict] | None = None, **kw) -> dict:
+    devices = [device()] if devices is None else devices
+    return {
+        **SAMPLE_ROOM,
+        "area_id": area,
+        "devices": devices,
+        "thermostats": [d["entity_id"] for d in devices if d["type"] == "trv"],
+        "acs": [d["entity_id"] for d in devices if d["type"] == "ac"],
+        "temperature_sensor": f"sensor.{area}",
+        "humidity_sensor": "",
+        "climate_mode": "heat_only",
+        "schedules": [],
+        **kw,
+    }
+
+
+class House:
+    """States a test can change, and climate devices that take what they are sent."""
+
+    def __init__(self, hass, config_entry, rooms: list[dict], settings: dict | None = None, **temps: float) -> None:
+        self.hass = hass
+        self.now = 1_760_000_000.0
+        self.states: dict[str, SimpleNamespace] = {"sensor.outdoor_temp": self._state("5.0")}
+        for area, temp in temps.items():
+            self.temp(area, temp)
+        self.rooms = {r["area_id"]: r for r in rooms}
+        for r in rooms:
+            for d in r["devices"]:
+                self.climate(d["entity_id"])
+        self.store = _make_store_mock(self.rooms, settings={"control_mode": "bangbang", **(settings or {})})
+        self.store.get_room.side_effect = self.rooms.get
+
+        async def update_room(area_id: str, changes: dict) -> dict:
+            self.rooms[area_id] = {**self.rooms[area_id], **changes}
+            return self.rooms[area_id]
+
+        self.store.async_update_room = AsyncMock(side_effect=update_room)
+        hass.data = {"roommind": {"store": self.store}}
+        hass.states.get = MagicMock(side_effect=self.states.get)
+        hass.config.units.temperature_unit = "°C"
+        self.sent: list[tuple[str, str, dict]] = []
+        hass.services.async_call = AsyncMock(side_effect=self._call)
+        with self.clock():
+            self.coordinator = _create_coordinator(hass, config_entry)
+
+    @staticmethod
+    def _state(state: str, **attributes) -> SimpleNamespace:
+        return SimpleNamespace(state=state, attributes=attributes, last_changed=None, last_updated=None)
+
+    def temp(self, area: str, value: float) -> None:
+        self.states[f"sensor.{area}"] = self._state(str(value))
+
+    def climate(self, eid: str, state: str = "off", **attributes) -> None:
+        base = {
+            "hvac_modes": ["off", "heat", "cool", "dry", "fan_only"],
+            "min_temp": 7.0,
+            "max_temp": 33.0,
+            "target_temp_step": 0.5,
+            "temperature": 20.0,
+            "current_temperature": 21.0,
+            "hvac_action": "off" if state == "off" else "idle",
+        }
+        self.states[eid] = self._state(state, **{**base, **attributes})
+
+    async def _call(self, domain: str, service: str, data: dict, *args, **kwargs) -> None:
+        if domain != "climate":
+            return
+        eid = data["entity_id"]
+        self.sent.append((eid, service, data))
+        state = self.states[eid]
+        if "hvac_mode" in data:
+            state.state = data["hvac_mode"]
+            state.attributes["hvac_action"] = {"heat": "heating", "cool": "cooling", "dry": "drying"}.get(
+                data["hvac_mode"], "off"
+            )
+        if data.get("temperature") is not None:
+            state.attributes["temperature"] = data["temperature"]
+
+    @contextmanager
+    def clock(self):
+        with (
+            patch("time.time", side_effect=lambda: self.now),
+            patch("time.monotonic", side_effect=lambda: self.now),
+            patch(
+                "custom_components.roommind.managers.compressor_group_manager.monotonic", side_effect=lambda: self.now
+            ),
+        ):
+            yield
+
+    async def cycle(self, minutes: float = 0.5) -> dict[str, dict]:
+        """Let *minutes* pass, run one cycle, return the rooms' live states."""
+        self.now += minutes * 60
+        self.sent.clear()
+        with self.clock():
+            data = await self.coordinator._async_update_data()
+        self.coordinator.data = data
+        return data["rooms"]
+
+    def commands(self, eid: str = FURNACE) -> list[tuple[str, dict]]:
+        return [(service, data) for e, service, data in self.sent if e == eid]
+
+
+@pytest.fixture(autouse=True)
+def _fresh_device_memory():
+    mpc_controller.clear_command_cache()
+    yield
+    mpc_controller.clear_command_cache()
+
+
+async def test_one_command_from_all_rooms_instead_of_one_each(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [room("kitchen"), room("bedroom")], kitchen=21.3, bedroom=19.5)
+    rooms = await house.cycle()
+    assert house.states[FURNACE].state == "heat"
+    assert not [d for _, d in house.commands() if d.get("hvac_mode") == "off"]
+    assert rooms["kitchen"]["mode"] == rooms["bedroom"]["mode"] == MODE_HEATING
+    # Only the room it runs for asks a group's master for heat
+    assert rooms["bedroom"]["commanded_mode"] == MODE_HEATING
+    assert rooms["kitchen"]["commanded_mode"] == MODE_IDLE
+    await house.cycle()
+    assert house.commands() == []
+
+
+async def test_a_too_warm_room_holds_the_device_back(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [room("kitchen"), room("bedroom")], kitchen=23.0, bedroom=20.0)
+    rooms = await house.cycle()
+    assert house.states[FURNACE].state == "off"
+    assert rooms["bedroom"]["mode"] == MODE_IDLE
+    live = house.coordinator.shared_devices_live()[0]
+    assert (live["reason"], live["blocker"]) == ("held_back", "kitchen")
+    assert {r["area_id"]: r["mode"] for r in live["rooms"]} == {"kitchen": MODE_IDLE, "bedroom": MODE_HEATING}
+
+
+async def test_the_setpoint_keeps_a_thermostat_in_a_warm_room_running(hass, mock_config_entry):
+    direct = device(setpoint_mode="direct")
+    rooms = [room("kitchen", devices=[direct]), room("bedroom", devices=[direct])]
+    house = House(hass, mock_config_entry, rooms, kitchen=22.0, bedroom=19.0)
+    house.states[FURNACE].attributes["current_temperature"] = 23.0
+    await house.cycle()
+    assert house.states[FURNACE].attributes["temperature"] == 24.0
+    # It stands still all the same: one step further, not with every cycle
+    house.states[FURNACE].attributes["hvac_action"] = "idle"
+    await house.cycle()
+    assert house.commands() == []
+    house.states[FURNACE].attributes["hvac_action"] = "idle"
+    await house.cycle(3)
+    assert house.states[FURNACE].attributes["temperature"] == 24.5
+
+
+async def test_another_leading_room_sends_nothing_within_the_dwell(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [room("living"), room("bedroom")], living=20.0, bedroom=19.0)
+    await house.cycle()
+    house.temp("living", 18.0)
+    await house.cycle()
+    assert house.coordinator.shared_devices_live()[0]["lead"] == "living"
+    assert house.commands() == []
+
+
+async def test_a_room_with_climate_control_off_has_no_say(hass, mock_config_entry):
+    rooms = [room("kitchen"), room("bedroom", climate_control_enabled=False)]
+    house = House(hass, mock_config_entry, rooms, kitchen=21.5, bedroom=17.0)
+    await house.cycle()
+    assert house.states[FURNACE].state == "off"
+    assert house.coordinator.shared_devices_live() == []
+
+
+async def test_switching_one_room_off_leaves_the_device_to_the_other(hass, mock_config_entry):
+    rooms = [room("kitchen"), room("living"), room("bedroom")]
+    house = House(hass, mock_config_entry, rooms, kitchen=19.0, living=19.0, bedroom=19.0)
+    house.coordinator.async_request_refresh = AsyncMock()
+    await house.cycle()
+    await house.coordinator.async_turn_room_off("kitchen")
+    await house.cycle()
+    await house.coordinator.async_turn_room_off("living")
+    await house.cycle()
+    assert house.states[FURNACE].state == "heat"
+    await house.coordinator.async_turn_room_off("bedroom")
+    await house.cycle()
+    assert house.states[FURNACE].state == "off"
+
+
+async def test_an_open_window_takes_only_its_room_out(hass, mock_config_entry):
+    rooms = [room("kitchen", window_sensors=["binary_sensor.window"]), room("bedroom")]
+    house = House(hass, mock_config_entry, rooms, kitchen=17.0, bedroom=20.0)
+    house.states["binary_sensor.window"] = house._state("off")
+    await house.cycle()
+    house.states["binary_sensor.window"].state = "on"
+    live = await house.cycle()
+    assert house.states[FURNACE].state == "heat"
+    assert live["kitchen"]["window_open"] is True
+    house.temp("bedroom", 21.2)
+    await house.cycle(12)
+    assert house.states[FURNACE].state == "off"
+
+
+async def test_every_window_open_switches_the_device_off_at_once(hass, mock_config_entry):
+    rooms = [room(a, window_sensors=[f"binary_sensor.{a}"]) for a in ("kitchen", "bedroom")]
+    house = House(hass, mock_config_entry, rooms, kitchen=19.0, bedroom=19.0)
+    for a in ("kitchen", "bedroom"):
+        house.states[f"binary_sensor.{a}"] = house._state("off")
+    await house.cycle()
+    for a in ("kitchen", "bedroom"):
+        house.states[f"binary_sensor.{a}"].state = "on"
+    await house.cycle()
+    assert house.states[FURNACE].state == "off"
+
+
+async def test_a_room_whose_cycle_failed_does_not_switch_the_device_off(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [room("kitchen"), room("bedroom")], kitchen=21.2, bedroom=19.0)
+    await house.cycle()
+    process = house.coordinator._async_process_room
+
+    async def failing(room, *args):
+        if room["area_id"] == "bedroom":
+            raise RuntimeError("boom")
+        return await process(room, *args)
+
+    with patch.object(house.coordinator, "_async_process_room", side_effect=failing):
+        await house.cycle(15)
+    assert house.states[FURNACE].state == "heat"
+
+
+async def test_a_run_going_on_when_the_device_becomes_shared_is_taken_over(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [room("kitchen"), room("bedroom")], kitchen=20.95, bedroom=20.95)
+    house.climate(FURNACE, "heat", hvac_action="heating", temperature=24.0)
+    await house.cycle()
+    assert house.states[FURNACE].state == "heat"
+    assert not [c for c in house.commands() if c[1].get("hvac_mode") == "off"]
+
+
+async def test_after_a_restart_an_unavailable_device_is_waited_for(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [room("kitchen"), room("bedroom")], kitchen=20.0, bedroom=20.0)
+    house.states[FURNACE].state = "unavailable"
+    await house.cycle()
+    assert house.commands() == []
+    assert house.coordinator.shared_devices_live() == []
+
+
+async def test_a_mixed_room_heats_with_its_own_trv_while_the_shared_device_rests(hass, mock_config_entry):
+    rooms = [room("kitchen"), room("bedroom", devices=[device(TRV, "trv"), device()], climate_mode="auto")]
+    house = House(hass, mock_config_entry, rooms, kitchen=23.0, bedroom=20.0)
+    live = await house.cycle()
+    assert house.states[TRV].state == "heat"
+    assert house.states[FURNACE].state == "off"
+    assert live["bedroom"]["mode"] == MODE_HEATING
+    assert live["bedroom"]["shared_idle_devices"] == [FURNACE]
+
+
+async def test_cooling_goes_on_until_a_room_gets_too_cold(hass, mock_config_entry):
+    rooms = [room("living", climate_mode="auto"), room("bedroom", climate_mode="cool_only")]
+    house = House(hass, mock_config_entry, rooms, living=26.0, bedroom=23.8)
+    house.states["sensor.outdoor_temp"].state = "30.0"
+    live = await house.cycle()
+    assert house.states[FURNACE].state == "cool"
+    assert live["bedroom"]["mode"] == MODE_COOLING
+    house.temp("bedroom", 21.0)
+    await house.cycle()
+    assert house.states[FURNACE].state == "off"
+
+
+async def test_rooms_without_a_sensor_give_the_device_the_strictest_target(hass, mock_config_entry):
+    rooms = [
+        room("kitchen", temperature_sensor="", comfort_heat=20.0, comfort_temp=20.0),
+        room("bedroom", temperature_sensor="", comfort_heat=22.0, comfort_temp=22.0),
+    ]
+    house = House(hass, mock_config_entry, rooms)
+    await house.cycle()
+    assert house.states[FURNACE].state == "heat"
+    assert house.states[FURNACE].attributes["temperature"] == 22.0
+    await house.cycle()
+    assert house.commands() == []
+
+
+# --- device settings, changes on the device -----------------------------------
+
+
+async def test_every_room_drives_the_device_with_the_settings_of_the_room_it_hangs_in(hass, mock_config_entry):
+    rooms = [room("kitchen"), room("bedroom", devices=[device(idle_action="fan_only", role="primary")])]
+    house = House(hass, mock_config_entry, rooms, kitchen=22.0, bedroom=22.0)
+    with patch("custom_components.roommind.coordinator.entity_area_id", return_value="bedroom"):
+        await house.cycle()
+    assert house.states[FURNACE].state == "fan_only"
+    with patch("custom_components.roommind.coordinator.entity_area_id", return_value=None):
+        await house.cycle()
+    assert house.states[FURNACE].state == "off"
+
+
+@pytest.mark.parametrize(
+    ("home", "following", "changed"),
+    [
+        ("kitchen", ("kitchen", "bedroom"), {"kitchen"}),
+        ("kitchen", ("bedroom",), {"bedroom"}),
+        (None, ("kitchen", "bedroom"), {"kitchen", "bedroom"}),
+    ],
+)
+async def test_a_setpoint_turned_on_the_device_means_the_room_it_hangs_in(
+    hass, mock_config_entry, home, following, changed
+):
+    rooms = [room(a, follow_device_setpoint=a in following) for a in ("kitchen", "bedroom")]
+    house = House(hass, mock_config_entry, rooms, kitchen=19.0, bedroom=19.0)
+    with patch("custom_components.roommind.coordinator.entity_area_id", return_value=home):
+        await house.cycle()
+        await house.cycle(5)
+        await house.cycle()
+        house.states[FURNACE].attributes["temperature"] = 19.5
+        await house.cycle()
+    assert {a for a, r in house.rooms.items() if r.get("override_heat") == 19.5} == changed
+
+
+# --- compressor group ---------------------------------------------------------
+
+GROUP = {"id": "g", "name": "Outdoor", "members": [FURNACE], "min_run_minutes": 30, "min_off_minutes": 20}
+
+
+async def test_the_compressor_min_run_holds_the_device_for_all_rooms(hass, mock_config_entry):
+    house = House(
+        hass,
+        mock_config_entry,
+        [room("kitchen"), room("bedroom")],
+        {"compressor_groups": [GROUP]},
+        kitchen=20.0,
+        bedroom=20.0,
+    )
+    await house.cycle()
+    house.temp("kitchen", 21.4)
+    house.temp("bedroom", 21.4)
+    live = await house.cycle(15)
+    assert house.states[FURNACE].state == "heat"
+    assert live["kitchen"]["mode"] == MODE_HEATING
+    assert live["kitchen"]["compressor_protection_reason"] == "min_run"
+    live = await house.cycle(20)
+    assert house.states[FURNACE].state == "off"
+    house.temp("bedroom", 19.0)
+    live = await house.cycle(6)
+    assert house.states[FURNACE].state == "off"
+    assert live["bedroom"]["compressor_protection_reason"] == "min_off"
+    await house.cycle(20)
+    assert house.states[FURNACE].state == "heat"
+
+
+async def test_a_group_counts_only_the_room_the_device_runs_for(hass, mock_config_entry):
+    house = House(
+        hass,
+        mock_config_entry,
+        [room("kitchen"), room("bedroom")],
+        {"compressor_groups": [GROUP]},
+        kitchen=23.0,
+        bedroom=20.0,
+    )
+    live = await house.cycle()
+    modes = house.coordinator._collect_member_room_modes([FURNACE], live, house.rooms, {})
+    assert modes == [MODE_IDLE, MODE_IDLE]
+
+
+# --- learning -----------------------------------------------------------------
+
+
+async def test_every_room_learns_from_what_the_device_does(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [room("kitchen"), room("bedroom")], kitchen=21.5, bedroom=19.0)
+    await house.cycle()
+    with patch.object(house.coordinator._ekf_training, "process") as process:
+        await house.cycle()
+    learned = {c.kwargs["area_id"]: (c.kwargs["ekf_mode"], c.kwargs["ekf_pf"]) for c in process.call_args_list}
+    assert learned == {"kitchen": (MODE_HEATING, 1.0), "bedroom": (MODE_HEATING, 1.0)}
+    house.states[FURNACE].attributes["hvac_action"] = "idle"
+    with patch.object(house.coordinator._ekf_training, "process") as process:
+        await house.cycle()
+    assert {c.kwargs["ekf_mode"] for c in process.call_args_list} == {MODE_IDLE}
+
+
+async def test_a_device_without_hvac_action_teaches_what_it_was_told(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [room("kitchen"), room("bedroom")], kitchen=21.5, bedroom=19.0)
+    await house.cycle()
+    del house.states[FURNACE].attributes["hvac_action"]
+    with patch.object(house.coordinator._ekf_training, "process") as process:
+        await house.cycle()
+    assert {c.kwargs["ekf_mode"] for c in process.call_args_list} == {MODE_HEATING}
+
+
+async def test_each_room_learns_its_own_sensor_offset(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [room("kitchen"), room("bedroom")], kitchen=20.5, bedroom=19.0)
+    for _ in range(60):
+        await house.cycle()
+    offsets = house.coordinator._head_offsets
+    assert offsets.for_room("kitchen").offset(FURNACE, "heat") == 0.5
+    assert offsets.for_room("bedroom").offset(FURNACE, "heat") == 2.0
+    assert offsets.offset(FURNACE, "heat") == 0.0
+
+
+# --- drying -------------------------------------------------------------------
+
+
+async def test_coil_drying_runs_once_for_the_device(hass, mock_config_entry):
+    rooms = [room(a, climate_mode="cool_only") for a in ("living", "bedroom")]
+    settings = {"coil_dry_enabled": True, "coil_dry_minutes": 20, "coil_dry_drain_minutes": 0}
+    house = House(hass, mock_config_entry, rooms, settings, living=26.0, bedroom=25.0)
+    house.states["sensor.outdoor_temp"].state = "30.0"
+    await house.cycle()
+    await house.cycle(40)
+    house.temp("living", 23.5)
+    house.temp("bedroom", 23.5)
+    live = await house.cycle()
+    assert house.states[FURNACE].state == "fan_only"
+    assert live["bedroom"]["coil_dry_active"] and live["living"]["coil_dry_active"]
+    await house.cycle(5)
+    assert house.commands() == []
+    await house.cycle(16)
+    assert house.states[FURNACE].state == "off"
+
+
+async def test_a_humid_room_dries_while_every_room_is_warm_enough(hass, mock_config_entry):
+    rooms = [
+        room("living", climate_mode="cool_only", humidity_max=60, humidity_sensor="sensor.rh"),
+        room("bedroom", climate_mode="cool_only"),
+    ]
+    house = House(hass, mock_config_entry, rooms, living=23.9, bedroom=23.9)
+    house.states["sensor.outdoor_temp"].state = "28.0"
+    house.states["sensor.rh"] = house._state("70")
+    live = await house.cycle()
+    assert house.states[FURNACE].state == "dry"
+    assert live["living"]["ac_dry_active"]
+    house.temp("bedroom", 20.5)
+    await house.cycle(30)
+    assert house.states[FURNACE].state == "off"
+
+
+# --- review findings ----------------------------------------------------------
+
+
+async def test_a_room_that_keeps_failing_does_not_keep_the_device_on(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [room("kitchen"), room("bedroom")], kitchen=20.0, bedroom=20.0)
+    await house.cycle()
+    process = house.coordinator._async_process_room
+
+    async def failing(room, *args):
+        if room["area_id"] == "bedroom":
+            raise RuntimeError("boom")
+        return await process(room, *args)
+
+    house.temp("kitchen", 21.3)
+    with patch.object(house.coordinator, "_async_process_room", side_effect=failing):
+        await house.cycle(12)
+        assert house.states[FURNACE].state == "heat"
+        await house.cycle(6)
+    assert house.states[FURNACE].state == "off"
+
+
+ECO = {"override_type": "eco", "override_heat": 17.0, "override_cool": 27.0, "override_until": None}
+
+
+@pytest.mark.parametrize(
+    ("modes", "kitchen", "running"),
+    [
+        # The furnace cannot cool: the room's cool target says nothing about too warm
+        (["off", "heat"], 22.5, True),
+        (["off", "heat"], 23.5, False),
+        # Up to the comfort band's end, not to the eco cool target
+        (["off", "heat", "cool"], 24.5, True),
+        (["off", "heat", "cool"], 25.5, False),
+    ],
+)
+async def test_an_eco_room_in_auto_counts_from_its_comfort(hass, mock_config_entry, modes, kitchen, running):
+    rooms = [room("kitchen", climate_mode="auto", **ECO), room("bedroom", climate_mode="auto")]
+    house = House(hass, mock_config_entry, rooms, kitchen=kitchen, bedroom=20.0)
+    house.states[FURNACE].attributes["hvac_modes"] = modes
+    await house.cycle()
+    assert (house.states[FURNACE].state == "heat") is running
+
+
+async def test_an_eco_room_in_auto_is_not_cooled_down_to_its_eco_heat_target(hass, mock_config_entry):
+    rooms = [room("bedroom", climate_mode="auto", **ECO), room("living", climate_mode="auto")]
+    house = House(hass, mock_config_entry, rooms, bedroom=18.5, living=26.0)
+    house.states["sensor.outdoor_temp"].state = "30.0"
+    await house.cycle()
+    assert house.states[FURNACE].state == "off"
+
+
+async def test_the_radiator_heats_when_the_others_keep_the_shared_ac_off(hass, mock_config_entry):
+    mixed = room("bedroom", devices=[device(TRV, "trv"), device()], climate_mode="auto", heat_source_orchestration=True)
+    house = House(hass, mock_config_entry, [room("kitchen"), mixed], kitchen=23.5, bedroom=20.0)
+    house.states["sensor.outdoor_temp"].state = "10.0"
+    await house.cycle()
+    assert house.coordinator.shared_devices_live()[0]["reason"] == "held_back"
+    await house.cycle()
+    assert house.states[TRV].state == "heat"
+    assert house.coordinator.shared_devices_live()[0]["reason"] == "held_back"
+
+
+async def test_no_afterglow_from_before_a_pause_of_the_control(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [room("kitchen"), room("bedroom")], kitchen=20.0, bedroom=20.0)
+    await house.cycle()
+    await house.cycle()
+    assert house.coordinator.previous_delivered_mode("kitchen") == MODE_HEATING
+    house.store.get_settings.return_value = {**house.store.get_settings.return_value, "climate_control_active": False}
+    await house.cycle()
+    assert "kitchen" not in house.coordinator._delivered_modes
+
+
+async def test_every_room_learns_the_power_the_device_was_told(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [room("kitchen"), room("bedroom")], kitchen=20.5, bedroom=16.0)
+    await house.cycle()
+    del house.states[FURNACE].attributes["hvac_action"]
+    house.coordinator._shared.outcomes[FURNACE].decision = SharedDecision(MODE_HEATING, "demand", power_fraction=0.4)
+    with patch.object(house.coordinator._ekf_training, "process") as learn:
+        await house.cycle()
+    assert {c.kwargs["area_id"]: c.kwargs["ekf_pf"] for c in learn.call_args_list} == {"kitchen": 0.4, "bedroom": 0.4}
+
+
+@pytest.mark.parametrize("order", [("living", "bedroom"), ("bedroom", "living")])
+async def test_the_drying_min_run_does_not_depend_on_the_room_order(hass, mock_config_entry, order):
+    humid = {"humidity_max": 60, "humidity_sensor": "sensor.rh"}
+    rooms = [room(a, climate_mode="cool_only", **(humid if a == "living" else {})) for a in order]
+    house = House(hass, mock_config_entry, rooms, living=23.9, bedroom=23.9)
+    house.states["sensor.outdoor_temp"].state = "28.0"
+    house.states["sensor.rh"] = house._state("70")
+    await house.cycle()
+    assert house.states[FURNACE].state == "dry"
+    house.states["sensor.rh"] = house._state("50")
+    await house.cycle(2)
+    assert house.states[FURNACE].state == "dry"
+
+
+async def test_a_run_taken_over_inside_the_hysteresis_goes_on_to_the_target(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [room("kitchen"), room("bedroom")], kitchen=21.0, bedroom=20.9)
+    house.climate(FURNACE, "heat", hvac_action="heating", temperature=24.0)
+    await house.cycle()
+    await house.cycle(15)
+    assert house.states[FURNACE].state == "heat"
+    house.temp("bedroom", 21.1)
+    await house.cycle(1)
+    assert house.states[FURNACE].state == "off"

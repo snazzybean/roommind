@@ -1,0 +1,26 @@
+name: forced-air-shared-schedules
+extends: forced-air-shared-thermostat
+description: >
+  One furnace, rooms used at different times (#276): kitchen and living room by day, the
+  bedroom in the evening and at night. A room on its eco target must not hold the furnace back
+  from the others although it is warmer than its eco temperature, and must not be heated far
+  past its comfort temperature either.
+refs: [276]
+duration: 4d
+weather: {profile: temperate}
+helpers:
+  schedule:
+    day_plan: {daily: ["06:00-22:00"]}
+    night_plan: {daily: ["00:00-08:00", "19:00-24:00"]}
+roommind:
+  rooms:
+    kitchen: {schedules: [{entity_id: schedule.day_plan}]}
+    living: {schedules: [{entity_id: schedule.day_plan}]}
+    bedroom: {schedules: [{entity_id: schedule.night_plan}], comfort_temp: 20.0, eco_temp: 17.0}
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  - {metric: device.commands_per_hour, entity_id: climate.furnace, max: 15}
+  - {metric: comfort.in_band_pct, room: living, min: 85}
+  - {metric: comfort.in_band_pct, room: bedroom, min: 85}
+  - {metric: room.temp_max, room: bedroom, max: 23}

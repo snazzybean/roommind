@@ -115,7 +115,10 @@ Ducted units (`heat_pump` model, profiles `ecobee`, `ecobee_homekit`) can heat a
 rooms than their own: `serves_rooms: [living, bedroom]` splits the output equally, `serves_rooms:
 {living: 0.4, bedroom: 0.3}` gives each listed room its share and the home room the rest. The
 thermostat reads its home room. The model truth (`model.*`, `beta_h`/`beta_c`) of every served
-room counts its share.
+room counts its share. Underfloor heating takes `serves_rooms` too (one manifold, one thermostat);
+every served room then has its own screed. For a device in several rooms' configs
+`device.worst_room_p95_k` is the 95th percentile of the furthest room's distance from its target
+and `device.rooms_off_target_kh` the kelvin hours outside +-0.5 K, summed over the rooms.
 
 Metric groups for `metric:` expectations: `room.*` / `comfort.*` (with `room:`), `device.*`,
 `cover.*`, `appliance.*`, `sensor.*` (with `entity_id:`) and `model.*`. Rooms also carry

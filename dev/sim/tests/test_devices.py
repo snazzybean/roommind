@@ -544,3 +544,19 @@ def test_ducted_unit_list_splits_equally():
     assert d.spec.room_shares() == pytest.approx({"kueche": 0.5, "wohnen": 0.5})
     _, d = _ducted([])
     assert d.spec.room_shares() == {"kueche": 1.0}
+
+
+def test_a_floor_heating_manifold_warms_every_room_it_serves():
+    rooms = {
+        "wohnen": {"devices": [{"entity_id": "climate.fbh", "profile": "ufh_zone", "serves_rooms": ["bad"]}]},
+        "bad": {},
+        "flur": {},
+    }
+    w = world(rooms)
+    d = w.devices["climate.fbh"]
+    d.call("set_temperature", {"temperature": 28, "hvac_mode": "heat"}, w.now)
+    before = {a: z.t_air for a, z in w.zones.items()}
+    run(w, 4 * 3600)
+    gained = {a: z.t_air - before[a] for a, z in w.zones.items()}
+    assert d.t_slab > 23 and d.t_slabs["bad"] > 23
+    assert min(gained["wohnen"], gained["bad"]) > gained["flur"] + 0.5

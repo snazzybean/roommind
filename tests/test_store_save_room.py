@@ -469,3 +469,62 @@ async def test_coil_dry_device_fields_survive_save(store):
     assert dev["coil_dry_fan_mode"] == "high"
     # Legacy sync must still produce the acs list
     assert store.get_room("living_room")["acs"] == ["climate.living_ac"]
+
+
+# --- one device in several rooms (#276) ---------------------------------------
+
+
+def _shared(**kw) -> dict:
+    return {"entity_id": "climate.furnace", "type": "ac", "role": "auto", "heating_system_type": "", **kw}
+
+
+async def test_a_device_added_to_another_room_brings_its_settings(store):
+    await store.async_load()
+    await store.async_save_room("kitchen", {"devices": [_shared(idle_action="setback", setback_offset=3.0)]})
+    room = await store.async_save_room("bedroom", {"devices": [_shared(idle_action="off", role="secondary")]})
+    assert room["devices"] == [_shared(idle_action="setback", setback_offset=3.0, role="secondary")]
+
+
+async def test_a_shared_device_changed_in_one_room_changes_in_all(store):
+    await store.async_load()
+    await store.async_save_room("kitchen", {"devices": [_shared()]})
+    await store.async_save_room("bedroom", {"devices": [_shared(role="primary")]})
+    await store.async_save_room("bedroom", {"devices": [_shared(type="trv", heating_system_type="underfloor")]})
+    kitchen = store.get_room("kitchen")
+    assert kitchen["devices"] == [_shared(type="trv", heating_system_type="underfloor")]
+    assert (kitchen["thermostats"], kitchen["acs"]) == (["climate.furnace"], [])
+    assert kitchen["heating_system_type"] == "underfloor"
+
+
+async def test_saving_something_else_leaves_the_other_rooms_alone(store):
+    await store.async_load()
+    await store.async_save_room("kitchen", {"devices": [_shared()]})
+    await store.async_save_room("bedroom", {"devices": [_shared()]})
+    before = store.get_room("kitchen")
+    await store.async_save_room("bedroom", {"comfort_heat": 20.0})
+    assert store.get_room("kitchen") == before
+
+
+async def test_a_room_that_only_lists_the_device_does_not_hand_out_its_defaults(store):
+    """The panel sends every device with each change, the schema fills in defaults."""
+    await store.async_load()
+    await store.async_save_room("kitchen", {"devices": [_shared()]})
+    await store.async_save_room("bedroom", {"devices": [_shared()]})
+    # Entries that differ since an older release
+    own = _shared(idle_action="setback", setpoint_mode="direct", setpoint_offset=1.0, max_boost=2.0)
+    store._data["kitchen"]["devices"] = [own]
+    trv = {"entity_id": "climate.trv", "type": "trv", "role": "auto", "heating_system_type": "radiator"}
+    filled = _shared(role="secondary", idle_action="off", setpoint_mode="proportional", coil_dry="inherit")
+    await store.async_save_room("bedroom", {"devices": [filled, trv]})
+    assert store.get_room("kitchen")["devices"] == [own]
+    # A setting changed there does reach the others, alone
+    await store.async_save_room("bedroom", {"devices": [{**filled, "idle_action": "fan_only"}, trv]})
+    assert store.get_room("kitchen")["devices"] == [{**own, "idle_action": "fan_only"}]
+
+
+async def test_a_setting_removed_in_one_room_is_removed_in_all(store):
+    await store.async_load()
+    await store.async_save_room("kitchen", {"devices": [_shared(max_boost=3.0)]})
+    await store.async_save_room("bedroom", {"devices": [_shared()]})
+    await store.async_save_room("bedroom", {"devices": [_shared()]})
+    assert "max_boost" not in store.get_room("kitchen")["devices"][0]

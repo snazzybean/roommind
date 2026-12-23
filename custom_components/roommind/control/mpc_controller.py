@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import partial
@@ -103,7 +103,7 @@ from .thermal_model import RoomModelManager
 
 if TYPE_CHECKING:
     from ..managers.device_setpoint_tracker import DeviceSetpointTracker
-    from ..managers.head_offset_tracker import HeadOffsetTracker
+    from ..managers.head_offset_tracker import HeadOffsetTracker, RoomHeadOffsets
     from ..managers.heat_source_orchestrator import HeatSourcePlan
     from ..managers.solar_sensor_manager import RoomSolar
 
@@ -1937,7 +1937,7 @@ class MPCController:
         q_occupancy: float = 0.0,
         q_rebound: float | None = None,
         previous_heat_sources: str = "none",
-        head_offsets: HeadOffsetTracker | None = None,
+        head_offsets: HeadOffsetTracker | RoomHeadOffsets | None = None,
         price_level: str | None = None,
         planning_temp: float | None = None,
         device_setpoints: DeviceSetpointTracker | None = None,
@@ -2015,6 +2015,9 @@ class MPCController:
         self._planned = False
         # Devices the idle branch of async_apply holds at their setback target (#509)
         self.setback_eids: list[str] = []
+        # A device serving several rooms (#276): lowest heating / highest cooling setpoint (°C) that
+        # keeps its thermostat running although its own room is satisfied, see run_shared()
+        self._setpoint_bound: float | None = None
         # Per device, the hvac modes its uniform-mode compressor group rules out (#533, set by async_apply)
         self._conflicting_modes: dict[str, frozenset[str]] = {}
 
@@ -2041,6 +2044,14 @@ class MPCController:
             self.has_external_sensor,
         )
         self._ac_boost_delta = ac_boost_delta(cw)
+
+    def run_shared(self, plans: Iterable[MPCController], setpoint_bound: float | None) -> None:
+        """Drive one device for several rooms (#276): what their plans agree on, and the run's setpoint bound."""
+        plans = list(plans)
+        self._setpoint_bound = setpoint_bound
+        self._planned = bool(plans) and all(p._planned for p in plans)
+        if plans:
+            self._setback_release = frozenset.intersection(*(p._setback_release for p in plans))
 
     async def async_evaluate(
         self,
@@ -2806,8 +2817,11 @@ class MPCController:
         compressor_group_modes: dict[str, str] | None = None,
         force_off: bool = False,
         window_open: bool = False,
+        shared_eids: frozenset[str] = frozenset(),
     ) -> None:
         """Apply the determined mode with proportional valve control.
+
+        ``shared_eids`` also serve other rooms (#276): the room gets no command and no hold state of theirs.
 
         ``window_open``: the room idles for an open window, a setback device goes to its limit.
 
@@ -2842,7 +2856,7 @@ class MPCController:
         _group_modes = compressor_group_modes or {}
         self.setback_eids = []
         for eid in self.thermostats + self.acs:
-            if eid not in _forced_on:
+            if eid not in _forced_on and eid not in shared_eids:
                 _overshoot_sent.discard(eid)
                 _hold_modulated.discard(eid)
 
@@ -2870,7 +2884,7 @@ class MPCController:
 
         can_heat, can_cool = self._get_can_heat_cool()
 
-        _exclude = exclude_eids or set()
+        _exclude = (exclude_eids or set()) | shared_eids
         thermostats = [e for e in self.thermostats if e not in _exclude]
         # ACs were previously never filtered because exclude_eids only ever
         # carried TRVs (valve protection is TRV-only).  Coil dry excludes ACs.
@@ -3290,7 +3304,9 @@ class MPCController:
                     continue
                 direct_t = self._direct_setpoint_ha(eid, direct_target)
                 t = max(ac_cool_target, effective_target - self._ac_boost_for(eid))
-                ha_t = direct_t if direct_t is not None else self._cooling_setpoint_ha(eid, t)
+                ha_t = self._past_bound(
+                    eid, direct_t if direct_t is not None else self._cooling_setpoint_ha(eid, t), heating=False
+                )
                 await self._call("set_hvac_mode", {"entity_id": eid, "hvac_mode": "cool"})
                 await self._call(
                     "set_temperature",
@@ -3742,9 +3758,21 @@ class MPCController:
     ) -> float:
         """HA-unit heating setpoint: direct target (+offset) or the capped proportional boost."""
         direct = self._direct_setpoint_ha(eid, effective_target if direct_target is None else direct_target)
-        if direct is not None:
-            return direct
-        return self._boost_setpoint_ha(eid, proportional_celsius, effective_target)
+        if direct is None:
+            direct = self._boost_setpoint_ha(eid, proportional_celsius, effective_target)
+        return self._past_bound(eid, direct, heating=True)
+
+    def _past_bound(self, eid: str, ha_t: float, *, heating: bool) -> float:
+        """*ha_t*, moved to the setpoint bound of a shared device's run where it falls short of it (#276)."""
+        if self._setpoint_bound is None:
+            return ha_t
+        bound = celsius_to_ha_temp(self.hass, self._setpoint_bound)
+        state = self.hass.states.get(eid)
+        if heating:
+            cap = boost_cap_ha(self.hass, state)
+            return max(ha_t, bound if cap is None else min(bound, cap))
+        low = state.attributes.get("min_temp") if state else None
+        return min(ha_t, max(bound, low) if isinstance(low, int | float) else bound)
 
     def _boost_setpoint_ha(self, eid: str, celsius: float, effective_target: float) -> float:
         """HA-unit proportional heating setpoint, kept below the device's max_temp (``boost_cap_ha``)."""
@@ -3765,7 +3793,8 @@ class MPCController:
         """
         if eid in self._direct_eids or not self.has_external_sensor or current_temp is None:
             return None
-        if self._approach_rate >= 1.0:
+        # A setpoint bound moves in small steps that have to reach the device
+        if self._approach_rate >= 1.0 or self._setpoint_bound is not None:
             return 0.0
         if abs(current_temp - effective_target) <= 1.0:
             return PROPORTIONAL_DEADBAND_NEAR_TARGET_C
@@ -3809,12 +3838,27 @@ class MPCController:
             return False
         if desired_mode is None and state.state == "off":
             return False
+        if self._short_of_bound(record, data):
+            return False
         if self._setpoint_dropped(record, state):
             # One more send per switch-on, also when it fails
             _proportional_sent[eid] = replace(record, switched_on=False)
             _dwell_reasserting[eid] = record.at
             return False
         return True
+
+    def _short_of_bound(self, record: _ProportionalSend, data: dict) -> bool:
+        """The held value leaves a shared device's thermostat standing still and *data* moves past it."""
+        if self._setpoint_bound is None:
+            return False
+        bound = celsius_to_ha_temp(self.hass, self._setpoint_bound)
+        for key, held in record.values.items():
+            if key not in data:
+                continue
+            value = float(data[key])
+            if held < min(bound, value) - 0.05 if data.get("hvac_mode") != "cool" else held > max(bound, value) + 0.05:
+                return True
+        return False
 
     def _setpoint_dropped(self, record: _ProportionalSend, state: Any) -> bool:
         """True when a device switched on with this setpoint shows another one well after the send.

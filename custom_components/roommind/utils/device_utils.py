@@ -264,6 +264,48 @@ def get_ac_eids(devices: list[dict]) -> list[str]:
     return get_entity_ids_by_type(devices, DEVICE_TYPE_AC)
 
 
+def shared_device_entry(device: dict, source: dict | None) -> dict:
+    """*device* with the settings of *source*, the same entity in another room (#276).
+
+    Everything describes the device itself, only its role in the heat source choice is the room's.
+    """
+    if source is None or source is device:
+        return device
+    entry = dict(source)
+    entry.pop("role", None)
+    if "role" in device:
+        entry["role"] = device["role"]
+    return entry
+
+
+# What a device entry without the key means; the panel's save fills these in
+_DEVICE_DEFAULTS = {
+    "heating_system_type": "",
+    "idle_action": IDLE_ACTION_OFF,
+    "idle_fan_mode": DEFAULT_IDLE_FAN_MODE,
+    "setpoint_mode": "proportional",
+    "setpoint_offset": 0.0,
+    "coil_dry": "inherit",
+    "coil_dry_minutes": 0,
+    "coil_dry_mode": "",
+    "coil_dry_fan_mode": "",
+}
+
+
+def with_device_changes(entry: dict, before: dict, after: dict) -> dict:
+    """*entry* (the same device in another room) with what a save changed from *before* to *after*."""
+    result = dict(entry)
+    for key in {*before, *after} - {"role"}:
+        old, new = (d.get(key, _DEVICE_DEFAULTS.get(key)) for d in (before, after))
+        if old == new:
+            continue
+        if key in after:
+            result[key] = new
+        else:
+            result.pop(key, None)
+    return result
+
+
 def get_device_by_eid(devices: list[dict], entity_id: str) -> dict | None:
     """Find a single device by entity_id."""
     for d in devices:
