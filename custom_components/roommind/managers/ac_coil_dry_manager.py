@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 
 from homeassistant.core import HomeAssistant
 
-from ..const import MODE_COOLING, MODE_HEATING, TargetTemps
+from ..const import MODE_COOLING, MODE_HEATING, MODE_IDLE, TargetTemps
 from ..control.mpc_controller import async_climate_command, async_idle_device, match_fan_mode
 from ..utils.device_utils import (
     COIL_DRY_MODE_DRY,
@@ -52,6 +52,8 @@ class CoilDryState:
     mode: str = ""
     fan_mode: str = ""
     prev_fan_mode: str | None = None
+    # A setback unit's mode before the run, given back afterwards
+    prev_hvac_mode: str | None = None
 
 
 @dataclass
@@ -59,6 +61,8 @@ class CoilDryRoomResult:
     """What the coordinator needs to know after processing one room."""
 
     controlled_eids: set[str] = field(default_factory=set)
+    # Setback units just given back their mode: left out of async_apply this cycle
+    restored_eids: set[str] = field(default_factory=set)
     compressor_active_eids: set[str] = field(default_factory=set)
     skip_ekf_training: bool = False
     active: bool = False
@@ -163,6 +167,17 @@ class AcCoilDryManager:
                 await self._start_run(eid, st, cfg, area_id, now, devices, force_off=force_off)
 
             await self._restore_fan_mode(eid, st, area_id, commandable)
+            if await self._restore_hvac_mode(
+                eid,
+                st,
+                area_id,
+                devices,
+                mode=mode,
+                commandable=commandable,
+                force_off=force_off,
+                blocked=eid in exclude_eids or st.prev_hvac_mode in conflicts,
+            ):
+                result.restored_eids.add(eid)
 
             if st.phase is not None:
                 result.controlled_eids.add(eid)
@@ -226,7 +241,7 @@ class AcCoilDryManager:
         can_activate: Callable[[str], bool],
     ) -> bool:
         """All start conditions from spec 5.1, in cheapest-first order."""
-        if st.prev_fan_mode is not None:
+        if st.prev_fan_mode is not None or st.prev_hvac_mode is not None:
             # A restore is still pending (e.g. the previous run ended while not
             # commandable, see §5.5/§9.5). Starting a new run here would let
             # _start_run overwrite prev_fan_mode with the device's *current*
@@ -287,6 +302,8 @@ class AcCoilDryManager:
         self._dirty = True
 
         idle_action, _ = get_idle_action(devices, eid)
+        keeps_mode = idle_action == IDLE_ACTION_SETBACK and not force_off
+        st.prev_hvac_mode = state.state if keeps_mode and state and state.state in ("heat", "cool") else None
         # The drain phase only means anything if the device is really off during
         # it.  With idle_action="setback" (and no force_off) it stays in cool
         # mode, so skip straight to blowing.
@@ -424,6 +441,44 @@ class AcCoilDryManager:
         st.prev_fan_mode = None
         self._dirty = True
 
+    async def _restore_hvac_mode(
+        self,
+        eid: str,
+        st: CoilDryState,
+        area_id: str,
+        devices: list[dict],
+        *,
+        mode: str,
+        commandable: bool,
+        force_off: bool,
+        blocked: bool,
+    ) -> bool:
+        """Put a setback unit back into the mode it had before the run.
+
+        async_apply only keeps a setback going in heat or cool and switches a unit
+        left in fan_only or dry off.  True when the mode was sent: the unit may not
+        report it yet, so it stays out of async_apply this cycle.
+        """
+        if st.prev_hvac_mode is None or st.phase is not None or not commandable:
+            return False
+
+        prev_hvac_mode, st.prev_hvac_mode = st.prev_hvac_mode, None
+        self._dirty = True
+        state = self.hass.states.get(eid)
+        idle_action, _ = get_idle_action(devices, eid)
+        if (
+            mode != MODE_IDLE  # async_apply sets the mode the room now needs
+            or force_off
+            or blocked
+            or idle_action != IDLE_ACTION_SETBACK
+            or state is None
+            or state.state != st.mode  # changed on the device
+        ):
+            return False
+        return await async_climate_command(
+            self.hass, eid, "set_hvac_mode", {"hvac_mode": prev_hvac_mode}, area_id=area_id
+        )
+
     def _end_phase(self, st: CoilDryState, *, completed: bool) -> None:
         """Leave the run.  On completion the coil counts as dry."""
         st.phase = None
@@ -486,6 +541,7 @@ class AcCoilDryManager:
                 mode=raw.get("mode", ""),
                 fan_mode=raw.get("fan_mode", ""),
                 prev_fan_mode=raw.get("prev_fan_mode"),
+                prev_hvac_mode=raw.get("prev_hvac_mode"),
             )
             if st.phase is not None and not (st.phase_until and st.phase_until > now):
                 st.phase = None
@@ -498,7 +554,7 @@ class AcCoilDryManager:
         out: dict[str, dict] = {}
         for eid, st in self._states.items():
             wet = st.wet_seconds + (now - st.cooling_since if st.cooling_since is not None else 0.0)
-            if wet <= 0 and st.phase is None and st.prev_fan_mode is None:
+            if wet <= 0 and st.phase is None and st.prev_fan_mode is None and st.prev_hvac_mode is None:
                 continue
             out[eid] = {
                 "wet_seconds": round(wet, 1),
@@ -508,6 +564,7 @@ class AcCoilDryManager:
                 "mode": st.mode,
                 "fan_mode": st.fan_mode,
                 "prev_fan_mode": st.prev_fan_mode,
+                "prev_hvac_mode": st.prev_hvac_mode,
             }
         return out
 
