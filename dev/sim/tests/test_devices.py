@@ -493,6 +493,20 @@ def test_demand_controlled_supply_follows_the_most_open_valve_251():
     assert boiler.t_water > 40  # wide open: towards the curve
 
 
+def test_a_room_thermostat_modulates_the_boiler_by_its_own_gap_642():
+    w = _boiler_house(supply_control="thermostat", supply_min_c=30, modulation_band_k=3.0, heating_curve=False)
+    trv, boiler = w.devices["climate.trv"], w.devices["climate.boiler"]
+    trv.call("set_temperature", {"temperature": 25, "hvac_mode": "heat"}, w.now)
+    room = boiler.sensor_c if boiler.sensor_c is not None else 20.0
+    boiler.call("set_temperature", {"temperature": round(room) + 6}, w.now)
+    run(w, 900)
+    assert boiler.hvac_action == "heating" and boiler.t_water > 50
+    assert boiler.sensor_c == pytest.approx(w.zones[boiler.spec.room].t_air, abs=0.1)
+    boiler.call("set_temperature", {"temperature": 5}, w.now)
+    run(w, 1800)
+    assert boiler.hvac_action == "idle" and boiler.t_water < 35
+
+
 def test_supply_sensor_needs_a_boiler_251():
     with pytest.raises(ValueError, match="boiler"):
         world({"r": {"devices": [], "sensors": {"supply": {"entity_id": "sensor.flow", "device": "climate.none"}}}})

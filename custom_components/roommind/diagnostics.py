@@ -232,7 +232,8 @@ def _build_compressor_state(coordinator: Any) -> dict[str, Any]:
                 pending = cgm.delay_pending(gid)
                 if pending:
                     entry["delay_pending"] = {"action": pending[0], "left_s": round(pending[1])}
-            if group_cfg.on_temperature is not None or group_cfg.off_temperature is not None:
+            if group_cfg.sends_setpoint or group_cfg.off_temperature is not None:
+                entry["setpoint_source"] = group_cfg.setpoint_source
                 entry["on_temperature"] = group_cfg.on_temperature
                 entry["off_temperature"] = group_cfg.off_temperature
                 entry["off_mode"] = group_cfg.off_mode

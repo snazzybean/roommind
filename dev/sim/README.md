@@ -204,6 +204,7 @@ clean signal (with a comment why).
 | Default | Where | Switch |
 |---|---|---|
 | Weather-compensated supply: straight heating curve from `supply_foot_c` (25 °C, underfloor 24) at +20 °C to `supply_temp_c` at `design_outdoor_c` | `generic_trv`, `generic_boiler`, `ufh_zone` params | `heating_curve: false` = fixed `supply_temp_c` |
+| Boiler behind a room thermostat (`supply_control: thermostat`): reads the air of its room, calls below its setpoint (`hysteresis_k`), supply from `supply_min_c` to `supply_temp_c` by the gap to its setpoint (`modulation_band_k`, 0 = on/off); condensing gain `efficiency_per_k` | profile `boiler_thermostat` | |
 | Radiator output ∝ excess temperature^1.3 (EN 442), rated output unchanged at the design point | `generic_trv` | `radiator_exponent` |
 | Forecasts drift from the weather with lead time (temperature ~1.4 K RMS on day 1, ~1.8 K on day 2; cloud cover ±15-20 %), the next hour is almost exact | `weather:` spec | `forecast_error: false` (perfect), or a dict with `temp_c`, `temp_c_per_day`, `cloud_pct`, `cloud_pct_per_day`, `ramp_h` |
 | Air-source units frost up while heating in humid air between -20 and +6 °C and defrost for `defrost_s` (300 s, no heat) after at least `defrost_interval_s` (2700 s); `hvac_action` meanwhile is `defrost_action` (`heating`) | `generic_split_ac`, `ecobee` | `defrost_interval_s: 0` |

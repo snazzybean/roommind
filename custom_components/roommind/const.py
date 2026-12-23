@@ -521,6 +521,15 @@ MASTER_ENTITY_DOMAINS = ("climate", "switch", "input_boolean")
 MASTER_OFF_MODE_OFF = "off"
 MASTER_OFF_MODE_TEMPERATURE = "temperature"
 MASTER_OFF_MODES = [MASTER_OFF_MODE_OFF, MASTER_OFF_MODE_TEMPERATURE]
+# Heating setpoint of a climate master: its fixed on temperature, or what the rooms need (#642)
+MASTER_SETPOINT_FIXED = "fixed"
+MASTER_SETPOINT_ROOMS = "rooms"
+# Gap between setpoint and reading at which a modulating room thermostat calls for full power
+MASTER_FULL_GAP_K = 3.0
+MASTER_GAP_GAIN = 4.0  # Gap per kelvin the leading room lacks, up to the full one
+MASTER_SETPOINT_GRID_K = 0.5
+MASTER_SETPOINT_HYSTERESIS_K = 0.6  # A tenth in the room is almost half a degree here
+MASTER_SETPOINT_SOURCES = [MASTER_SETPOINT_FIXED, MASTER_SETPOINT_ROOMS]
 # Start delay and run-on of a master device, in seconds
 MAX_MASTER_DELAY_S = 3600
 # Setpoints sent to a climate master (its own unit, e.g. a boiler's flow temperature)
@@ -533,6 +542,7 @@ MASTER_OPTION_DEFAULTS: dict[str, object] = {
     "min_rooms": 1,
     "start_delay_seconds": 0,
     "run_on_seconds": 0,
+    "setpoint_source": MASTER_SETPOINT_FIXED,
     "on_temperature": None,
     "off_temperature": None,
     "off_mode": MASTER_OFF_MODE_OFF,

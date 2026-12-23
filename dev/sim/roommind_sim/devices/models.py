@@ -702,7 +702,13 @@ class Heater(SimDevice):
 @dataclass
 class Boiler(SimDevice):
     """Central heat source. Supplies hot water to the TRV/UFH devices it serves; the
-    burner fires while switched on and someone draws heat."""
+    burner fires while switched on and someone draws heat.
+
+    ``supply_control: thermostat``: a room thermostat that switches the boiler (Tado, Nest,
+    OpenTherm). It reads the air of its room and calls for heat below its setpoint
+    (``hysteresis_k`` either side); with ``modulation_band_k`` the supply follows the gap
+    between setpoint and reading, from ``supply_min_c`` to the heating curve at a gap of one band.
+    """
 
     model = "boiler"
 
@@ -711,6 +717,7 @@ class Boiler(SimDevice):
         self.t_water: float | None = None
         self.load_w = 0.0  # last tick's draw from served devices (set by the world)
         self.demand = 0.0  # last tick's largest valve share of the served devices (set by the world)
+        self.calling = False  # the room thermostat wants heat
 
     def serves(self, entity_id: str) -> bool:
         serves = self.spec.params.get("serves", "all")
@@ -724,29 +731,47 @@ class Boiler(SimDevice):
         if self.t_water is None:
             self.t_water = env.zone.t_air
         on = self.hvac_mode == "heat" and self.available
-        target = self._supply_target(p, env.outdoor.temp_c) if on else env.zone.t_air
+        thermostat = p.get("supply_control") == "thermostat"
+        gap = 0.0
+        if thermostat:
+            gap = self.target_c - env.zone.t_air
+            h = float(p.get("hysteresis_k", 0.2))
+            self.calling = on and (gap > -h if self.calling else gap >= h)
+        fires = self.calling if thermostat else on
+        target = self._supply_target(p, env.outdoor.temp_c, gap) if fires else env.zone.t_air
         warmup = float(p.get("warmup_s", 120))
         self.t_water += (target - self.t_water) * min(1.0, dt / max(warmup, dt))
-        self.sensor_c = round(self.t_water, 1)
-        self.active = on and self.load_w > 50
-        self.hvac_action = "heating" if self.active else ("off" if not on else "idle")
-        self._account(dt, 0.0, self.load_w / float(p.get("efficiency", 0.92)) if self.active else 0.0)
+        self.sensor_c = env.zone.t_air if thermostat else round(self.t_water, 1)
+        self.active = fires and self.load_w > 50
+        heating = self.calling if thermostat else self.active
+        self.hvac_action = "heating" if heating else ("off" if not on else "idle")
+        # A condensing boiler gets more out of the gas the cooler its water is
+        efficiency = float(p.get("efficiency", 0.92)) - float(p.get("efficiency_per_k", 0.0)) * (self.t_water - 50)
+        self._account(dt, 0.0, self.load_w / efficiency if self.active else 0.0)
         return {}
 
-    def _supply_target(self, p: dict[str, Any], t_out: float) -> float:
+    def _supply_target(self, p: dict[str, Any], t_out: float, gap: float) -> float:
         """Heating curve, or with ``supply_control: demand`` (modulating, e.g. OpenTherm) a
-        supply between ``supply_min_c`` and the curve by the most open served valve."""
+        supply between ``supply_min_c`` and the curve by the most open served valve; a
+        modulating room thermostat goes by its own gap instead."""
         curve = curve_supply_c(p, t_out, 60.0)
-        if p.get("supply_control", "curve") != "demand":
+        control = p.get("supply_control", "curve")
+        band = float(p.get("modulation_band_k", 0.0))
+        if control == "thermostat" and band > 0:
+            share = gap / band
+        elif control == "demand":
+            share = self.demand
+        else:
             return curve
         low = min(float(p.get("supply_min_c", 30.0)), curve)
-        return low + (curve - low) * clamp(self.demand, 0.0, 1.0)
+        return low + (curve - low) * clamp(share, 0.0, 1.0)
 
     def _model_state(self) -> dict[str, Any]:
-        return {"t_water": self.t_water}
+        return {"t_water": self.t_water, "calling": self.calling}
 
     def _restore_model_state(self, data: dict[str, Any]) -> None:
         self.t_water = data.get("t_water")
+        self.calling = bool(data.get("calling", False))
 
 
 MODELS: dict[str, type[SimDevice]] = {

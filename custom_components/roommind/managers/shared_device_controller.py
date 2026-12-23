@@ -30,6 +30,7 @@ from ..const import (
     MODE_COOLING,
     MODE_HEATING,
     MODE_IDLE,
+    SHARED_MIN_OFF_S,
     SHARED_MIN_RUN_S,
     SHARED_SETBACK_TOLERANCE_K,
     TargetTemps,
@@ -38,7 +39,9 @@ from ..control.direct_valve import held_off_opening
 from ..control.mpc_controller import PLAN_DT_MINUTES, MPCController, infer_running_mode
 from ..control.residual_heat import ac_heat_min_run_blocks, get_min_run_blocks
 from ..utils.device_utils import (
+    DEVICE_TYPE_AC,
     IDLE_ACTION_FAN_ONLY,
+    SETPOINT_MODE_DIRECT,
     get_dampers,
     get_min_open,
     get_room_heating_system_type,
@@ -51,6 +54,7 @@ from .ac_dry_manager import AcDryRoomResult
 from .circulation_manager import CirculationController
 from .damper_manager import DamperController, DamperRoom
 from .head_offset_tracker import HeadOffsetTracker
+from .master_setpoint import MasterSetpoints
 from .shared_device_arbiter import (
     ABSTAIN_PENDING,
     ABSTAIN_SENSOR,
@@ -59,6 +63,7 @@ from .shared_device_arbiter import (
     REASON_DAMPER,
     REASON_HELD_BACK,
     REASON_IDLE,
+    REASON_SELF_REGULATED,
     RoomVote,
     SharedDecision,
     SharedDeviceArbiter,
@@ -67,7 +72,7 @@ from .shared_device_arbiter import (
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
-    from .compressor_group_manager import CompressorGroupManager
+    from .compressor_group_manager import CompressorGroupConfig, CompressorGroupManager
     from .heat_source_orchestrator import HeatSourcePlan
 
 _LOGGER = logging.getLogger(__name__)
@@ -110,6 +115,8 @@ class SharedOutcome:
     openings: dict[str, float] = field(default_factory=dict)
     # Only the fan runs, to even out the rooms
     circulating: bool = False
+    # The setpoint a master got for its group's rooms instead of its own room's target (°C)
+    boiler_setpoint: float | None = None
 
     @property
     def lead(self) -> str | None:
@@ -213,6 +220,7 @@ class SharedDeviceController:
         dry_air: Callable[..., Awaitable[AcDryRoomResult]],
         dampers: DamperController,
         circulation: CirculationController,
+        master_setpoints: MasterSetpoints,
     ) -> None:
         self.hass = hass
         self.arbiter = SharedDeviceArbiter()
@@ -225,6 +233,7 @@ class SharedDeviceController:
         self._dry_air = dry_air
         self._dampers = dampers
         self._circulation = circulation
+        self._master_setpoints = master_setpoints
         self._idle_since: dict[str, float] = {}
         self._missing_since: dict[str, float] = {}
         self._dried_at: dict[str, float] = {}
@@ -251,8 +260,17 @@ class SharedDeviceController:
         startup_ts: float,
         starting_up: bool,
         exclude: bool = False,
+        fed: list[RoomVote] | None = None,
+        group: CompressorGroupConfig | None = None,
+        group_rests: bool = False,
+        before_start: Callable[[str], Awaitable[None]] | None = None,
     ) -> SharedOutcome | None:
-        """Decide and command one device; ``missing``: rooms whose cycle failed (and their dampers), they keep it."""
+        """Decide and command one device; ``missing``: rooms whose cycle failed (and their dampers), they keep it.
+
+        ``group``: the device is its master, ``fed`` its rooms, which heat with their own devices from
+        what this thermostat calls for (#642). ``group_rests``: the group sends the idle state itself.
+        ``before_start`` is awaited before a run for them is sent.
+        """
         now = time.time()
         votes = [s.votes[eid] for s in shares]
         for share in shares:
@@ -286,7 +304,17 @@ class SharedDeviceController:
             plans = {m: self._dampers.plan(eid, m, rooms, min_open) for m in (MODE_HEATING, MODE_COOLING)}
             heating, cooling = (self._dampers.expected(rooms, plans[m], now) for m in (MODE_HEATING, MODE_COOLING))
             votes = [replace(v, open_heating=heating[v.area_id], open_cooling=cooling[v.area_id]) for v in votes]
-        decision = self.arbiter.decide(eid, votes, now, min_run_s=self._min_run_s(eid, device, settings))
+        # Neither the ducts nor the fan of this device reach the rooms behind its boiler
+        own_votes = votes
+        fed_areas = {v.area_id for v in fed or []}
+        votes = [v for v in votes if v.area_id not in fed_areas] + (fed or [])
+        decision = self.arbiter.decide(
+            eid,
+            votes,
+            now,
+            min_run_s=max(group.min_run_seconds if group else 0.0, self._min_run_s(eid, device, settings)),
+            min_off_s=max(group.min_off_seconds if group else 0.0, SHARED_MIN_OFF_S),
+        )
         before = self.outcomes.get(eid)
         outcome = SharedOutcome(decision, votes, running=self.arbiter.mode(eid))
         self.outcomes[eid] = outcome
@@ -296,17 +324,18 @@ class SharedDeviceController:
         by_area = {s.area_id: s for s in shares}
         voting = [s for s in shares if s.votes[eid].abstain is None]
         lead = by_area.get(decision.lead or "") or shares[0]
+        fed_lead = next((v for v in fed or [] if v.area_id and v.area_id == decision.lead), None)
         has_sensor = any(s.has_sensor for s in voting or shares)
 
         if before is not None and before.ac_dry.active:
             self._dried_at[eid] = now
-        reached, air = {v.area_id: 1.0 for v in votes}, True
+        reached, air = {v.area_id: 1.0 for v in own_votes}, True
         if has_dampers:
             reached = self._dampers.expected(rooms, reached, now)
             air = sum(reached.values()) >= min_open * len(rooms) - DAMPER_TOLERANCE
         outcome.circulating = self._circulation.decide(
             eid,
-            [v for v in votes if reached[v.area_id] >= DAMPER_SHUT or v.abstain is not None],
+            [v for v in own_votes if reached[v.area_id] >= DAMPER_SHUT or v.abstain is not None],
             now,
             allowed=bool(device.get("circulate"))
             and air
@@ -360,32 +389,62 @@ class SharedDeviceController:
         elif self._circulation.has_fan_only(eid):
             # The fan speed stays the user's: heating would run on with whatever is sent here
             device_room["devices"] = [{**device, "idle_action": IDLE_ACTION_FAN_ONLY, "idle_fan_mode": ""}]
+        targets = TargetTemps(*decision.targets) if voting or fed_lead else lead.targets
+        reading, action, setpoint = self.device_state(eid, self.arbiter.mode(eid))
+        thermostat_runs = self.thermostat_runs(mode, reading, action, setpoint)
+        boiler_setpoint: float | None = None
+        for_fed = any(v.mode == mode and v.abstain is None for v in fed or [])
+        if group is None:
+            pass
+        elif mode == MODE_IDLE or decision.reason == REASON_SELF_REGULATED:
+            self._master_setpoints.rest(eid, now)
+            fan_only = outcome.circulating and self._circulation.has_fan_only(eid)
+            if mode == MODE_IDLE and group_rests and not fan_only:
+                # The group says how its master stops, and sends it (_async_follow_fed_master)
+                excluded.add(eid)
+        elif not group.setpoint_from_rooms:
+            boiler_setpoint = group.on_temperature if mode == MODE_HEATING else None
+        else:
+            calling = [v for v in votes if v.mode == mode and v.abstain is None]
+            boiler_setpoint = self._master_setpoints.setpoint(
+                eid, mode, calling, reading=reading, running=thermostat_runs, now=now
+            )
+        if group is not None and mode != MODE_IDLE and not self._heats_as_trv(eid, device, mode):
+            device_room["devices"] = [{**device, "type": DEVICE_TYPE_AC, "setpoint_mode": SETPOINT_MODE_DIRECT}]
+        outcome.boiler_setpoint = boiler_setpoint
+        if boiler_setpoint is not None:
+            device_room["devices"] = [
+                {**d, "setpoint_mode": SETPOINT_MODE_DIRECT, "setpoint_offset": 0.0} for d in device_room["devices"]
+            ]
+            targets = (
+                TargetTemps(boiler_setpoint, None if targets.cool is None else max(targets.cool, boiler_setpoint))
+                if mode == MODE_HEATING
+                else TargetTemps(None if targets.heat is None else min(targets.heat, boiler_setpoint), boiler_setpoint)
+            )
         controller = self._make_controller(
             device_room,
             settings,
             has_external_sensor=has_sensor,
-            head_offsets=self._head_offsets.for_room(lead.area_id),
+            head_offsets=self._head_offsets.for_room(fed_lead.area_id if fed_lead else lead.area_id),
             previous_mode=mode,
             mode_on_since=self.arbiter.since(eid),
             idle_since=self._idle_since.get(eid),
         )
-        targets = TargetTemps(*decision.targets) if voting else lead.targets
-        reading, action, setpoint = self._device_state(eid)
         controller.run_shared(
             [s.controller for s in voting],
-            self.arbiter.setpoint_bound(
-                eid, reading=reading, running=self._thermostat_runs(mode, reading, action, setpoint), now=now
-            )
-            if has_sensor
+            self.arbiter.setpoint_bound(eid, reading=reading, running=thermostat_runs, now=now)
+            if has_sensor and boiler_setpoint is None
             else None,
         )
         limits = self._limits(eid)
+        if before_start is not None and for_fed and mode != MODE_IDLE and eid not in excluded:
+            await before_start(mode)
         try:
             await controller.async_apply(
                 mode,
                 targets,
                 power_fraction=decision.power_fraction,
-                current_temp=lead.temp,
+                current_temp=fed_lead.temp if fed_lead else lead.temp,
                 exclude_eids=excluded or None,
                 heating_boost_target=limits[1],
                 ac_heating_boost_target=limits[1],
@@ -404,6 +463,14 @@ class SharedDeviceController:
         if not exclude:
             self._report_to_group(eid, outcome, forced_on)
         return outcome
+
+    def _heats_as_trv(self, eid: str, device: dict, mode: str) -> bool:
+        """False for a master set up as a thermostat that has to cool, or knows heating only as a range."""
+        if not is_trv_type(device):
+            return True
+        state = self.hass.states.get(eid)
+        modes = (state.attributes.get("hvac_modes") if state is not None else None) or ["heat"]
+        return mode == MODE_HEATING and ("heat" in modes or "auto" in modes)
 
     def _fan_allowed(self, eid: str) -> bool:
         """Nothing in its compressor group speaks against the fan running alone."""
@@ -547,7 +614,7 @@ class SharedDeviceController:
             ha_temp_to_celsius(self.hass, high) if high is not None else None,
         )
 
-    def _device_state(self, eid: str) -> tuple[float | None, str | None, float | None]:
+    def device_state(self, eid: str, mode: str) -> tuple[float | None, str | None, float | None]:
         """(reading, hvac_action, setpoint in force), temperatures in °C."""
         state = self.hass.states.get(eid)
         if state is None or state.state in ("unavailable", "unknown"):
@@ -556,7 +623,7 @@ class SharedDeviceController:
         setpoint = attrs.get("temperature")
         if setpoint is None:
             setpoint = attrs.get(
-                "target_temp_low" if self.arbiter.mode(eid) == MODE_HEATING else "target_temp_high",
+                "target_temp_low" if mode == MODE_HEATING else "target_temp_high",
             )
 
         def celsius(value: Any) -> float | None:
@@ -568,7 +635,7 @@ class SharedDeviceController:
         return celsius(attrs.get("current_temperature")), attrs.get("hvac_action"), celsius(setpoint)
 
     @staticmethod
-    def _thermostat_runs(mode: str, reading: float | None, action: str | None, setpoint: float | None) -> bool:
+    def thermostat_runs(mode: str, reading: float | None, action: str | None, setpoint: float | None) -> bool:
         """Whether the device really heats (cools) in this run; without hvac_action from its own reading."""
         if action is not None:
             wanted = ("heating", "preheating", "defrosting") if mode == MODE_HEATING else ("cooling",)

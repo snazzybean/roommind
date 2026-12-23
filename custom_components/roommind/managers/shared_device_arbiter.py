@@ -82,6 +82,8 @@ class RoomVote:
     open_cooling: float = 1.0
     # On its eco target: nobody uses the room, or somebody sleeps there
     resting: bool = False
+    # Heats with its own devices from the water this thermostat calls for; they keep it from getting too warm
+    fed: bool = False
 
     def opening(self, mode: str) -> float:
         return self.open_heating if mode == MODE_HEATING else self.open_cooling
@@ -192,7 +194,13 @@ class SharedDeviceArbiter:
         return run.since if run is not None and run.mode != MODE_IDLE else None
 
     def decide(
-        self, eid: str, votes: list[RoomVote], now: float, *, min_run_s: float = SHARED_MIN_RUN_S
+        self,
+        eid: str,
+        votes: list[RoomVote],
+        now: float,
+        *,
+        min_run_s: float = SHARED_MIN_RUN_S,
+        min_off_s: float = SHARED_MIN_OFF_S,
     ) -> SharedDecision:
         """What the device does now."""
         run = self._runs.setdefault(eid, _DeviceRun())
@@ -208,13 +216,12 @@ class SharedDeviceArbiter:
 
         if all(v.self_regulated for v in voters):
             return self._self_regulated(run, voters, now)
-        voters = [self._judged_by_reading(v, run.mode) if v.self_regulated else v for v in voters]
-        sides = {m: self._side(m, voters) for m in (MODE_HEATING, MODE_COOLING)}
+        voters, sides = self._sides(run, voters)
         wanted = [s for s in sides.values() if s.wanted(run.mode == s.mode)]
         best = max(wanted, key=lambda s: (s.shortfall - s.excess, s.mode == run.mode), default=None)
         # The room the run was for left it (window, off): nothing to hold a min run for
         orphaned = run.lead is not None and all(v.area_id != run.lead for v in voters)
-        mode, reason, blocker = self._timed(run, best, sides, now, 0.0 if orphaned else min_run_s)
+        mode, reason, blocker = self._timed(run, best, sides, now, 0.0 if orphaned else min_run_s, min_off_s)
         if mode == MODE_IDLE and pending and (run.mode == MODE_IDLE or sides[run.mode].excess < SHARED_MAX_EXCESS_K):
             # The room without data may still need it, unless another one is far too warm already
             return self._keep(run)
@@ -222,6 +229,16 @@ class SharedDeviceArbiter:
             run.start_excess = sides[mode].excess
         self._switch(run, mode, now)
         return self._decision(run, mode, reason, blocker, voters)
+
+    def viable(self, eid: str, votes: list[RoomVote]) -> list[str]:
+        """The modes some room needs more than another one is past its limit there."""
+        run = self._runs.setdefault(eid, _DeviceRun())
+        _, sides = self._sides(run, [v for v in votes if v.abstain is None])
+        return [m for m, side in sides.items() if side.wanted(run.mode == m)]
+
+    def _sides(self, run: _DeviceRun, voters: list[RoomVote]) -> tuple[list[RoomVote], dict[str, _Side]]:
+        voters = [self._judged_by_reading(v, run.mode) if v.self_regulated else v for v in voters]
+        return voters, {m: self._side(m, voters) for m in (MODE_HEATING, MODE_COOLING)}
 
     def withhold(self, eid: str, now: float, reason: str = REASON_COMPRESSOR) -> SharedDecision:
         """Take the run back that decide() just gave: something else keeps the device from it."""
@@ -267,7 +284,7 @@ class SharedDeviceArbiter:
 
     @staticmethod
     def _timed(
-        run: _DeviceRun, best: _Side | None, sides: dict[str, _Side], now: float, min_run_s: float
+        run: _DeviceRun, best: _Side | None, sides: dict[str, _Side], now: float, min_run_s: float, min_off_s: float
     ) -> tuple[str, str, str | None]:
         """The wanted side after the device's min run, pause and heat/cool changeover."""
         wanted = best.mode if best is not None else MODE_IDLE
@@ -285,7 +302,7 @@ class SharedDeviceArbiter:
             paused = now - run.ended
             if run.last_mode != wanted and paused < SHARED_CHANGEOVER_S:
                 return MODE_IDLE, REASON_CHANGEOVER, None
-            if paused < SHARED_MIN_OFF_S:
+            if paused < min_off_s:
                 return MODE_IDLE, REASON_MIN_OFF, None
             return wanted, REASON_DEMAND, None
         held = max((s for s in sides.values() if s.voters), key=lambda s: s.shortfall, default=None)
@@ -311,6 +328,9 @@ class SharedDeviceArbiter:
         run: _DeviceRun, mode: str, reason: str, blocker: str | None, voters: list[RoomVote]
     ) -> SharedDecision:
         side = mode if mode != MODE_IDLE else MODE_COOLING if run.last_mode == MODE_COOLING else MODE_HEATING
+        if mode == MODE_IDLE:
+            # A setpoint for a fed room would start the thermostat again on its own
+            voters = [v for v in voters if not v.fed] or voters
         candidates = [v for v in voters if v.mode == mode] or voters
         lead = max(candidates, key=lambda v: v.shortfall(side))
         current = next((v for v in candidates if v.area_id == run.lead), None)
@@ -339,6 +359,15 @@ class SharedDeviceArbiter:
             power_fraction=power,
             targets=(heat, cool),
         )
+
+    def follow(self, eid: str, mode: str, votes: list[RoomVote], now: float) -> RoomVote | None:
+        """The room that leads a run somebody else decided on."""
+        run = self._runs.setdefault(eid, _DeviceRun())
+        self._switch(run, mode, now)
+        if mode == MODE_IDLE or not votes:
+            return None
+        lead = self._decision(run, mode, REASON_DEMAND, None, votes).lead
+        return next(v for v in votes if v.area_id == lead)
 
     def idle_for(self, eid: str, now: float) -> float:
         """Seconds since the device last heated or cooled, 0 while it does."""

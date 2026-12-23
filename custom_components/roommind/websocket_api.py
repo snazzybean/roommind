@@ -29,6 +29,8 @@ from .const import (
     MASTER_OFF_MODE_OFF,
     MASTER_OFF_MODES,
     MASTER_OPTION_DEFAULTS,
+    MASTER_SETPOINT_FIXED,
+    MASTER_SETPOINT_SOURCES,
     MAX_CO2_THRESHOLD,
     MAX_HUMIDITY_MAX,
     MAX_HUMIDITY_MIN,
@@ -1121,6 +1123,7 @@ def _is_roommind_entity(hass: HomeAssistant, entity_id: str) -> bool:
                 vol.Optional("run_on_seconds", default=0): vol.All(
                     vol.Coerce(int), vol.Range(min=0, max=MAX_MASTER_DELAY_S)
                 ),
+                vol.Optional("setpoint_source", default=MASTER_SETPOINT_FIXED): vol.In(MASTER_SETPOINT_SOURCES),
                 vol.Optional("on_temperature", default=None): vol.Any(
                     None,
                     vol.All(vol.Coerce(float), vol.Range(min=MIN_MASTER_TEMPERATURE, max=MAX_MASTER_TEMPERATURE)),

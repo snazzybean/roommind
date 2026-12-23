@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from custom_components.roommind.const import DOMAIN
+from custom_components.roommind.const import DOMAIN, MASTER_OPTION_DEFAULTS
 from custom_components.roommind.websocket_api import (
     _csv_to_points,
     _safe_float,
@@ -2941,6 +2941,7 @@ async def test_save_settings_compressor_master_switch_and_setpoints(ws_hass, sto
         "on_temperature": 60,
         "off_temperature": 10,
         "off_mode": "temperature",
+        "setpoint_source": "rooms",
     }
     validated = websocket_save_settings._ws_schema(
         {"id": 31, "type": "roommind/settings/save", "compressor_groups": [group]}
@@ -2952,6 +2953,7 @@ async def test_save_settings_compressor_master_switch_and_setpoints(ws_hass, sto
     assert saved["master_entity"] == master
     assert (saved["min_rooms"], saved["start_delay_seconds"], saved["run_on_seconds"]) == (2, 120, 600)
     assert (saved["on_temperature"], saved["off_temperature"], saved["off_mode"]) == (60.0, 10.0, "temperature")
+    assert saved["setpoint_source"] == "rooms"
 
 
 @pytest.mark.parametrize(
@@ -2963,6 +2965,7 @@ async def test_save_settings_compressor_master_switch_and_setpoints(ws_hass, sto
         {"on_temperature": 95},
         {"off_temperature": 2},
         {"off_mode": "pause"},
+        {"setpoint_source": "guess"},
     ],
 )
 def test_save_settings_compressor_master_options_invalid(change):
@@ -4458,7 +4461,7 @@ async def test_save_settings_compressor_master_option_defaults_are_not_stored(ws
     )
     await _save_settings(ws_hass, connection, validated)
     saved = store.get_settings()["compressor_groups"][0]
-    for key in ("min_rooms", "start_delay_seconds", "run_on_seconds", "on_temperature", "off_temperature", "off_mode"):
+    for key in MASTER_OPTION_DEFAULTS:
         assert key not in saved
 
 

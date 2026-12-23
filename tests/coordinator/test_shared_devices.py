@@ -104,7 +104,9 @@ class House:
         if domain != "climate":
             return
         self.sent.append((eid, service, data))
-        state = self.states[eid]
+        # A new object like in Home Assistant: who holds the old state must not see the change
+        old = self.states[eid]
+        state = self.states[eid] = self._state(old.state, **old.attributes)
         if "hvac_mode" in data:
             state.state = data["hvac_mode"]
             state.attributes["hvac_action"] = {"heat": "heating", "cool": "cooling", "dry": "drying"}.get(

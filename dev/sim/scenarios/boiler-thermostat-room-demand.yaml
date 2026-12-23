@@ -1,0 +1,90 @@
+name: boiler-thermostat-room-demand
+description: >
+  A room thermostat in the hall (Tado-like) switches and modulates a condensing boiler: the
+  flow follows the gap between its setpoint and its own reading. Living room, office and
+  bedroom have radiator valves and are the members of the group, the thermostat is its main
+  device. Its setpoint comes from the room furthest from its target, moved by how much warmer
+  the hall reads than that room (#642): high flow for the morning rise, low flow afterwards.
+  With a fixed on temperature the boiler runs at the full heating curve all day.
+tags: [trv, compressor-group, master, boiler]
+refs: [276, 641, 642]
+start: 2026-01-12T00:00
+duration: 4d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: temperate}
+house:
+  building: bestand_teilsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    flur:
+      floor_area_m2: 10
+      exterior_wall_m2: 6
+      initial: {temperature: 19.0}
+      neighbors: {wohnzimmer: open_door, buero: closed_door, schlafzimmer: closed_door}
+      devices:
+        - {entity_id: climate.kessel, profile: boiler_thermostat}
+    wohnzimmer:
+      floor_area_m2: 26
+      initial: {temperature: 19.0}
+      devices: [{entity_id: climate.wz_trv, profile: generic_trv}]
+      sensors: {temperature: {entity_id: sensor.wz_temp}}
+    buero:
+      floor_area_m2: 12
+      initial: {temperature: 18.5}
+      devices: [{entity_id: climate.bu_trv, profile: generic_trv}]
+      sensors: {temperature: {entity_id: sensor.bu_temp}}
+    schlafzimmer:
+      floor_area_m2: 14
+      initial: {temperature: 18.0}
+      devices: [{entity_id: climate.sz_trv, profile: generic_trv}]
+      sensors: {temperature: {entity_id: sensor.sz_temp}}
+helpers:
+  schedule:
+    plan_wohnen: {daily: ["06:00-22:00@21"]}
+    plan_buero: {weekdays: ["08:00-17:00@21"], weekend: []}
+    plan_schlafen: {daily: ["20:30-23:00@19"]}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+    compressor_groups:
+      - id: kessel
+        name: Kessel
+        members: [climate.wz_trv, climate.bu_trv, climate.sz_trv]
+        master_entity: climate.kessel
+        min_run_minutes: 5
+        min_off_minutes: 5
+        setpoint_source: rooms
+        off_temperature: 10
+  rooms:
+    wohnzimmer:
+      devices: [{entity_id: climate.wz_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.wz_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_wohnen}]
+      comfort_temp: 21.0
+      eco_temp: 17.0
+    buero:
+      devices: [{entity_id: climate.bu_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.bu_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_buero}]
+      comfort_temp: 21.0
+      eco_temp: 17.0
+    schlafzimmer:
+      devices: [{entity_id: climate.sz_trv, type: trv, heating_system_type: radiator}]
+      temperature_sensor: sensor.sz_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_schlafen}]
+      comfort_temp: 19.0
+      eco_temp: 16.0
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  - {invariant: target_never_empty}
+  # Fixed at 25 °C: 19 boiler starts a day, radiators 2 K hotter. The rooms' own gap alone: 1.2 starts,
+  # but the office half a degree short all day (51 instead of 22 Kh below target in three days).
+  - {metric: device.starts_per_day, entity_id: climate.kessel, max: 7}
+  - {metric: device.commands_per_hour, entity_id: climate.kessel, max: 4}
+  - {metric: comfort.in_band_pct, room: wohnzimmer, min: 84}
+  - {metric: comfort.in_band_pct, room: buero, min: 82}
+  - {metric: comfort.in_band_pct, room: schlafzimmer, min: 92}
