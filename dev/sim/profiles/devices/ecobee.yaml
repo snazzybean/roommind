@@ -15,7 +15,7 @@ params:
   cop_heat: [2.8, 0.05]
   eer: 3.2
   shr: 0.7
-  serves_rooms: []             # extra rooms reached by the ducts, with equal split
+  serves_rooms: []             # rooms reached by the ducts: list = equal split, {room: share} = home room keeps the rest
   defrost_interval_s: 2700     # air-source outdoor coil; 0 for a furnace
   defrost_s: 300
   defrost_action: heating

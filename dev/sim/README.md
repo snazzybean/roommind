@@ -111,6 +111,12 @@ at another time, e.g. to show a counter did not move), `dev('<entity_id>')`,
 of a solar sensor), `state('<entity_id>')` (HA state of helpers, fans and the sim appliances),
 `true_temp('<area>')`, `rh('<area>')` (true RH) and `outdoor`.
 
+Ducted units (`heat_pump` model, profiles `ecobee`, `ecobee_homekit`) can heat and cool more
+rooms than their own: `serves_rooms: [living, bedroom]` splits the output equally, `serves_rooms:
+{living: 0.4, bedroom: 0.3}` gives each listed room its share and the home room the rest. The
+thermostat reads its home room. The model truth (`model.*`, `beta_h`/`beta_c`) of every served
+room counts its share.
+
 Metric groups for `metric:` expectations: `room.*` / `comfort.*` (with `room:`), `device.*`,
 `cover.*`, `appliance.*`, `sensor.*` (with `entity_id:`) and `model.*`. Rooms also carry
 `rh_max`, `rh_mean` and `rh_over_60_h` / `_70_h` / `_80_h` (hours at or above).

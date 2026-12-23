@@ -10,7 +10,7 @@ roommind:
   rooms:
     living: {climate_control_enabled: false}
     bedroom: {climate_control_enabled: false}
-# v2.2.1: kitchen in band 100 %, living 6 % (min 17.9 °C), bedroom 27 % (min 15.6 °C), 10 commands/h
+# v2.2.1: kitchen in band 100 %, living 33 % (min 18.3 °C), bedroom 14 % (min 14.9 °C), 9 commands/h
 expect:
   - {invariant: no_failed_device_calls}
   - {invariant: no_rejected_commands}

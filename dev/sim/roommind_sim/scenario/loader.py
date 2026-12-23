@@ -151,6 +151,8 @@ def load_scenario_dict(data: dict[str, Any]) -> Scenario:
     for area_id, rdata in (house.get("rooms") or {}).items():
         rooms[area_id] = _room(area_id, rdata or {}, building, floors)
 
+    _check_served_rooms(rooms)
+
     outdoor = []
     for kind, sdata in ((house.get("outdoor") or {}).get("sensors") or {}).items():
         outdoor.append(_sensor(f"outdoor_{kind}", sdata, None, f"house.outdoor.sensors.{kind}"))
@@ -299,6 +301,23 @@ def _appliance(room: str, adata: dict[str, Any], where: str) -> ApplianceSpec:
         profile=adata["profile"],
         params=params,
     )
+
+
+def _check_served_rooms(rooms: dict[str, RoomSpec]) -> None:
+    """``serves_rooms`` names other rooms of the house; shares lie in (0, 1] and add up to at most 1."""
+    for area_id, room in rooms.items():
+        for i, dev in enumerate(room.devices):
+            served = dev.params.get("serves_rooms") or []
+            where = f"house.rooms.{area_id}.devices[{i}].serves_rooms"
+            if not isinstance(served, (list, dict)):
+                raise ScenarioError("must be a list of rooms or a mapping room: share", where)
+            for other in served:
+                if other not in rooms or other == area_id:
+                    raise ScenarioError(f"{other!r} is no other room of the house", where)
+            if isinstance(served, dict):
+                shares = list(served.values())
+                if any(not isinstance(v, (int, float)) or not 0 < v <= 1 for v in shares) or sum(shares) > 1 + 1e-9:
+                    raise ScenarioError("shares must lie in (0, 1] and add up to at most 1", where)
 
 
 def _device(room: str, ddata: dict[str, Any], where: str) -> DeviceSpec:

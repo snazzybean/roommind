@@ -674,22 +674,36 @@ def _model_metrics(run: RunData) -> dict[str, Any]:
     return out
 
 
+def _delivering_devices(run: RunData, area: str) -> list[tuple[str, float]]:
+    """``(entity_id, share of its output this room gets)`` for every device heating or cooling *area*.
+
+    The room's own devices and ducted units of other rooms that serve it (``serves_rooms``).
+    """
+    found: list[tuple[str, float]] = []
+    for room in run.scenario.rooms.values():
+        for dev in room.devices:
+            shares = dev.room_shares() if hasattr(dev, "room_shares") else {room.area_id: 1.0}
+            if area in shares:
+                found.append((dev.entity_id, shares[area]))
+    return found
+
+
 def _truth_beta_device(run: RunData, area: str, capacity_j_k: float, action: str) -> float | None:
-    """Heating/cooling rate in RoomMind's units (K/h at full label), from the room's devices.
+    """Heating/cooling rate in RoomMind's units (K/h at full label), from the devices serving the room.
 
     RoomMind labels a step with the share of its devices that report ``action``, so the
-    truth is the delivered sensible power per unit of that share: sum(P) / sum(share).
+    truth is the sensible power the room gets per unit of that share: sum(P x room share) / sum(label).
     """
-    eids = [d.entity_id for d in run.scenario.rooms[area].devices]
+    devices = _delivering_devices(run, area)
     sign = 1.0 if action == "heating" else -1.0
     power = share = 0.0
     for s in run.samples:
-        devs = [s.get("devices", {}).get(eid) or {} for eid in eids]
-        running = sum(1 for d in devs if d.get("action") == action)
-        if not eids or not running:
+        devs = [(s.get("devices", {}).get(eid) or {}, room_share) for eid, room_share in devices]
+        running = sum(1 for d, _ in devs if d.get("action") == action)
+        if not devices or not running:
             continue
-        power += sum(max(0.0, sign * d.get("heat_w", 0.0)) for d in devs)
-        share += running / len(eids)
+        power += sum(max(0.0, sign * d.get("heat_w", 0.0)) * room_share for d, room_share in devs)
+        share += running / len(devices)
     if share <= 0 or capacity_j_k <= 0:
         return None
     return power / share * 3600.0 / capacity_j_k

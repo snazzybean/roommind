@@ -31,6 +31,19 @@ class DeviceSpec:
     params: dict[str, Any] = field(default_factory=dict)
     quirks: list[dict[str, Any]] = field(default_factory=list)
 
+    def room_shares(self) -> dict[str, float]:
+        """Rooms the device delivers to with each one's share of its output.
+
+        ``serves_rooms`` (ducted units): a list splits equally between the home room and the
+        listed rooms; a mapping gives each listed room its share, the home room keeps the rest.
+        """
+        served = self.params.get("serves_rooms") or []
+        if isinstance(served, dict):
+            shares = {room: float(share) for room, share in served.items()}
+            return {self.room: max(0.0, 1.0 - sum(shares.values())), **shares}
+        rooms = [self.room, *served]
+        return dict.fromkeys(rooms, 1.0 / len(rooms))
+
     def valve_numbers(self) -> dict[str, str]:
         """``{"opening"|"closing": number entity id}`` of a TRV with direct valve control.
 

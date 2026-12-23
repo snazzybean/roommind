@@ -538,7 +538,6 @@ class HeatPump(SimDevice):
             if self.running_mode is None or mode == "off" or ran >= float(p.get("min_run_s", 300)):
                 self.running_mode = want
                 self.on_since = env.now
-        rooms = [self.room, *(p.get("serves_rooms") or [])]
         heat_w = 0.0
         electric = 0.0
         moisture = 0.0
@@ -569,8 +568,10 @@ class HeatPump(SimDevice):
             self.running_mode or "", "off" if mode == "off" else "idle"
         )
         self._account(dt, heat_w, electric + (40 if self.active else 3))
-        share = 1 / len(rooms)
-        return {r: Gains(conv_w=heat_w * share, moisture_kg_s=moisture * share) for r in rooms}
+        return {
+            r: Gains(conv_w=heat_w * share, moisture_kg_s=moisture * share)
+            for r, share in self.spec.room_shares().items()
+        }
 
     def _model_state(self) -> dict[str, Any]:
         return {

@@ -5,6 +5,8 @@ from __future__ import annotations
 import pytest
 from helpers import run, world
 
+from roommind_sim.devices.base import DeviceEnv
+
 
 def _one(profile: str, temp: float = 20.0, **dev):  # noqa: ANN003
     w = world(
@@ -508,3 +510,37 @@ def test_netatmo_heat_is_a_boost_and_a_setpoint_manual_562():
     assert (d.state(w.now), d.target) == ("heat", 30)
     d.call("set_temperature", {"temperature": 20}, w.now)
     assert (d.state(w.now), d.target) == ("auto", 20)
+
+
+def _ducted(served: object) -> tuple:
+    rooms = {
+        "kueche": {
+            "devices": [
+                {"entity_id": "climate.ofen", "profile": "ecobee", "defrost_interval_s": 0, "serves_rooms": served}
+            ]
+        },
+        "wohnen": {},
+        "schlafen": {},
+    }
+    w = world(rooms)
+    return w, w.devices["climate.ofen"]
+
+
+def test_ducted_unit_splits_its_output_by_the_given_shares():
+    w, d = _ducted({"wohnen": 0.5, "schlafen": 0.2})
+    assert d.spec.room_shares() == pytest.approx({"kueche": 0.3, "wohnen": 0.5, "schlafen": 0.2})
+    d.call("set_temperature", {"temperature": 90, "hvac_mode": "heat"}, w.now)
+    env = DeviceEnv(now=w.now, zone=w.zones["kueche"], outdoor=w.weather.at(w.now), zones=w.zones)
+    gains = d.step(10.0, env)
+    total = sum(g.conv_w for g in gains.values())
+    assert total > 0
+    assert {r: g.conv_w / total for r, g in gains.items()} == pytest.approx(
+        {"kueche": 0.3, "wohnen": 0.5, "schlafen": 0.2}
+    )
+
+
+def test_ducted_unit_list_splits_equally():
+    _, d = _ducted(["wohnen"])
+    assert d.spec.room_shares() == pytest.approx({"kueche": 0.5, "wohnen": 0.5})
+    _, d = _ducted([])
+    assert d.spec.room_shares() == {"kueche": 1.0}

@@ -1,8 +1,8 @@
 name: forced-air-shared-thermostat
 description: >
-  One forced-air furnace behind an Ecobee heats three rooms through its ducts (no dampers, equal
-  split). The thermostat hangs in the kitchen, which runs warmer from its own gains; the bedroom
-  upstairs has the most exterior wall. Every room lists the same climate entity with climate
+  One forced-air furnace behind an Ecobee heats three rooms through its ducts (no dampers;
+  kitchen 30 %, living room 40 %, bedroom 30 % of the output). The thermostat hangs in the
+  kitchen, which runs warmer from its own gains; the bedroom upstairs has the most exterior wall. Every room lists the same climate entity with climate
   control on, as users set it up today: each room's cycle commands the one thermostat on its
   own, the last write wins and the setpoint flips every cycle (#276). Target design: RoomMind
   sees the shared device and sends one command from all three rooms' needs.
@@ -30,7 +30,7 @@ house:
           cool_capacity_w: 6000
           defrost_interval_s: 0
           heat_output_tau_s: 120
-          serves_rooms: [living, bedroom]
+          serves_rooms: {living: 0.4, bedroom: 0.3}
           initial_mode: heat
       sensors: {temperature: {entity_id: sensor.kitchen_temp}}
     living:
@@ -71,10 +71,10 @@ roommind:
 expect:
   - {invariant: no_failed_device_calls}
   - {invariant: no_rejected_commands}
-  # v2.2.1: 321 commands/h (last write wins every cycle), kitchen up to 26.3 °C, in band kitchen
-  # 81 %, living 71 %, bedroom 100 %
+  # v2.2.1: 212 commands/h (last write wins every cycle), kitchen up to 27.1 °C, in band kitchen
+  # 62 %, living 98 %, bedroom 100 %; the coldest room keeps the furnace going and overheats the kitchen
   - {metric: device.commands_per_hour, entity_id: climate.furnace, max: 15, known_failure: 'shared thermostat: every room commands it on its own (#276)'}
   - {metric: room.temp_max, room: kitchen, max: 23.5, known_failure: 'shared thermostat: the coldest room keeps the furnace on past the kitchen target (#276)'}
   - {metric: comfort.in_band_pct, room: kitchen, min: 85, known_failure: 'shared thermostat: no arbitration across rooms (#276)'}
-  - {metric: comfort.in_band_pct, room: living, min: 85, known_failure: 'shared thermostat: no arbitration across rooms (#276)'}
+  - {metric: comfort.in_band_pct, room: living, min: 85}
   - {metric: comfort.in_band_pct, room: bedroom, min: 85}

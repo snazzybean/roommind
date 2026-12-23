@@ -384,3 +384,20 @@ def test_notify_metrics_count_messages_per_local_day():
     run = RunData(None, scn, [], [], events, t0 + 48 * 3600, {})  # type: ignore[arg-type]
     m = _notify_metrics(run, "notify.a")
     assert m == {"messages": 4, "max_messages_per_day": 2}
+
+
+def test_truth_beta_device_counts_the_share_of_a_ducted_unit_in_another_room():
+    rooms = {
+        "kueche": {"devices": [{"entity_id": "climate.ofen", "profile": "ecobee", "serves_rooms": {"wohnen": 0.6}}]},
+        "wohnen": {},
+    }
+    scn = load_scenario_dict(scenario(rooms))
+    t0 = scn.start
+    samples = [
+        {"t": t0, "devices": {"climate.ofen": {"action": "idle", "heat_w": 0.0}}},
+        {"t": t0 + 3600, "devices": {"climate.ofen": {"action": "heating", "heat_w": 1000.0}}},
+    ]
+    run = RunData(None, scn, samples, [], [], t0 + 7200, {})  # type: ignore[arg-type]
+    # 1000 W x 0.6 to the living room per full label, 3.6 MJ/K -> 0.6 K/h; the kitchen keeps 0.4
+    assert _truth_beta_device(run, "wohnen", 3.6e6, "heating") == pytest.approx(0.6)
+    assert _truth_beta_device(run, "kueche", 3.6e6, "heating") == pytest.approx(0.4)
