@@ -1,12 +1,21 @@
 import { LitElement, html, css, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { HomeAssistant, HassArea, DeviceConfig, DeviceType } from "../types";
+import type {
+  HomeAssistant,
+  HassArea,
+  DeviceConfig,
+  DeviceType,
+  RoomConfig,
+  SharedDevice,
+} from "../types";
 import { getEntitiesForArea } from "../utils/room-state";
 import { localize } from "../utils/localize";
 import { getSelectValue, openEntityInfo } from "../utils/events";
 import { tempUnit, toDisplayDelta } from "../utils/temperature";
 import { fanModeLabel, hasDirectValve, resolveHeatingSystemType } from "../utils/device-utils";
 import { formatMinutes, formatNumber } from "../utils/format";
+import { deviceForOtherRoom, otherRoomsOf, shortList } from "../utils/shared-device";
+import { roomNameOf } from "../utils/schedule-usage";
 import { tokens } from "../styles/tokens";
 import { inputStyles } from "../styles/input-styles";
 import { formStyles } from "../styles/form-styles";
@@ -17,6 +26,7 @@ import "./shared/rs-number-field";
 import "./shared/rs-info-icon";
 import "./shared/rs-list-row";
 import "./shared/rs-segmented";
+import "./room-detail/rs-served-rooms";
 
 // Mirrors DEFAULT_IDLE_SETBACK_OFFSET in utils/device_utils.py.
 const IDLE_SETBACK_OFFSET_C = 2;
@@ -52,6 +62,9 @@ export class RsDeviceSection extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ attribute: false }) public area!: HassArea;
   @property({ attribute: false }) public devices: DeviceConfig[] = [];
+  /** All rooms and the devices several of them use (#276). */
+  @property({ attribute: false }) public rooms: Record<string, RoomConfig> = {};
+  @property({ attribute: false }) public sharedDevices: SharedDevice[] = [];
   @property({ type: String }) public selectedTempSensor = "";
   @property({ attribute: false }) public valveProtectionExclude: Set<string> = new Set();
   @property({ type: Boolean }) public valveProtectionEnabled = false;
@@ -253,6 +266,11 @@ export class RsDeviceSection extends LitElement {
         outline-offset: 1px;
       }
 
+      .served,
+      .group.last {
+        margin-top: var(--rs-space-6);
+      }
+
       .room-section {
         margin-top: var(--rs-space-6);
         padding-top: var(--rs-space-5);
@@ -320,43 +338,24 @@ export class RsDeviceSection extends LitElement {
     if (this.valveProtectionEnabled && this.valveProtectionExclude.has(device.entity_id)) {
       parts.push(localize("devices.valve_protection_excluded", l));
     }
+    const others = this._otherRooms(device.entity_id);
+    if (others) parts.push(localize("devices.shared_with", l, { rooms: others }));
     return parts.join(" · ");
   }
 
   private _renderViewRow(device: DeviceConfig) {
     const l = this.hass.language;
     const entityId = device.entity_id;
-    const entityState = this.hass.states[entityId];
-    const friendlyName = (entityState?.attributes?.friendly_name as string) || entityId;
-    const attrs = entityState?.attributes ?? {};
-    const action = attrs.hvac_action as string | undefined;
-    const unavailable = !entityState || entityState.state === "unavailable";
-
-    let status = "";
-    let color = "";
-    if (unavailable) status = localize("detail.devices.unavailable", l);
-    else if (action === "heating" || action === "preheating") {
-      status = localize("card.state.heating", l);
-      color = "var(--rs-heat)";
-    } else if (action === "cooling") {
-      status = localize("card.state.cooling", l);
-      color = "var(--rs-cool)";
-    } else if (entityState.state === "off") status = localize("card.state.off", l);
-    const ct = attrs.current_temperature;
-    // Device readings are already in Home Assistant's unit.
-    const temp =
-      typeof ct === "number" ? `${formatNumber(ct, this.hass, 1)}\u00a0${tempUnit(this.hass)}` : "";
-    const value = [status, temp].filter(Boolean).join(" · ");
-
+    const status = this._liveStatus(entityId, false);
     return html`<rs-list-row
       clickable
       chevron
       .icon=${device.type === "trv" ? "mdi:thermostat" : "mdi:air-conditioner"}
-      .iconColor=${color}
+      .iconColor=${status.color}
       icon-label=${localize("detail.more_info", l)}
-      .heading=${friendlyName}
+      .heading=${this._name(entityId)}
       .secondary=${this._deviceSummary(device)}
-      .value=${value}
+      .value=${[status.text, status.temp].filter(Boolean).join(" · ")}
       @row-click=${(e: Event) => this._fireEdit(e, entityId)}
       @icon-click=${() => openEntityInfo(this, entityId)}
     ></rs-list-row>`;
@@ -381,6 +380,12 @@ export class RsDeviceSection extends LitElement {
     return (this.hass.states[entityId]?.attributes?.friendly_name as string) || entityId;
   }
 
+  /** "Küche, Bad": the other rooms that use the device. */
+  private _otherRooms(entityId: string): string {
+    const nameOf = roomNameOf(this.rooms, this.hass.areas);
+    return shortList(otherRoomsOf(entityId, this.rooms, this.area.area_id, nameOf).map(nameOf));
+  }
+
   /** What the device does right now and its own reading, for list rows and the detail head. */
   private _liveStatus(
     entityId: string,
@@ -400,6 +405,8 @@ export class RsDeviceSection extends LitElement {
     } else if (action === "cooling") {
       text = localize("card.state.cooling", l);
       color = "var(--rs-cool)";
+    } else if (this.sharedDevices.some((d) => d.entity_id === entityId && d.circulating)) {
+      text = localize("devices.circulating", l);
     } else if (st.state === "off") {
       text = localize("card.state.off", l);
     } else if (withMode) {
@@ -479,11 +486,10 @@ export class RsDeviceSection extends LitElement {
     const l = this.hass.language;
     const id = device.entity_id;
     const status = this._liveStatus(id, false);
-    const external = !this._areaClimateIds().includes(id);
     const secondary = [
       localize(device.type === "trv" ? "devices.type_thermostat" : "devices.type_ac", l),
       status.text,
-      external ? localize("devices.other_area", l) : "",
+      this._sharedOrExternal(id),
     ].filter(Boolean);
     return html`<rs-list-row
       clickable
@@ -499,14 +505,27 @@ export class RsDeviceSection extends LitElement {
     ></rs-list-row>`;
   }
 
+  /** The rooms a shared device serves say more than "other area". */
+  private _sharedOrExternal(entityId: string): string {
+    const l = this.hass.language;
+    const rooms = this._otherRooms(entityId);
+    if (rooms) return localize("devices.shared_with", l, { rooms });
+    return this._areaClimateIds().includes(entityId) ? "" : localize("devices.other_area", l);
+  }
+
   private _renderSuggestion(entityId: string) {
     const l = this.hass.language;
+    const rooms = this._otherRooms(entityId);
     return html`<rs-list-row
       clickable
       plain-icon
       icon="mdi:plus"
       .heading=${this._name(entityId)}
-      .secondary=${localize("detail.devices.add_suggestion", l)}
+      .secondary=${
+        rooms
+          ? localize("devices.suggestion_also_in", l, { rooms })
+          : localize("detail.devices.add_suggestion", l)
+      }
       .value=${this._liveStatus(entityId, false).temp}
       @row-click=${() => this._addDevice(entityId)}
     ></rs-list-row>`;
@@ -616,7 +635,16 @@ export class RsDeviceSection extends LitElement {
       ${hasValve && device.valve_thermostat_off ? nothing : this._renderIdleGroup(device)}
       ${isTrv && (showValve || this.valveProtectionEnabled) ? this._renderValveGroup(device) : nothing}
       ${device.type === "ac" ? this._renderCoilDryGroup(device) : nothing}
-      <div class="group">${this._renderRemove(device)}</div>
+      <rs-served-rooms
+        class="served"
+        .hass=${this.hass}
+        .area=${this.area}
+        .device=${device}
+        .rooms=${this.rooms}
+        .sharedDevices=${this.sharedDevices}
+        @device-patch=${(e: CustomEvent<Partial<DeviceConfig>>) => this._patchDevice(id, e.detail)}
+      ></rs-served-rooms>
+      <div class="group last">${this._renderRemove(device)}</div>
     `;
   }
 
@@ -1114,8 +1142,15 @@ export class RsDeviceSection extends LitElement {
   private _addDevice(entityId: string) {
     if (this.devices.some((d) => d.entity_id === entityId)) return;
     const type: DeviceType = this._detectClimateType(entityId) === "thermostat" ? "trv" : "ac";
+    // A device of another room comes with its settings, they are one per device
+    const known = Object.values(this.rooms)
+      .flatMap((r) => r.devices ?? [])
+      .find((d) => d.entity_id === entityId);
     this._focusAdded = entityId;
-    this._fireDeviceChanged([...this.devices, { entity_id: entityId, type, role: "auto" }]);
+    this._fireDeviceChanged([
+      ...this.devices,
+      known ? deviceForOtherRoom(known) : { entity_id: entityId, type, role: "auto" },
+    ]);
     this._selectedForEdit = entityId;
     this._confirmRemove = "";
     this._detailOpen = true;
@@ -1125,6 +1160,19 @@ export class RsDeviceSection extends LitElement {
     this._confirmRemove = "";
     this._returnFocus = LIST_FOCUS;
     this._fireDeviceChanged(this.devices.filter((d) => d.entity_id !== entityId));
+  }
+
+  /** Undefined removes a key, so a default stays unstored. */
+  private _patchDevice(entityId: string, changes: Partial<DeviceConfig>) {
+    this._fireDeviceChanged(
+      this.devices.map((d) =>
+        d.entity_id === entityId
+          ? (Object.fromEntries(
+              Object.entries({ ...d, ...changes }).filter(([, v]) => v !== undefined),
+            ) as unknown as DeviceConfig)
+          : d,
+      ),
+    );
   }
 
   private _onDeviceTypeChange(entityId: string, deviceType: DeviceType) {

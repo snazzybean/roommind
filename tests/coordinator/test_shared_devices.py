@@ -167,7 +167,7 @@ async def test_a_too_warm_room_holds_the_device_back(hass, mock_config_entry):
     assert house.states[FURNACE].state == "off"
     assert rooms["bedroom"]["mode"] == MODE_IDLE
     live = house.coordinator.shared_devices_live()[0]
-    assert (live["reason"], live["blocker"]) == ("held_back", "kitchen")
+    assert (live["reason"], live["blocker"], live["blocked_mode"]) == ("held_back", "kitchen", "heating")
     assert {r["area_id"]: r["mode"] for r in live["rooms"]} == {"kitchen": MODE_IDLE, "bedroom": MODE_HEATING}
 
 

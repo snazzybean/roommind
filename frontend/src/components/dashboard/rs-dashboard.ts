@@ -1,7 +1,7 @@
 import { LitElement, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
-import type { HomeAssistant, PriceStatus } from "../../types";
+import type { HomeAssistant, PriceStatus, SharedDevice } from "../../types";
 import { floorGroups, type AreaInfo, type FloorOrder } from "../../utils/dashboard";
 import { hasDevices } from "../../utils/room-state";
 import { localize, type TranslationKey } from "../../utils/localize";
@@ -39,6 +39,7 @@ export class RsDashboard extends LitElement {
   @property({ attribute: false }) public floorOrder: FloorOrder = { ha: [], own: [] };
   @property({ type: String }) public controlMode: "mpc" | "bangbang" = "mpc";
   @property({ type: Boolean }) public climateControlActive = true;
+  @property({ attribute: false }) public sharedDevices: SharedDevice[] = [];
   @property({ attribute: false }) public summary!: HouseSummary;
 
   static styles = [tokens, dashboardStyles];
@@ -84,6 +85,7 @@ export class RsDashboard extends LitElement {
                   .tempSensorCount=${i.tempSensorCount}
                   .controlMode=${this.controlMode}
                   .climateControlActive=${this.climateControlActive}
+                  .sharedDevices=${this.sharedDevices}
                 ></rs-room-card>`,
             )}
           </div>

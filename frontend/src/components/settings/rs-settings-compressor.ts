@@ -47,6 +47,13 @@ export function compressorGroupProblem(
   return null;
 }
 
+export type MasterSetpointSource = "none" | "fixed" | "rooms";
+
+export function masterSetpointSource(group: CompressorGroup): MasterSetpointSource {
+  if (group.setpoint_source === "rooms") return "rooms";
+  return group.on_temperature != null ? "fixed" : "none";
+}
+
 /** A main device gets a mode (climate) or is turned on and off (switch, input_boolean). */
 const MASTER_DOMAINS = ["climate", "switch", "input_boolean"];
 
@@ -332,7 +339,6 @@ export class RsSettingsCompressor extends RsSettingsBase {
   private _renderMasterOptions(group: CompressorGroup, idx: number) {
     const l = this.hass.language;
     const thermostat = group.master_entity.startsWith("climate.");
-    const setpoints = group.on_temperature != null;
     return html`
       <div>
         ${numberRow({
@@ -366,54 +372,39 @@ export class RsSettingsCompressor extends RsSettingsBase {
           value: group.run_on_seconds ?? 0,
           onChange: (v) => this._updateGroup(idx, "run_on_seconds", v),
         })}
-        ${
-          thermostat
-            ? html`
-                <rs-list-row
-                  switch
-                  wrap
-                  .heading=${localize("compressor.setpoints", l)}
-                  .checked=${setpoints}
-                  @toggle-changed=${(e: CustomEvent<boolean>) => this._setSetpoints(group, idx, e.detail)}
-                >
-                  <rs-info-icon
-                    slot="end"
-                    .text=${localize("compressor.setpoints_hint", l)}
-                  ></rs-info-icon>
-                </rs-list-row>
-                ${
-                  setpoints
-                    ? html`
-                        ${numberRow({
-                          hass: this.hass,
-                          kind: "temperature",
-                          label: localize("compressor.on_temperature", l),
-                          info: localize("compressor.on_temperature_hint", l),
-                          min: 5,
-                          max: 90,
-                          value: group.on_temperature ?? 60,
-                          onChange: (v) => this._updateGroup(idx, "on_temperature", v),
-                        })}
-                        ${numberRow({
-                          hass: this.hass,
-                          kind: "temperature",
-                          label: localize("compressor.off_temperature", l),
-                          info: localize("compressor.off_temperature_hint", l),
-                          min: 5,
-                          max: 90,
-                          value: group.off_temperature ?? 5,
-                          onChange: (v) => this._updateGroup(idx, "off_temperature", v),
-                        })}
-                      `
-                    : nothing
-                }
-              `
-            : nothing
-        }
       </div>
+      ${thermostat ? this._renderMasterSetpoint(group, idx) : nothing}
+    `;
+  }
+
+  /** What a thermostat as main device gets as setpoint: nothing, a fixed value or the rooms' need. */
+  private _renderMasterSetpoint(group: CompressorGroup, idx: number) {
+    const l = this.hass.language;
+    const source = masterSetpointSource(group);
+    const offTemperature = group.off_mode === "temperature" || group.off_temperature != null;
+    return html`
+      <rs-field
+        .label=${localize("compressor.setpoint_source", l)}
+        .info=${localize("compressor.setpoint_source_hint", l)}
+      >
+        <rs-segmented
+          wrap
+          .label=${localize("compressor.setpoint_source", l)}
+          .options=${(["none", "fixed", "rooms"] as const).map((value) => ({
+            value,
+            label: localize(`compressor.setpoint_source_${value}`, l),
+          }))}
+          .value=${source}
+          @value-changed=${(e: CustomEvent<{ value: string }>) => {
+            if (e.detail.value && e.detail.value !== source)
+              this._setSetpointSource(group, idx, e.detail.value as MasterSetpointSource);
+          }}
+        ></rs-segmented>
+      </rs-field>
       ${
-        thermostat && setpoints
-          ? html`<rs-field
+        source === "none"
+          ? nothing
+          : html`<rs-field
               .label=${localize("compressor.off_mode", l)}
               .info=${localize("compressor.off_mode_hint", l)}
             >
@@ -426,34 +417,102 @@ export class RsSettingsCompressor extends RsSettingsBase {
                 ]}
                 .value=${group.off_mode ?? "off"}
                 @value-changed=${(e: CustomEvent<{ value: string }>) => {
-                  if (e.detail.value)
-                    this._updateGroup(idx, "off_mode", e.detail.value as MasterOffMode);
+                  if (e.detail.value) this._setOffMode(group, idx, e.detail.value as MasterOffMode);
                 }}
               ></rs-segmented>
             </rs-field>`
+      }
+      ${
+        source === "fixed" || (source === "rooms" && offTemperature)
+          ? html`<div>
+              ${
+                source === "fixed"
+                  ? numberRow({
+                      hass: this.hass,
+                      kind: "temperature",
+                      label: localize("compressor.on_temperature", l),
+                      info: localize("compressor.on_temperature_hint", l),
+                      min: 5,
+                      max: 90,
+                      value: group.on_temperature ?? 60,
+                      onChange: (v) => this._updateGroup(idx, "on_temperature", v),
+                    })
+                  : nothing
+              }
+              ${numberRow({
+                hass: this.hass,
+                kind: "temperature",
+                label: localize("compressor.off_temperature", l),
+                info: localize("compressor.off_temperature_hint", l),
+                min: 5,
+                max: 90,
+                value: group.off_temperature ?? 5,
+                onChange: (v) => this._updateGroup(idx, "off_temperature", v),
+              })}
+            </div>`
           : nothing
       }
     `;
   }
 
-  /** Setpoints on: start from the thermostat's own setpoint and lowest value; off: mode only. */
-  private _setSetpoints(group: CompressorGroup, idx: number, on: boolean) {
+  private _replaceGroup(idx: number, group: CompressorGroup) {
     const updated = [...this.compressorGroups];
-    if (!on) {
-      updated[idx] = { ...group, on_temperature: null, off_temperature: null, off_mode: "off" };
-    } else {
-      const attrs = this.hass.states[group.master_entity]?.attributes ?? {};
-      const inRange = (v: unknown, fallback: number) => {
-        const c = typeof v === "number" ? toCelsius(v, this.hass) : NaN;
-        return c >= 5 && c <= 90 ? Math.round(c * 2) / 2 : fallback;
-      };
-      updated[idx] = {
-        ...group,
-        on_temperature: inRange(attrs.temperature, 60),
-        off_temperature: inRange(attrs.min_temp, 5),
-      };
-    }
+    updated[idx] = group;
     this._fireGroups(updated);
+  }
+
+  /** The thermostat's own value (°C), as a starting point for a fixed temperature. */
+  private _masterValue(group: CompressorGroup, attribute: string, fallback: number): number {
+    const v = this.hass.states[group.master_entity]?.attributes?.[attribute];
+    const c = typeof v === "number" ? toCelsius(v, this.hass) : NaN;
+    return c >= 5 && c <= 90 ? Math.round(c * 2) / 2 : fallback;
+  }
+
+  private _setSetpointSource(group: CompressorGroup, idx: number, source: MasterSetpointSource) {
+    const rest = { ...group };
+    delete rest.setpoint_source;
+    if (source === "none") {
+      this._replaceGroup(idx, {
+        ...rest,
+        on_temperature: null,
+        off_temperature: null,
+        off_mode: "off",
+      });
+    } else if (source === "fixed") {
+      const off = group.off_temperature ?? this._masterValue(group, "min_temp", 5);
+      const now = this._masterValue(group, "temperature", 60);
+      this._replaceGroup(idx, {
+        ...rest,
+        // A resting thermostat shows no value to heat with, one led by the rooms a passing one
+        on_temperature:
+          now > off && group.setpoint_source !== "rooms"
+            ? now
+            : Math.min(60, this._masterValue(group, "max_temp", 60)),
+        off_temperature: off,
+      });
+    } else {
+      this._replaceGroup(idx, {
+        ...rest,
+        setpoint_source: "rooms",
+        on_temperature: null,
+        off_temperature: group.off_mode === "temperature" ? (group.off_temperature ?? null) : null,
+      });
+    }
+  }
+
+  private _setOffMode(group: CompressorGroup, idx: number, mode: MasterOffMode) {
+    const fromRooms = masterSetpointSource(group) === "rooms";
+    this._replaceGroup(idx, {
+      ...group,
+      off_mode: mode,
+      // From the rooms, a setpoint for "off" only makes sense where the heat mode stays on
+      off_temperature:
+        mode === "temperature"
+          ? (group.off_temperature ?? this._masterValue(group, "min_temp", 5))
+          : fromRooms
+            ? null
+            : group.off_temperature,
+    });
   }
 
   private _renderMember(entityId: string, groupIdx: number) {

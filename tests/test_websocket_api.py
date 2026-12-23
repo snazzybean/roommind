@@ -21,6 +21,7 @@ from custom_components.roommind.websocket_api import (
     websocket_list_rooms,
     websocket_override_clear,
     websocket_override_set,
+    websocket_room_device,
     websocket_save_room,
     websocket_save_settings,
     websocket_thermal_reset,
@@ -2044,7 +2045,7 @@ def test_register_websocket_commands(hass):
 
     with patch("custom_components.roommind.websocket_api.websocket_api.async_register_command") as mock_reg:
         async_register_websocket_commands(hass)
-        assert mock_reg.call_count == 13
+        assert mock_reg.call_count == 14
 
 
 @pytest.mark.asyncio
@@ -4133,6 +4134,63 @@ async def test_save_room_one_role_per_entity_across_rooms(ws_hass, store, connec
         connection.send_error.assert_not_called()
     else:
         assert connection.send_error.call_args[0][1] == "invalid_entity"
+
+
+async def _room_device(ws_hass, connection, area_id, device, **kw):
+    msg = {"id": 9, "type": "roommind/rooms/device", "area_id": area_id, "entity_id": "climate.furnace", **kw}
+    msg = websocket_room_device._ws_schema({**msg, "device": device})
+    connection.send_result.reset_mock()
+    await websocket_room_device.__wrapped__.__wrapped__(ws_hass, connection, msg)
+    return connection.send_result.call_args[0][1] if connection.send_result.called else None
+
+
+@pytest.mark.asyncio
+async def test_a_device_moves_in_and_out_without_touching_the_rest_of_the_room(ws_hass, store, connection):
+    await store.async_load()
+    await store.async_save_room("kitchen", {"devices": [{**_FURNACE, "idle_action": "setback"}]})
+    own = {**_FURNACE, "role": "secondary", "damper_entities": ["cover.duct"]}
+    await store.async_save_room(
+        "bedroom",
+        {
+            "devices": [own, {"entity_id": "climate.trv", "type": "trv"}],
+            "valve_protection_exclude": ["climate.furnace"],
+        },
+    )
+    gone = await _room_device(ws_hass, connection, "bedroom", None)
+    assert gone["removed"]["damper_entities"] == ["cover.duct"]
+    assert gone["valve_protection_exclude"] is True
+    assert store.get_room("bedroom")["valve_protection_exclude"] == []
+    # Another tab adds a device before the undo
+    devices = store.get_room("bedroom")["devices"]
+    await store.async_save_room("bedroom", {"devices": [*devices, {"entity_id": "climate.new", "type": "ac"}]})
+
+    await _room_device(ws_hass, connection, "bedroom", gone["removed"], valve_protection_exclude=True)
+    room = store.get_room("bedroom")
+    assert [d["entity_id"] for d in room["devices"]] == ["climate.trv", "climate.new", "climate.furnace"]
+    back = room["devices"][-1]
+    assert (back["role"], back["damper_entities"], back["idle_action"]) == ("secondary", ["cover.duct"], "setback")
+    assert room["valve_protection_exclude"] == ["climate.furnace"]
+
+
+@pytest.mark.asyncio
+async def test_moving_a_device_twice_or_wrongly_changes_nothing(ws_hass, store, connection):
+    await store.async_load()
+    await store.async_save_room("kitchen", {"devices": [{**_FURNACE, "role": "primary"}]})
+    before = dict(store.get_room("kitchen"))
+    assert (await _room_device(ws_hass, connection, "kitchen", _FURNACE))["removed"] is None
+    assert store.get_room("kitchen") == before
+    assert (await _room_device(ws_hass, connection, "hall", None))["room"] is None
+    assert store.get_room("hall") is None
+    assert await _room_device(ws_hass, connection, "hall", {"entity_id": "climate.other", "type": "ac"}) is None
+    assert connection.send_error.call_args[0][1] == "invalid_format"
+    # A new room starts with the defaults
+    await _room_device(ws_hass, connection, "hall", _FURNACE)
+    assert store.get_room("hall")["devices"][0]["entity_id"] == "climate.furnace"
+    await store.async_save_room("bath", {"ventilation_entity": "switch.vent"})
+    bad = {**_FURNACE, "damper_entities": ["switch.vent"]}
+    await _room_device(ws_hass, connection, "cellar", bad)
+    assert connection.send_error.call_args[0][1] == "invalid_entity"
+    assert store.get_room("cellar") is None
 
 
 @pytest.mark.asyncio

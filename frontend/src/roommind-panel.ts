@@ -5,6 +5,7 @@ import type {
   PriceStatus,
   RoomConfig,
   RoomWithoutArea,
+  SharedDevice,
   PresenceAwayAction,
 } from "./types";
 import { loadHaElements } from "./load-ha-elements";
@@ -14,7 +15,9 @@ import { showToast } from "./utils/toast";
 import { errorText } from "./utils/errors";
 import { tokens } from "./styles/tokens";
 import { fireSaveStatus } from "./utils/events";
+import { withRoomNames } from "./utils/shared-device";
 import { computeAreaInfos, type AreaInfo } from "./utils/dashboard";
+import { roomNameOf } from "./utils/schedule-usage";
 import type { HouseSummary } from "./components/dashboard/rs-dashboard";
 import {
   getSettingsCategory,
@@ -59,6 +62,7 @@ export class RoomMindPanel extends LitElement {
   @state() private _activeTab: TabId = "areas";
   @state() private _rooms: Record<string, RoomConfig> = {};
   @state() private _roomsWithoutArea: RoomWithoutArea[] = [];
+  @state() private _sharedDevices: SharedDevice[] = [];
   @state() private _roomsLoaded = false;
   /** First rooms/list failed: shown instead of the dashboard until a load succeeds. */
   @state() private _roomsError = "";
@@ -562,6 +566,7 @@ export class RoomMindPanel extends LitElement {
             .area=${area}
             .config=${config}
             .rooms=${this._rooms}
+            .sharedDevices=${this._sharedDevices}
             .hass=${this.hass}
             .presenceEnabled=${this._presenceEnabled}
             .priceConfigured=${!!this._priceEntity}
@@ -635,6 +640,7 @@ export class RoomMindPanel extends LitElement {
       .floorOrder=${common.floorOrder}
       .controlMode=${common.controlMode}
       .climateControlActive=${common.climateControlActive}
+      .sharedDevices=${this._sharedDevices}
       .summary=${summary}
       @area-selected=${this._onAreaSelected}
       @room-updated=${this._onRoomUpdated}
@@ -733,6 +739,7 @@ export class RoomMindPanel extends LitElement {
         coil_dry_mode: string;
         coil_dry_fan_mode: string;
         server_time?: number;
+        shared_devices?: SharedDevice[];
         mold_detection_enabled: boolean;
         mold_prevention_enabled: boolean;
         mold_prevention_intensity: string;
@@ -743,6 +750,10 @@ export class RoomMindPanel extends LitElement {
       this._roomsAppliedId = fetchId;
       noteServerTime(result.server_time);
       this._rooms = result.rooms;
+      this._sharedDevices = withRoomNames(
+        result.shared_devices ?? [],
+        roomNameOf(result.rooms, this.hass.areas),
+      );
       this._roomsWithoutArea = result.rooms_without_area ?? [];
       this._vacationActive = result.vacation_active ?? false;
       this._vacationTemp = result.vacation_temp ?? null;

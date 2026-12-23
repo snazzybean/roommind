@@ -66,13 +66,23 @@ Global setback temperature with end date for all rooms.
 
 Rooms with both TRVs and ACs automatically route heating demand to the most efficient device based on temperature gap and outdoor conditions.
 
+### One device for several rooms
+
+A furnace, a ducted unit or a manifold thermostat that serves several rooms goes into every room it serves: open the device in one room and switch on the others under **Rooms this device serves**. Every room keeps its own sensor, targets and schedule. RoomMind decides once for the device: it runs as long as the coldest room is further off its target than another room is too warm (the other way round when cooling), so without dampers the rooms share the difference. A room with an open window, without a sensor reading or with climate control off has no say. The room card names the room the device runs for, or the one it waits for.
+
+- **Dampers** (optional, per room): motorised dampers or smart vents in the ducts, as `cover`, `switch` or `input_boolean` entities. They close while a room has enough and open when it needs the device. **Rooms to keep open** is the share of the rooms that always stays open while the device runs, so it gets enough air.
+- **Even out the rooms with the fan** (optional): while the device neither heats nor cools, its fan alone moves air between the rooms when that helps a room that is off its target. It stays off at night while a room is on eco.
+
+More in the [control and device guide](control-and-devices.md#one-device-for-several-rooms).
+
 ### Shared system: boiler or outdoor unit (compressor groups)
 
 Settings > Shared system (boiler, outdoor unit). Define groups of climate devices sharing a boiler or an outdoor compressor. A main device (gas boiler, heat pump outdoor unit, main switch of a ducted system) is switched on as soon as a room in the group wants to heat or cool, and off when all rooms are idle. The main device can be a thermostat (`climate`, it gets heat, cool or off) or a `switch` / `input_boolean` (turned on and off). Per group you can also set:
 
 - **Rooms needed:** the main device runs only while at least this many rooms of the group want to heat (or cool). A single room then opens its own valve but does not start the boiler alone, and its model learns that time as a room without heat. Never more than the group's rooms with climate control on. Rooms needed and the delays apply to cooling too.
 - **Start delay and run-on** (seconds): demand must hold for the start delay before the main device switches on, and it keeps running for the run-on after demand drops. Demand that drops or returns within the wait switches nothing. Both run to the second, alongside the minimum run and off times (whichever ends later).
-- **On and off temperature** (thermostat only): the setpoint it gets when heating and when switched off (e.g. a boiler's flow temperature), kept within the thermostat's own range. The off temperature needs an on temperature. A thermostat that can also cool keeps its heat mode only after it last heated, otherwise it is switched off; after cooling it gets no off temperature. `When switching off` decides whether it is switched off or keeps its heat mode at the off temperature. A thermostat switched by hand is set back on the next cycle.
+- **Setpoint of the thermostat:** `Do not set` only switches its mode. `Fixed value` sends the same setpoint for every run (e.g. a boiler's flow temperature). `From the rooms` is for a room thermostat that runs the boiler: its setpoint follows the room furthest from its target, so a modulating boiler runs longer and at lower power instead of starting often. If that thermostat is also a device of a room, the room counts like the others.
+- **On and off temperature** (with `Fixed value`): the setpoint it gets when heating and when switched off, kept within the thermostat's own range. The off temperature needs an on temperature. A thermostat that can also cool keeps its heat mode only after it last heated, otherwise it is switched off; after cooling it gets no off temperature. `When switching off` decides whether it is switched off or keeps its heat mode at the off temperature. A thermostat switched by hand is set back on the next cycle.
 
 Enforces minimum run and off times to prevent short-cycling. Until `min_run_minutes` has elapsed, a device keeps its last active setpoint, including a boost setpoint, so the room can overshoot its target further than without protection. A target that changes on purpose in the meantime (override, vacation, schedule off, presence) is passed on to the device right away (a device with a single heat/cool setpoint only when that cannot push the room the wrong way).
 

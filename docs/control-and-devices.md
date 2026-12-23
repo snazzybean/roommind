@@ -55,6 +55,38 @@ In practice:
 
 A climate device that can heat heats along with the thermostats in `Auto`. In `Heat only` it stays off when the room also has a thermostat, unless `Smart source selection` is on. In a room with only climate devices, `Heat only` heats with them.
 
+## One Device for Several Rooms
+
+A furnace with one thermostat for the house, a ducted heat pump or a floor heating manifold with a single thermostat belongs to every room it serves. Add it in one room, open it there and switch on the other rooms under `Rooms this device serves`. The device settings (idle behaviour, setpoint mode, fan) then apply to all of them; only the dampers belong to a single room.
+
+Each room should have its own temperature sensor. A room without one has only the reading of the thermostat, which usually hangs somewhere else.
+
+### How it decides
+
+Every room works out what it wants as if it had the device to itself. RoomMind then decides once:
+
+- The device starts when a room needs it and that room is further off its target than any other room would be too warm (too cold when cooling). It stops when that turns around. The largest deviation in the house stays as small as it can be.
+- Without dampers that means a compromise: the coldest room may end up a little below its target, the warmest a little above.
+- If one room wants heating and another cooling, the room further off its target decides. The device pauses before it changes over.
+- A room with an open window, without a sensor reading or with climate control off has no say. The others go on.
+- A temperature you set on the thermostat itself counts for the room it hangs in, if that room [takes over changes made on the device](#changes-made-on-the-device), otherwise for all rooms that do.
+
+The thermostat stops by its own sensor, so RoomMind sends it a setpoint a little past its reading and raises it in small steps only if the device does not start.
+
+### Dampers
+
+Add the motorised dampers or smart vents of a room under `Dampers of this room` (`cover`, `switch` or `input_boolean`). RoomMind opens them while the room needs the device and closes them once it has enough, so the other rooms can go on.
+
+`Rooms to keep open` is the share of the rooms whose dampers stay open while the device runs. Rooms without a damper count as open. Too little air can overheat a furnace or ice up a cooling coil, so lower it only if your system has a bypass or its manual allows it. A damper that does not move counts with the position it reports, not the one RoomMind asked for.
+
+Dampers taken out of RoomMind are opened first.
+
+### Even out the rooms with the fan
+
+With `Even out the rooms with the fan` the device runs only its fan while it neither heats nor cools, as long as warmer rooms can help a colder one (or the other way round in summer). It only helps where ducts connect the rooms. The fan can be heard and draws power, a furnace blower 300 to 500 W, and it stays off at night while a room is on eco.
+
+Some thermostats, Nest among them, run the fan only while they are not off. Choose `Setback` under `When idle` for those.
+
 ## Full Control vs Managed
 
 An external room temperature sensor is the key split:

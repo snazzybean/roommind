@@ -1433,6 +1433,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 "reason": outcome.decision.reason,
                 "lead": outcome.lead,
                 "blocker": outcome.decision.blocker,
+                "blocked_mode": outcome.decision.blocked_mode,
                 "circulating": outcome.circulating,
                 "rooms": [
                     {

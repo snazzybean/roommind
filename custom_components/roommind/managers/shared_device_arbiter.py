@@ -112,6 +112,8 @@ class SharedDecision:
     lead: str | None = None
     # The room whose excess keeps the device from running for another one
     blocker: str | None = None
+    # The mode the blocker is past its limit for: heating = it is too warm already
+    blocked_mode: str | None = None
     power_fraction: float = 0.0
     # (heat, cool) in force for the device: the strictest among the voting rooms, whoever leads
     targets: tuple[float | None, float | None] = (None, None)
@@ -221,14 +223,15 @@ class SharedDeviceArbiter:
         best = max(wanted, key=lambda s: (s.shortfall - s.excess, s.mode == run.mode), default=None)
         # The room the run was for left it (window, off): nothing to hold a min run for
         orphaned = run.lead is not None and all(v.area_id != run.lead for v in voters)
-        mode, reason, blocker = self._timed(run, best, sides, now, 0.0 if orphaned else min_run_s, min_off_s)
+        mode, reason, held = self._timed(run, best, sides, now, 0.0 if orphaned else min_run_s, min_off_s)
         if mode == MODE_IDLE and pending and (run.mode == MODE_IDLE or sides[run.mode].excess < SHARED_MAX_EXCESS_K):
             # The room without data may still need it, unless another one is far too warm already
             return self._keep(run)
         if mode != run.mode and mode != MODE_IDLE:
             run.start_excess = sides[mode].excess
         self._switch(run, mode, now)
-        return self._decision(run, mode, reason, blocker, voters)
+        decision = self._decision(run, mode, reason, voters)
+        return replace(decision, blocker=held.blocker, blocked_mode=held.mode) if held is not None else decision
 
     def viable(self, eid: str, votes: list[RoomVote]) -> list[str]:
         """The modes some room needs more than another one is past its limit there."""
@@ -264,7 +267,7 @@ class SharedDeviceArbiter:
         modes = {v.mode for v in voters}
         mode = MODE_HEATING if MODE_HEATING in modes else MODE_COOLING if MODE_COOLING in modes else MODE_IDLE
         self._switch(run, mode, now)
-        return self._decision(run, mode, REASON_SELF_REGULATED if mode != MODE_IDLE else REASON_IDLE, None, voters)
+        return self._decision(run, mode, REASON_SELF_REGULATED if mode != MODE_IDLE else REASON_IDLE, voters)
 
     @staticmethod
     def _side(mode: str, voters: list[RoomVote]) -> _Side:
@@ -285,8 +288,8 @@ class SharedDeviceArbiter:
     @staticmethod
     def _timed(
         run: _DeviceRun, best: _Side | None, sides: dict[str, _Side], now: float, min_run_s: float, min_off_s: float
-    ) -> tuple[str, str, str | None]:
-        """The wanted side after the device's min run, pause and heat/cool changeover."""
+    ) -> tuple[str, str, _Side | None]:
+        """The wanted side after the device's min run, pause and changeover, and the side a warm (cold) room blocks."""
         wanted = best.mode if best is not None else MODE_IDLE
         if run.mode != MODE_IDLE:
             if wanted == run.mode:
@@ -307,7 +310,7 @@ class SharedDeviceArbiter:
             return wanted, REASON_DEMAND, None
         held = max((s for s in sides.values() if s.voters), key=lambda s: s.shortfall, default=None)
         if held is not None:
-            return MODE_IDLE, REASON_HELD_BACK, held.blocker
+            return MODE_IDLE, REASON_HELD_BACK, held
         return MODE_IDLE, REASON_IDLE, None
 
     @staticmethod
@@ -324,9 +327,7 @@ class SharedDeviceArbiter:
         return SharedDecision(run.mode, REASON_PENDING, lead=run.lead, send=False)
 
     @staticmethod
-    def _decision(
-        run: _DeviceRun, mode: str, reason: str, blocker: str | None, voters: list[RoomVote]
-    ) -> SharedDecision:
+    def _decision(run: _DeviceRun, mode: str, reason: str, voters: list[RoomVote]) -> SharedDecision:
         side = mode if mode != MODE_IDLE else MODE_COOLING if run.last_mode == MODE_COOLING else MODE_HEATING
         if mode == MODE_IDLE:
             # A setpoint for a fed room would start the thermostat again on its own
@@ -355,7 +356,6 @@ class SharedDeviceArbiter:
             mode,
             reason,
             lead=lead.area_id,
-            blocker=blocker,
             power_fraction=power,
             targets=(heat, cool),
         )
@@ -366,7 +366,7 @@ class SharedDeviceArbiter:
         self._switch(run, mode, now)
         if mode == MODE_IDLE or not votes:
             return None
-        lead = self._decision(run, mode, REASON_DEMAND, None, votes).lead
+        lead = self._decision(run, mode, REASON_DEMAND, votes).lead
         return next(v for v in votes if v.area_id == lead)
 
     def idle_for(self, eid: str, now: float) -> float:

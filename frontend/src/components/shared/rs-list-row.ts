@@ -344,9 +344,9 @@ export class RsListRow extends LitElement {
     ></span>`;
   }
 
-  /** Focuses the row's link or button (keyboard return to a list entry). */
+  /** Focuses the row's link, button or switch (keyboard return to a list entry). */
   override focus(options?: FocusOptions) {
-    const target = this.renderRoot?.querySelector<HTMLElement>("a.main, button.main");
+    const target = this.renderRoot?.querySelector<HTMLElement>("a.main, button.main, ha-switch");
     if (target) target.focus(options);
     else super.focus(options);
   }
