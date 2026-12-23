@@ -434,6 +434,25 @@ async def test_the_uniform_group_turns_once_the_own_room_is_warm(hass, mock_conf
     assert house.states["climate.bedroom_ac"].state == "cool"
 
 
+@pytest.mark.parametrize(("uniform", "expected"), [(True, "off"), (False, "cool")])
+async def test_a_resting_master_does_not_keep_the_old_mode_while_a_member_heats(
+    hass, mock_config_entry, uniform, expected
+):
+    house = _uniform_auto(hass, mock_config_entry, 26.0, 22.0, off_temperature=None)
+    house.store.get_settings()["compressor_groups"][0]["enforce_uniform_mode"] = uniform
+    house.rooms["living"]["devices"][0]["idle_action"] = "setback"
+    await house.cycle()
+    house.temp("living", 22.5)
+    await house.cycle(20)
+    await house.cycle()
+    assert boiler(house)[0] == "cool", "at rest on its setback"
+    house.temp("bedroom", 19.0)
+    for _ in range(3):
+        await house.cycle()
+    assert house.states["climate.bedroom_ac"].state == "heat"
+    assert boiler(house)[0] == expected
+
+
 async def test_a_thermostat_without_off_rests_on_the_off_temperature(hass, mock_config_entry):
     house = _own_room(
         hass,

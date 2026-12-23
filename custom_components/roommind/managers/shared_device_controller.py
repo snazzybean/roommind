@@ -315,6 +315,7 @@ class SharedDeviceController:
             min_run_s=max(group.min_run_seconds if group else 0.0, self._min_run_s(eid, device, settings)),
             min_off_s=max(group.min_off_seconds if group else 0.0, SHARED_MIN_OFF_S),
         )
+        conflicts = self._compressor.conflicting_modes(eid, group_id=group.id if group else None)
         before = self.outcomes.get(eid)
         outcome = SharedOutcome(decision, votes, running=self.arbiter.mode(eid))
         self.outcomes[eid] = outcome
@@ -339,7 +340,7 @@ class SharedDeviceController:
             now,
             allowed=bool(device.get("circulate"))
             and air
-            and self._fan_allowed(eid)
+            and self._fan_allowed(eid, conflicts)
             and not exclude
             and decision.mode == MODE_IDLE
             and decision.reason in (REASON_IDLE, REASON_HELD_BACK)
@@ -363,7 +364,6 @@ class SharedDeviceController:
         else:
             self._idle_since.pop(eid, None)
 
-        conflicts = self._compressor.conflicting_modes(eid)
         device_room = {**lead.room, "devices": [device], "climate_mode": self._climate_mode(voting or shares)}
         excluded: set[str] = {eid} if exclude else set()
         if is_ac_type(device):
@@ -472,11 +472,9 @@ class SharedDeviceController:
         modes = (state.attributes.get("hvac_modes") if state is not None else None) or ["heat"]
         return mode == MODE_HEATING and ("heat" in modes or "auto" in modes)
 
-    def _fan_allowed(self, eid: str) -> bool:
+    def _fan_allowed(self, eid: str, conflicts: frozenset[str]) -> bool:
         """Nothing in its compressor group speaks against the fan running alone."""
-        if self._compressor.get_group_for_entity(eid) is None:
-            return True
-        if self._circulation.has_fan_only(eid) and "fan_only" in self._compressor.conflicting_modes(eid):
+        if self._circulation.has_fan_only(eid) and "fan_only" in conflicts:
             return False
         return not self._compressor.check_must_stay_active(eid)
 

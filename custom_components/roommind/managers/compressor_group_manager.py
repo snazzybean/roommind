@@ -282,9 +282,12 @@ class CompressorGroupManager:
         group = self._groups.get(gid) if gid is not None else None
         return group is not None and group.enforce_uniform_mode
 
-    def group_mode(self, entity_id: str, *, resting: bool = True) -> str | None:
-        """The way a uniform-mode group runs or turns to (heat/cool), None without one (#533)."""
-        gid = self._entity_to_group.get(entity_id)
+    def group_mode(self, entity_id: str, *, resting: bool = True, group_id: str | None = None) -> str | None:
+        """The way a uniform-mode group runs or turns to (heat/cool), None without one (#533).
+
+        ``group_id``: the group ``entity_id`` is the main device of, when it is no member itself.
+        """
+        gid = self._entity_to_group.get(entity_id, group_id)
         group = self._groups.get(gid) if gid is not None else None
         state = self._states.get(gid) if gid is not None else None
         if group is None or state is None or not group.enforce_uniform_mode:
@@ -314,7 +317,7 @@ class CompressorGroupManager:
             return "off"
         return applied
 
-    def conflicting_modes(self, entity_id: str, *, resting: bool = True) -> frozenset[str]:
+    def conflicting_modes(self, entity_id: str, *, resting: bool = True, group_id: str | None = None) -> frozenset[str]:
         """hvac modes a member must not hold while its uniform-mode group runs or turns the other way (#533).
 
         The wanted action counts before the applied one: a master that refuses the switch while
@@ -322,7 +325,9 @@ class CompressorGroupManager:
         For units at rest (``resting``) an idle group keeps the way it last ran, since its units
         resting in that mode may start again; a room that wants to run is judged without it.
         """
-        return UNIFORM_MODE_CONFLICTS.get(self.group_mode(entity_id, resting=resting) or "", frozenset())
+        return UNIFORM_MODE_CONFLICTS.get(
+            self.group_mode(entity_id, resting=resting, group_id=group_id) or "", frozenset()
+        )
 
     def switch_wait_over(self, group_id: str, action: str) -> bool:
         """Whether a switch to ``action`` has waited long enough for members in the other mode (#533)."""
