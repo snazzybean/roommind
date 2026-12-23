@@ -516,6 +516,7 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
     device's own setpoint does not (it dropped the value), so the device cannot heat.
     ``restarts_10min``: commanded runs that start within 10 min of the previous run's end
     (a stop RoomMind took back right away).
+    ``duct_open_min``: smallest open share of the ducts while it runs (units with ``dampers``).
     ``at_max_h``: the device's own setpoint sits at its max_temp (an integration's boost
     preset, #562); RoomMind's proportional boost stays a step below it.
     """
@@ -573,6 +574,11 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
         was_active = d["active"]
         prev = s["t"]
     days = max(duration_h / 24, 1e-9)
+    ducts = [
+        d["duct_open"]
+        for s in run.samples
+        if (d := s.get("devices", {}).get(eid) or {}).get("action") in ("heating", "cooling") and "duct_open" in d
+    ]
     return {
         "commands": len(cmds),
         "commands_per_hour": round(len(cmds) / duration_h, 2),
@@ -592,6 +598,7 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
         "valve_commands_per_hour": round(len(valve_cmds) / duration_h, 2) if numbers else None,
         "setpoint_lost_h": round(lost_h, 2),
         "at_max_h": round(at_max_h, 2),
+        "duct_open_min": min(ducts) if ducts else None,
     }
 
 

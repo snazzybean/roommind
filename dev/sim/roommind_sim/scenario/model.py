@@ -44,6 +44,11 @@ class DeviceSpec:
         rooms = [self.room, *served]
         return dict.fromkeys(rooms, 1.0 / len(rooms))
 
+    def dampers(self) -> dict[str, list[str]]:
+        """``dampers`` of a ducted unit: the cover or switch entities in each room's duct."""
+        given = self.params.get("dampers") or {}
+        return {room: [e] if isinstance(e, str) else list(e) for room, e in given.items()}
+
     def valve_numbers(self) -> dict[str, str]:
         """``{"opening"|"closing": number entity id}`` of a TRV with direct valve control.
 

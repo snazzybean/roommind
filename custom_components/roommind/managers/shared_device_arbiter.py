@@ -20,6 +20,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 
 from ..const import (
+    DAMPER_SHUT,
     MIN_POWER_FRACTION,
     MODE_COOLING,
     MODE_HEATING,
@@ -52,6 +53,7 @@ REASON_PENDING = "pending"
 REASON_NO_VOTE = "no_vote"
 REASON_SELF_REGULATED = "self_regulated"
 REASON_COMPRESSOR = "compressor"
+REASON_DAMPER = "damper"
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,12 @@ class RoomVote:
     abstain: str | None = None
     # A room without a sensor of its own: the device's reading is its temperature
     self_regulated: bool = False
+    # How far the room's duct is open while the device heats (cools) for the others (0-1)
+    open_heating: float = 1.0
+    open_cooling: float = 1.0
+
+    def opening(self, mode: str) -> float:
+        return self.open_heating if mode == MODE_HEATING else self.open_cooling
 
     def shortfall(self, mode: str) -> float:
         """How far the room still is from its target on the side *mode* works on (K)."""
@@ -241,12 +249,17 @@ class SharedDeviceArbiter:
 
     @staticmethod
     def _side(mode: str, voters: list[RoomVote]) -> _Side:
-        side = _Side(mode, [v for v in voters if v.mode == mode])
+        # A room whose damper is stuck shut gets nothing from a run, its cold must not roast the others
+        side = _Side(mode, [v for v in voters if v.mode == mode and v.opening(mode) >= DAMPER_SHUT])
         if side.voters:
             side.shortfall = max(v.shortfall(mode) for v in side.voters)
         for v in voters:
             excess = v.excess(mode)
-            if excess is not None and excess > side.excess:
+            if excess is None:
+                continue
+            # A room behind a closed damper gets nothing more, however warm it is
+            excess *= v.opening(mode)
+            if excess > side.excess:
                 side.excess, side.blocker = excess, v.area_id
         return side
 

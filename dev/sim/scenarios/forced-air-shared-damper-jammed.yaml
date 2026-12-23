@@ -1,0 +1,23 @@
+name: forced-air-shared-damper-jammed
+extends: forced-air-shared-dampers
+description: >
+  Kitchen and bedroom are under control, the living room is only on the same ducts. The bedroom vent
+  jams shut on a cold evening and comes free the next morning; Home Assistant restarts while the
+  furnace runs (#276). The kitchen's duct stays open as the only one left, the furnace does not
+  roast the kitchen for the bedroom, and the bedroom gets heat again soon after the vent is free.
+refs: [276]
+timeline:
+  - {at: "+0d17h00m", do: sim.param, path: cover.bedroom_vent.stuck_at, value: 0}
+  - {at: "+1d08h00m", do: sim.param, path: cover.bedroom_vent.stuck_at, value: null}
+  - {at: "+1d20h10m", do: ha.restart}
+roommind:
+  rooms:
+    living-:
+expect:
+  - {invariant: no_failed_device_calls}
+  - {metric: device.commands_per_hour, entity_id: climate.furnace, max: 15}
+  # The living room's 40 % and one of the two controlled ducts at 30 %; judged by the wish instead of the position: 0.43
+  - {metric: device.duct_open_min, entity_id: climate.furnace, min: 0.65}
+  - {metric: room.temp_max, room: kitchen, max: 25}  # noon sun, its vent is shut by then
+  - {check: "cover('cover.bedroom_vent').tilt == 100", at: "+1d09h00m", label: the freed vent opens again}
+  - {check: "true_temp('bedroom') > 20", at: "+1d14h00m"}

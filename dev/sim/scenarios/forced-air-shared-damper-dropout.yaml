@@ -1,0 +1,17 @@
+name: forced-air-shared-damper-dropout
+extends: forced-air-shared-dampers
+description: >
+  The kitchen vent drops off the network while it is shut and stays that way overnight (#276).
+  The kitchen gets cold, but its demand must not keep the furnace on and roast the other rooms;
+  once the vent is back it opens again.
+refs: [276]
+timeline:
+  - {at: "+1d14h00m", do: entity.unavailable, entity_id: cover.kitchen_vent}
+  - {at: "+2d04h00m", do: entity.available, entity_id: cover.kitchen_vent}
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  - {metric: device.commands_per_hour, entity_id: climate.furnace, max: 15}
+  - {metric: room.temp_max, room: living, max: 23.5}
+  - {metric: room.temp_max, room: bedroom, max: 23.5}
+  - {metric: device.duct_open_min, entity_id: climate.furnace, min: 0.4}

@@ -119,6 +119,11 @@ room counts its share. Underfloor heating takes `serves_rooms` too (one manifold
 every served room then has its own screed. For a device in several rooms' configs
 `device.worst_room_p95_k` is the 95th percentile of the furthest room's distance from its target
 and `device.rooms_off_target_kh` the kelvin hours outside +-0.5 K, summed over the rooms.
+`dampers: {kitchen: cover.kitchen_vent}` puts a damper (a cover of the room, `windows: []`, profile
+`duct_damper` or `flair_vent`, or a switch) into a served room's duct: the output goes to the open
+rooms, a closed damper still leaks `damper_leak` (0.05). `device.duct_open_min` is the smallest open
+share of the ducts while the unit ran. `sim.param` with `path: cover.kitchen_vent.stuck_at`
+jams a damper at that opening (0-100) whatever it is told, `value: null` frees it.
 
 Metric groups for `metric:` expectations: `room.*` / `comfort.*` (with `room:`), `device.*`,
 `cover.*`, `appliance.*`, `sensor.*` (with `entity_id:`) and `model.*`. Rooms also carry

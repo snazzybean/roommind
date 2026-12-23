@@ -258,6 +258,18 @@ SHARED_START_MARGIN_K = 1.0  # A run's setpoint starts this far past the thermos
 SHARED_START_STEP_K = 0.5  # ... and moves on by this while the thermostat does not start
 SHARED_START_WAIT_S = 150  # Time the thermostat gets to start before the next step
 SHARED_START_MAX_MARGIN_K = 3.0
+
+# Dampers in the ducts of a shared device (managers/damper_manager.py). Positions are 0, 50 or
+# 100 %: more steps only cost moves (battery vents), and Flair vents have no others
+DAMPER_TOLERANCE = 0.15
+DAMPER_KEEP_OPEN_K = 1.0  # An open room closes only this far past its target: fewer moves, hardly warmer
+DAMPER_SHUT = 0.25  # Below this opening a room is cut off: it neither gets the device's heat nor asks for it
+DAMPER_CONFIRM_S = 60  # Time to report the new position, doubled per repeat up to the max
+DAMPER_RETRY_MAX_S = 1800
+DAMPER_MIN_DWELL_S = 300  # A damper that just moved closes no earlier than this
+DAMPER_START_WAIT_S = 180  # Then the device runs without the last confirmation if enough others are open
+DAMPER_CLOSE_GRACE_S = DAMPER_MIN_DWELL_S + DAMPER_START_WAIT_S  # A damper still open after this counts as open
+DAMPER_BLIND_S = 1800  # Then one open or unreadable duct is enough: a cold house is worse than a hot furnace
 # Comfort-weighted cost (°C² equivalent) of starting a run, for slow heating systems (UFH) only.
 # Fast systems get a start hysteresis in the controller; UFH keeps the optimizer's decisions
 # and toggled heat/idle every 30 s cycle at the target without it (#429).

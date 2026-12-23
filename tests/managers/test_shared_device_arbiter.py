@@ -337,6 +337,19 @@ def test_opposite_targets_meet_on_the_side_in_use():
     assert decision.targets == (22.0, 22.0)
 
 
+# --- dampers ----------------------------------------------------------------
+
+
+def test_a_warm_room_behind_a_closed_damper_does_not_hold_the_device_back():
+    votes = [idle("kitchen", 24.0, open_heating=0.0), heat("bedroom", 20.0)]
+    assert run(SharedDeviceArbiter(), votes, 0).mode == MODE_HEATING
+
+
+def test_a_cold_room_with_its_damper_stuck_shut_does_not_start_the_device():
+    votes = [heat("kitchen", 17.0, open_heating=0.0), idle("bedroom", 21.2)]
+    assert run(SharedDeviceArbiter(), votes, 0).mode == MODE_IDLE
+
+
 def test_a_room_without_data_does_not_hold_a_run_against_a_far_too_warm_one():
     arbiter = SharedDeviceArbiter()
     run(arbiter, [heat("a", 20.0)], 0)

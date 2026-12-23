@@ -152,6 +152,7 @@ def load_scenario_dict(data: dict[str, Any]) -> Scenario:
         rooms[area_id] = _room(area_id, rdata or {}, building, floors)
 
     _check_served_rooms(rooms)
+    _check_dampers(rooms)
 
     outdoor = []
     for kind, sdata in ((house.get("outdoor") or {}).get("sensors") or {}).items():
@@ -318,6 +319,20 @@ def _check_served_rooms(rooms: dict[str, RoomSpec]) -> None:
                 shares = list(served.values())
                 if any(not isinstance(v, (int, float)) or not 0 < v <= 1 for v in shares) or sum(shares) > 1 + 1e-9:
                     raise ScenarioError("shares must lie in (0, 1] and add up to at most 1", where)
+
+
+def _check_dampers(scn_rooms: dict[str, RoomSpec]) -> None:
+    """``dampers`` maps rooms the unit serves to covers or switches of the house."""
+    known = {c.entity_id for r in scn_rooms.values() for c in r.covers}
+    known |= {a.entity_id for r in scn_rooms.values() for a in r.appliances}
+    for area_id, room in scn_rooms.items():
+        for i, dev in enumerate(room.devices):
+            where = f"house.rooms.{area_id}.devices[{i}].dampers"
+            for served, entities in dev.dampers().items():
+                if served not in dev.room_shares():
+                    raise ScenarioError(f"{served!r} is not served by this device", where)
+                if missing := [e for e in entities if e not in known]:
+                    raise ScenarioError(f"{missing[0]!r} is no cover or appliance of the house", where)
 
 
 def _device(room: str, ddata: dict[str, Any], where: str) -> DeviceSpec:

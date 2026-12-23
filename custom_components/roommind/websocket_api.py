@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
@@ -114,6 +115,14 @@ def _number_entity_or_empty(value: object) -> str:
     if not isinstance(value, str) or not value.startswith("number."):
         raise vol.Invalid("must be a number entity")
     return value
+
+
+def _damper_entity(value: object) -> str:
+    """A cover or switch in the duct between the room and a shared device (#276)."""
+    entity_id = cv.entity_domain(["cover", "switch", "input_boolean"])(value)
+    if entity_id.split(".", 1)[1].startswith("roommind_"):
+        raise vol.Invalid("RoomMind entities cannot be used as dampers")
+    return str(entity_id)
 
 
 def _validate_device_valve(device: dict) -> dict:
@@ -357,6 +366,11 @@ def _validate_humidity_control(
             eid = room.get(field)
             if eid and any(other.get(f) == eid for f in role_fields if f != field):
                 return "invalid_entity", f"'{eid}' has another role in another room"
+    everywhere = [room, *(other for other_id, other in rooms.items() if other_id != area_id)]
+    dampers = {e for r in everywhere for d in r.get("devices", []) for e in d.get("damper_entities") or []}
+    taken = {r.get(f) for r in everywhere for f in role_fields} | {e for r in everywhere for e in r.get("covers") or []}
+    if both := sorted(dampers & taken):
+        return "invalid_entity", f"'{both[0]}' cannot be a duct damper and have another role as well"
     for field, wrong_class in _HUMIDITY_DEVICE_FIELDS.items():
         eid = changed.get(field) or ""
         state = hass.states.get(eid) if eid.startswith("humidifier.") else None
@@ -588,6 +602,9 @@ async def websocket_list_rooms(
                     vol.Optional("valve_closing_mode"): vol.In(VALVE_CLOSING_MODES),
                     # The TRV stays off while its valve is held (#537); no default, as above
                     vol.Optional("valve_thermostat_off"): bool,
+                    vol.Optional("damper_entities"): vol.All([_damper_entity], vol.Unique()),
+                    # Rooms that stay open while the shared device runs, in %; missing = the default
+                    vol.Optional("damper_min_open"): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=0, max=100))),
                 },
                 _validate_device_idle_action,
                 _validate_device_coil_dry,

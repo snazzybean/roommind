@@ -546,6 +546,29 @@ def test_ducted_unit_list_splits_equally():
     assert d.spec.room_shares() == {"kueche": 1.0}
 
 
+def test_a_damper_sends_the_heat_to_the_open_rooms_and_can_jam():
+    from roommind_sim.world import WorldError
+
+    dampers = {"kueche": "cover.kueche_vent"}
+    unit = {"entity_id": "climate.ofen", "profile": "ecobee", "defrost_interval_s": 0, "dampers": dampers}
+    vent = {"entity_id": "cover.kueche_vent", "profile": "duct_damper", "windows": []}
+    w = world({"kueche": {"devices": [{**unit, "serves_rooms": ["wohnen"]}], "covers": [vent]}, "wohnen": {}})
+    d = w.devices["climate.ofen"]
+    assert d._room_shares({}) == pytest.approx({"kueche": 0.5, "wohnen": 0.5})
+    assert d._room_shares({"cover.kueche_vent": 0.0}) == pytest.approx({"kueche": 0.05 / 1.05, "wohnen": 1 / 1.05})
+    assert d.duct_open == pytest.approx(0.525)
+
+    w._set_param("cover.kueche_vent.stuck_at", 0)
+    w.covers["cover.kueche_vent"].command("open_cover", {})
+    run(w, 60)
+    assert w.covers["cover.kueche_vent"].opening == 0.0
+    w._set_param("cover.kueche_vent.stuck_at", None)
+    run(w, 60)
+    assert w.covers["cover.kueche_vent"].opening == 1.0
+    with pytest.raises(WorldError):
+        w._set_param("cover.unknown.stuck_at", 0)
+
+
 def test_a_floor_heating_manifold_warms_every_room_it_serves():
     rooms = {
         "wohnen": {"devices": [{"entity_id": "climate.fbh", "profile": "ufh_zone", "serves_rooms": ["bad"]}]},

@@ -10,13 +10,14 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from ..const import (
     CLIMATE_MODE_COOL_ONLY,
     CLIMATE_MODE_HEAT_ONLY,
     COMPRESSOR_STATE_SETTLE_SECONDS,
+    DAMPER_SHUT,
     DEFAULT_COMFORT_COOL,
     DEFAULT_COMFORT_HEAT,
     MAX_SENSOR_STALENESS,
@@ -30,16 +31,18 @@ from ..const import (
 from ..control.direct_valve import held_off_opening
 from ..control.mpc_controller import PLAN_DT_MINUTES, MPCController, infer_running_mode
 from ..control.residual_heat import ac_heat_min_run_blocks, get_min_run_blocks
-from ..utils.device_utils import get_room_heating_system_type, is_ac_type, is_trv_type
+from ..utils.device_utils import get_dampers, get_min_open, get_room_heating_system_type, is_ac_type, is_trv_type
 from ..utils.temp_utils import ha_temp_to_celsius
 from .ac_coil_dry_manager import CoilDryRoomResult
 from .ac_dry_manager import AcDryRoomResult
+from .damper_manager import DamperController, DamperRoom
 from .head_offset_tracker import HeadOffsetTracker
 from .shared_device_arbiter import (
     ABSTAIN_PENDING,
     ABSTAIN_SENSOR,
     REASON_CHANGEOVER,
     REASON_COMPRESSOR,
+    REASON_DAMPER,
     REASON_HELD_BACK,
     RoomVote,
     SharedDecision,
@@ -88,6 +91,8 @@ class SharedOutcome:
     coil_dry: CoilDryRoomResult = field(default_factory=CoilDryRoomResult)
     ac_dry: AcDryRoomResult = field(default_factory=AcDryRoomResult)
     setback: dict[str, Any] | None = None
+    # How far each room's duct is open (0-1), only rooms with a damper
+    openings: dict[str, float] = field(default_factory=dict)
 
     @property
     def lead(self) -> str | None:
@@ -172,6 +177,7 @@ class SharedDeviceController:
         make_controller: Callable[..., MPCController],
         dry_coil: Callable[..., Awaitable[CoilDryRoomResult]],
         dry_air: Callable[..., Awaitable[AcDryRoomResult]],
+        dampers: DamperController,
     ) -> None:
         self.hass = hass
         self.arbiter = SharedDeviceArbiter()
@@ -182,6 +188,7 @@ class SharedDeviceController:
         self._make_controller = make_controller
         self._dry_coil = dry_coil
         self._dry_air = dry_air
+        self._dampers = dampers
         self._idle_since: dict[str, float] = {}
         self._missing_since: dict[str, float] = {}
         # The room a drying run began for
@@ -189,6 +196,7 @@ class SharedDeviceController:
 
     def prune(self, shared: set[str]) -> None:
         self.arbiter.prune(shared)
+        self._dampers.prune(shared)
         for eid in set(self.outcomes) - shared:
             del self.outcomes[eid]
         for eid in set(self._idle_since) - shared:
@@ -198,7 +206,7 @@ class SharedDeviceController:
         self,
         eid: str,
         shares: list[RoomShare],
-        missing: list[str],
+        missing: dict[str, tuple[str, ...]],
         settings: dict,
         *,
         outdoor_heating_max: float,
@@ -206,7 +214,7 @@ class SharedDeviceController:
         starting_up: bool,
         exclude: bool = False,
     ) -> SharedOutcome | None:
-        """Decide and command one device; ``missing``: rooms whose cycle failed, they keep it as it is."""
+        """Decide and command one device; ``missing``: rooms whose cycle failed (and their dampers), they keep it."""
         now = time.time()
         votes = [s.votes[eid] for s in shares]
         for share in shares:
@@ -219,7 +227,8 @@ class SharedDeviceController:
         if not shares:
             return None
         device = next(d for d in shares[0].room["devices"] if d.get("entity_id") == eid)
-        if not self.arbiter.known(eid):
+        adopted = not self.arbiter.known(eid)
+        if adopted:
             running = infer_running_mode(
                 self.hass,
                 {**shares[0].room, "devices": [device], "climate_mode": self._climate_mode(shares)},
@@ -230,6 +239,15 @@ class SharedDeviceController:
                 return None
             self.arbiter.seed(eid, running or MODE_IDLE, now)
 
+        rooms = [DamperRoom(s.votes[eid], get_dampers(s.room.get("devices", []), eid)) for s in shares]
+        rooms += [DamperRoom(v, missing[v.area_id]) for v in votes[len(rooms) :]]
+        has_dampers = any(r.dampers for r in rooms)
+        min_open = get_min_open(device)
+        plans: dict[str, dict[str, float]] = {}
+        if has_dampers:
+            plans = {m: self._dampers.plan(eid, m, rooms, min_open) for m in (MODE_HEATING, MODE_COOLING)}
+            heating, cooling = (self._dampers.expected(rooms, plans[m], now) for m in (MODE_HEATING, MODE_COOLING))
+            votes = [replace(v, open_heating=heating[v.area_id], open_cooling=cooling[v.area_id]) for v in votes]
         decision = self.arbiter.decide(eid, votes, now, min_run_s=self._min_run_s(eid, device, settings))
         outcome = SharedOutcome(decision, votes, running=self.arbiter.mode(eid))
         self.outcomes[eid] = outcome
@@ -240,6 +258,11 @@ class SharedDeviceController:
         lead = by_area.get(decision.lead or "") or shares[0]
         has_sensor = any(s.has_sensor for s in voting or shares)
 
+        passable = True
+        if has_dampers:
+            humid = {s.area_id for s in voting if s.too_humid and s.room.get("ac_dry_enabled", True)}
+            passable = await self._async_move_dampers(eid, outcome, rooms, plans, min_open, now, adopted, humid)
+        # After the dampers: a start they hold back must not end the compressor's min run
         forced_on = self._protect(eid, outcome, now)
         decision = outcome.decision
         mode = decision.mode
@@ -262,7 +285,7 @@ class SharedDeviceController:
                 settings,
                 decision,
                 forced_on=forced_on,
-                blocked=excluded | outcome.coil_dry.controlled_eids,
+                blocked=excluded | outcome.coil_dry.controlled_eids | (set() if passable else {eid}),
             )
             excluded |= outcome.coil_dry.controlled_eids | outcome.ac_dry.excluded_eids
 
@@ -308,6 +331,56 @@ class SharedDeviceController:
         if not exclude:
             self._report_to_group(eid, outcome, forced_on)
         return outcome
+
+    async def _async_move_dampers(
+        self,
+        eid: str,
+        outcome: SharedOutcome,
+        rooms: list[DamperRoom],
+        plans: dict[str, dict[str, float]],
+        min_open: float,
+        now: float,
+        adopted: bool,
+        humid: set[str],
+    ) -> bool:
+        """Dampers first, then the device; False while too few of them are open for it to run."""
+        decision = outcome.decision
+        observed = self._observed(eid)
+        ready = True
+        if decision.mode != MODE_IDLE:
+            starting = (self.arbiter.since(eid) or 0.0) >= now and observed != decision.mode
+            starting = starting and not (adopted and observed is None)
+            ready = await self._dampers.async_set(eid, rooms, plans[decision.mode], min_open, now, starting=starting)
+            if not ready:
+                outcome.decision = self.arbiter.withhold(eid, now, REASON_DAMPER)
+                outcome.running = MODE_IDLE
+        else:
+            self._dampers.rest(eid)
+            wanting = max(
+                (r.vote for r in rooms if r.vote.mode != MODE_IDLE and r.vote.abstain is None),
+                key=lambda v: v.shortfall(v.mode),
+                default=None,
+            )
+            # Also between runs: a damper that did not open keeps its room from getting the next one
+            mode = observed if observed not in (None, MODE_IDLE) else wanting.mode if wanting is not None else None
+            if mode is not None:
+                await self._dampers.async_set(eid, rooms, plans[mode], min_open, now, starting=False)
+            elif humid and self._can_dry(eid):
+                rooms = [
+                    replace(r, vote=replace(r.vote, mode=MODE_COOLING)) if r.vote.area_id in humid else r for r in rooms
+                ]
+                state = self.hass.states.get(eid)
+                ready = self._dampers.enough_air(rooms, min_open)
+                # Too humid does not mean it may dry: no moves for it before it does, as long as the air passes
+                if not ready or (state is not None and state.state == "dry"):
+                    plan = self._dampers.plan(eid, MODE_COOLING, rooms, min_open)
+                    await self._dampers.async_set(eid, rooms, plan, min_open, now, starting=False)
+        outcome.openings = {r.vote.area_id: self._dampers.opening(r.dampers) for r in rooms if r.dampers}
+        return ready
+
+    def _can_dry(self, eid: str) -> bool:
+        state = self.hass.states.get(eid)
+        return state is not None and "dry" in (state.attributes.get("hvac_modes") or [])
 
     @staticmethod
     def _climate_mode(shares: list[RoomShare]) -> str:
@@ -433,13 +506,18 @@ class SharedDeviceController:
             return MODE_COOLING
         return MODE_IDLE if action is not None else None
 
-    def held_back(self, eids: frozenset[str]) -> set[str]:
-        """Devices the last cycle kept from running although a room may want them."""
+    def held_back(self, room: dict, eids: frozenset[str]) -> set[str]:
+        """Devices the last cycle kept from running although *room* may want them, or cannot bring it anything."""
         return {
             eid
             for eid in eids
-            if (o := self.outcomes.get(eid)) and o.decision.mode == MODE_IDLE and o.decision.reason in _HELD_REASONS
+            if (o := self.outcomes.get(eid))
+            and ((o.decision.mode == MODE_IDLE and o.decision.reason in _HELD_REASONS) or self.cut_off(room, eid))
         }
+
+    def cut_off(self, room: dict, eid: str) -> bool:
+        """The room sits behind a closed damper that does not open."""
+        return self._dampers.cut_off(get_dampers(room.get("devices", []), eid))
 
     def power(self, eids: frozenset[str], mode: str) -> float:
         """Power the devices were last told to run *mode* with, 1.0 when they run on their own."""
@@ -454,7 +532,7 @@ class SharedDeviceController:
         modes = state.attributes.get("hvac_modes") if state is not None else None
         return not modes or modes == ["off"] or not {"cool", "heat_cool", "auto"}.isdisjoint(modes)
 
-    def delivered(self, eids: frozenset[str]) -> str | None:
+    def delivered(self, room: dict, eids: frozenset[str]) -> str | None:
         """What the shared devices bring a room right now, for its model: None when nobody can tell.
 
         What they report, else what the last cycle commanded. Never the room's own wish: the
@@ -469,6 +547,8 @@ class SharedDeviceController:
             readable = True
             observed = self._observed(eid)
             mode = observed if observed is not None else self.arbiter.mode(eid)
+            if self._dampers.opening(get_dampers(room.get("devices", []), eid)) < DAMPER_SHUT:
+                continue
             if mode != MODE_IDLE and not self._compressor.supply_withheld(
                 [eid], "heat" if mode == MODE_HEATING else "cool"
             ):

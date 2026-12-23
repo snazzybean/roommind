@@ -63,6 +63,7 @@ class House:
         hass.states.get = MagicMock(side_effect=self.states.get)
         hass.config.units.temperature_unit = "°C"
         self.sent: list[tuple[str, str, dict]] = []
+        self.stuck: set[str] = set()
         hass.services.async_call = AsyncMock(side_effect=self._call)
         with self.clock():
             self.coordinator = _create_coordinator(hass, config_entry)
@@ -73,6 +74,11 @@ class House:
 
     def temp(self, area: str, value: float) -> None:
         self.states[f"sensor.{area}"] = self._state(str(value))
+
+    def vent(self, eid: str, position: int) -> None:
+        self.states[eid] = self._state(
+            "open" if position else "closed", supported_features=4, current_position=position
+        )
 
     def climate(self, eid: str, state: str = "off", **attributes) -> None:
         base = {
@@ -87,9 +93,14 @@ class House:
         self.states[eid] = self._state(state, **{**base, **attributes})
 
     async def _call(self, domain: str, service: str, data: dict, *args, **kwargs) -> None:
+        eid = data["entity_id"]
+        if domain == "cover":
+            self.sent.append((eid, service, data))
+            if eid not in self.stuck:
+                self.vent(eid, data["position"])
+            return
         if domain != "climate":
             return
-        eid = data["entity_id"]
         self.sent.append((eid, service, data))
         state = self.states[eid]
         if "hvac_mode" in data:
@@ -552,3 +563,182 @@ async def test_a_run_taken_over_inside_the_hysteresis_goes_on_to_the_target(hass
     house.temp("bedroom", 21.1)
     await house.cycle(1)
     assert house.states[FURNACE].state == "off"
+
+
+# --- dampers ------------------------------------------------------------------
+
+
+def vented(area: str, **kw) -> dict:
+    return room(area, devices=[device(damper_entities=[f"cover.{area}"])], **kw)
+
+
+async def test_a_too_warm_room_is_closed_off_and_the_cold_one_heated(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [vented("kitchen"), vented("bedroom")], kitchen=23.0, bedroom=19.0)
+    house.vent("cover.kitchen", 100)
+    house.vent("cover.bedroom", 0)
+    house.stuck.add("cover.bedroom")
+    await house.cycle()
+    # The open command is out, the furnace waits for the position
+    assert house.states[FURNACE].state == "off"
+    assert house.coordinator.shared_devices_live()[0]["reason"] == "damper"
+    house.vent("cover.bedroom", 100)
+    await house.cycle()
+    assert house.states[FURNACE].state == "heat"
+    assert house.states["cover.kitchen"].state == "closed"
+    openings = {r["area_id"]: r["opening"] for r in house.coordinator.shared_devices_live()[0]["rooms"]}
+    assert openings == {"kitchen": 0.0, "bedroom": 1.0}
+
+
+async def test_a_closed_off_room_learns_that_nothing_reached_it(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [vented("kitchen"), vented("bedroom")], kitchen=23.0, bedroom=19.0)
+    house.vent("cover.kitchen", 0)
+    house.vent("cover.bedroom", 100)
+    await house.cycle()
+    await house.cycle()
+    assert house.coordinator.previous_delivered_mode("kitchen") == MODE_IDLE
+    assert house.coordinator.previous_delivered_mode("bedroom") == MODE_HEATING
+
+
+async def test_a_damper_opens_again_once_its_room_leaves(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [vented("kitchen"), vented("bedroom")], kitchen=23.0, bedroom=19.0)
+    house.vent("cover.kitchen", 100)
+    house.vent("cover.bedroom", 100)
+    await house.cycle()
+    assert house.states["cover.kitchen"].state == "closed"
+    house.rooms["kitchen"] = {**house.rooms["kitchen"], "climate_control_enabled": False}
+    await house.cycle()
+    assert house.states["cover.kitchen"].state == "open"
+
+
+async def test_a_damper_stuck_shut_never_leaves_the_furnace_without_air(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [vented("kitchen"), vented("bedroom")], kitchen=21.8, bedroom=19.0)
+    house.vent("cover.kitchen", 100)
+    house.vent("cover.bedroom", 0)
+    house.stuck.add("cover.bedroom")
+    for _ in range(60):
+        await house.cycle()
+        assert house.states["cover.kitchen"].attributes["current_position"] == 100
+        # Its heat would only reach the kitchen, which is warm
+        assert house.states[FURNACE].state == "off"
+    house.stuck.clear()
+    heated = 0
+    for _ in range(80):
+        await house.cycle()
+        heated += house.states[FURNACE].state == "heat"
+    assert house.states["cover.bedroom"].attributes["current_position"] == 100
+    assert heated > 10
+
+
+async def test_a_running_furnace_goes_on_through_a_restart(hass, mock_config_entry):
+    rooms = [vented(x) for x in ("bedroom", "kitchen", "office")]
+    house = House(hass, mock_config_entry, rooms, bedroom=19.0, kitchen=22.5, office=22.3)
+    for area, position in (("bedroom", 100), ("kitchen", 50), ("office", 0)):
+        house.vent(f"cover.{area}", position)
+    house.climate(FURNACE, "heat", hvac_action="heating")
+    for _ in range(3):
+        await house.cycle()
+        assert house.states[FURNACE].state == "heat"
+        assert not [e for e, _, _ in house.sent if e.startswith("cover.")]
+
+
+async def test_a_waiting_damper_does_not_end_the_compressors_min_run(hass, mock_config_entry):
+    group = {"id": "g", "name": "g", "members": [FURNACE], "min_run_minutes": 30, "min_off_minutes": 5}
+    rooms = [vented("kitchen"), vented("bedroom")]
+    house = House(hass, mock_config_entry, rooms, {"compressor_groups": [group]}, kitchen=20.5, bedroom=19.0)
+    house.vent("cover.kitchen", 100)
+    house.vent("cover.bedroom", 100)
+    for minute in range(29):
+        if minute == 2:
+            house.temp("kitchen", 21.5)
+            house.temp("bedroom", 22.2)
+        if minute == 20:
+            house.temp("kitchen", 19.5)
+            house.vent("cover.kitchen", 0)
+            house.stuck.add("cover.kitchen")
+        await house.cycle(1)
+        assert house.states[FURNACE].state == "heat"
+
+
+async def test_the_radiator_heats_a_room_behind_a_dead_damper(hass, mock_config_entry):
+    devices = [device(damper_entities=["cover.bedroom"]), device(TRV, "trv")]
+    orchestrated = {
+        "heat_source_orchestration": True,
+        "heat_source_outdoor_threshold": 0.0,
+        "heat_source_primary_delta": 3.0,
+    }
+    rooms = [room("bedroom", devices=devices, **orchestrated), vented("kitchen")]
+    house = House(hass, mock_config_entry, rooms, {"held_dampers": {"cover.bedroom": 0.0}}, bedroom=20.0, kitchen=21.5)
+    house.vent("cover.kitchen", 100)
+    house.states["cover.bedroom"] = house._state("unavailable")
+    for _ in range(5):
+        await house.cycle()
+    assert house.states[TRV].state == "heat"
+
+
+async def test_a_failed_room_still_counts_with_its_closed_damper(hass, mock_config_entry):
+    rooms = [vented(x) for x in ("bedroom", "kitchen", "office")]
+    house = House(hass, mock_config_entry, rooms, bedroom=19.0, kitchen=23.0, office=23.0)
+    for area, position in (("bedroom", 100), ("kitchen", 0), ("office", 50)):
+        house.vent(f"cover.{area}", position)
+    process = house.coordinator._async_process_room
+
+    async def broken_kitchen(config, *args):
+        if config["area_id"] == "kitchen":
+            raise RuntimeError("broken")
+        return await process(config, *args)
+
+    house.coordinator._async_process_room = broken_kitchen
+    house.stuck.add("cover.kitchen")
+    await house.cycle()
+    assert house.states["cover.office"].attributes["current_position"] == 50
+
+
+async def test_a_room_behind_a_closed_damper_shows_idle(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [vented("kitchen"), vented("bedroom")], kitchen=23.0, bedroom=19.0)
+    house.vent("cover.kitchen", 100)
+    house.vent("cover.bedroom", 100)
+    await house.cycle()
+    live = await house.cycle()
+    assert (live["kitchen"]["mode"], live["kitchen"]["heating_power"]) == (MODE_IDLE, 0)
+    assert live["bedroom"]["mode"] == MODE_HEATING
+
+
+async def test_a_humid_room_moves_no_damper_before_the_unit_dries(hass, mock_config_entry):
+    rooms = [vented("office", humidity_sensor="sensor.office_h", humidity_max=60), vented("bedroom")]
+    house = House(hass, mock_config_entry, rooms, office=22.0, bedroom=21.5)
+    house.states["sensor.office_h"] = house._state("75", unit_of_measurement="%")
+    house.vent("cover.office", 0)
+    house.vent("cover.bedroom", 100)
+    for _ in range(5):
+        await house.cycle(5)
+        assert house.states["cover.office"].attributes["current_position"] == 0
+
+
+async def test_drying_waits_for_air_and_opens_the_humid_room(hass, mock_config_entry):
+    kw = {"climate_mode": "cool_only", "humidity_max": 60}
+    rooms = [vented("office", humidity_sensor="sensor.office_h", **kw), vented("bedroom", **kw)]
+    house = House(hass, mock_config_entry, rooms, office=23.6, bedroom=23.9)
+    house.states["sensor.outdoor_temp"] = house._state("28")
+    house.states["sensor.office_h"] = house._state("75", unit_of_measurement="%")
+    house.vent("cover.office", 0)
+    house.vent("cover.bedroom", 0)
+    house.stuck |= {"cover.office", "cover.bedroom"}
+    await house.cycle(1)
+    assert house.states[FURNACE].state == "off"
+    house.stuck.clear()
+    house.vent("cover.bedroom", 100)
+    await house.cycle(1)
+    assert house.states[FURNACE].state == "dry"
+    await house.cycle(1)
+    assert house.states[FURNACE].state == "dry"
+    assert house.states["cover.office"].attributes["current_position"] == 100
+
+
+async def test_unloading_opens_the_dampers(hass, mock_config_entry):
+    house = House(hass, mock_config_entry, [vented("kitchen"), vented("bedroom")], kitchen=23.0, bedroom=19.0)
+    house.vent("cover.kitchen", 100)
+    house.vent("cover.bedroom", 100)
+    await house.cycle()
+    assert house.coordinator.dampers_diagnostics()["cover.kitchen"]["target"] == 0.0
+    await house.coordinator.async_open_dampers()
+    assert house.states["cover.kitchen"].attributes["current_position"] == 100

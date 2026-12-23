@@ -515,6 +515,11 @@ class HeatPump(SimDevice):
     ``heat_output_tau_s`` lags the delivered heat behind the burner or compressor: a furnace's
     heat exchanger and ducts warm up after the start, and blower run-on plus duct heat keep
     warming the room for minutes after the stop (#610). 0 (default) delivers at once.
+
+    ``dampers: {room: cover or switch}`` puts a damper in a served room's duct. A closed one
+    still leaks ``damper_leak`` (0.05); the unit's output goes to the open rooms by their shares.
+    ``duct_open`` is the share of the duct area that is open: with too little of it a real unit
+    overheats or ices up.
     """
 
     model = "heat_pump"
@@ -526,6 +531,21 @@ class HeatPump(SimDevice):
         self.frost = 0.0
         self.defrost_until = -1e12
         self.lagged_heat_w = 0.0
+        self.duct_open = 1.0
+
+    def _room_shares(self, openings: dict[str, float]) -> dict[str, float]:
+        shares = self.spec.room_shares()
+        dampers = self.spec.dampers()
+        if not dampers:
+            return shares
+        leak = float(self.spec.params.get("damper_leak", 0.05))
+        flows = {}
+        for room, share in shares.items():
+            own = [openings.get(e, 1.0) for e in dampers.get(room, [])]
+            flows[room] = share * max(leak, sum(own) / len(own)) if own else share
+        total = sum(shares.values())
+        self.duct_open = sum(flows.values()) / total
+        return {room: flow / self.duct_open for room, flow in flows.items()}
 
     def _physics(self, dt: float, env: DeviceEnv) -> dict[str, Gains]:
         p = self.spec.params
@@ -588,7 +608,7 @@ class HeatPump(SimDevice):
         self._account(dt, heat_w, electric + (40 if self.active else 3))
         return {
             r: Gains(conv_w=heat_w * share, moisture_kg_s=moisture * share)
-            for r, share in self.spec.room_shares().items()
+            for r, share in self._room_shares(env.openings).items()
         }
 
     def _model_state(self) -> dict[str, Any]:

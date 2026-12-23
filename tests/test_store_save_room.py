@@ -528,3 +528,12 @@ async def test_a_setting_removed_in_one_room_is_removed_in_all(store):
     await store.async_save_room("bedroom", {"devices": [_shared()]})
     await store.async_save_room("bedroom", {"devices": [_shared()]})
     assert "max_boost" not in store.get_room("kitchen")["devices"][0]
+
+
+async def test_every_room_keeps_its_own_damper(store):
+    await store.async_load()
+    await store.async_save_room("kitchen", {"devices": [_shared(damper_entities=["cover.kitchen"])]})
+    await store.async_save_room("bedroom", {"devices": [_shared()]})
+    await store.async_save_room("bedroom", {"devices": [_shared(damper_entities=["cover.bed"], damper_min_open=30)]})
+    assert store.get_room("kitchen")["devices"] == [_shared(damper_entities=["cover.kitchen"], damper_min_open=30)]
+    assert store.get_room("bedroom")["devices"][0]["damper_entities"] == ["cover.bed"]

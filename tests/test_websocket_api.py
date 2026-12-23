@@ -4097,6 +4097,10 @@ async def test_save_room_one_role_per_entity_against_the_stored_room(ws_hass, st
     assert connection.send_error.call_args[0][1] == "invalid_entity"
 
 
+_FURNACE = {"entity_id": "climate.furnace", "type": "ac"}
+_DAMPER = {"devices": [{**_FURNACE, "damper_entities": ["switch.vent"]}]}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "first,second,ok",
@@ -4109,6 +4113,10 @@ async def test_save_room_one_role_per_entity_against_the_stored_room(ws_hass, st
         ({"room_fan_entity": "fan.hall"}, {"ventilation_entity": "fan.hall"}, False),
         ({"dehumidifier_entity": "switch.plug"}, {"room_fan_entity": "switch.plug"}, False),
         ({"room_fan_entity": "fan.hall"}, {"room_fan_entity": "fan.hall"}, True),
+        (_DAMPER, {"dehumidifier_entity": "switch.vent"}, False),
+        ({"ventilation_entity": "switch.vent"}, _DAMPER, False),
+        (_DAMPER, _DAMPER, True),
+        ({"covers": ["cover.vent"]}, {"devices": [{**_FURNACE, "damper_entities": ["cover.vent"]}]}, False),
     ],
 )
 async def test_save_room_one_role_per_entity_across_rooms(ws_hass, store, connection, first, second, ok):
