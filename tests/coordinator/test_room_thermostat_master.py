@@ -465,3 +465,56 @@ async def test_a_unit_that_cools_on_its_own_is_not_held_back_by_a_boiler(hass, m
         states = await house.cycle()
     assert states["bedroom"]["mode"] == "cooling"
     assert not house.coordinator._compressor_manager.supply_withheld(["climate.bedroom_ac"], "cool")
+
+
+async def test_a_turning_group_does_not_cut_the_masters_run_short(hass, mock_config_entry):
+    house = _uniform_auto(
+        hass, mock_config_entry, 23.5, 18.5, conflict_resolution="cooling_priority", min_run_minutes=15
+    )
+    for _ in range(4):
+        await house.cycle()
+    assert boiler(house)[0] == "heat"
+    house.temp("living", 24.6)
+    for _ in range(20):
+        await house.cycle()
+        assert boiler(house)[0] == "heat"
+
+
+async def test_a_room_of_the_group_that_is_done_does_not_end_the_masters_min_run(hass, mock_config_entry):
+    house = _own_room(hass, mock_config_entry, living=21.2, bedroom=19.0, min_run_minutes=15)
+    await house.cycle()
+    assert boiler(house)[0] == "heat"
+    house.temp("bedroom", 22.0)
+    for _ in range(12):
+        await house.cycle(1)
+        assert boiler(house)[0] == "heat"
+    for _ in range(4):
+        await house.cycle(1)
+    assert boiler(house)[0] == "off"
+
+
+async def test_noise_at_a_tie_does_not_turn_the_group_back_and_forth(hass, mock_config_entry):
+    house = _uniform_auto(
+        hass, mock_config_entry, 18.8, 26.2, conflict_resolution="cooling_priority", min_run_minutes=5
+    )
+    log: list[str] = []
+    for i in range(360):
+        noise = 0.1 if i % 3 else -0.1
+        house.temp("living", 18.8 + noise)
+        house.temp("bedroom", 26.2 - noise)
+        await house.cycle(1)
+        log.append(boiler(house)[0])
+    runs = [i for i in range(1, len(log)) if log[i] != "off" and log[i - 1] != log[i]]
+    assert len(runs) <= 12, "at most one run per half hour"
+    assert log.count("off") < len(log) * 0.6
+
+
+async def test_a_member_does_not_start_against_what_only_the_own_room_wants(hass, mock_config_entry):
+    house = _uniform_auto(hass, mock_config_entry, 18.5, 23.0)
+    for _ in range(3):
+        await house.cycle()
+    assert boiler(house)[0] == "heat"
+    house.temp("bedroom", 24.6)
+    for _ in range(6):
+        await house.cycle()
+        assert house.states["climate.bedroom_ac"].state != "cool"

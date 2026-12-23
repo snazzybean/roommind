@@ -128,6 +128,8 @@ class _DeviceRun:
     mode: str = MODE_IDLE
     since: float = 0.0
     lead: str | None = None
+    # The lead is a room of the group behind this master: it is gone once it wants nothing more
+    lead_fed: bool = False
     # How far the warmest room already was past its limit when the run started
     start_excess: float = 0.0
     # The last run: its side and its end
@@ -222,7 +224,7 @@ class SharedDeviceArbiter:
         wanted = [s for s in sides.values() if s.wanted(run.mode == s.mode)]
         best = max(wanted, key=lambda s: (s.shortfall - s.excess, s.mode == run.mode), default=None)
         # The room the run was for left it (window, off): nothing to hold a min run for
-        orphaned = run.lead is not None and all(v.area_id != run.lead for v in voters)
+        orphaned = run.lead is not None and not run.lead_fed and all(v.area_id != run.lead for v in voters)
         mode, reason, held = self._timed(run, best, sides, now, 0.0 if orphaned else min_run_s, min_off_s)
         if mode == MODE_IDLE and pending and (run.mode == MODE_IDLE or sides[run.mode].excess < SHARED_MAX_EXCESS_K):
             # The room without data may still need it, unless another one is far too warm already
@@ -340,7 +342,7 @@ class SharedDeviceArbiter:
             mode == MODE_IDLE or lead.shortfall(side) - current.shortfall(side) < SHARED_LEAD_HYSTERESIS_K
         ):
             lead = current
-        run.lead = lead.area_id
+        run.lead, run.lead_fed = lead.area_id, lead.fed
         power = 0.0
         if mode != MODE_IDLE:
             power = lead.power_fraction if lead.mode == mode else MIN_POWER_FRACTION

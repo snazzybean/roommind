@@ -62,6 +62,8 @@ from .const import (
     ROOM_FAN_MIN_OFF_MINUTES,
     ROOM_FAN_MIN_RUN_MINUTES,
     SCHEDULE_STATE_ON,
+    SHARED_CHANGEOVER_S,
+    SHARED_MIN_OFF_S,
     TARGET_REASON_AWAY,
     TARGET_REASON_AWAY_SCHEDULE,
     TARGET_REASON_OVERRIDE,
@@ -472,6 +474,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # a room: {entity: group}. Those run as a shared device the group's rooms vote on (#642)
         self._master_setpoints = MasterSetpoints(self._head_offsets)
         self._fed_masters: dict[str, str] = {}
+        # {group: (direction, since)} of uniform groups whose master has rooms of its own
+        self._uniform_turns: dict[str, tuple[str, float]] = {}
         self._shared = SharedDeviceController(
             hass,
             compressor=self._compressor_manager,
@@ -5062,15 +5066,37 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             asking = self._member_votes(group, mode, room_states, rooms_config, settings)
             votes += asking if len(asking) >= needed else []
         modes = [v.mode for v in votes if v.mode != MODE_IDLE]
-        if not own or not modes:
+        if not modes:
             return action
+        if not own:
+            return self._held_uniform_direction(group, action, set(modes)) if action != "idle" else action
         viable = self._shared.arbiter.viable(group.master_entity, votes)
-        return resolve_master_action(
+        action = resolve_master_action(
             viable if len(viable) == 1 else modes,
             group.conflict_resolution,
             self.outdoor_temp_effective,
             _heating_max(settings),
         )
+        return self._held_uniform_direction(group, action, set(modes))
+
+    def _held_uniform_direction(self, group: CompressorGroupConfig, action: str, modes: set[str]) -> str:
+        """Keep the direction for a run and for the pause before it: near a tie noise would turn it all day."""
+        now = time.time()
+        held, since = self._uniform_turns.get(group.id, (None, 0.0))
+        running = self._shared.arbiter.mode(group.master_entity)
+        started = self._shared.arbiter.since(group.master_entity)
+        if started is not None and now - started < max(group.min_run_seconds, SHARED_CHANGEOVER_S):
+            action = "heat" if running == MODE_HEATING else "cool"
+        elif (
+            started is None
+            and held is not None
+            and _MODE_OF_ACTION[held] in modes
+            and now - since < SHARED_CHANGEOVER_S + SHARED_MIN_OFF_S
+        ):
+            action = held
+        if action != held:
+            self._uniform_turns[group.id] = (action, now)
+        return action
 
     def _fed_votes(
         self,
@@ -5085,9 +5111,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         wanted = self._wanted_master_action(group.id, group, room_states, rooms_config, settings)
         if wanted == "idle" and self._any_member_room_waiting(group.members, rooms_config):
             return [RoomVote(area_id="", mode=MODE_IDLE, abstain=ABSTAIN_PENDING, fed=True)]
-        if group.enforce_uniform_mode and wanted in _MODE_OF_ACTION:
-            wanted = self._uniform_master_action(group, wanted, shares, room_states, rooms_config, settings)
-            self._compressor_manager.set_desired_action(group.id, wanted)
+        if group.enforce_uniform_mode:
+            common = self._uniform_master_action(group, wanted, shares, room_states, rooms_config, settings)
+            # The members hear of a direction only the own rooms want before one of them starts the other way
+            self._compressor_manager.set_desired_action(group.id, common)
+            wanted = common if wanted in _MODE_OF_ACTION else wanted
         action, wait = self._compressor_manager.delayed_action(group.id, wanted)
         if wait > 0:
             self._schedule_master_delay_refresh(group.id, wait)
