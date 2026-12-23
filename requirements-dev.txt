@@ -4,7 +4,9 @@
 # Testing: Home Assistant's own test package, released with every HA version and
 # pinning HA and its test dependencies exactly; avoid constraints that conflict.
 # The floor keeps an older Python from silently resolving to an old Home Assistant.
-pytest-homeassistant>=2026.12.0
+# The bluetooth extra pins habluetooth to the version its fixtures patch; without it pip
+# took habluetooth 10, which no longer has recover_adapter, and every test errored.
+pytest-homeassistant[bluetooth]>=2026.12.0
 pytest-cov
 pytest-freezer
 pytest-sugar
