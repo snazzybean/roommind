@@ -928,3 +928,24 @@ async def test_a_heat_only_room_without_sensor_does_not_call_the_shared_unit(has
     house.climate(FURNACE, current_temperature=18.0)
     await house.cycle()
     assert house.states[FURNACE].state == "off"
+
+
+async def test_a_setback_device_is_back_in_cool_after_coil_drying(hass, mock_config_entry):
+    """The mode given back after the run must not be undone by the idle of the same cycle (#685)."""
+    ac = [device(idle_action="setback", setpoint_mode="direct")]
+    rooms = [room(area, devices=ac, climate_mode="cool_only") for area in ("living", "bedroom")]
+    settings = {"coil_dry_enabled": True, "coil_dry_minutes": 20, "coil_dry_drain_minutes": 0}
+    house = House(hass, mock_config_entry, rooms, settings, living=26.0, bedroom=25.0)
+    house.states["sensor.outdoor_temp"].state = "30.0"
+    await house.cycle()
+    assert house.states[FURNACE].state == "cool"
+    await house.cycle(40)
+    house.temp("living", 23.5)
+    house.temp("bedroom", 23.5)
+    await house.cycle()
+    assert house.states[FURNACE].state == "fan_only"
+    # A device that reports its new mode only later
+    house.hass.services.async_call = AsyncMock()
+    await house.cycle(21)
+    calls = [(c.args[1], c.args[2].get("hvac_mode")) for c in house.hass.services.async_call.call_args_list]
+    assert [c for c in calls if c[0] in ("set_hvac_mode", "turn_off")] == [("set_hvac_mode", "cool")]

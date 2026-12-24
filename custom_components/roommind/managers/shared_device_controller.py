@@ -385,9 +385,12 @@ class SharedDeviceController:
                 settings,
                 decision,
                 forced_on=forced_on,
-                blocked=excluded | outcome.coil_dry.controlled_eids | (set() if passable else {eid}),
+                blocked=excluded
+                | outcome.coil_dry.controlled_eids
+                | outcome.coil_dry.restored_eids
+                | (set() if passable else {eid}),
             )
-            excluded |= outcome.coil_dry.controlled_eids | outcome.ac_dry.excluded_eids
+            excluded |= outcome.coil_dry.controlled_eids | outcome.coil_dry.restored_eids | outcome.ac_dry.excluded_eids
 
         if outcome.circulating and eid in excluded:
             self._circulation.cancel(eid, now)
