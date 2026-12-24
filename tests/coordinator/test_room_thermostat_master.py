@@ -453,6 +453,106 @@ async def test_a_resting_master_does_not_keep_the_old_mode_while_a_member_heats(
     assert boiler(house)[0] == expected
 
 
+@pytest.mark.parametrize(("uniform", "expected"), [(True, "off"), (False, "fan_only")])
+async def test_the_fan_of_a_resting_master_waits_while_its_uniform_group_heats(
+    hass, mock_config_entry, uniform, expected
+):
+    airy = {"devices": [device(BOILER, circulate=True)], "climate_mode": "heat_only"}
+    bedroom = room("bedroom", devices=[device("climate.bedroom_ac")], climate_mode="heat_only")
+    grp = {**group(enforce_uniform_mode=uniform, off_temperature=None), "members": ["climate.bedroom_ac"]}
+    rooms = [room("living", **airy), room("study", **airy), bedroom]
+    house = build(hass, mock_config_entry, grp, *rooms, living=24.0, study=20.0, bedroom=20.0)
+    house.climate(BOILER, supported_features=1)
+    for _ in range(2):
+        await house.cycle()
+    assert house.states["climate.bedroom_ac"].state == "heat"
+    assert house.coordinator.shared_devices_live()[0]["reason"] == "held_back"
+    assert boiler(house)[0] == expected
+
+
+async def test_a_resting_master_without_off_does_not_heat_while_a_member_cools(hass, mock_config_entry):
+    house = _uniform_auto(hass, mock_config_entry, 19.0, 22.0, off_temperature=None, start_delay_seconds=1800)
+    house.climate(BOILER, "heat", hvac_modes=["heat", "cool"], supported_features=1, min_temp=16.0)
+    house.rooms["living"]["devices"][0]["idle_action"] = "setback"
+    await house.cycle()
+    house.temp("living", 22.0)
+    await house.cycle(20)
+    house.temp("bedroom", 27.0)
+    for _ in range(6):
+        await house.cycle(1)
+        assert boiler(house)[0] == "cool" or boiler(house)[1] <= 19.0
+    assert house.states["climate.bedroom_ac"].state == "cool"
+
+
+async def test_a_master_set_up_as_thermostat_does_not_cool_on_at_rest(hass, mock_config_entry):
+    house = _heat_pump(hass, mock_config_entry, 22.0, 28.0, off_temperature=None)
+    house.rooms["living"]["devices"] = [device(BOILER, "trv", idle_action="low")]
+    await house.cycle()
+    assert boiler(house)[0] == "cool"
+    house.temp("bedroom", 22.0)
+    await house.cycle(20)
+    await house.cycle()
+    assert boiler(house)[0] == "off"
+
+
+@pytest.mark.parametrize(("bedroom", "expected"), [(22.0, "dry"), (19.0, "off")])
+async def test_a_humid_own_room_does_not_dry_while_the_uniform_group_heats(hass, mock_config_entry, bedroom, expected):
+    house = _uniform_auto(hass, mock_config_entry, 26.0, 22.0, off_temperature=None)
+    house.rooms["living"].update(humidity_max=60, humidity_sensor="sensor.rh")
+    house.states["sensor.rh"] = house._state("50")
+    await house.cycle()
+    assert boiler(house)[0] == "cool"
+    house.temp("living", 23.0)
+    await house.cycle(20)
+    house.states["sensor.rh"] = house._state("75")
+    house.temp("bedroom", bedroom)
+    # Still in the pause between cooling and heating
+    for _ in range(4):
+        await house.cycle()
+    assert boiler(house)[0] == expected
+
+
+async def test_a_humid_spell_does_not_let_the_master_cool_into_a_later_heating_run(hass, mock_config_entry):
+    kw = {"conflict_resolution": "cooling_priority", "min_run_minutes": 15, "start_delay_seconds": 1200}
+    house = _uniform_auto(hass, mock_config_entry, 23.0, 22.0, off_temperature=None, **kw)
+    house.rooms["bedroom"]["devices"][0]["idle_action"] = "setback"
+    house.rooms["living"].update(humidity_max=60, humidity_sensor="sensor.rh")
+    house.states["sensor.rh"] = house._state("50")
+    await house.cycle()
+    # The start delay outlasts the run: the main device has not heated and may dry
+    house.temp("bedroom", 19.5)
+    await house.cycle(1)
+    house.temp("bedroom", 22.0)
+    for _ in range(20):
+        await house.cycle(1)
+    assert house.states["climate.bedroom_ac"].state == "heat", "at rest on its setback"
+    house.states["sensor.rh"] = house._state("75")
+    for _ in range(8):
+        await house.cycle(1)
+    assert boiler(house)[0] == "dry"
+    assert not house.coordinator._compressor_manager.get_state("g").switch_ignored
+    house.states["sensor.rh"] = house._state("50")
+    for _ in range(40):
+        await house.cycle(1)
+    house.temp("bedroom", 19.5)
+    await house.cycle(1)
+    assert house.states["climate.bedroom_ac"].attributes["temperature"] > 25
+    house.temp("living", 28.0)
+    for _ in range(12):
+        await house.cycle(1)
+        assert boiler(house)[0] != "cool"
+
+
+async def test_a_unit_waited_for_once_is_waited_for_again_in_its_next_min_run(hass, mock_config_entry):
+    house = _uniform_auto(hass, mock_config_entry, 23.0, 19.5, min_run_minutes=15)
+    await house.cycle()
+    manager = house.coordinator._compressor_manager
+    manager.get_state("g").switch_ignored["climate.bedroom_ac"] = "heat"
+    group_config = manager.get_groups()["g"]
+    with house.clock():
+        assert house.coordinator._uniform_switch_pending("g", group_config, "cool", set())
+
+
 async def test_a_thermostat_without_off_rests_on_the_off_temperature(hass, mock_config_entry):
     house = _own_room(
         hass,

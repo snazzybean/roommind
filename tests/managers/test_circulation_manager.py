@@ -289,3 +289,17 @@ async def test_a_device_that_does_not_take_fan_only_does_not_count_as_blowing():
     assert not await ctl.async_start(EID, 180)
     assert not decide(ctl, APART, 2000), "asked again only much later"
     assert decide(ctl, APART, 21800)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("conflicts", "calls"), [((), [("set_hvac_mode", None)]), (("cool", "fan_only"), [])])
+async def test_the_mode_before_the_fan_is_not_given_back_against_the_group(conflicts, calls):
+    unit = Unit()
+    unit.state.state = "cool"
+    unit.state.attributes["hvac_modes"] = ["off", "heat", "cool", "fan_only"]
+    ctl = CirculationController(unit.hass)
+    assert decide(ctl, APART, 0) and await ctl.async_start(EID, 0)
+    unit.state.state = "fan_only"
+    decide(ctl, APART, 60, allowed=False)
+    await ctl.async_stop(EID, 60, conflicts=frozenset(conflicts))
+    assert unit.calls == calls

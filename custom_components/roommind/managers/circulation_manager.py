@@ -202,8 +202,13 @@ class CirculationController:
         self._refused[eid] = (mode, now)
         self.cancel(eid, now)
 
-    async def async_stop(self, eid: str, now: float, *, idle: bool = True) -> None:
-        """Give the fan back. ``idle``: the device's next command is no heating or cooling, which ends fan_only."""
+    async def async_stop(
+        self, eid: str, now: float, *, idle: bool = True, conflicts: frozenset[str] = frozenset()
+    ) -> None:
+        """Give the fan back. ``idle``: the device's next command is no heating or cooling, which ends fan_only.
+
+        ``conflicts``: modes its compressor group runs against; the idle state sent next ends the fan then.
+        """
         before = self._held.get(eid)
         if before is None:
             return
@@ -216,7 +221,11 @@ class CirculationController:
             return
         kind, value = before[: before.index(":") + 1], before[before.index(":") + 1 :]
         if kind == _MODE:
-            if idle and state.state == "fan_only" and value not in ("off", "fan_only", "unavailable", "unknown"):
+            if (
+                idle
+                and state.state == "fan_only"
+                and value not in ({"off", "fan_only", "unavailable", "unknown"} | conflicts)
+            ):
                 # Else a thermostat that rests on its setback ends up off, or blows on
                 await self._async_send(eid, "set_hvac_mode", "hvac_mode", value, now)
                 return

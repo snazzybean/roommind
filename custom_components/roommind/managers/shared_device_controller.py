@@ -385,7 +385,7 @@ class SharedDeviceController:
             self._circulation.cancel(eid, now)
             outcome.circulating = False
         if not outcome.circulating:
-            await self._circulation.async_stop(eid, now, idle=mode == MODE_IDLE)
+            await self._circulation.async_stop(eid, now, idle=mode == MODE_IDLE, conflicts=conflicts)
         elif self._circulation.has_fan_only(eid):
             # The fan speed stays the user's: heating would run on with whatever is sent here
             device_room["devices"] = [{**device, "idle_action": IDLE_ACTION_FAN_ONLY, "idle_fan_mode": ""}]

@@ -644,7 +644,7 @@ async def async_turn_off_climate(
 
     Some TRVs (e.g. Shelly) only support hvac_modes: ["heat"] with no "off".
     For these devices, setting the temperature to min_temp effectively closes
-    the valve.  For cooling-only devices without "off", max_temp is used.
+    the valve.  While the device cools, max_temp is used, a range opens to both limits.
     """
     state = hass.states.get(entity_id)
     hvac_modes: list[str] = (state.attributes.get("hvac_modes") or []) if state else []
@@ -707,7 +707,8 @@ async def async_turn_off_climate(
 
     # Fallback: device does not support "off" → set to min_temp / max_temp
     assert state is not None  # guaranteed: hvac_modes non-empty implies state exists
-    is_cooling = "cool" in hvac_modes or "heat_cool" in hvac_modes
+    # The side it sits in counts: max_temp would heat one that can cool but is in heat
+    is_cooling = state.state != "heat" and ("cool" in hvac_modes or "heat_cool" in hvac_modes)
     fallback_temp = state.attributes.get("max_temp") if is_cooling else state.attributes.get("min_temp")
 
     if fallback_temp is None:
@@ -736,10 +737,18 @@ async def async_turn_off_climate(
     # Redundancy: skip if already at fallback temp
     is_range = state.attributes.get("target_temp_low") is not None
     if is_range:
-        cur_check = (
-            state.attributes.get("target_temp_low") if not is_cooling else state.attributes.get("target_temp_high")
-        )
-        if cur_check is not None and round(cur_check, 1) == round(fallback_temp, 1):
+        low, high = fallback_temp, fallback_temp
+        min_temp = state.attributes.get("min_temp")
+        if is_cooling and "heat_cool" in hvac_modes and min_temp is not None:
+            # Both ends at max_temp would heat
+            low = min_temp
+        cur_low, cur_high = state.attributes.get("target_temp_low"), state.attributes.get("target_temp_high")
+        cur_check = cur_high if is_cooling else cur_low
+        if (
+            cur_check is not None
+            and round(cur_check, 1) == round(fallback_temp, 1)
+            and (low == high or (cur_low is not None and round(cur_low, 1) == round(low, 1)))
+        ):
             return
         if cur_check is None and _should_use_cache(state):
             cached = _last_commands.get(entity_id)
@@ -749,11 +758,11 @@ async def async_turn_off_climate(
                 if (
                     c_low is not None
                     and c_high is not None
-                    and round(c_low, 1) == round(fallback_temp, 1)
-                    and round(c_high, 1) == round(fallback_temp, 1)
+                    and round(c_low, 1) == round(low, 1)
+                    and round(c_high, 1) == round(high, 1)
                 ):
                     return
-        svc_data: dict = {"entity_id": entity_id, "target_temp_low": fallback_temp, "target_temp_high": fallback_temp}
+        svc_data: dict = {"entity_id": entity_id, "target_temp_low": low, "target_temp_high": high}
     else:
         current_temp_setting = state.attributes.get("temperature")
         if current_temp_setting is not None and round(current_temp_setting, 1) == round(fallback_temp, 1):
@@ -859,6 +868,10 @@ async def async_idle_device(
     if idle_action == IDLE_ACTION_LOW:
         state = hass.states.get(entity_id)
         if state is None:
+            return False
+        if state.state == "cool":
+            # min_temp is the hardest cooling demand here, and no battery valve cools
+            await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
             return False
         effective_setpoint = _resolve_idle_setpoint(
             state,

@@ -4012,7 +4012,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         own_eids = set(get_all_entity_ids(room.get("devices", [])))
         group_conflicts = (
             {
-                eid: self._compressor_manager.conflicting_modes(eid, resting=False)
+                eid: self._compressor_manager.conflicting_modes(eid, resting=False, group_id=self._fed_masters.get(eid))
                 for eid in get_ac_eids(room.get("devices", []))
             }
             if climate_active
@@ -4039,6 +4039,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             can_start=lambda eid: (
                 self._compressor_manager.check_can_activate(eid)
                 and not self._held_by_uniform_group(eid, "cool", own_eids)
+                and not self._members_run_against(eid, "cool")
             ),
             # Coil dry runs after dry (it wetted the coil) and ends in the idle action
             coil_dry_follows=lambda eid: get_coil_dry_config(room.get("devices", []), eid, settings).enabled,
@@ -4609,6 +4610,18 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._uniform_claims[gid] = action
         return held
 
+    def _members_run_against(self, eid: str, action: str) -> bool:
+        """Whether units of the uniform group behind this main device still run the other way (#533)."""
+        gid = self._fed_masters.get(eid)
+        group = self._compressor_manager.get_groups().get(gid) if gid is not None else None
+        state = self._compressor_manager.get_state(gid) if gid is not None else None
+        if group is None or state is None or not group.enforce_uniform_mode:
+            return False
+        # Only a look: _uniform_switch_pending would start the wait for a switch nobody asked the group for
+        return any(
+            _uniform_mode(self.hass.states.get(m)) in UNIFORM_MODE_CONFLICTS[action] for m in state.active_members
+        )
+
     def _uniform_switch_pending(
         self, gid: str, group: CompressorGroupConfig, action: str, skip: set[str], *, clear: bool = True
     ) -> bool:
@@ -4625,7 +4638,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if m in ignored and ignored[m] != mode:
                 del ignored[m]  # changed its mode: counts again, with a fresh wait
                 self._compressor_manager.clear_switch_wait(gid)
-        busy = [m for m, mode in modes.items() if mode in conflicting and m not in ignored]
+        # Waited for once does not count for a unit that has started a new run since
+        busy = [
+            m
+            for m, mode in modes.items()
+            if mode in conflicting and (m not in ignored or self._compressor_manager.check_must_stay_active(m))
+        ]
         if not busy:
             if clear:
                 self._compressor_manager.clear_switch_wait(gid)
