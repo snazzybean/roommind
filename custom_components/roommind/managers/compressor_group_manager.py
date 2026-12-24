@@ -23,6 +23,10 @@ from ..const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# An idle uniform-mode group counts as heating/cooling this long after it last wanted to: rooms start and
+# stop several times an hour, idle units would otherwise switch between off and fan with each of them (#681)
+UNIFORM_LAST_MODE_HOLD_S = 1800.0
+
 # hvac modes an indoor unit must not hold while the shared outdoor unit runs the given way (#533):
 # heating takes the whole circuit, cooling shares it with dry and fan (Daikin, Pioneer, Panasonic manuals).
 UNIFORM_MODE_CONFLICTS: dict[str, frozenset[str]] = {
@@ -88,6 +92,8 @@ class CompressorGroupState:
     held_back: bool = False
     # The way the outdoor unit last ran or was wanted to: units resting in it may restart any time
     last_mode_action: str | None = None
+    # When it last did (monotonic)
+    last_mode_at: float | None = None
     # A switch to this action waiting for members in the other mode, since (monotonic)
     switch_wait_action: str | None = None
     switch_wait_since: float | None = None
@@ -327,8 +333,8 @@ class CompressorGroupManager:
 
         The wanted action counts before the applied one: a master that refuses the switch while
         a unit still sits in the old mode, or waits out its min off, must not keep that unit there.
-        For units at rest (``resting``) an idle group keeps the way it last ran, since its units
-        resting in that mode may start again; a room that wants to run is judged without it.
+        For units at rest (``resting``) an idle group keeps the way it last ran, since it may start
+        that way again; a room that wants to run is judged without it.
         """
         return UNIFORM_MODE_CONFLICTS.get(
             self.group_mode(entity_id, resting=resting, group_id=group_id) or "", frozenset()
@@ -372,6 +378,16 @@ class CompressorGroupManager:
         state = self._states.get(group_id)
         if state is not None and state.last_mode_action is None and action in UNIFORM_MODE_CONFLICTS:
             state.last_mode_action = action
+            state.last_mode_at = monotonic()
+
+    def last_mode_recent(self, group_id: str) -> bool:
+        """Whether the group ran or wanted its last mode within ``UNIFORM_LAST_MODE_HOLD_S`` (#681)."""
+        state = self._states.get(group_id)
+        return (
+            state is not None
+            and state.last_mode_at is not None
+            and monotonic() - state.last_mode_at < UNIFORM_LAST_MODE_HOLD_S
+        )
 
     def delayed_action(self, group_id: str, wanted: str) -> tuple[str, float]:
         """Apply the group's start delay and run-on to the action the rooms want.
@@ -478,6 +494,7 @@ class CompressorGroupManager:
             state.desired_action = action
             if action in UNIFORM_MODE_CONFLICTS:
                 state.last_mode_action = action
+                state.last_mode_at = monotonic()
 
     def set_held_back(self, group_id: str, held_back: bool) -> None:
         state = self._states.get(group_id)
@@ -497,6 +514,8 @@ class CompressorGroupManager:
         if action in UNIFORM_MODE_CONFLICTS:
             state.last_mode_action = action
             state.master_last_active = action
+        if action in UNIFORM_MODE_CONFLICTS or prev in UNIFORM_MODE_CONFLICTS:
+            state.last_mode_at = monotonic()
         if action != "idle" and (prev is None or prev == "idle"):
             state.master_on_since = monotonic()
             state.master_off_since = None

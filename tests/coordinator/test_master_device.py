@@ -3315,9 +3315,11 @@ class TestUniformModeRound5:
         assert coordinator._compressor_manager.get_state("g1").last_mode_action == "heat"
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(("other_mode", "fan_only"), [("off", True), ("heat", False)])
-    async def test_an_idle_group_keeps_its_last_mode_only_while_a_unit_rests_in_it(
-        self, hass, mock_config_entry, other_mode, fan_only
+    @pytest.mark.parametrize(
+        ("other_mode", "idle_min", "fan_only"), [("off", 31, True), ("off", 10, False), ("heat", 31, False)]
+    )
+    async def test_an_idle_group_keeps_its_last_mode_for_a_while_and_while_a_unit_rests_in_it(
+        self, hass, mock_config_entry, other_mode, idle_min, fan_only
     ):
         """Long after heating, no unit left in heat: an idle fan_only unit gets its fan (#681)."""
         coordinator = self._house(
@@ -3329,8 +3331,29 @@ class TestUniformModeRound5:
         manager.load_groups(hass.data["roommind"]["store"].get_settings()["compressor_groups"])
         manager.set_master_action("g1", "heat")
         manager.set_master_action("g1", "idle")
+        manager.get_state("g1").last_mode_at -= idle_min * 60
         await coordinator._async_update_data()
         assert ("fan_only" in self._modes_sent(hass, "climate.ac_living")) is fan_only
+
+    @pytest.mark.parametrize(
+        ("own_rooms", "master_mode", "rests"), [(True, "heat", True), (True, "off", False), (False, "heat", False)]
+    )
+    def test_a_main_device_with_rooms_of_its_own_rests_like_a_member(
+        self, hass, mock_config_entry, own_rooms, master_mode, rests
+    ):
+        """One without rooms may be parked in heat at its off temperature, that starts nothing (#681)."""
+        coordinator = self._house(hass, mock_config_entry, living_temp="22.0", sun_temp="22.0")
+        manager = coordinator._compressor_manager
+        manager.load_groups(hass.data["roommind"]["store"].get_settings()["compressor_groups"])
+        master = manager.get_groups()["g1"].master_entity
+        manager.set_master_action("g1", "heat")
+        manager.set_master_action("g1", "idle")
+        manager.get_state("g1").last_mode_at -= 31 * 60
+        coordinator._fed_masters = {master: "g1"} if own_rooms else {}
+        states = hass.states.get
+        hass.states.get = lambda eid: MagicMock(state=master_mode, attributes={}) if eid == master else states(eid)
+        assert coordinator._group_keeps_last_mode("climate.ac_living") is rests
+        assert coordinator._group_keeps_last_mode(master) is False
 
     @pytest.mark.asyncio
     async def test_no_fan_only_wake_before_a_uniform_group_heats(self, hass, mock_config_entry):

@@ -219,6 +219,7 @@ class SharedDeviceController:
         compressor: CompressorGroupManager,
         head_offsets: HeadOffsetTracker,
         held_by_group: Callable[[str, str, set[str]], bool],
+        group_keeps_last_mode: Callable[[str], bool],
         make_controller: Callable[..., MPCController],
         dry_coil: Callable[..., Awaitable[CoilDryRoomResult]],
         dry_air: Callable[..., Awaitable[AcDryRoomResult]],
@@ -232,6 +233,7 @@ class SharedDeviceController:
         self._compressor = compressor
         self._head_offsets = head_offsets
         self._held_by_group = held_by_group
+        self._group_keeps_last_mode = group_keeps_last_mode
         self._make_controller = make_controller
         self._dry_coil = dry_coil
         self._dry_air = dry_air
@@ -319,7 +321,9 @@ class SharedDeviceController:
             min_run_s=max(group.min_run_seconds if group else 0.0, self._min_run_s(eid, device, settings)),
             min_off_s=max(group.min_off_seconds if group else 0.0, SHARED_MIN_OFF_S),
         )
-        conflicts = self._compressor.conflicting_modes(eid, group_id=group.id if group else None)
+        conflicts = self._compressor.conflicting_modes(
+            eid, resting=self._group_keeps_last_mode(eid), group_id=group.id if group else None
+        )
         before = self.outcomes.get(eid)
         outcome = SharedOutcome(decision, votes, running=self.arbiter.mode(eid))
         self.outcomes[eid] = outcome

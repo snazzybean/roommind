@@ -519,10 +519,12 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
     ``duct_open_min``: smallest open share of the ducts while it runs (units with ``dampers``).
     ``at_max_h``: the device's own setpoint sits at its max_temp (an integration's boost
     preset, #562); RoomMind's proportional boost stays a step below it.
+    ``off_h``/``fan_only_h``: hours the device itself sits in that mode.
     """
     cmds = [c for c in run.commands if c["entity_id"] == eid]
     lost_h = 0.0
     at_max_h = 0.0
+    mode_h = {"off": 0.0, "fan_only": 0.0}
     sent_i = -1
     spec = next(d for d in run.scenario.all_devices() if d.entity_id == eid)
     numbers = set(spec.valve_numbers().values())
@@ -554,6 +556,8 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
             sent_i += 1
         if prev is not None:
             dt_h = (s["t"] - prev) / 3600
+            if d.get("mode") in mode_h:
+                mode_h[d["mode"]] += dt_h
             if sent_i >= 0 and d.get("mode") == "heat" and d.get("target") is not None:
                 room_t = s["rooms"][spec.room]["t_air"]
                 to_c = (lambda v: (v - 32.0) * 5.0 / 9.0) if unit_f else (lambda v: v)
@@ -598,6 +602,8 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
         "valve_commands_per_hour": round(len(valve_cmds) / duration_h, 2) if numbers else None,
         "setpoint_lost_h": round(lost_h, 2),
         "at_max_h": round(at_max_h, 2),
+        "off_h": round(mode_h["off"], 2),
+        "fan_only_h": round(mode_h["fan_only"], 2),
         "duct_open_min": min(ducts) if ducts else None,
     }
 
