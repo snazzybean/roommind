@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import partial
@@ -800,6 +800,15 @@ async def async_turn_off_climate(
         )
 
 
+@dataclass(frozen=True)
+class ResumedMode:
+    """The mode a setback device goes back to after its coil dried (#685)."""
+
+    mode: str
+    # Sends it, once; only called when the setback holds and does not end in off
+    send: Callable[[], Awaitable[None]]
+
+
 async def async_idle_device(
     hass: HomeAssistant,
     entity_id: str,
@@ -813,6 +822,7 @@ async def async_idle_device(
     head_offset: float = 0.0,
     window_open: bool = False,
     room_running: bool = False,
+    resumed: ResumedMode | None = None,
 ) -> bool:
     """Idle a climate device per its configured idle_action.
 
@@ -838,6 +848,9 @@ async def async_idle_device(
     plan expects no run of for ``SETBACK_RELEASE_BLOCKS`` (#255) and those its
     uniform-mode compressor group rules out (#533). A setback device in one of them,
     and a fan_only device when ``"fan_only"`` is listed, is turned off instead.
+
+    ``resumed``: the mode a setback device goes back to after its coil dried; it counts
+    until the device reports it, else its fan_only would end in off (#685).
 
     ``head_offset`` is the learned offset of an AC's own sensor from the room
     while it is stopped. It moves the setback into the device's frame, so a unit
@@ -887,7 +900,7 @@ async def async_idle_device(
     # --- SETBACK branch ---
     if idle_action == IDLE_ACTION_SETBACK:
         state = hass.states.get(entity_id)
-        current_hvac = state.state if state else None
+        current_hvac = (resumed.mode if resumed else state.state) if state else None
         device = get_device_by_eid(devices, entity_id)
         is_trv = device is not None and device.get("type") == DEVICE_TYPE_TRV
         # A TRV has only the heat side; its auto often runs the head's own program
@@ -1002,6 +1015,8 @@ async def async_idle_device(
                 )
                 await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
                 return False
+            if resumed is not None:
+                await resumed.send()
             if action == SETBACK_WAIT:
                 return setback_limits.waiting_ok(entity_id)
             if action != SETBACK_SEND:
@@ -1015,6 +1030,8 @@ async def async_idle_device(
                     await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
                     return False
                 ha_t = max(ha_t, learned) if side == "heat" else min(ha_t, learned)
+            if resumed is not None:
+                await resumed.send()
             last = _last_commands.get(entity_id)
             last_at = _sent_at.get((entity_id, "set_temperature"))
             tried = last is not None and last.get("service") == "set_temperature" and last.get("temperature") == ha_t
@@ -2840,6 +2857,7 @@ class MPCController:
         force_off: bool = False,
         window_open: bool = False,
         shared_eids: frozenset[str] = frozenset(),
+        resumed: dict[str, ResumedMode] | None = None,
     ) -> None:
         """Apply the determined mode with proportional valve control.
 
@@ -2857,6 +2875,7 @@ class MPCController:
         ends in off, else the unit keeps the whole group from switching (#533).
         ``compressor_group_modes`` gives a Managed auto room's units the group's mode
         instead of heat_cool (#533).
+        ``resumed``: setback units going back to their mode after coil drying (#685).
         """
         _forced_on = compressor_forced_on or set()
         _forced_off = compressor_forced_off or set()
@@ -3405,6 +3424,7 @@ class MPCController:
                     force_off=force_off,
                     release_setback=self._release_setback_for(eid, sitting_out, no_heat),
                     window_open=window_open,
+                    resumed=(resumed or {}).get(eid),
                 ):
                     self.setback_eids.append(eid)
                 await self._async_release_valve(eid)

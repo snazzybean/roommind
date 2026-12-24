@@ -1214,6 +1214,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         forced_on: set[str],
         conflicts: frozenset[str],
         exclude: set[str],
+        group_rests: bool,
     ) -> CoilDryRoomResult:
         """Coil drying once for the device, not once per room: an idle room would end the others' run."""
         held_off = {
@@ -1235,6 +1236,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             can_activate=self._compressor_manager.check_can_activate,
             group_conflicts={eid: conflicts} if conflicts else {},
             drying_eids={eid} if self._ac_dry.is_running(eid) else set(),
+            # The group stops its main device its own way
+            stays_off_eids={eid} if group_rests else set(),
         )
 
     async def _async_dry_shared_air(
@@ -2385,7 +2388,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             force_off=force_off,
             current_temp=current_temp,
             compressor_forced_on=compressor_forced_on,
-            blocked_eids=cycling_eids | coil_dry.controlled_eids | coil_dry.restored_eids,
+            blocked_eids=cycling_eids | coil_dry.controlled_eids | coil_dry.resumed.keys(),
         )
         humidity_control["ac_dry_active"] = ac_dry.active
         if compressor_protection_reason == "min_run" and compressor_forced_on <= ac_dry.drying_eids:
@@ -2426,10 +2429,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     targets,
                     power_fraction=power_fraction,
                     current_temp=current_temp,
-                    exclude_eids=cycling_eids
-                    | coil_dry.controlled_eids
-                    | coil_dry.restored_eids
-                    | ac_dry.excluded_eids,
+                    exclude_eids=cycling_eids | coil_dry.controlled_eids | ac_dry.excluded_eids,
                     heating_boost_target=device_max_temp,
                     ac_heating_boost_target=ac_device_max_temp,
                     cooling_boost_target=device_min_temp,
@@ -2441,6 +2441,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     force_off=force_off,
                     window_open=window_open,
                     shared_eids=shared_eids,
+                    resumed=coil_dry.resumed,
                 )
             except Exception:  # noqa: BLE001
                 _LOGGER.warning(
