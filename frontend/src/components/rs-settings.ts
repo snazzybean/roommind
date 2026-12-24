@@ -774,7 +774,7 @@ export class RsSettings extends LitElement {
           ),
           ...this._compressorGroups.map((g, i) => compressorGroupLabel(g, i, l)),
         ];
-        return { text: names.join(", ") || localize("settings.summary.compressor_none", l) };
+        return { text: names.join(", ") || localize("settings.summary.not_set_up", l) };
       }
       case "coil_dry":
         return this._coilDryEnabled

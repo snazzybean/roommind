@@ -209,7 +209,7 @@ describe("roomHints humidity (#518, #526)", () => {
       "controlled",
       ctx,
     );
-    expect(hintText(hints[0], "de")).toBe("Luftfeuchte 68 %, Klimaanlage entfeuchtet");
+    expect(hintText(hints[0], "de")).toBe("Luftfeuchte 68 %, Klimagerät entfeuchtet");
     expect(hints[0].severity).toBe("info");
   });
 
@@ -248,7 +248,7 @@ describe("roomHints all in the same mode (#533)", () => {
         hints.find((h) => h.id === "uniform_mode")!,
         "de",
       ),
-    ).toBe("Außeneinheit heizt");
+    ).toBe("Außengerät heizt");
   });
 
   test("while the group switches", () => {

@@ -29,14 +29,14 @@ describe("scheduleUsage", () => {
 describe("usageText", () => {
   test("overview: the rooms of its kind, the other kind named", () => {
     expect(usageText(rooms, "schedule.a", "climate", name, "de")).toBe(
-      "KUECHE, BAD · Rollläden: WOHNZIMMER",
+      "KUECHE, BAD · Rollos: WOHNZIMMER",
     );
     expect(usageText(rooms, "schedule.c", "cover", name, "en")).toBe("WOHNZIMMER");
   });
 
   test("a room's dialog leaves the room out and says who else uses it", () => {
     expect(usageText(rooms, "schedule.a", "climate", name, "de", "bad")).toBe(
-      "Auch in KUECHE · Rollläden: WOHNZIMMER",
+      "Auch in KUECHE · Rollos: WOHNZIMMER",
     );
     expect(usageText(rooms, "schedule.b", "climate", name, "de", "bad")).toBe("");
     expect(usageText(rooms, "schedule.a", "cover", name, "en", "wohnzimmer")).toBe(

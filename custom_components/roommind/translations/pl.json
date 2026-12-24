@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "RoomMind",
-        "description": "Skonfiguruj RoomMind do sterowania klimatem w pomieszczeniach. Pomieszczenia konfigurujesz potem w panelu RoomMind na pasku bocznym."
+        "description": "Skonfiguruj RoomMind do sterowania temperaturą w pomieszczeniach. Pomieszczenia konfigurujesz potem w panelu RoomMind na pasku bocznym."
       }
     },
     "abort": {
@@ -24,7 +24,7 @@
     },
     "deprecated_entities": {
       "title": "Encje RoomMind do zastąpienia",
-      "description": "Każde pomieszczenie ma teraz jedną encję klimatu (`climate.roommind_` plus identyfikator pomieszczenia), która pokazuje i steruje pomieszczeniem: temperaturę docelową, presety komfort/eco, tryb i to, co RoomMind robi w danej chwili. Stare encje pomieszczeń na razie działają, ale zostaną usunięte w przyszłym wydaniu. Te są nadal bezpośrednio używane w automatyzacjach lub skryptach:\n\n{entities}\n\nCo użyć zamiast nich:\n- sensor temperatury docelowej → temperatura docelowa encji klimatu\n- sensor trybu → jej `hvac_action`\n- encja nadpisania → `climate.set_temperature` lub preset encji klimatu (obowiązuje tak, jak ustawiono dla pomieszczenia w sekcji Zmiany ręczne, domyślnie do następnej zmiany harmonogramu; preset Harmonogram (`none`) wraca do harmonogramu)\n\nTo powiadomienie zniknie, gdy nic ich już nie używa (sprawdzane przy starcie Home Assistanta)."
+      "description": "Każde pomieszczenie ma teraz jedną encję klimatu (`climate.roommind_` plus identyfikator pomieszczenia), która pokazuje stan pomieszczenia i nim steruje: temperatura docelowa, tryby predefiniowane komfort/eco, tryb i to, co RoomMind robi w danej chwili. Stare encje pomieszczeń na razie działają, ale zostaną usunięte w przyszłym wydaniu. Te są nadal bezpośrednio używane w automatyzacjach lub skryptach:\n\n{entities}\n\nCzego użyć zamiast nich:\n- sensor temperatury docelowej → temperatura docelowa encji klimatu\n- sensor trybu → jej `hvac_action`\n- encja temperatury tymczasowej → `climate.set_temperature` lub tryb predefiniowany encji klimatu (obowiązuje tak, jak ustawiono dla pomieszczenia w sekcji Zmiany ręczne, domyślnie do następnej zmiany harmonogramu; tryb predefiniowany Harmonogram (`none`) wraca do harmonogramu)\n\nTo powiadomienie zniknie, gdy nic ich już nie będzie używać (sprawdzane przy starcie Home Assistanta)."
     }
   },
   "entity": {
@@ -48,36 +48,36 @@
   },
   "services": {
     "set_override": {
-      "name": "Ustaw nadpisanie",
-      "description": "Utrzymuje temperaturę lub preset w pomieszczeniu RoomMind do wybranego końca. Bez wartości docelowych utrzymuje obowiązujący zakres, więc może też wydłużyć lub skrócić trwające nadpisanie.",
+      "name": "Ustaw temperaturę tymczasową",
+      "description": "Ustawia w pomieszczeniu RoomMind temperaturę lub tryb predefiniowany na wybrany czas. Bez podania żadnego z nich zachowuje obecne temperatury docelowe, więc może też wydłużyć lub skrócić już ustawioną temperaturę tymczasową.",
       "fields": {
         "preset": {
-          "name": "Preset",
-          "description": "Temperatury komfort lub eco pomieszczenia. Zostaw puste, aby ustawić temperatury albo utrzymać obowiązujące."
+          "name": "Tryb predefiniowany",
+          "description": "Temperatury komfort lub eco pomieszczenia. Zostaw puste, aby ustawić temperatury albo zachować obecne."
         },
         "temperature": {
           "name": "Temperatura",
-          "description": "Wartość docelowa w trybie Tylko ogrzewanie lub Tylko chłodzenie. W trybie Auto ustawia stronę ogrzewania."
+          "description": "Temperatura docelowa w trybie Grzanie lub Chłodzenie. W trybie Auto ustawia temperaturę docelową ogrzewania."
         },
         "target_temp_low": {
           "name": "Grzej do",
-          "description": "Temperatura docelowa ogrzewania w zakresie (Auto)."
+          "description": "Temperatura docelowa ogrzewania w trybie Auto."
         },
         "target_temp_high": {
           "name": "Chłodź powyżej",
-          "description": "Temperatura docelowa chłodzenia w zakresie (Auto)."
+          "description": "Temperatura docelowa chłodzenia w trybie Auto."
         },
         "duration": {
           "name": "Czas trwania",
-          "description": "Jak długo obowiązuje nadpisanie."
+          "description": "Jak długo obowiązuje temperatura tymczasowa."
         },
         "until": {
           "name": "Do",
-          "description": "Kiedy nadpisanie się kończy."
+          "description": "Kiedy temperatura tymczasowa się kończy."
         },
         "until_next_change": {
           "name": "Do następnej zmiany harmonogramu",
-          "description": "Obowiązuje do następnej zmiany aktywnego harmonogramu. Bez harmonogramu obowiązuje do zmiany, a harmonogram, którego nie można odczytać, kończy je po 6 godzinach."
+          "description": "Obowiązuje do następnej zmiany aktywnego harmonogramu. Bez harmonogramu obowiązuje do odwołania, a jeśli harmonogramu nie można odczytać, kończy się po 6 godzinach."
         }
       }
     }

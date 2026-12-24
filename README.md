@@ -18,7 +18,7 @@
 
 RoomMind turns the thermostats, radiator valves and air conditioners you already have into one controller per room. It learns how quickly each room warms up, cools down and reacts to the sun, then plans ahead: the room is warm when the schedule says so and heating stops before it overshoots. You set it up in its own panel in Home Assistant, without YAML, and everything runs locally.
 
-- 🎯 **Warm on time.** Heats ahead of the next schedule block and stops early enough for the radiator's afterglow.
+- 🎯 **Warm on time.** Heats ahead of the next schedule block and stops early enough for the radiators' residual heat.
 - 🔌 **Works with your devices.** Any `climate` entity: radiator valves, ACs, heat pumps, underfloor heating, also mixed in one room.
 - 🧭 **Set up in minutes.** Rooms, schedules and settings in one panel, plus a card for any dashboard.
 - 📊 **Shows its work.** How well each room held its target, how long it heated and what the model has learned.
@@ -51,7 +51,7 @@ RoomMind turns the thermostats, radiator valves and air conditioners you already
 <table>
   <tr>
     <td>🧠 <b>Control</b></td>
-    <td>Self-learning model per room with predictive control · pre-heating and pre-cooling before a schedule block · learned radiator afterglow · proportional setpoints or direct valve control for TRVs · solar gain from sun position and weather</td>
+    <td>Self-learning model per room with predictive control · pre-heating and pre-cooling before a schedule block · learned residual heat of the radiators · proportional setpoints or direct valve control for TRVs · solar gain from sun position and weather</td>
   </tr>
   <tr>
     <td>📅 <b>Schedules &amp; targets</b></td>
@@ -59,7 +59,7 @@ RoomMind turns the thermostats, radiator valves and air conditioners you already
   </tr>
   <tr>
     <td>🔥 <b>Devices</b></td>
-    <td>TRVs, ACs, heat pumps, underfloor heating · one furnace or ducted unit for several rooms, with or without dampers · heat source selection between radiators and AC · shared boiler or outdoor unit switched by room demand, with compressor protection for multi-split units · idle as off, fan only or setback · proportional or direct setpoint per device</td>
+    <td>TRVs, ACs, heat pumps, underfloor heating · one furnace or central air conditioner for several rooms, with or without dampers · heat source selection between radiators and AC · shared boiler or outdoor unit switched by room demand, with compressor protection for multi-split units · idle as off, fan only or setback · proportional or direct setpoint per device</td>
   </tr>
   <tr>
     <td>🏠 <b>Around the room</b></td>
@@ -154,7 +154,7 @@ An external temperature sensor is where RoomMind really starts to shine. It is t
 | **When** | External temperature sensor assigned | No external sensor |
 | **How** | RoomMind decides heating/cooling/idle | Device self-regulates |
 | **Setpoints** | Proportional boost (e.g. 28°C to force heating at 80% power) | Exact target sent to device |
-| **Thermal model** | EKF learns room behavior, MPC optimizes | No learning, no optimization |
+| **Thermal model** | Learns how the room behaves and plans ahead | No learning, no optimization |
 
 In **Full Control**, RoomMind calculates device setpoints from the planned heating power. Instead of sending 22°C to a TRV or AC, it might send 28°C to make the device heat at full capacity. This solves common issues where devices with inaccurate internal sensors or built-in deadbands refuse to turn on. Each room shows its current mode ("Full Control" or "Managed") on the room page.
 
@@ -162,7 +162,7 @@ In **Full Control**, RoomMind calculates device setpoints from the planned heati
 
 An Extended Kalman Filter watches the room temperature and learns each room's heat loss, heating and cooling power and response to sun and occupancy. Once its forecasts are good enough (prediction accuracy better than 0.5 °C), the optimizer plans the next hours and calculates how much power the room needs. Until then RoomMind uses on/off control with hysteresis (see [The first hours](#getting-started)).
 
-`Settings → Control → Control Mode` decides whether predictive control is used at all. **Intelligent (MPC)** is the default. **Simple** keeps every room on on/off control with hysteresis; the model still learns in the background and feeds the analytics prediction, but it never makes heating or cooling decisions. Automatic blinds then shade from a simpler solar estimate instead of the forecast.
+`Settings → Control → Control Mode` decides whether predictive control is used at all. **Predictive (MPC)** is the default. **Simple** keeps every room on on/off control with hysteresis; the model still learns in the background and feeds the analytics prediction, but it never makes heating or cooling decisions. Automatic blinds then shade from a simpler solar estimate instead of the forecast.
 
 ## Entities
 
@@ -275,7 +275,7 @@ Turning `climate.roommind_{area_id}_override` on creates an override from the ta
 <details>
 <summary><b>The model seems wrong after changes to the room</b></summary>
 
-If you changed insulation or radiators or moved sensors, use "Re-learn faster" in Settings → Model training, or reset the model in Settings → Reset model.
+If you changed insulation or radiators or moved sensors, use "Re-learn faster" in Settings → Learning, or reset the model in Settings → Reset model.
 
 </details>
 

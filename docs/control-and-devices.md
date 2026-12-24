@@ -4,7 +4,7 @@ This page explains RoomMind's control settings and related device options.
 
 ## What Priority Does
 
-In `Settings -> Control -> Priority`, the slider balances comfort against runtime/energy use for MPC.
+In `Settings -> Control -> Priority`, the slider balances comfort against runtime/energy use for predictive control.
 
 - Toward `Comfort`: RoomMind reacts earlier and works harder to stay close to the target temperature.
 - Toward `Efficiency`: RoomMind allows more drift around the target to reduce heating/cooling runtime.
@@ -39,7 +39,7 @@ A schedule block can differ from the room's switch. In RoomMind's schedule edito
 
 `true` pre-heats even in a room whose switch is off, `false` (or `0`) behaves like the switch turned off for this block, a number limits the lead to that many minutes (also below 30). The same goes for pre-cooling before a cooler block. Without `preheat` the room's switch applies. The `Priority` slider still limits the lead on top. Like the switch, it applies to rooms in `Intelligent (MPC)` mode and not to the screed pre-heating of underfloor heating. The editor shows the choice only when a room using the schedule can start early, and names it after what those rooms do (`Pre-heating`, `Pre-cooling` or both).
 
-This setting does **not** change your schedule targets, overrides, comfort temperature, or eco temperature. It only changes how aggressively MPC tries to reach and hold those targets.
+This setting does **not** change your schedule targets, overrides, comfort temperature, or eco temperature. It only changes how hard predictive control tries to reach and hold those targets.
 
 ## Thermostat vs Climate Device
 
@@ -57,7 +57,7 @@ A climate device that can heat heats along with the thermostats in `Auto`. In `H
 
 ## One Device for Several Rooms
 
-A furnace with one thermostat for the house, a ducted heat pump or a floor heating manifold with a single thermostat is set up once for all of them, under Settings > `Devices for several rooms` > `Add`. Pick the device and the rooms it serves. If it cannot cool, RoomMind asks what it heats with (air, radiators, floor), because radiators and floors keep giving off heat after a run. The device settings (idle behaviour, setpoint mode, fan) apply to all rooms; only the dampers belong to a single room.
+A furnace or central air conditioner with one thermostat for the house, or underfloor heating with one thermostat for several rooms, is set up once for all of them, under Settings > `Devices for several rooms` > `Add`. Pick the device and the rooms it serves. If it cannot cool, RoomMind asks what it heats with (air, radiators, floor), because radiators and floors keep giving off heat after a run. The device settings (idle behaviour, setpoint mode, fan) apply to all rooms; only the dampers belong to a single room.
 
 Rooms can be added and taken out there at any time. A room without a device of its own asks whether it hangs on the device as well.
 
@@ -70,16 +70,16 @@ Every room works out what it wants as if it had the device to itself. RoomMind t
 - The device starts when a room needs it and that room is further off its target than any other room would be too warm (too cold when cooling). It stops when that turns around. The largest deviation in the house stays as small as it can be.
 - Without dampers that means a compromise: the coldest room may end up a little below its target, the warmest a little above.
 - If one room wants heating and another cooling, the room further off its target decides. The device pauses before it changes over.
-- A room with an open window, without a sensor reading or with climate control off has no say. The others go on.
+- A room with an open window, without a sensor reading or with climate control off does not count. The others go on.
 - A temperature you set on the thermostat itself counts for the room it hangs in, if that room [takes over changes made on the device](#changes-made-on-the-device), otherwise for all rooms that do.
 
 The thermostat stops by its own sensor, so RoomMind sends it a setpoint a little past its reading and raises it in small steps only if the device does not start.
 
 ### Dampers
 
-Add the motorised dampers or smart vents of a room under `Dampers of this room` (`cover`, `switch` or `input_boolean`). RoomMind opens them while the room needs the device and closes them once it has enough, so the other rooms can go on.
+Add the motorized dampers or smart vents of a room under `Air dampers of this room` (`cover`, `switch` or `input_boolean`). RoomMind opens them while the room needs the device and closes them once it has enough, so the other rooms can go on.
 
-`Rooms to keep open` is the share of the rooms whose dampers stay open while the device runs. Rooms without a damper count as open. Too little air can overheat a furnace or ice up a cooling coil, so lower it only if your system has a bypass or its manual allows it. A damper that does not move counts with the position it reports, not the one RoomMind asked for.
+`Rooms to keep open` is the share of the rooms whose dampers stay open while the device runs. Rooms without a damper count as open. Too little air can overheat a furnace or ice up an air conditioner, so lower it only if your system has a bypass or its manual allows it. A damper that does not move counts with the position it reports, not the one RoomMind asked for.
 
 Dampers taken out of RoomMind are opened first.
 
@@ -272,16 +272,16 @@ Useful for battery-powered Zigbee TRVs that enter deep sleep when set to `off` a
 
 Works as for ACs (see [Setback](#setback) above): the TRV stays in heat with its setpoint at the distance below the room target, so it evens out small dips itself. A TRV in `auto` is set to `heat` with the setback. TRVs take any setpoint in their range, so RoomMind does not step towards the target for them: a TRV that still shows the raised setpoint of the run that just ended (above the target) three minutes after the setback is turned off for that pause, and nothing is remembered. A TRV that still shows an earlier target or setback, for example after the switch to eco at night, gets the setback again after ten minutes. A value the TRV shows by itself short of the target (for example a firmware minimum while the window is open) is kept and not sent again.
 
-## Evaporator Drying
+## AC Drying
 
-`Settings -> Evaporator drying` (with a per-device override in `Devices`) keeps an AC's indoor fan running for a while after cooling stops, before the unit really switches off.
+`Settings -> AC drying` (with a per-device override in `Devices`) keeps an AC's indoor fan running for a while after cooling stops, before the unit really switches off.
 
-Drying the evaporator coil this way cuts down on biofilm buildup and a musty smell on the next cooling start. It is off by default.
+Drying the inside of the AC this way cuts down on biofilm buildup and a musty smell on the next cooling start. It is off by default.
 
 ### Turning it on
 
-- Enable it globally in `Settings -> Evaporator drying`.
-- Or override a single device in `Devices`: `Use global setting`, `Always on`, or `Always off`. Only `Climate Device` / AC entries offer this; TRVs have no evaporator coil.
+- Enable it globally in `Settings -> AC drying`.
+- Or override a single device in `Devices`: `As global`, `Always on`, or `Always off`. Only `Climate Device` / AC entries offer this; radiator thermostats have nothing to dry.
 
 Drying time, the minimum cooling time before a run is worth it, an optional drain delay, drying mode (`fan_only` or `dry`), and fan speed are all configurable, both globally and per device. A device left on its default values falls back to the global setting.
 
@@ -297,7 +297,7 @@ If a drain delay is configured, a run normally holds the device off first so con
 
 ### Relation to an explicit shutdown
 
-An explicit shutdown, `Action when schedule is off` or `Action when away` set to `Turn off devices`, overrides `When idle` (described in the next section) so a device cannot stay fanning or set back indefinitely. Evaporator drying is different: an explicit shutdown does not block it. A run can start fresh or keep going, and always finishes normally, before the device goes off.
+An explicit shutdown, `Action when schedule is off` or `Action when away` set to `Turn off devices`, overrides `When idle` (described in the next section) so a device cannot stay fanning or set back indefinitely. AC drying is different: an explicit shutdown does not block it. A run can start fresh or keep going, and always finishes normally, before the device goes off.
 
 ## When "Turn off devices" Overrides `When idle`
 
