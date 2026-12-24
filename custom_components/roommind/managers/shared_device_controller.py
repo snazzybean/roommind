@@ -376,7 +376,14 @@ class SharedDeviceController:
         excluded: set[str] = {eid} if exclude else set()
         if is_ac_type(device):
             outcome.coil_dry = await self._dry_coil(
-                eid, device_room, settings, decision, forced_on=forced_on, conflicts=conflicts, exclude=excluded
+                eid,
+                device_room,
+                settings,
+                decision,
+                forced_on=forced_on,
+                conflicts=conflicts,
+                exclude=excluded,
+                group_rests=group_rests,
             )
             outcome.ac_dry = await self._dry_air(
                 eid,
@@ -387,10 +394,10 @@ class SharedDeviceController:
                 forced_on=forced_on,
                 blocked=excluded
                 | outcome.coil_dry.controlled_eids
-                | outcome.coil_dry.restored_eids
+                | outcome.coil_dry.resumed.keys()
                 | (set() if passable else {eid}),
             )
-            excluded |= outcome.coil_dry.controlled_eids | outcome.coil_dry.restored_eids | outcome.ac_dry.excluded_eids
+            excluded |= outcome.coil_dry.controlled_eids | outcome.ac_dry.excluded_eids
 
         if outcome.circulating and eid in excluded:
             self._circulation.cancel(eid, now)
@@ -465,6 +472,7 @@ class SharedDeviceController:
                 compressor_group_modes=self._group_modes(eid, voting, has_sensor),
                 force_off=decision.force_off,
                 window_open=decision.window_open,
+                resumed=outcome.coil_dry.resumed,
             )
         except Exception:  # noqa: BLE001
             _LOGGER.warning("Shared device '%s': climate service call failed", eid, exc_info=True)

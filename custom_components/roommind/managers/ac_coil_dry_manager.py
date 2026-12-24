@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from homeassistant.core import HomeAssistant
 
 from ..const import MODE_COOLING, MODE_HEATING, MODE_IDLE, TargetTemps
-from ..control.mpc_controller import async_climate_command, async_idle_device, match_fan_mode
+from ..control.mpc_controller import ResumedMode, async_climate_command, async_idle_device, match_fan_mode
 from ..utils.device_utils import (
     COIL_DRY_MODE_DRY,
     COIL_DRY_PHASE_BLOW,
@@ -38,6 +38,11 @@ from ..utils.device_utils import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# How long a unit put back into its mode may take to report it (cloud and polling integrations)
+RESUME_REPORT_SECONDS = 180.0
+# How long after the run its mode is still given back (unit unavailable, climate control off meanwhile)
+RESUME_EXPIRES_SECONDS = 1800.0
 
 
 @dataclass
@@ -54,6 +59,10 @@ class CoilDryState:
     prev_fan_mode: str | None = None
     # A setback unit's mode before the run, given back afterwards
     prev_hvac_mode: str | None = None
+    resume_by: float | None = None
+    # Not persisted: a restart gives the mode back once more
+    resume_until: float | None = None
+    resume_sent: bool = False
 
 
 @dataclass
@@ -61,8 +70,8 @@ class CoilDryRoomResult:
     """What the coordinator needs to know after processing one room."""
 
     controlled_eids: set[str] = field(default_factory=set)
-    # Setback units just given back their mode: left out of async_apply this cycle
-    restored_eids: set[str] = field(default_factory=set)
+    # Setback units going back to their mode, until they report it
+    resumed: dict[str, ResumedMode] = field(default_factory=dict)
     compressor_active_eids: set[str] = field(default_factory=set)
     skip_ekf_training: bool = False
     active: bool = False
@@ -99,6 +108,7 @@ class AcCoilDryManager:
         can_activate: Callable[[str], bool],
         group_conflicts: dict[str, frozenset[str]] | None = None,
         drying_eids: set[str] | None = None,
+        stays_off_eids: set[str] | None = None,
     ) -> CoilDryRoomResult:
         """Advance the state machine for every AC in this room.
 
@@ -111,6 +121,8 @@ class AcCoilDryManager:
 
         ``drying_eids`` run in dry for a too humid room (#440): that wets the coil like
         cooling, and no run starts meanwhile (a fan_only blow would bring the water back).
+
+        ``stays_off_eids`` do not go back to their setback after a run (#685).
         """
         result = CoilDryRoomResult()
         now = time.time()
@@ -167,17 +179,19 @@ class AcCoilDryManager:
                 await self._start_run(eid, st, cfg, area_id, now, devices, force_off=force_off)
 
             await self._restore_fan_mode(eid, st, area_id, commandable)
-            if await self._restore_hvac_mode(
+            resumed = self._resume_mode(
                 eid,
                 st,
                 area_id,
+                now,
                 devices,
                 mode=mode,
                 commandable=commandable,
                 force_off=force_off,
-                blocked=eid in exclude_eids or st.prev_hvac_mode in conflicts,
-            ):
-                result.restored_eids.add(eid)
+                blocked=eid in exclude_eids or eid in (stays_off_eids or ()) or st.prev_hvac_mode in conflicts,
+            )
+            if resumed is not None:
+                result.resumed[eid] = resumed
 
             if st.phase is not None:
                 result.controlled_eids.add(eid)
@@ -338,6 +352,7 @@ class AcCoilDryManager:
     async def _start_blow(self, eid: str, st: CoilDryState, cfg: CoilDryConfig, area_id: str, now: float) -> None:
         st.phase = COIL_DRY_PHASE_BLOW
         st.phase_until = now + cfg.minutes * 60
+        st.resume_by = st.phase_until + RESUME_EXPIRES_SECONDS
         st.mode = cfg.mode
         self._dirty = True
         _LOGGER.debug(
@@ -441,29 +456,33 @@ class AcCoilDryManager:
         st.prev_fan_mode = None
         self._dirty = True
 
-    async def _restore_hvac_mode(
+    def _resume_mode(
         self,
         eid: str,
         st: CoilDryState,
         area_id: str,
+        now: float,
         devices: list[dict],
         *,
         mode: str,
         commandable: bool,
         force_off: bool,
         blocked: bool,
-    ) -> bool:
-        """Put a setback unit back into the mode it had before the run.
+    ) -> ResumedMode | None:
+        """The mode a setback unit had before the run, while it still has to go back to it.
 
-        async_apply only keeps a setback going in heat or cool and switches a unit
-        left in fan_only or dry off.  True when the mode was sent: the unit may not
-        report it yet, so it stays out of async_apply this cycle.
+        async_idle_device keeps a setback going only in heat or cool and switches a unit
+        left in fan_only or dry off, so it sends this mode first.
         """
-        if st.prev_hvac_mode is None or st.phase is not None or not commandable:
-            return False
+        prev = st.prev_hvac_mode
+        if prev is None or st.phase is not None:
+            return None
+        if st.resume_by is not None and now >= st.resume_by:
+            self._drop_resume(st)
+            return None
+        if not commandable:
+            return None
 
-        prev_hvac_mode, st.prev_hvac_mode = st.prev_hvac_mode, None
-        self._dirty = True
         state = self.hass.states.get(eid)
         idle_action, _ = get_idle_action(devices, eid)
         if (
@@ -471,13 +490,37 @@ class AcCoilDryManager:
             or force_off
             or blocked
             or idle_action != IDLE_ACTION_SETBACK
-            or state is None
-            or state.state != st.mode  # changed on the device
         ):
-            return False
-        return await async_climate_command(
-            self.hass, eid, "set_hvac_mode", {"hvac_mode": prev_hvac_mode}, area_id=area_id
-        )
+            self._drop_resume(st)
+            return None
+        if state is None or state.state in ("unavailable", "unknown"):
+            # Back later, e.g. a cloud unit after a restart
+            return None
+        if (
+            # Changed on the device; its old mode may only be a report still under way
+            state.state not in (st.mode, prev)
+            or (st.resume_until is not None and now >= st.resume_until)
+            or (st.resume_sent and state.state == prev)
+        ):
+            self._drop_resume(st)
+            return None
+
+        async def send() -> None:
+            if st.resume_until is None:
+                st.resume_until = now + RESUME_REPORT_SECONDS
+            if not st.resume_sent:
+                st.resume_sent = await async_climate_command(
+                    self.hass, eid, "set_hvac_mode", {"hvac_mode": prev}, area_id=area_id
+                )
+
+        return ResumedMode(prev, send)
+
+    def _drop_resume(self, st: CoilDryState) -> None:
+        st.prev_hvac_mode = None
+        st.resume_by = None
+        st.resume_until = None
+        st.resume_sent = False
+        self._dirty = True
 
     def _end_phase(self, st: CoilDryState, *, completed: bool) -> None:
         """Leave the run.  On completion the coil counts as dry."""
@@ -527,6 +570,9 @@ class AcCoilDryManager:
                     phase_until = float(phase_until)
                 except (TypeError, ValueError):
                     phase_until = None
+            resume_by = raw.get("resume_by")
+            if not isinstance(resume_by, (int, float)):
+                resume_by = now + RESUME_EXPIRES_SECONDS
             expires_at = raw.get("expires_at")
             if expires_at is not None:
                 try:
@@ -542,6 +588,7 @@ class AcCoilDryManager:
                 fan_mode=raw.get("fan_mode", ""),
                 prev_fan_mode=raw.get("prev_fan_mode"),
                 prev_hvac_mode=raw.get("prev_hvac_mode"),
+                resume_by=resume_by,
             )
             if st.phase is not None and not (st.phase_until and st.phase_until > now):
                 st.phase = None
@@ -565,6 +612,7 @@ class AcCoilDryManager:
                 "fan_mode": st.fan_mode,
                 "prev_fan_mode": st.prev_fan_mode,
                 "prev_hvac_mode": st.prev_hvac_mode,
+                "resume_by": st.resume_by,
             }
         return out
 
