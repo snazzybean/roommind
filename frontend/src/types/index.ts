@@ -162,6 +162,7 @@ export interface DeviceConfig {
   valve_closing_entity?: string; // number entity for direct valve closing degree (0-100%)
   valve_closing_mode?: "closing_degree" | "idle_opening" | "single"; // idle_opening: the second entity is the opening while idle (SONOFF TRV-ZBT); single: no second entity (Bosch BTH-RA)
   valve_thermostat_off?: boolean; // the TRV stays off while RoomMind holds its valve (Shelly TRV BLE takes a position only while off)
+  cool_only?: boolean; // AC next to another heat source that never heats
   circulate?: boolean; // shared device: its fan alone evens out the rooms between runs (#276)
   damper_entities?: string[]; // this room's dampers in the duct of a shared device
   damper_min_open?: number | null; // % of the rooms that stay open while it runs, unset = 50
@@ -428,6 +429,8 @@ export interface HassArea {
   picture: string | null;
   floor_id: string | null;
   icon?: string | null;
+  /** Temperature sensor picked for the area in Home Assistant. */
+  temperature_entity_id?: string | null;
 }
 
 export interface HassFloor {

@@ -52,24 +52,37 @@ export interface DeviceAbilities {
   mixed: boolean;
 }
 
-/** What the room's devices can do; a device without known or usable hvac_modes counts as able. */
+const HEAT_MODES = ["heat", "heat_cool", "auto"];
+const COOL_MODES = ["cool", "heat_cool", "auto"];
+
+/** A device without known or usable hvac_modes counts as able. */
+function supports(entityId: string, wanted: string[], hass: Pick<HomeAssistant, "states">) {
+  const m = hass.states[entityId]?.attributes?.hvac_modes;
+  if (!Array.isArray(m)) return true;
+  const modes = m as string[];
+  // Like the backend (has_reliable_hvac_modes, #100): a list without any active mode hides what the device can do.
+  if (!modes.some((x) => ACTIVE_HVAC_MODES.includes(x))) return true;
+  return modes.some((x) => wanted.includes(x));
+}
+
+/** Whether the climate entity can heat at all, whatever RoomMind lets it do. */
+export const canHeat = (entityId: string, hass: Pick<HomeAssistant, "states">): boolean =>
+  supports(entityId, HEAT_MODES, hass);
+
+/** Heats the room: thermostats, and climate devices that can and are not kept to cooling. */
+export const heatsRoom = (d: DeviceConfig, hass: Pick<HomeAssistant, "states">): boolean =>
+  d.type === "trv" || (!d.cool_only && canHeat(d.entity_id, hass));
+
+/** What the room's devices can do. */
 export function deviceAbilities(
   devices: DeviceConfig[],
   hass: Pick<HomeAssistant, "states">,
 ): DeviceAbilities {
-  const can = (eid: string, wanted: string[]) => {
-    const m = hass.states[eid]?.attributes?.hvac_modes;
-    if (!Array.isArray(m)) return true;
-    const modes = m as string[];
-    // Like the backend (has_reliable_hvac_modes, #100): a list without any active mode hides what the device can do.
-    if (!modes.some((x) => ACTIVE_HVAC_MODES.includes(x))) return true;
-    return modes.some((x) => wanted.includes(x));
-  };
   const trvs = devices.filter((d) => d.type === "trv");
   const acs = devices.filter((d) => d.type === "ac");
   return {
-    heat: trvs.length > 0 || acs.some((d) => can(d.entity_id, ["heat", "heat_cool", "auto"])),
-    cool: acs.some((d) => can(d.entity_id, ["cool", "heat_cool", "auto"])),
+    heat: devices.some((d) => heatsRoom(d, hass)),
+    cool: acs.some((d) => supports(d.entity_id, COOL_MODES, hass)),
     mixed: trvs.length > 0 && acs.length > 0,
   };
 }

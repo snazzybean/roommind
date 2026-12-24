@@ -53,11 +53,13 @@ In practice:
 - Choose `Thermostat` for radiator valves and similar heating-only valve devices.
 - Choose `Climate Device` for ACs, minisplits, heat pumps, and other self-contained HVAC units.
 
-A climate device that can heat heats along with the thermostats in `Auto`. In `Heat only` it stays off when the room also has a thermostat, unless `Smart source selection` is on. In a room with only climate devices, `Heat only` heats with them.
+A climate device that can heat heats along with the thermostats in `Auto`. In `Heat only` it stays off when the room also has a thermostat, unless `Smart source selection` is on. In a room with only climate devices, `Heat only` heats with them. An air conditioner set to `Cooling only` never heats, in no mode; use it when a furnace or radiators do the heating and the room may still cool in summer.
 
 ## One Device for Several Rooms
 
-A furnace with one thermostat for the house, a ducted heat pump or a floor heating manifold with a single thermostat belongs to every room it serves. Add it in one room, open it there and switch on the other rooms under `Rooms this device serves`. The device settings (idle behaviour, setpoint mode, fan) then apply to all of them; only the dampers belong to a single room.
+A furnace with one thermostat for the house, a ducted heat pump or a floor heating manifold with a single thermostat is set up once for all of them, under Settings > `Devices for several rooms` > `Add`. Pick the device and the rooms it serves. If it cannot cool, RoomMind asks what it heats with (air, radiators, floor), because radiators and floors keep giving off heat after a run. The device settings (idle behaviour, setpoint mode, fan) apply to all rooms; only the dampers belong to a single room.
+
+Rooms can be added and taken out there at any time. A room without a device of its own asks whether it hangs on the device as well.
 
 Each room should have its own temperature sensor. A room without one has only the reading of the thermostat, which usually hangs somewhere else.
 

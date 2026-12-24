@@ -21,6 +21,7 @@ import type { ScheduleCardPart } from "./rs-schedule-settings";
 import "./room-detail/rs-target-temps";
 import "./room-detail/rs-price-shift";
 import "./rs-device-section";
+import type { CoilDryGlobal } from "./rs-device-settings";
 import "./rs-sensor-section";
 import "./rs-override-section";
 import "./rs-presence-section";
@@ -54,11 +55,10 @@ import {
   modeFits,
   resolveHeatingSystemType,
 } from "../utils/device-utils";
-import { deviceForOtherRoom } from "../utils/shared-device";
 import { preheatSides, type PreheatSides } from "../utils/preheat-sides";
 import { DEFAULT_CO2_THRESHOLD, DEFAULT_OCCUPANCY_ECO_DELAY } from "../utils/constants";
+import { mergeList } from "../utils/merge-list";
 import { NO_OVERRIDE, type EffectiveOverride } from "../utils/override";
-import { roomNameOf } from "../utils/schedule-usage";
 import { tokens } from "../styles/tokens";
 
 type EditableSection =
@@ -72,6 +72,8 @@ interface RoomFieldSync {
   read: (c: RoomConfig | null) => unknown;
   toState?: (value: unknown) => unknown;
   toPayload?: (state: unknown) => unknown;
+  /** Lists with entries of their own: changed here and elsewhere, both changes stay. */
+  merge?: (base: unknown, mine: unknown, theirs: unknown) => unknown;
 }
 
 const plain = (prop: string, read: (c: RoomConfig | null) => unknown): RoomFieldSync => ({
@@ -83,6 +85,11 @@ const asSet = (prop: string, read: (c: RoomConfig | null) => string[]): RoomFiel
   read,
   toState: (value) => new Set(value as string[]),
   toPayload: (state) => [...(state as Set<string>)],
+});
+const merged = <T>(sync: RoomFieldSync, keyOf: (entry: T) => string): RoomFieldSync => ({
+  ...sync,
+  merge: (base, mine, theirs) =>
+    mergeList((base ?? []) as T[], (mine ?? []) as T[], (theirs ?? []) as T[], keyOf),
 });
 
 function configDevices(c: RoomConfig): DeviceConfig[] {
@@ -108,7 +115,13 @@ function configDevices(c: RoomConfig): DeviceConfig[] {
  * fields changed here, so neither writes a stale copy back.
  */
 const ROOM_FIELDS: [string, RoomFieldSync][] = [
-  ["devices", plain("_devices", (c) => (c ? configDevices(c) : []))],
+  [
+    "devices",
+    merged(
+      plain("_devices", (c) => (c ? configDevices(c) : [])),
+      (d: DeviceConfig) => d.entity_id,
+    ),
+  ],
   ["temperature_sensor", plain("_selectedTempSensor", (c) => c?.temperature_sensor ?? "")],
   ["humidity_sensor", plain("_selectedHumiditySensor", (c) => c?.humidity_sensor ?? "")],
   ["occupancy_sensors", asSet("_selectedOccupancySensors", (c) => c?.occupancy_sensors ?? [])],
@@ -217,7 +230,10 @@ const ROOM_FIELDS: [string, RoomFieldSync][] = [
   ["is_outdoor", plain("_isOutdoor", (c) => c?.is_outdoor ?? false)],
   [
     "valve_protection_exclude",
-    asSet("_valveProtectionExclude", (c) => c?.valve_protection_exclude ?? []),
+    merged(
+      asSet("_valveProtectionExclude", (c) => c?.valve_protection_exclude ?? []),
+      (eid: string) => eid,
+    ),
   ],
   [
     "heat_source_orchestration",
@@ -241,6 +257,13 @@ const ROOM_FIELDS: [string, RoomFieldSync][] = [
   ],
 ];
 
+const ROOM_FIELD = new Map(ROOM_FIELDS);
+const readFields = (c: RoomConfig | null): RoomFields =>
+  Object.fromEntries(ROOM_FIELDS.map(([key, sync]) => [key, sync.read(c)]));
+const MERGED_FIELDS = new Map(
+  ROOM_FIELDS.flatMap(([key, { merge }]) => (merge ? [[key, merge] as const] : [])),
+);
+
 const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
@@ -250,21 +273,6 @@ const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringi
  */
 const UNCONFIRMED_MS = 15_000;
 
-/** A device as another room had it, for bringing it back. */
-interface TakenOutDevice {
-  device: DeviceConfig;
-  valve_protection_exclude: boolean;
-}
-
-const otherRoomKey = (areaId: string, entityId: string) => `${areaId}|${entityId}`;
-
-const roomDeviceMessage = (areaId: string, entityId: string, add: TakenOutDevice | null) => ({
-  type: "roommind/rooms/device",
-  area_id: areaId,
-  entity_id: entityId,
-  ...(add ?? { device: null }),
-});
-
 @customElement("rs-room-detail")
 export class RsRoomDetail extends LitElement {
   @property({ attribute: false }) public area!: HassArea;
@@ -272,6 +280,9 @@ export class RsRoomDetail extends LitElement {
   /** All rooms, so the schedule lists can say where else a helper is used. */
   @property({ attribute: false }) public rooms: Record<string, RoomConfig> = {};
   @property({ attribute: false }) public sharedDevices: SharedDevice[] = [];
+  /** The stored rooms once nothing else is saving into them. */
+  @property({ attribute: false }) public settledRooms: () => Promise<Record<string, RoomConfig>> =
+    async () => this.rooms;
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ type: Boolean }) public presenceEnabled = false;
   /** A price source is set in the settings: shows the per-room price options. */
@@ -284,10 +295,7 @@ export class RsRoomDetail extends LitElement {
 
   @property({ type: Boolean }) public valveProtectionEnabled = false;
   @property({ type: String }) public controlMode: "mpc" | "bangbang" = "mpc";
-  @property({ type: Boolean }) public coilDryEnabled = false;
-  @property({ type: Number }) public coilDryMinutes = 20;
-  @property({ type: String }) public coilDryMode = "fan_only";
-  @property({ type: String }) public coilDryFanMode = "low";
+  @property({ attribute: false }) public coilDry!: CoilDryGlobal;
   @property({ attribute: false }) public outdoorTemp: number | null = null;
   /** Global "No heating above" in °C. */
   @property({ type: Number }) public outdoorHeatingMax = 22;
@@ -381,14 +389,6 @@ export class RsRoomDetail extends LitElement {
   private _storedArea: string | null = null;
   /** Fields saved here that no poll has shown yet: an answer read before the save is ignored for them. */
   private _unconfirmed = new Map<string, { value: unknown; at: number }>();
-  /** Devices of other rooms changed here, until a poll confirms them. */
-  @state() private _otherRoomDevices = new Map<
-    string,
-    { areaId: string; entityId: string; entry: DeviceConfig | null; at: number }
-  >();
-  private _otherRoomQueue: Promise<void> = Promise.resolve();
-  /** What the switches took out of other rooms, for switching back on. */
-  private _takenOut = new Map<string, TakenOutDevice>();
   /** The last save of this room; false once it failed. */
   private _saving: Promise<boolean> = Promise.resolve(true);
   private _saveDebounce?: ReturnType<typeof setTimeout>;
@@ -470,11 +470,10 @@ export class RsRoomDetail extends LitElement {
     this._flushSave();
   }
 
-  willUpdate(changed: Map<string, unknown>) {
+  willUpdate() {
     const currentAreaId = this.config?.area_id ?? this.area?.area_id ?? null;
     // The same element shows another room: the old room's pending edits go to the old room
     if (this._prevAreaId && currentAreaId !== this._prevAreaId) this._flushSave(this._prevAreaId);
-    if (changed.has("rooms") && this._otherRoomDevices.size) this._dropConfirmedRooms();
   }
 
   updated(changedProps: Map<string, unknown>) {
@@ -482,6 +481,8 @@ export class RsRoomDetail extends LitElement {
     const areaChanged = currentAreaId !== this._prevAreaId;
 
     if (areaChanged) {
+      // A dialog belongs to the room it was opened in
+      if (this._prevAreaId) this._editing = null;
       this._initFromConfig();
       this._prevAreaId = currentAreaId;
     } else if (changedProps.has("config") && this.config) {
@@ -499,9 +500,7 @@ export class RsRoomDetail extends LitElement {
   }
 
   private _initFromConfig() {
-    const fields = Object.fromEntries(
-      ROOM_FIELDS.map(([key, sync]) => [key, sync.read(this.config)]),
-    );
+    const fields = readFields(this.config);
     this._applyFields(fields);
     this._stored = this.config ? fields : null;
     this._storedArea = this.config?.area_id ?? this.area?.area_id ?? null;
@@ -511,9 +510,7 @@ export class RsRoomDetail extends LitElement {
 
   /** Fields changed elsewhere since the last poll and not here are taken over (see ROOM_FIELDS). */
   private _adoptFromConfig() {
-    const incoming = Object.fromEntries(
-      ROOM_FIELDS.map(([key, sync]) => [key, sync.read(this.config)]),
-    );
+    const incoming = readFields(this.config);
     const stored: RoomFields = { ...(this._stored ?? {}) };
     const local = this._localFields();
     const adopt: RoomFields = {};
@@ -524,7 +521,11 @@ export class RsRoomDetail extends LitElement {
         if (!sameValue(value, sent.value) && now - sent.at < UNCONFIRMED_MS) continue;
         this._unconfirmed.delete(key);
       }
-      if (!sameValue(value, stored[key]) && sameValue(local[key], stored[key])) adopt[key] = value;
+      if (!sameValue(value, stored[key])) {
+        const merge = MERGED_FIELDS.get(key);
+        if (sameValue(local[key], stored[key])) adopt[key] = value;
+        else if (merge) adopt[key] = merge(stored[key], local[key], value);
+      }
       stored[key] = value;
     }
     this._applyFields(adopt);
@@ -780,15 +781,15 @@ export class RsRoomDetail extends LitElement {
           .area=${this.area}
           .editing=${false}
           .devices=${this._devices}
-          .rooms=${this._servedRooms()}
+          .rooms=${this.rooms}
           .sharedDevices=${this.sharedDevices}
+          @open-shared-device=${this._onSharedDeviceRequest}
+          @add-shared-device=${this._onSharedDeviceRequest}
+          @join-shared-device=${this._onSharedDeviceRequest}
           .selectedTempSensor=${this._selectedTempSensor}
           .valveProtectionExclude=${this._valveProtectionExclude}
           .valveProtectionEnabled=${this.valveProtectionEnabled}
-          .coilDryEnabledGlobal=${this.coilDryEnabled}
-          .coilDryMinutesGlobal=${this.coilDryMinutes}
-          .coilDryModeGlobal=${this.coilDryMode}
-          .coilDryFanModeGlobal=${this.coilDryFanMode}
+          .coilDry=${this.coilDry}
         ></rs-device-section>
       </rs-list-card>
 
@@ -838,7 +839,7 @@ export class RsRoomDetail extends LitElement {
         this._selectedTempSensor &&
         this._climateMode !== "cool_only" &&
         this._devices.some((d) => d.type === "trv") &&
-        this._devices.some((d) => d.type === "ac")
+        this._devices.some((d) => d.type === "ac" && !d.cool_only)
           ? html`<rs-list-card
               .heading=${localize("room.section.heat_source", l)}
               @edit-click=${this._openEdit("heatSource")}
@@ -1118,17 +1119,16 @@ export class RsRoomDetail extends LitElement {
             .editing=${true}
             .focusEntity=${this._focusDevice}
             .devices=${this._devices}
-            .rooms=${this._servedRooms()}
+            .rooms=${this.rooms}
             .sharedDevices=${this.sharedDevices}
+            @open-shared-device=${this._onSharedDeviceRequest}
+            @add-shared-device=${this._onSharedDeviceRequest}
+            @join-shared-device=${this._onSharedDeviceRequest}
             .selectedTempSensor=${this._selectedTempSensor}
             .valveProtectionExclude=${this._valveProtectionExclude}
             .valveProtectionEnabled=${this.valveProtectionEnabled}
-            .coilDryEnabledGlobal=${this.coilDryEnabled}
-            .coilDryMinutesGlobal=${this.coilDryMinutes}
-            .coilDryModeGlobal=${this.coilDryMode}
-            .coilDryFanModeGlobal=${this.coilDryFanMode}
+            .coilDry=${this.coilDry}
             @device-changed=${this._onDeviceChanged}
-            @device-room-changed=${this._onDeviceRoomChanged}
             @valve-protection-exclude-toggle=${this._onValveProtectionExcludeToggle}
           ></rs-device-section>
         </rs-edit-dialog>`;
@@ -1473,113 +1473,26 @@ export class RsRoomDetail extends LitElement {
     this._autoSave();
   }
 
-  /** All rooms, with the device switches as last set here. */
-  private _servedRooms(): Record<string, RoomConfig> {
-    if (!this._otherRoomDevices.size) return this.rooms;
-    const rooms = { ...this.rooms };
-    for (const { areaId, entityId, entry } of this._otherRoomDevices.values()) {
-      const devices = (rooms[areaId]?.devices ?? []).filter((d) => d.entity_id !== entityId);
-      if (entry) devices.push(entry);
-      rooms[areaId] = { ...(rooms[areaId] ?? { area_id: areaId }), devices } as RoomConfig;
-    }
-    return rooms;
-  }
-
-  private _dropConfirmedRooms() {
-    const open = [...this._otherRoomDevices].filter(([, { areaId, entityId, entry, at }]) => {
-      const stored = !!this.rooms[areaId]?.devices?.some((d) => d.entity_id === entityId);
-      return Date.now() - at < UNCONFIRMED_MS && stored !== !!entry;
-    });
-    if (open.length < this._otherRoomDevices.size) this._otherRoomDevices = new Map(open);
-  }
-
-  /** A switch in the list of rooms a device serves: that room gets or loses the device (#276). */
-  private _onDeviceRoomChanged(
-    e: CustomEvent<{ entityId: string; areaId: string; enabled: boolean }>,
-  ) {
+  /**
+   * The editor of a shared device saves the rooms itself: what is pending here goes first, else
+   * it would be missing there or come back over the editor's change.
+   */
+  private async _onSharedDeviceRequest(e: CustomEvent<unknown>) {
     e.stopPropagation();
-    const { entityId, areaId, enabled } = e.detail;
-    const device = this._devices.find((d) => d.entity_id === entityId);
-    if (enabled && !device) return;
-    const add = enabled
-      ? { device: deviceForOtherRoom(device!), valve_protection_exclude: false }
-      : null;
-    this._queueOtherRoom(areaId, entityId, add);
-  }
-
-  /** One after the other, so the last switch wins; the page shows it at once. */
-  private _queueOtherRoom(areaId: string, entityId: string, add: TakenOutDevice | null) {
-    const key = otherRoomKey(areaId, entityId);
-    const shown = { areaId, entityId, entry: add?.device ?? null, at: Date.now() };
-    this._otherRoomDevices = new Map(this._otherRoomDevices).set(key, shown);
-    this._otherRoomQueue = this._otherRoomQueue.then(async () => {
-      // Switched back on: the room's own dampers and role come back too. Only known by now,
-      // the answer to switching it off may have been under way at the click
-      const back = add && (this._takenOut.get(key) ?? add);
-      if (await this._saveOtherRoom(areaId, entityId, back)) return;
-      if (this._otherRoomDevices.get(key) !== shown) return;
-      const next = new Map(this._otherRoomDevices);
-      next.delete(key);
-      this._otherRoomDevices = next;
-    });
-  }
-
-  private async _saveOtherRoom(
-    areaId: string,
-    entityId: string,
-    add: TakenOutDevice | null,
-  ): Promise<boolean> {
-    const l = this.hass.language;
-    // The other room takes the device's settings from the stored rooms, so they go first
     this._flushSave();
     if (!(await this._saving)) {
       this._saving = this._doSave();
-      if (!(await this._saving)) return false;
+      // Still refused: the error shows here, and the change waits here
+      if (!(await this._saving)) return;
     }
-    fireSaveStatus(this, "saving");
-    this._error = "";
-    try {
-      const result = await this.hass.callWS<{
-        removed: DeviceConfig | null;
-        valve_protection_exclude: boolean;
-      }>(roomDeviceMessage(areaId, entityId, add));
-      if (result.removed) this._offerUndo(areaId, entityId, result.removed, result);
-    } catch (err: unknown) {
-      this._error = errorText(err, localize("room.error_save_fallback", l), l);
-      fireSaveStatus(this, "error");
-      return false;
-    }
-    fireSaveStatus(this, "saved");
-    this.dispatchEvent(new CustomEvent("room-updated", { bubbles: true, composed: true }));
-    return true;
+    this.dispatchEvent(
+      new CustomEvent(e.type, { detail: e.detail, bubbles: true, composed: true }),
+    );
   }
 
-  private _offerUndo(
-    areaId: string,
-    entityId: string,
-    device: DeviceConfig,
-    { valve_protection_exclude }: { valve_protection_exclude: boolean },
-  ) {
-    const l = this.hass.language;
-    const ownArea = this.area.area_id;
-    const takenOut = { device, valve_protection_exclude };
-    this._takenOut.set(otherRoomKey(areaId, entityId), takenOut);
-    const room = roomNameOf(this.rooms, this.hass.areas)(areaId);
-    // Left the page before the answer: from here the toast would reach nobody
-    const from = this.isConnected
-      ? this
-      : (document.querySelector<HTMLElement>("home-assistant") ?? this);
-    showToast(from, localize("devices.served_rooms_removed", l, { room }), l, () => {
-      // The toast outlives the room page
-      if (this.isConnected && this.area.area_id === ownArea) {
-        this._queueOtherRoom(areaId, entityId, takenOut);
-        return;
-      }
-      this.hass.callWS(roomDeviceMessage(areaId, entityId, takenOut)).catch((err: unknown) => {
-        // eslint-disable-next-line no-console
-        console.error("Undo failed:", err);
-      });
-    });
+  /** These fields were just saved elsewhere: the next poll is newer than what was saved here. */
+  takeOver(fields: readonly string[]) {
+    for (const field of fields) this._unconfirmed.delete(field);
   }
 
   /** Heating or cooling only, or both: a choice only where the room can do both (#266). */
@@ -1813,13 +1726,26 @@ export class RsRoomDetail extends LitElement {
 
     try {
       const local = this._localFields();
-      const stored = this._stored;
+      let stored = this._stored;
+      // The editor of a shared device may still be saving into this room (#276)
+      const latest = (await this.settledRooms())[areaId];
+      // Set up by it just now: only what differs from an untouched page was changed here
+      if (!stored && latest) stored = readFields(null);
       // Only what changed here: a field changed elsewhere since the last poll stays as it is
       const changes = stored
         ? Object.fromEntries(
             Object.entries(local).filter(([key, value]) => !sameValue(value, stored[key])),
           )
         : local;
+      for (const [key, merge] of MERGED_FIELDS) {
+        // No poll since this page's own last save: `latest` may still lack that one
+        if (!stored || !latest || !(key in changes) || this._unconfirmed.has(key)) continue;
+        const value = merge(stored[key], local[key], ROOM_FIELD.get(key)!.read(latest));
+        if (sameValue(value, changes[key])) continue;
+        changes[key] = value;
+        if (this._storedArea === areaId)
+          this._applyFields({ [key]: merge(local[key], this._localFields()[key], value) });
+      }
       await this.hass.callWS({ type: "roommind/rooms/save", area_id: areaId, ...changes });
       // Stored now: changing a field straight back must go out again, even before the next poll
       if (this._storedArea === areaId) {

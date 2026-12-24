@@ -68,16 +68,20 @@ Rooms with both TRVs and ACs automatically route heating demand to the most effi
 
 ### One device for several rooms
 
-A furnace, a ducted unit or a manifold thermostat that serves several rooms goes into every room it serves: open the device in one room and switch on the others under **Rooms this device serves**. Every room keeps its own sensor, targets and schedule. RoomMind decides once for the device: it runs as long as the coldest room is further off its target than another room is too warm (the other way round when cooling), so without dampers the rooms share the difference. A room with an open window, without a sensor reading or with climate control off has no say. The room card names the room the device runs for, or the one it waits for.
+A furnace, a ducted unit or a manifold thermostat that serves several rooms is set up once: Settings > **Devices for several rooms** > Add, pick the device and its rooms. On a new installation the dashboard asks for it too. Every room keeps its own sensor, targets and schedule. RoomMind decides once for the device: it runs as long as the coldest room is further off its target than another room is too warm (the other way round when cooling), so without dampers the rooms share the difference. A room with an open window, without a sensor reading or with climate control off has no say. The room card names the room the device runs for, or the one it waits for. A tap on the device, in the settings, on the dashboard or in one of its rooms, opens the same page: what it is doing, its rooms and its settings.
 
 - **Dampers** (optional, per room): motorised dampers or smart vents in the ducts, as `cover`, `switch` or `input_boolean` entities. They close while a room has enough and open when it needs the device. **Rooms to keep open** is the share of the rooms that always stays open while the device runs, so it gets enough air.
 - **Even out the rooms with the fan** (optional): while the device neither heats nor cools, its fan alone moves air between the rooms when that helps a room that is off its target. It stays off at night while a room is on eco.
 
 More in the [control and device guide](control-and-devices.md#one-device-for-several-rooms).
 
-### Shared system: boiler or outdoor unit (compressor groups)
+### Cooling only
 
-Settings > Shared system (boiler, outdoor unit). Define groups of climate devices sharing a boiler or an outdoor compressor. A main device (gas boiler, heat pump outdoor unit, main switch of a ducted system) is switched on as soon as a room in the group wants to heat or cool, and off when all rooms are idle. The main device can be a thermostat (`climate`, it gets heat, cool or off) or a `switch` / `input_boolean` (turned on and off). Per group you can also set:
+A room heated by a furnace or radiators that also has its own air conditioner: switch on **Cooling only** in the air conditioner's settings and it never heats, the other devices do that. The switch belongs to the device, so it applies in every room that has it.
+
+### Boiler or outdoor unit behind the room devices (compressor groups)
+
+Settings > Devices for several rooms > Add > Boiler or outdoor unit. Define groups of climate devices sharing a boiler or an outdoor compressor. The boiler or outdoor unit (gas boiler, heat pump outdoor unit, main switch of a ducted system), called main device here, is switched on as soon as a room in the group wants to heat or cool, and off when all rooms are idle. The main device can be a thermostat (`climate`, it gets heat, cool or off) or a `switch` / `input_boolean` (turned on and off). Per group you can also set:
 
 - **Rooms needed:** the main device runs only while at least this many rooms of the group want to heat (or cool). A single room then opens its own valve but does not start the boiler alone, and its model learns that time as a room without heat. Never more than the group's rooms with climate control on. Rooms needed and the delays apply to cooling too.
 - **Start delay and run-on** (seconds): demand must hold for the start delay before the main device switches on, and it keeps running for the run-on after demand drops. Demand that drops or returns within the wait switches nothing. Both run to the second, alongside the minimum run and off times (whichever ends later).

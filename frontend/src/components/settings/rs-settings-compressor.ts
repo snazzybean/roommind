@@ -1,5 +1,7 @@
 /**
- * rs-settings-compressor – Compressor protection group management.
+ * rs-settings-compressor – what more than one room hangs on: devices that serve several rooms
+ * (#276, edited in the panel's own dialog) and groups behind the rooms' devices (boiler,
+ * outdoor unit; edited here).
  */
 import { html, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -8,9 +10,20 @@ import type {
   CompressorGroup,
   ConflictResolution,
   MasterOffMode,
+  RoomConfig,
+  SharedDevice,
 } from "../../types";
 import { localize, type TranslationKey } from "../../utils/localize";
 import { getSelectValue } from "../../utils/events";
+import { roomNameOf } from "../../utils/schedule-usage";
+import {
+  controlsClimate,
+  devicesOfSeveralRooms,
+  isOwnEntity,
+  sharedDeviceIcon,
+  sharedDeviceShort,
+  type EquipmentDevice,
+} from "../../utils/shared-device";
 import "../shared/rs-confirm-button";
 import "../shared/rs-icon-button";
 import "../shared/rs-edit-dialog";
@@ -54,6 +67,9 @@ export function masterSetpointSource(group: CompressorGroup): MasterSetpointSour
   return group.on_temperature != null ? "fixed" : "none";
 }
 
+export const compressorGroupLabel = (group: CompressorGroup, idx: number, language: string) =>
+  group.name || `${localize("compressor.group", language)} ${idx + 1}`;
+
 /** A main device gets a mode (climate) or is turned on and off (switch, input_boolean). */
 const MASTER_DOMAINS = ["climate", "switch", "input_boolean"];
 
@@ -62,6 +78,11 @@ export class RsSettingsCompressor extends RsSettingsBase {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ type: Array }) public compressorGroups: CompressorGroup[] = [];
 
+  @property({ attribute: false }) public rooms: Record<string, RoomConfig> = {};
+  @property({ attribute: false }) public sharedDevices: SharedDevice[] = [];
+
+  /** The dialog asking which of the two kinds is added. */
+  @state() private _choosing = false;
   /** Id of the group whose dialog is open. */
   @state() private _editId: string | null = null;
 
@@ -73,6 +94,10 @@ export class RsSettingsCompressor extends RsSettingsBase {
     css`
       .dialog-body {
         --rs-form-inline: var(--rs-space-6);
+      }
+      .choices rs-list-row {
+        margin-inline: calc(-1 * var(--rs-space-6));
+        --rs-list-row-padding: var(--rs-space-6);
       }
       .members {
         display: flex;
@@ -106,31 +131,109 @@ export class RsSettingsCompressor extends RsSettingsBase {
     const l = this.hass.language;
     const groups = this.compressorGroups;
     const editing = groups.findIndex((g) => g.id === this._editId);
+    const devices = devicesOfSeveralRooms(this.rooms, roomNameOf(this.rooms, this.hass.areas));
+    const any = groups.length + devices.length > 0;
     return html`
       ${
-        groups.length
+        any
           ? html`<div class="settings-section first">
+              ${devices.map((entry) => this._renderDeviceRow(entry))}
               ${groups.map((group, idx) => this._renderGroupRow(group, idx))}
             </div>`
           : nothing
       }
-      <div class="settings-section ${groups.length ? "" : "first"}">
+      <div class="settings-section ${any ? "" : "first"}">
         <rs-list-row
           clickable
           plain-icon
+          wrap
           variant="primary"
           icon="mdi:plus"
-          .heading=${localize("compressor.add_group", l)}
-          .secondary=${groups.length ? "" : localize("compressor.no_groups", l)}
-          @row-click=${this._addGroup}
+          .heading=${localize("shared.add", l)}
+          .secondary=${any ? "" : localize("shared.nothing_needed", l)}
+          @row-click=${() => (this._choosing = true)}
         ></rs-list-row>
       </div>
+      ${this._choosing ? this._renderChooser() : nothing}
       ${editing >= 0 ? this._renderDialog(groups[editing], editing) : nothing}
     `;
   }
 
+  /** A device several rooms have: how many, what it does right now, who is not counted. */
+  private _renderDeviceRow({ device, rooms }: EquipmentDevice) {
+    const l = this.hass.language;
+    const id = device.entity_id;
+    const live = this.sharedDevices.find((d) => d.entity_id === id);
+    const now = live && sharedDeviceShort(live);
+    const silent = rooms.filter((r) => !controlsClimate(this.rooms[r])).length;
+    const group = this.compressorGroups.findIndex((g) => g.master_entity === id);
+    const parts = [
+      localize("shared.rooms", l, { count: rooms.length }),
+      now ? localize(now.key, l, now.params) : "",
+      silent
+        ? localize(silent === 1 ? "shared.no_say_one" : "shared.no_say", l, { count: silent })
+        : "",
+      group >= 0
+        ? localize("shared.also_group", l, {
+            name: this._groupLabel(this.compressorGroups[group], group),
+          })
+        : "",
+    ];
+    const tone = now?.tone ?? "default";
+    return html`<rs-list-row
+      clickable
+      chevron
+      .icon=${sharedDeviceIcon(device, this.hass)}
+      .iconColor=${tone === "heat" ? "var(--rs-heat)" : tone === "cool" ? "var(--rs-cool)" : ""}
+      .heading=${(this.hass.states[id]?.attributes?.friendly_name as string) || id}
+      .secondary=${parts.filter(Boolean).join(" · ")}
+      @row-click=${() => this._ask("open-shared-device", { entityId: id })}
+    ></rs-list-row>`;
+  }
+
+  private _renderChooser() {
+    const l = this.hass.language;
+    const choose = (then: () => void) => () => {
+      this._choosing = false;
+      then();
+    };
+    return html`<rs-edit-dialog
+      open
+      compact
+      sheet
+      icon="mdi:plus"
+      .heading=${localize("shared.choose_title", l)}
+      @rs-dialog-closed=${() => (this._choosing = false)}
+    >
+      <div class="choices">
+        <rs-list-row
+          clickable
+          wrap
+          chevron
+          icon="mdi:home-group"
+          .heading=${localize("shared.choose_device", l)}
+          .secondary=${localize("shared.choose_device_hint", l)}
+          @row-click=${choose(() => this._ask("add-shared-device"))}
+        ></rs-list-row>
+        <rs-list-row
+          clickable
+          wrap
+          chevron
+          icon="mdi:water-boiler"
+          .heading=${localize("shared.choose_group", l)}
+          .secondary=${localize("shared.choose_group_hint", l)}
+          @row-click=${choose(() => this._addGroup())}
+        ></rs-list-row>
+      </div>
+    </rs-edit-dialog>`;
+  }
+
+  private _ask(name: string, detail?: unknown) {
+    this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }));
+  }
+
   private _groupLabel(group: CompressorGroup, idx: number): string {
-    return group.name || `${localize("compressor.group", this.hass.language)} ${idx + 1}`;
+    return compressorGroupLabel(group, idx, this.hass.language);
   }
 
   /** One group: name, its devices and main device at a glance; the dialog edits it. */
@@ -558,11 +661,7 @@ export class RsSettingsCompressor extends RsSettingsBase {
 
   private _memberFilter = (entity: { entity_id: string }): boolean => {
     const id = entity.entity_id;
-    const platform = this.hass.entities?.[id]?.platform;
-    if (
-      platform ? platform === "roommind" : id.substring(id.indexOf(".") + 1).startsWith("roommind_")
-    )
-      return false;
+    if (isOwnEntity(id, this.hass)) return false;
     for (const g of this.compressorGroups) {
       if (g.members.includes(id)) return false;
       if (g.master_entity === id) return false;
@@ -572,11 +671,7 @@ export class RsSettingsCompressor extends RsSettingsBase {
 
   private _masterFilter = (entity: { entity_id: string }): boolean => {
     const id = entity.entity_id;
-    const platform = this.hass.entities?.[id]?.platform;
-    if (
-      platform ? platform === "roommind" : id.substring(id.indexOf(".") + 1).startsWith("roommind_")
-    )
-      return false;
+    if (isOwnEntity(id, this.hass)) return false;
     for (const g of this.compressorGroups) {
       if (g.members.includes(id)) return false;
       if (g.master_entity === id) return false;
