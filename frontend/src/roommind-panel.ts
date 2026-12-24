@@ -123,7 +123,6 @@ export class RoomMindPanel extends LitElement {
   private _routeApplied = false;
   private _saveStatusTimeout?: ReturnType<typeof setTimeout>;
   private _areaInfosCache: AreaInfo[] = [];
-  private _boundVisibilityHandler?: () => void;
   private _boundConnectionReady?: () => void;
   /** Bumped on every dashboard settings save; polls started before it keep their old layout. */
   private _layoutEpoch = 0;
@@ -345,22 +344,7 @@ export class RoomMindPanel extends LitElement {
       this._applyRoute();
       this._routeApplied = true;
     }
-    // Visibility handler survives disconnectedCallback (intentionally not removed).
-    // HA's ha-panel-custom has a bug: after disconnect it clears _setProperties
-    // but doesn't re-create the panel element on reconnect if the config hasn't
-    // changed. This leaves a blank panel. Reload recovers from this state.
-    if (!this._boundVisibilityHandler) {
-      this._boundVisibilityHandler = () => {
-        if (document.hidden) return;
-        if (!this.isConnected) {
-          window.location.reload();
-          return;
-        }
-        this._loadRooms();
-        this.requestUpdate();
-      };
-      document.addEventListener("visibilitychange", this._boundVisibilityHandler);
-    }
+    document.addEventListener("visibilitychange", this._onVisibility);
   }
 
   disconnectedCallback() {
@@ -375,9 +359,7 @@ export class RoomMindPanel extends LitElement {
     window.removeEventListener("keydown", this._onEditKey);
     window.removeEventListener("keydown", this._onSettingsKey);
     this._resizeObserver?.disconnect();
-    // NOTE: _boundVisibilityHandler intentionally NOT removed here.
-    // It must survive disconnect to detect when tab becomes visible again
-    // and trigger re-navigation if HA removed our element during idle.
+    document.removeEventListener("visibilitychange", this._onVisibility);
     if (this._boundConnectionReady) {
       this.hass?.connection?.removeEventListener("ready", this._boundConnectionReady);
       this._boundConnectionReady = undefined;
@@ -739,6 +721,12 @@ export class RoomMindPanel extends LitElement {
   private _onBackFromSettingsPage = () => {
     this._settingsCategory = "";
     this._navigateBack("/settings");
+  };
+
+  private _onVisibility = () => {
+    if (document.hidden) return;
+    this._loadRooms();
+    this.requestUpdate();
   };
 
   private _onSettingsKey = (e: KeyboardEvent) => {
