@@ -482,6 +482,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             compressor=self._compressor_manager,
             head_offsets=self._head_offsets,
             held_by_group=self._held_by_uniform_group,
+            group_keeps_last_mode=self._group_keeps_last_mode,
             make_controller=self._make_shared_controller,
             dry_coil=self._async_dry_shared_coil,
             dry_air=self._async_dry_shared_air,
@@ -2182,9 +2183,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         compressor_conflicting_modes: dict[str, frozenset[str]] = {}
         if climate_active:
             for eid in all_device_eids:
-                conflicting = self._compressor_manager.conflicting_modes(
-                    eid, resting=self._uniform_unit_rests_in_last_mode(eid)
-                )
+                conflicting = self._compressor_manager.conflicting_modes(eid, resting=self._group_keeps_last_mode(eid))
                 if conflicting:
                     compressor_conflicting_modes[eid] = conflicting
 
@@ -4610,18 +4609,24 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     self._compressor_manager.seed_last_mode(gid, action)
                     break
 
-    def _uniform_unit_rests_in_last_mode(self, eid: str) -> bool:
-        """Whether another unit of the uniform-mode group still holds the mode the group last ran in (#681).
+    def _group_keeps_last_mode(self, eid: str) -> bool:
+        """Whether an idle uniform-mode group still counts as running the way it last did (#681).
 
-        Only such a unit can start the outdoor unit that way again; with none, an idle group has no way.
+        While that is recent, and as long as another unit rests in that mode and may start again.
         """
-        gid = self._compressor_manager.get_group_for_entity(eid)
+        gid = self._compressor_manager.get_group_for_entity(eid) or self._fed_masters.get(eid)
         group = self._compressor_manager.get_groups().get(gid) if gid is not None else None
         state = self._compressor_manager.get_state(gid) if gid is not None else None
-        if group is None or state is None or state.last_mode_action is None:
+        if gid is None or group is None or state is None or state.last_mode_action is None:
             return False
+        if self._compressor_manager.last_mode_recent(gid):
+            return True
         resting = {"cool", "dry"} if state.last_mode_action == "cool" else {state.last_mode_action}
-        return any(_uniform_mode(self.hass.states.get(m)) in resting for m in group.members if m != eid)
+        units = set(group.members)
+        if group.master_entity in self._fed_masters:
+            # A main device with rooms of its own rests like a member; any other only follows the group
+            units.add(group.master_entity)
+        return any(_uniform_mode(self.hass.states.get(m)) in resting for m in units - {eid})
 
     def _held_by_uniform_group(self, eid: str, action: str, own_eids: set[str]) -> bool:
         """Whether a uniform-mode group keeps ``eid`` from running ``action`` (#533).

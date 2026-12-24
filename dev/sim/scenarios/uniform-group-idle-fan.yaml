@@ -1,0 +1,34 @@
+name: uniform-group-idle-fan
+extends: multisplit-compressor
+description: >
+  Winter days on a multi-split heat pump whose indoor units must all run in one mode ("All in the
+  same mode"). Two units idle in fan_only, the third rests off. Once the group had heated, it kept
+  counting as heating for good, so idle units went off instead of to the fan even hours after the
+  last run (#681). The fan waits until the group has been idle for half an hour: with every short
+  break the units switched between off and fan, and the study had to wait for them before it heats.
+refs: [681, 533]
+tags: [compressor, ac, idle]
+duration: 2d
+roommind:
+  settings:
+    compressor_groups:
+      - id: aussen
+        name: Aussengeraet
+        members: [climate.wz_split, climate.sz_split, climate.buero_split]
+        min_run_minutes: 15
+        min_off_minutes: 5
+        enforce_uniform_mode: true
+  rooms:
+    wohnzimmer:
+      devices: [{entity_id: climate.wz_split, type: ac, idle_action: fan_only}]
+    schlafzimmer:
+      devices: [{entity_id: climate.sz_split, type: ac, idle_action: fan_only}]
+expect:
+  - {metric: device.fan_only_h, entity_id: climate.wz_split, min: 4, label: idle living room unit runs its fan}
+  - {metric: device.fan_only_h, entity_id: climate.sz_split, min: 4, label: idle bedroom unit runs its fan}
+  - {metric: device.commands_per_hour, entity_id: climate.wz_split, max: 11, label: no switching between off and fan with every break (15 without the wait)}
+  - {metric: comfort.in_band_pct, room: buero, min: 98.5, label: the study does not wait for the others' fans (97.9 without the wait)}
+  - {invariant: min_run_commanded}
+  - {invariant: no_heat_and_cool_same_group}
+  - {invariant: uniform_group_one_mode}
+  - {invariant: no_rejected_commands}
