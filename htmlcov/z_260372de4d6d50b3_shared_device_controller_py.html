@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-    <title>Coverage for custom_components/roommind/managers/shared_device_controller.py: 95%</title>
+    <title>Coverage for custom_components/roommind/managers/shared_device_controller.py: 96%</title>
     <link rel="icon" sizes="32x32" href="favicon_32_cb_c827f16f.png">
     <link rel="stylesheet" href="style_cb_4667309f.css" type="text/css">
     <script src="coverage_html_cb_54cfdca1.js" defer></script>
@@ -12,7 +12,7 @@
     <div class="content">
         <h1>
             <span class="text">Coverage for </span><b>custom_components<span class="sep">/</span>roommind<span class="sep">/</span>managers<span class="sep">/</span>shared_device_controller.py</b>:
-            <span class="pc_cov">95%</span>
+            <span class="pc_cov">96%</span>
         </h1>
         <aside id="help_panel_wrapper">
             <input id="help_panel_state" type="checkbox">
@@ -55,8 +55,8 @@
         </aside>
         <h2>
             <span class="text">376 statements &nbsp;</span>
-            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">358<span class="text"> run</span></button>
-            <button type="button" class="mis show_mis button_toggle_mis" value="mis" data-shortcut="m" title="Toggle lines missing">18<span class="text"> missing</span></button>
+            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">360<span class="text"> run</span></button>
+            <button type="button" class="mis show_mis button_toggle_mis" value="mis" data-shortcut="m" title="Toggle lines missing">16<span class="text"> missing</span></button>
             <button type="button" class="exc show_exc button_toggle_exc" value="exc" data-shortcut="x" title="Toggle lines excluded">5<span class="text"> excluded</span></button>
         </h2>
         <p class="text">
@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_260372de4d6d50b3_solar_sensor_manager_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-23 23:26 +0000
+            created at 2026-12-24 00:22 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -278,12 +278,12 @@
     <p class="run"><span class="n"><a id="t196" href="#t196">196</a></span><span class="t">        <span class="key">if</span> <span class="nam">other</span> <span class="key">is</span> <span class="key">not</span> <span class="key">None</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t197" href="#t197">197</a></span><span class="t">            <span class="key">return</span> <span class="nam">max</span><span class="op">(</span><span class="nam">min</span><span class="op">(</span><span class="nam">other</span><span class="op">,</span> <span class="nam">comfort_cool</span><span class="op">)</span><span class="op">,</span> <span class="nam">target</span> <span class="key">if</span> <span class="nam">target</span> <span class="key">is</span> <span class="key">not</span> <span class="key">None</span> <span class="key">else</span> <span class="nam">other</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t198" href="#t198">198</a></span><span class="t">        <span class="key">if</span> <span class="nam">target</span> <span class="key">is</span> <span class="key">None</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis show_mis"><span class="n"><a id="t199" href="#t199">199</a></span><span class="t">            <span class="key">return</span> <span class="key">None</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t199" href="#t199">199</a></span><span class="t">            <span class="key">return</span> <span class="key">None</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t200" href="#t200">200</a></span><span class="t">        <span class="key">return</span> <span class="nam">comfort_heat</span> <span class="op">+</span> <span class="nam">SHARED_SETBACK_TOLERANCE_K</span> <span class="key">if</span> <span class="nam">target</span> <span class="op">&lt;</span> <span class="nam">comfort_heat</span> <span class="key">else</span> <span class="nam">target</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t201" href="#t201">201</a></span><span class="t">    <span class="key">if</span> <span class="nam">other</span> <span class="key">is</span> <span class="key">not</span> <span class="key">None</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t202" href="#t202">202</a></span><span class="t">        <span class="key">return</span> <span class="nam">min</span><span class="op">(</span><span class="nam">max</span><span class="op">(</span><span class="nam">other</span><span class="op">,</span> <span class="nam">comfort_heat</span><span class="op">)</span><span class="op">,</span> <span class="nam">target</span> <span class="key">if</span> <span class="nam">target</span> <span class="key">is</span> <span class="key">not</span> <span class="key">None</span> <span class="key">else</span> <span class="nam">other</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t203" href="#t203">203</a></span><span class="t">    <span class="key">if</span> <span class="nam">target</span> <span class="key">is</span> <span class="key">None</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis show_mis"><span class="n"><a id="t204" href="#t204">204</a></span><span class="t">        <span class="key">return</span> <span class="key">None</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t204" href="#t204">204</a></span><span class="t">        <span class="key">return</span> <span class="key">None</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t205" href="#t205">205</a></span><span class="t">    <span class="key">return</span> <span class="nam">comfort_cool</span> <span class="op">-</span> <span class="nam">SHARED_SETBACK_TOLERANCE_K</span> <span class="key">if</span> <span class="nam">target</span> <span class="op">&gt;</span> <span class="nam">comfort_cool</span> <span class="key">else</span> <span class="nam">target</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t206" href="#t206">206</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t207" href="#t207">207</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
@@ -467,7 +467,7 @@
     <p class="mis show_mis"><span class="n"><a id="t385" href="#t385">385</a></span><span class="t">            <span class="nam">self</span><span class="op">.</span><span class="nam">_circulation</span><span class="op">.</span><span class="nam">cancel</span><span class="op">(</span><span class="nam">eid</span><span class="op">,</span> <span class="nam">now</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis show_mis"><span class="n"><a id="t386" href="#t386">386</a></span><span class="t">            <span class="nam">outcome</span><span class="op">.</span><span class="nam">circulating</span> <span class="op">=</span> <span class="key">False</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t387" href="#t387">387</a></span><span class="t">        <span class="key">if</span> <span class="key">not</span> <span class="nam">outcome</span><span class="op">.</span><span class="nam">circulating</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t388" href="#t388">388</a></span><span class="t">            <span class="key">await</span> <span class="nam">self</span><span class="op">.</span><span class="nam">_circulation</span><span class="op">.</span><span class="nam">async_stop</span><span class="op">(</span><span class="nam">eid</span><span class="op">,</span> <span class="nam">now</span><span class="op">,</span> <span class="nam">idle</span><span class="op">=</span><span class="nam">mode</span> <span class="op">==</span> <span class="nam">MODE_IDLE</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t388" href="#t388">388</a></span><span class="t">            <span class="key">await</span> <span class="nam">self</span><span class="op">.</span><span class="nam">_circulation</span><span class="op">.</span><span class="nam">async_stop</span><span class="op">(</span><span class="nam">eid</span><span class="op">,</span> <span class="nam">now</span><span class="op">,</span> <span class="nam">idle</span><span class="op">=</span><span class="nam">mode</span> <span class="op">==</span> <span class="nam">MODE_IDLE</span><span class="op">,</span> <span class="nam">conflicts</span><span class="op">=</span><span class="nam">conflicts</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t389" href="#t389">389</a></span><span class="t">        <span class="key">elif</span> <span class="nam">self</span><span class="op">.</span><span class="nam">_circulation</span><span class="op">.</span><span class="nam">has_fan_only</span><span class="op">(</span><span class="nam">eid</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t390" href="#t390">390</a></span><span class="t">            <span class="com"># The fan speed stays the user&#x27;s: heating would run on with whatever is sent here</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t391" href="#t391">391</a></span><span class="t">            <span class="nam">device_room</span><span class="op">[</span><span class="str">&quot;devices&quot;</span><span class="op">]</span> <span class="op">=</span> <span class="op">[</span><span class="op">{</span><span class="op">**</span><span class="nam">device</span><span class="op">,</span> <span class="str">&quot;idle_action&quot;</span><span class="op">:</span> <span class="nam">IDLE_ACTION_FAN_ONLY</span><span class="op">,</span> <span class="str">&quot;idle_fan_mode&quot;</span><span class="op">:</span> <span class="str">&quot;&quot;</span><span class="op">}</span><span class="op">]</span>&nbsp;</span><span class="r"></span></p>
@@ -797,7 +797,7 @@
             <a class="nav" href="z_260372de4d6d50b3_solar_sensor_manager_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-23 23:26 +0000
+            created at 2026-12-24 00:22 +0000
         </p>
     </div>
 </footer>

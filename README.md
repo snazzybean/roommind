@@ -12,12 +12,12 @@
 | custom\_components/roommind/control/\_\_init\_\_.py                |        0 |        0 |    100% |           |
 | custom\_components/roommind/control/analytics\_simulator.py        |      256 |        2 |     99% |   93, 126 |
 | custom\_components/roommind/control/direct\_valve.py               |      237 |        0 |    100% |           |
-| custom\_components/roommind/control/mpc\_controller.py             |     1940 |       55 |     97% |352, 487-488, 494-495, 507-517, 1070-1072, 1294-1295, 1318, 1618, 2551, 2791, 2794, 2917-2919, 2945-2947, 2949-2960, 2989, 3190-3192, 3289-3291, 3320-3322, 3842, 3854-3861, 3917, 3938, 4080, 4082, 4093, 4095, 4100, 4105, 4127, 4129 |
+| custom\_components/roommind/control/mpc\_controller.py             |     1948 |       55 |     97% |352, 487-488, 494-495, 507-517, 1083-1085, 1307-1308, 1331, 1631, 2564, 2804, 2807, 2930-2932, 2958-2960, 2962-2973, 3002, 3203-3205, 3302-3304, 3333-3335, 3855, 3867-3874, 3930, 3951, 4093, 4095, 4106, 4108, 4113, 4118, 4140, 4142 |
 | custom\_components/roommind/control/mpc\_optimizer.py              |      509 |        2 |     99% |  764, 875 |
 | custom\_components/roommind/control/residual\_heat.py              |       61 |        0 |    100% |           |
 | custom\_components/roommind/control/solar.py                       |       83 |        1 |     99% |        75 |
 | custom\_components/roommind/control/thermal\_model.py              |      586 |        2 |     99% | 553, 1372 |
-| custom\_components/roommind/coordinator.py                         |     2513 |       59 |     98% |371-372, 1252, 1330-1332, 1339-1340, 1371-1372, 1406, 1412-1415, 1463, 1469-1470, 1527, 1611-1612, 2430-2431, 2441, 2443, 3161, 3233, 3269-3270, 3321, 3540, 3778-3781, 4428, 4437, 4474, 4481, 4487, 4677, 4682-4687, 4691, 4719, 4955, 4991-4992, 5033, 5123, 5225, 5373-5374, 5393, 5459-5460, 5479-5484, 5501-5502 |
+| custom\_components/roommind/coordinator.py                         |     2520 |       59 |     98% |371-372, 1252, 1330-1332, 1339-1340, 1371-1372, 1406, 1412-1415, 1463, 1469-1470, 1527, 1611-1612, 2430-2431, 2441, 2443, 3161, 3233, 3269-3270, 3321, 3540, 3778-3781, 4429, 4438, 4475, 4482, 4488, 4695, 4700-4705, 4709, 4737, 4973, 5009-5010, 5051, 5141, 5243, 5391-5392, 5411, 5477-5478, 5497-5502, 5519-5520 |
 | custom\_components/roommind/deprecation.py                         |       56 |        0 |    100% |           |
 | custom\_components/roommind/diagnostics.py                         |      270 |        0 |    100% |           |
 | custom\_components/roommind/managers/\_\_init\_\_.py               |        0 |        0 |    100% |           |
@@ -45,7 +45,7 @@
 | custom\_components/roommind/managers/room\_fan\_manager.py         |       56 |        0 |    100% |           |
 | custom\_components/roommind/managers/setback\_limit\_tracker.py    |      147 |        1 |     99% |       228 |
 | custom\_components/roommind/managers/shared\_device\_arbiter.py    |      263 |        3 |     99% |215, 356, 378 |
-| custom\_components/roommind/managers/shared\_device\_controller.py |      376 |       18 |     95% |152, 154, 199, 204, 250, 385-386, 458-459, 564-565, 582-587, 630-631, 649 |
+| custom\_components/roommind/managers/shared\_device\_controller.py |      376 |       16 |     96% |152, 154, 250, 385-386, 458-459, 564-565, 582-587, 630-631, 649 |
 | custom\_components/roommind/managers/solar\_sensor\_manager.py     |      291 |        1 |     99% |       360 |
 | custom\_components/roommind/managers/valve\_manager.py             |      114 |        3 |     97% |206, 214-215 |
 | custom\_components/roommind/managers/weather\_manager.py           |       59 |        0 |    100% |           |
@@ -70,7 +70,7 @@
 | custom\_components/roommind/utils/sensor\_utils.py                 |       29 |        1 |     97% |        25 |
 | custom\_components/roommind/utils/temp\_utils.py                   |       26 |        0 |    100% |           |
 | custom\_components/roommind/websocket\_api.py                      |      455 |        4 |     99% |127, 946, 1215-1220 |
-| **TOTAL**                                                          | **15237** |  **279** | **98%** |           |
+| **TOTAL**                                                          | **15252** |  **277** | **98%** |           |
 
 
 ## Setup coverage badge
