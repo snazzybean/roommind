@@ -1,0 +1,63 @@
+name: cool-only-shared-split-managed
+description: >
+  Two offices with radiators and one split for both that is set to cooling only (`cool_only`), all
+  without room sensors (Managed Mode) in auto. At 17-20 °C outside heating and cooling are both
+  allowed, the rooms' heating is a placeholder there: the split has to cool on its own, like a
+  unit that belongs to one room, instead of staying off.
+refs: [276]
+tags: [shared-device, ac, radiator, managed]
+start: 2026-05-12T00:00
+duration: 2d
+weather:
+  profile: temperate
+  monthly_mean_c: [18.5, 18.5, 18.5, 18.5, 18.5, 18.5, 18.5, 18.5, 18.5, 18.5, 18.5, 18.5]
+  daily_amplitude_c: [1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5]
+  noise_c: 0
+house:
+  building: bestand_teilsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    office:
+      floor_area_m2: 16
+      exterior_wall_m2: 10
+      initial: {temperature: 23.0}
+      thermal: {base_internal_w_per_m2: 25}
+      windows: [{orientation: S, area_m2: 3}]
+      devices:
+        - {entity_id: climate.office_trv, profile: generic_trv}
+        - {entity_id: climate.split, profile: generic_split_ac, serves_rooms: {studio: 0.5}}
+      sensors: {temperature: {entity_id: sensor.office_temp}}
+    studio:
+      floor_area_m2: 16
+      exterior_wall_m2: 10
+      initial: {temperature: 23.0}
+      thermal: {base_internal_w_per_m2: 25}
+      windows: [{orientation: S, area_m2: 3}]
+      devices: [{entity_id: climate.studio_trv, profile: generic_trv}]
+      sensors: {temperature: {entity_id: sensor.studio_temp}}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+  rooms:
+    office:
+      devices:
+        - {entity_id: climate.office_trv, type: trv, heating_system_type: radiator}
+        - {entity_id: climate.split, type: ac, cool_only: true}
+      temperature_sensor: ""
+      climate_mode: auto
+      comfort_heat: 21.0
+      comfort_cool: 24.0
+    studio:
+      devices:
+        - {entity_id: climate.studio_trv, type: trv, heating_system_type: radiator}
+        - {entity_id: climate.split, type: ac, cool_only: true}
+      temperature_sensor: ""
+      climate_mode: auto
+      comfort_heat: 21.0
+      comfort_cool: 24.0
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  - {metric: device.active_h, entity_id: climate.split, min: 6, label: the split cools}
+  - {metric: room.temp_max, room: office, max: 26}
+  - {metric: device.commands_per_hour, entity_id: climate.split, max: 4}

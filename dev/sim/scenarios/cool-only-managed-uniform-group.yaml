@@ -1,0 +1,69 @@
+name: cool-only-managed-uniform-group
+description: >
+  A living room without room sensor (radiator plus a split set to cooling only) and a bedroom
+  heated by its split, both on one outdoor unit that runs in one mode at a time. At 17 °C outside
+  the sunny living room is too warm and its split cools; it has to make way for the bedroom that
+  wants heat (heating priority). Its stop once started the group's pause, which kept the bedroom
+  out until the split cooled again.
+refs: [276, 533]
+tags: [ac, radiator, managed, compressor-group]
+start: 2026-05-12T00:00
+duration: 1d
+weather:
+  profile: temperate
+  monthly_mean_c: [17.5, 17.5, 17.5, 17.5, 17.5, 17.5, 17.5, 17.5, 17.5, 17.5, 17.5, 17.5]
+  daily_amplitude_c: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+  noise_c: 0
+house:
+  building: altbau_unsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    living:
+      floor_area_m2: 20
+      exterior_wall_m2: 12
+      initial: {temperature: 26.0}
+      thermal: {base_internal_w_per_m2: 40}
+      windows: [{orientation: S, area_m2: 4}]
+      devices:
+        - {entity_id: climate.living_trv, profile: generic_trv}
+        - {entity_id: climate.living_split, profile: generic_split_ac}
+      sensors: {temperature: {entity_id: sensor.living_temp}}
+    bedroom:
+      floor_area_m2: 16
+      exterior_wall_m2: 16
+      initial: {temperature: 18.0}
+      thermal: {base_internal_w_per_m2: 0}
+      windows: [{orientation: N, area_m2: 2}]
+      devices: [{entity_id: climate.bedroom_split, profile: generic_split_ac}]
+      sensors: {temperature: {entity_id: sensor.bedroom_temp}}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+    compressor_groups:
+      - id: outdoor_unit
+        name: Outdoor unit
+        members: [climate.living_split, climate.bedroom_split]
+        min_run_minutes: 15
+        min_off_minutes: 5
+        enforce_uniform_mode: true
+  rooms:
+    living:
+      devices:
+        - {entity_id: climate.living_trv, type: trv, heating_system_type: radiator}
+        - {entity_id: climate.living_split, type: ac, cool_only: true}
+      temperature_sensor: ""
+      climate_mode: auto
+      comfort_heat: 21.0
+      comfort_cool: 24.0
+    bedroom:
+      devices: [{entity_id: climate.bedroom_split, type: ac}]
+      temperature_sensor: sensor.bedroom_temp
+      climate_mode: auto
+      comfort_heat: 22.0
+      comfort_cool: 25.0
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  - {metric: comfort.in_band_pct, room: bedroom, min: 80}
+  - {metric: device.active_h, entity_id: climate.bedroom_split, min: 1, label: the bedroom gets its heat}
+  - {metric: device.active_h, entity_id: climate.living_split, min: 0.5, label: the living room cools in between}

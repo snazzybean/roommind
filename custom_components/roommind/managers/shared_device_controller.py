@@ -148,15 +148,19 @@ def room_vote(
         # Orchestration decides per device whether the room heats with it
         command = next((c for c in plan.commands if c.entity_id == eid and c.active), None)
         mode, power_fraction = (MODE_HEATING, command.power_fraction) if command is not None else (MODE_IDLE, 0.0)
-    if (mode == MODE_HEATING and sitting_out) or (mode == MODE_COOLING and is_trv_type(device)):
+    if mode == MODE_HEATING and sitting_out and not has_sensor and climate_mode == "auto":
+        # A Managed room's heating is a placeholder: the unit cools there on its own meanwhile
+        mode = MODE_COOLING if cool is not None and controller.can_heat_cool()[1] else MODE_IDLE
+    elif (mode == MODE_HEATING and sitting_out) or (mode == MODE_COOLING and is_trv_type(device)):
         mode, power_fraction = MODE_IDLE, 0.0
+    heat_target = controller.direct_target(mode, heat) if heat is not None and not sitting_out else None
     if temp is None and abstain is None:
         abstain = ABSTAIN_SENSOR
     return RoomVote(
         area_id=room.get("area_id", "unknown"),
         mode=mode,
         temp=temp,
-        heat_target=controller.direct_target(mode, heat) if heat is not None else None,
+        heat_target=heat_target,
         cool_target=controller.direct_target(mode, cool) if cool is not None else None,
         too_warm=_comfort_limit(room, heat, cool, heating=True),
         too_cold=_comfort_limit(room, cool, heat, heating=False),

@@ -74,6 +74,7 @@ from ..utils.device_utils import (
     ValveEntities,
     get_ac_eids,
     get_all_entity_ids,
+    get_cool_only_eids,
     get_device_by_eid,
     get_direct_setpoint_eids,
     get_idle_action,
@@ -1446,8 +1447,16 @@ MIN_ACTIVE_UPDATES = 20  # ~1 h of heating or cooling data
 _SETBACK_RELEASE_ALL = frozenset(("heat", "cool"))
 
 
+def acs_not_heating(room_config: dict, *, outdoor_heating_max: float) -> frozenset[str]:
+    """The room's ACs that never heat: those set to cool only, all where the thermostats heat alone."""
+    devices = room_config.get("devices", [])
+    if ac_heating_excluded(room_config, outdoor_heating_max=outdoor_heating_max):
+        return frozenset(get_ac_eids(devices))
+    return get_cool_only_eids(devices)
+
+
 def ac_heating_excluded(room_config: dict, *, outdoor_heating_max: float) -> bool:
-    """The room's ACs never heat, its thermostats heat alone.
+    """None of the room's ACs heats, its thermostats heat alone.
 
     Heat only with thermostats (#476): a room with ACs only keeps heating with its heat
     pumps, and heat source orchestration is the explicit choice to heat with the AC as
@@ -1465,9 +1474,10 @@ def ac_heating_excluded(room_config: dict, *, outdoor_heating_max: float) -> boo
 
 def check_acs_can_heat(hass: HomeAssistant, room_config: dict, *, outdoor_heating_max: float) -> bool:
     """Check if any AC entity in the room supports heating and may heat."""
-    if ac_heating_excluded(room_config, outdoor_heating_max=outdoor_heating_max):
-        return False
+    not_heating = acs_not_heating(room_config, outdoor_heating_max=outdoor_heating_max)
     for eid in get_ac_eids(room_config.get("devices", [])):
+        if eid in not_heating:
+            continue
         state = hass.states.get(eid)
         if state is None:
             continue
@@ -1840,11 +1850,7 @@ def infer_running_mode(
     heating = cooling = False
     # An AC sitting heating out may still run from an older release; that is no run of this
     # room. Where it still cools (an AC barred from heating in an auto room), its cooling counts.
-    sitting_out = (
-        set(get_ac_eids(room_config.get("devices", [])))
-        if ac_heating_excluded(room_config, outdoor_heating_max=outdoor_heating_max)
-        else set()
-    )
+    sitting_out = acs_not_heating(room_config, outdoor_heating_max=outdoor_heating_max)
     cools = room_config.get("climate_mode") != CLIMATE_MODE_HEAT_ONLY
     for eid in get_all_entity_ids(room_config.get("devices", [])):
         if eid in sitting_out and not cools:
@@ -2181,11 +2187,14 @@ class MPCController:
         past the target and stops on its own once through it. The min run, counted from
         RoomMind's start, ran out while the unit still idled, so the run was cut at the
         target a few minutes in and the starts doubled against the unit alone. Only when
-        every AC is direct, no TRV heats along on its boost, never into the target of the
+        every AC in the run is direct, no TRV heats along on its boost, never into the target of the
         other side and at most ``DIRECT_RUN_STOP_K`` past the target: a unit reading warm (or
         reporting its mode as action) would otherwise cool on to the hard ceiling.
         """
-        if self.previous_mode != mode or not self.acs or not self._direct_eids.issuperset(self.acs):
+        acs = set(self.acs)
+        if mode == MODE_HEATING:
+            acs -= acs_not_heating(self.room_config, outdoor_heating_max=self.outdoor_heating_max)
+        if self.previous_mode != mode or not acs or not self._direct_eids.issuperset(acs):
             return False
         # Only an auto room has a target on the other side (cool_only mirrors heat onto cool)
         both_sides = self.climate_mode == "auto"
@@ -2206,7 +2215,7 @@ class MPCController:
             ):
                 return False
             running = ("cooling",)
-        for eid in self.acs:
+        for eid in acs:
             state = self.hass.states.get(eid)
             if (
                 state is not None
@@ -2667,7 +2676,7 @@ class MPCController:
             return MODE_HEATING
         if can_heat:
             return MODE_HEATING
-        if can_cool:
+        if can_cool and targets.cool is not None:
             return MODE_COOLING
         return MODE_IDLE
 
@@ -2904,10 +2913,10 @@ class MPCController:
         acs = [e for e in self.acs if e not in _exclude]
         # ACs barred from heating sit heating runs out; in idle their setback ends in off only
         # where they never cool (heat only), a cooling setback of an auto room stays
-        no_heat = (
-            set(acs) if ac_heating_excluded(self.room_config, outdoor_heating_max=self.outdoor_heating_max) else set()
+        no_heat = acs_not_heating(self.room_config, outdoor_heating_max=self.outdoor_heating_max) & set(acs)
+        sitting_out: frozenset[str] = (
+            no_heat if mode == MODE_HEATING or self.climate_mode == CLIMATE_MODE_HEAT_ONLY else frozenset()
         )
-        sitting_out = no_heat if mode == MODE_HEATING or self.climate_mode == CLIMATE_MODE_HEAT_ONLY else set()
 
         if not self.has_external_sensor:
             for eid in thermostats:
@@ -2986,6 +2995,20 @@ class MPCController:
                 if _group_mode == "off":
                     # Its group turns to the other way: no direct reversal (#533)
                     await self._call("set_hvac_mode", {"entity_id": eid, "hvac_mode": "off"})
+                    continue
+                if eid in no_heat:
+                    # Cools on its own; heat_cool, auto or its group's heating would make it heat
+                    if _group_mode != "heat" and can_cool and ha_cool_target is not None and "cool" in ac_modes:
+                        await self._call("set_hvac_mode", {"entity_id": eid, "hvac_mode": "cool"})
+                        await self._call(
+                            "set_temperature",
+                            {"entity_id": eid, "temperature": ha_cool_target, "hvac_mode": "cool"},
+                            temp_intent="cool",
+                        )
+                    elif eid in _forced_on:
+                        await self._async_hold_retarget(eid, targets, current_temp)
+                    else:
+                        await self._async_sit_out(eid, targets)
                     continue
                 _group_target = ha_heat_target if _group_mode == "heat" else ha_cool_target
                 if _group_mode in ac_modes and _group_target is not None:
@@ -3070,6 +3093,12 @@ class MPCController:
             return
 
         if mode == MODE_HEATING and heat_source_plan is not None:
+            for eid in sorted(sitting_out):
+                # Not in the plan, which knows heat sources only
+                if eid in _forced_on:
+                    await self._async_hold_retarget(eid, targets, current_temp)
+                else:
+                    await self._async_sit_out(eid, targets)
             # Orchestrated heating: route power to specific devices per plan
             for cmd in heat_source_plan.commands:
                 if cmd.entity_id in _exclude:
@@ -3396,7 +3425,7 @@ class MPCController:
                 until = None
         return {"devices": list(self.setback_eids), "until": until}
 
-    def _release_setback_for(self, eid: str, sitting_out: set[str], no_heat: set[str]) -> frozenset[str]:
+    def _release_setback_for(self, eid: str, sitting_out: frozenset[str], no_heat: frozenset[str]) -> frozenset[str]:
         """Modes in which ``eid``'s setback ends in off: always while sitting out, heat for an AC barred from heating, else when opted in (#255) or against its group (#533)."""
         if eid in sitting_out:
             return _SETBACK_RELEASE_ALL | self._group_conflicts(eid)

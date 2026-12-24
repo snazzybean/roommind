@@ -346,6 +346,15 @@ class RoomMindStore:
 
     async def async_save_room(self, area_id: str, config: dict) -> dict:
         """Create or update room configuration for an area."""
+        return (await self.async_save_rooms({area_id: config}))[area_id]
+
+    async def async_save_rooms(self, configs: dict[str, dict]) -> dict[str, dict]:
+        """Create or update several rooms at once: nobody sees only some of them changed."""
+        saved = {area_id: self._apply_room(area_id, config) for area_id, config in configs.items()}
+        await self._async_save()
+        return saved
+
+    def _apply_room(self, area_id: str, config: dict) -> dict:
         before = {d.get("entity_id"): d for d in self._data.get(area_id, {}).get("devices", [])}
         if area_id in self._data:
             room = self._merge_room(area_id, config)
@@ -354,7 +363,6 @@ class RoomMindStore:
             self._data[area_id] = room
         if any(key in config for key in ("devices", "thermostats", "acs")):
             self._align_shared_devices(area_id, room, before)
-        await self._async_save()
         return room
 
     def _align_shared_devices(self, area_id: str, room: dict, before: dict[str | None, dict]) -> None:

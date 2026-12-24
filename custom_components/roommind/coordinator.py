@@ -92,7 +92,7 @@ from .control.mpc_controller import (
     MPCController,
     ac_boost_delta,
     ac_boost_limit,
-    ac_heating_excluded,
+    acs_not_heating,
     async_idle_device,
     boost_cap_ha,
     boost_limits,
@@ -166,6 +166,7 @@ from .utils.device_utils import (
     get_ac_eids,
     get_all_entity_ids,
     get_coil_dry_config,
+    get_cool_only_eids,
     get_dampers,
     get_direct_setpoint_eids,
     get_max_boosts,
@@ -2043,14 +2044,15 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         ac_min_temps: list[float] = []
         ac_max_temps: list[float] = []
         ac_caps: list[float] = []
+        cool_only_eids = get_cool_only_eids(room.get("devices", []))
         for eid in get_ac_eids(room.get("devices", [])):
             st = self.hass.states.get(eid)
             if st:
                 if st.attributes.get("min_temp") is not None:
                     ac_min_temps.append(ha_temp_to_celsius(self.hass, st.attributes["min_temp"]))
-                if st.attributes.get("max_temp") is not None:
+                if st.attributes.get("max_temp") is not None and eid not in cool_only_eids:
                     ac_max_temps.append(ha_temp_to_celsius(self.hass, st.attributes["max_temp"]))
-            if (cap := boost_cap_ha(self.hass, st)) is not None:
+            if eid not in cool_only_eids and (cap := boost_cap_ha(self.hass, st)) is not None:
                 ac_caps.append(ha_temp_to_celsius(self.hass, cap))
         device_min_temp = max(ac_min_temps) if ac_min_temps else None
         ac_device_max_temp = min(ac_max_temps) if ac_max_temps else None
@@ -2060,6 +2062,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             eid for eid in get_trv_eids(room.get("devices", [])) if self._valve_manager.is_entity_cycling(eid)
         }
 
+        not_heating = acs_not_heating(room, outdoor_heating_max=_heating_max(settings))
+
         # Heat source orchestration: smart routing for rooms with both TRVs and ACs
         heat_source_plan = None
         if (
@@ -2068,8 +2072,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             and has_external_sensor
             and get_trv_eids(room.get("devices", []))
             and get_ac_eids(room.get("devices", []))
-            # An AC barred from heating: the thermostats heat alone, as in heat only (#476)
-            and not ac_heating_excluded(room, outdoor_heating_max=_heating_max(settings))
+            # Without an AC that heats the thermostats do it alone, as in heat only (#476)
+            and not not_heating.issuperset(get_ac_eids(room.get("devices", [])))
         ):
             heat_source_plan = evaluate_heat_sources(
                 # A shared AC the other rooms keep off cannot be the source, the radiators heat then
@@ -2097,7 +2101,6 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._heat_source_states.pop(area_id, None)
 
         if shared_eids:
-            heating_excluded = ac_heating_excluded(room, outdoor_heating_max=_heating_max(settings))
             abstain = (
                 ABSTAIN_PENDING
                 if waiting_for_data
@@ -2124,7 +2127,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                         targets=targets,
                         has_sensor=has_external_sensor,
                         plan=heat_source_plan,
-                        sitting_out=heating_excluded and eid in get_ac_eids(room.get("devices", [])),
+                        sitting_out=eid in not_heating,
                         abstain=abstain,
                         can_cool=self._shared.can_cool(eid),
                     )
@@ -2149,10 +2152,17 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if heat_source_plan is not None and mode == MODE_HEATING:
             plan_parked_eids = set(all_device_eids) - {cmd.entity_id for cmd in heat_source_plan.commands if cmd.active}
             plan_unlisted_eids = set(all_device_eids) - {cmd.entity_id for cmd in heat_source_plan.commands}
-        # Heat only with thermostats: the ACs sit the heating run out like parked devices (#476).
-        sitting_out: set[str] = set()
-        if mode == MODE_HEATING and ac_heating_excluded(room, outdoor_heating_max=_heating_max(settings)):
-            sitting_out = set(get_ac_eids(room.get("devices", [])))
+        # ACs that do not heat sit the heating run out like parked devices (#476). In a Managed room
+        # in auto the heating is a placeholder, a cool-only unit cools there on its own meanwhile.
+        sitting_out: frozenset[str] = frozenset()
+        cools_by_itself = (
+            not has_external_sensor
+            and room.get("climate_mode", "auto") == "auto"
+            and controller.can_heat_cool()[1]
+            and targets.cool is not None
+        )
+        if mode == MODE_HEATING and not cools_by_itself:
+            sitting_out = not_heating
             plan_parked_eids |= sitting_out
 
         # A Managed room in auto with both sides open has no demand of its own: in a
@@ -2160,7 +2170,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         managed_follows_group = (
             not has_external_sensor
             and room.get("climate_mode", "auto") == "auto"
-            and all(controller.can_heat_cool())
+            # A room that only its cool-only unit serves makes way as well, though it never heats
+            and (all(controller.can_heat_cool()) or (controller.can_heat_cool()[1] and bool(not_heating)))
             and any(self._compressor_manager.is_uniform(eid) for eid in all_device_eids)
         )
         compressor_group_modes: dict[str, str] = {}
@@ -2469,6 +2480,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     dev_state = self.hass.states.get(eid)
                     runs = eid in plan_unlisted_eids and dev_state is not None and dev_state.state in _COMPRESSOR_STATES
                     self._compressor_manager.update_member(eid, runs)
+                elif mode != MODE_IDLE and eid in not_heating and (mode == MODE_HEATING or managed_follows_group):
+                    # It cools by itself, unless its uniform-mode group heats. Until a unit that heats has
+                    # taken over it still counts: the pause of an empty group would keep that room out for good.
+                    counts = compressor_group_modes.get(eid) != "heat" or self._compressor_manager.is_only_active(eid)
+                    self._compressor_manager.update_member(eid, counts)
                 elif mode != MODE_IDLE:
                     self._compressor_manager.update_member(eid, True)
                 else:
@@ -3021,8 +3037,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         _mode_relevant_eids: set[str] = (
             set(get_ac_eids(_room_devices)) if mode == MODE_COOLING else set(get_all_entity_ids(_room_devices))
         )
-        if mode == MODE_HEATING and ac_heating_excluded(room, outdoor_heating_max=_heating_max(settings)):
-            _mode_relevant_eids -= set(get_ac_eids(_room_devices))
+        if mode == MODE_HEATING:
+            _mode_relevant_eids -= acs_not_heating(room, outdoor_heating_max=_heating_max(settings))
+        _shown_acs = [eid for eid in get_ac_eids(_room_devices) if eid in _mode_relevant_eids]
         _all_direct = bool(_mode_relevant_eids) and _mode_relevant_eids <= _direct_eids
         _direct_offsets = get_setpoint_offsets(_room_devices) if has_external_sensor else {}
         # One shown value only when every driven device agrees on the offset
@@ -3032,9 +3049,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         _head_shift = 0.0
         if has_external_sensor and mode in (MODE_HEATING, MODE_COOLING):
             _intent = "heat" if mode == MODE_HEATING else "cool"
-            _shifts = {
-                self._head_offsets.offset(eid, _intent) for eid in get_ac_eids(_room_devices) if eid not in _direct_eids
-            }
+            _shifts = {self._head_offsets.offset(eid, _intent) for eid in _shown_acs if eid not in _direct_eids}
             _head_shift = _shifts.pop() if len(_shifts) == 1 else 0.0
         _ac_heat_shifts = (
             {
@@ -3047,7 +3062,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         )
         _ac_boosts = _ac_boost_limits(_room_devices, _direct_eids, settings)
         # One shown limit only when the room's proportional ACs agree, like the head offset
-        _shown_boosts = set(_ac_boosts.values())
+        _shown_boosts = {boost for eid, boost in _ac_boosts.items() if eid in _shown_acs}
 
         return {
             "area_id": area_id,
@@ -3085,7 +3100,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 ac_device_max_temp=ac_device_max_temp,
                 device_min_temp=device_min_temp,
                 has_thermostats=bool(get_trv_eids(_room_devices)),
-                has_acs=bool(get_ac_eids(_room_devices)),
+                has_acs=bool(_shown_acs),
                 all_direct=_all_direct,
                 direct_offset=_display_offset,
                 direct_target=direct_target,
@@ -3356,9 +3371,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         else:
             driven = dict.fromkeys(get_all_entity_ids(room.get("devices", [])), commanded_pf)
             parked = []
-            if mode == MODE_HEATING and ac_heating_excluded(room, outdoor_heating_max=self._outdoor_heating_max()):
-                # The ACs sit heat only out (#476); a fan_only unit would read as delivering nothing
-                parked = get_ac_eids(room.get("devices", []))
+            if mode == MODE_HEATING:
+                # ACs that sit heating out (#476); a fan_only unit would read as delivering nothing
+                parked = sorted(acs_not_heating(room, outdoor_heating_max=self._outdoor_heating_max()))
                 for eid in parked:
                     driven.pop(eid, None)
         valve_eids = get_valve_entities(room.get("devices", []))
@@ -3757,8 +3772,13 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return TargetTemps(heat=None, cool=None)
         return TargetTemps(heat=eco_heat, cool=eco_cool)
 
-    async def async_room_added(self, room: dict) -> None:
-        """Create entity platform entities for a newly added/updated room and refresh data."""
+    async def async_room_added(self, *rooms: dict) -> None:
+        """Create entity platform entities for newly added/updated rooms and refresh data."""
+        for room in rooms:
+            self._add_room_entities(room)
+        await self.async_request_refresh()
+
+    def _add_room_entities(self, room: dict) -> None:
         area_id = room["area_id"]
         has_covers = bool(room.get("covers"))
 
@@ -3823,8 +3843,6 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
             self.async_add_binary_sensor_entities([RoomMindAirQualitySensor(self, area_id)])
             self._air_quality_entity_areas.add(area_id)
-
-        await self.async_request_refresh()
 
     async def async_turn_room_off(self, area_id: str) -> None:
         """Stop controlling the room and have the next cycle switch its devices off (room climate entity off).
@@ -4503,13 +4521,25 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
             # Heating only: skip this room when its active heat sources don't
             # include this group's device types.
-            if commanded == MODE_HEATING and not room_contributes_to_group(
-                room.get("devices", []), member_set, self._heating_sources(room, rs, _heating_max(settings))
-            ):
-                continue
+            if commanded == MODE_HEATING and not self._heats_with_member(room, rs, member_set, _heating_max(settings)):
+                if not self._cools_meanwhile(room, rs, member_set):
+                    continue
+                commanded = MODE_COOLING
 
             wishes.append((area_id, commanded, drying))
         return wishes
+
+    def _cools_meanwhile(self, room: dict, room_state: dict, members: set[str]) -> bool:
+        """Whether a cool-only unit of a Managed room in auto cools while its thermostats heat."""
+        if room.get("temperature_sensor") or room.get("climate_mode", "auto") != "auto":
+            return False
+        states = (self.hass.states.get(eid) for eid in get_cool_only_eids(room.get("devices", [])) & members)
+        return any(
+            state is not None
+            and state.state == "cool"
+            and self._managed_vote(state, None, room_state.get("cool_target")) == MODE_COOLING
+            for state in states
+        )
 
     @staticmethod
     def _delivering_eids(
@@ -4521,9 +4551,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return get_ac_eids(devices)
         if heat_source_plan is not None and heat_source_plan.commands:
             return [c.entity_id for c in heat_source_plan.commands if c.active]
-        if ac_heating_excluded(room, outdoor_heating_max=outdoor_heating_max):
-            return get_trv_eids(devices)
-        return get_all_entity_ids(devices)
+        not_heating = acs_not_heating(room, outdoor_heating_max=outdoor_heating_max)
+        return [eid for eid in get_all_entity_ids(devices) if eid not in not_heating]
 
     @staticmethod
     def _member_room_count(members: list[str], rooms_config: dict[str, dict]) -> int:
@@ -4662,13 +4691,16 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         return _heating_max(self.hass.data[DOMAIN]["store"].get_settings())
 
     @staticmethod
-    def _heating_sources(room: dict, room_state: dict, outdoor_heating_max: float) -> str | None:
-        """Which of a heating room's devices run, as `room_contributes_to_group` reads it."""
-        if ac_heating_excluded(room, outdoor_heating_max=outdoor_heating_max):
-            return "primary"
-        if room.get("heat_source_orchestration", False):
-            return room_state.get("active_heat_sources")
-        return None
+    def _heats_with_member(room: dict, room_state: dict, members: set[str], outdoor_heating_max: float) -> bool:
+        """Whether a heating room runs one of *members*, a group's units."""
+        not_heating = acs_not_heating(room, outdoor_heating_max=outdoor_heating_max)
+        heating = [d for d in room.get("devices", []) if d.get("entity_id", "") not in not_heating]
+        if not_heating and not members.intersection(d.get("entity_id", "") for d in heating):
+            return False
+        orchestrated = room.get("heat_source_orchestration", False)
+        return room_contributes_to_group(
+            heating, members, room_state.get("active_heat_sources") if orchestrated else None
+        )
 
     def _waiting_for_first_reading(self, area_id: str) -> bool:
         """True while a room has had no valid reading since startup, within the grace period."""
@@ -4741,10 +4773,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # ACs of heat only rooms with thermostats never run there (#476)
         heating_max = self._outdoor_heating_max()
         sitting_out = {
-            eid
-            for room in rooms_config.values()
-            if ac_heating_excluded(room, outdoor_heating_max=heating_max)
-            for eid in get_ac_eids(room.get("devices", []))
+            eid for room in rooms_config.values() for eid in acs_not_heating(room, outdoor_heating_max=heating_max)
         }
 
         for area_id, room in rooms_config.items():
@@ -4759,13 +4788,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if commanded == MODE_IDLE:
                 continue
             devices = room.get("devices", [])
-            sources = self._heating_sources(room, rs, heating_max) if commanded == MODE_HEATING else None
             for dev in devices:
                 eid = dev.get("entity_id", "")
                 if (
                     eid not in member_set
                     or eid in (rs.get("shared_idle_devices") or ())
-                    or not room_contributes_to_group(devices, {eid}, sources)
+                    or (commanded == MODE_HEATING and not self._heats_with_member(room, rs, {eid}, heating_max))
                 ):
                     continue
                 zone_state = self.hass.states.get(eid)

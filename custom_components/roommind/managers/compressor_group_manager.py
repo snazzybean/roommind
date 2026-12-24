@@ -234,6 +234,11 @@ class CompressorGroupManager:
             state.compressor_off_since = monotonic()
             state.compressor_on_since = None
 
+    def is_only_active(self, entity_id: str) -> bool:
+        """Whether nothing else in its group runs right now."""
+        state = self._states.get(self._entity_to_group.get(entity_id, ""))
+        return state is not None and state.active_members == {entity_id}
+
     def recently_started(self, entity_id: str, within_seconds: float) -> bool:
         """True if this member was marked active less than *within_seconds* ago.
 

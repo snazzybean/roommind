@@ -267,7 +267,7 @@ def get_ac_eids(devices: list[dict]) -> list[str]:
 # % of the rooms whose ducts stay open while a shared device runs: it needs its air flow
 DEFAULT_DAMPER_MIN_OPEN = 50
 
-_ROOM_DEVICE_KEYS = ("role", "damper_entities")
+ROOM_DEVICE_KEYS = ("role", "damper_entities")
 
 
 def shared_device_entry(device: dict, source: dict | None) -> dict:
@@ -278,9 +278,16 @@ def shared_device_entry(device: dict, source: dict | None) -> dict:
     """
     if source is None or source is device:
         return device
-    entry = {k: v for k, v in source.items() if k not in _ROOM_DEVICE_KEYS}
-    entry.update({k: device[k] for k in _ROOM_DEVICE_KEYS if k in device})
+    entry = {k: v for k, v in source.items() if k not in ROOM_DEVICE_KEYS}
+    entry.update({k: device[k] for k in ROOM_DEVICE_KEYS if k in device})
     return entry
+
+
+def get_cool_only_eids(devices: list[dict]) -> frozenset[str]:
+    """ACs that leave heating to the room's other devices, whatever they could do themselves."""
+    return frozenset(
+        d["entity_id"] for d in devices if d.get("entity_id") and is_ac_type(d) and d.get("cool_only") is True
+    )
 
 
 def get_dampers(devices: list[dict], entity_id: str) -> tuple[str, ...]:
@@ -307,13 +314,14 @@ _DEVICE_DEFAULTS = {
     "coil_dry_mode": "",
     "coil_dry_fan_mode": "",
     "circulate": False,
+    "cool_only": False,
 }
 
 
 def with_device_changes(entry: dict, before: dict, after: dict) -> dict:
     """*entry* (the same device in another room) with what a save changed from *before* to *after*."""
     result = dict(entry)
-    for key in {*before, *after}.difference(_ROOM_DEVICE_KEYS):
+    for key in {*before, *after}.difference(ROOM_DEVICE_KEYS):
         old, new = (d.get(key, _DEVICE_DEFAULTS.get(key)) for d in (before, after))
         if old == new:
             continue

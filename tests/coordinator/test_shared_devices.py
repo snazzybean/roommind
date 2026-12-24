@@ -870,3 +870,61 @@ async def test_the_fan_is_quiet_at_night_next_to_an_eco_bedroom(hass, mock_confi
         ):
             await house.cycle()
         assert house.states[FURNACE].state == state
+
+
+async def test_a_shared_unit_that_only_cools_leaves_heating_to_the_radiators(hass, mock_config_entry):
+    trvs = {"kitchen": "climate.kitchen_trv", "bedroom": TRV}
+    rooms = [
+        room(a, devices=[device(cool_only=True), device(eid, "trv")], climate_mode="auto") for a, eid in trvs.items()
+    ]
+    house = House(hass, mock_config_entry, rooms, kitchen=18.0, bedroom=18.0)
+    live = await house.cycle()
+    assert [r["mode"] for r in live.values()] == [MODE_HEATING, MODE_HEATING]
+    assert not any(c[1].get("hvac_mode") == "heat" for c in house.commands())
+    assert all(any(c[1].get("hvac_mode") == "heat" for c in house.commands(eid)) for eid in trvs.values())
+
+
+def _managed_with_trv(area: str, **unit) -> dict:
+    devices = [device(**unit), device(f"climate.{area}_trv", "trv")]
+    return room(area, devices=devices, climate_mode="auto", temperature_sensor="")
+
+
+@pytest.mark.parametrize(("outdoor", "state"), [("20.0", "cool"), ("5.0", "off")])
+async def test_a_shared_unit_that_only_cools_regulates_itself_without_room_sensors(
+    hass, mock_config_entry, outdoor, state
+):
+    house = House(hass, mock_config_entry, [_managed_with_trv(a, cool_only=True) for a in ("kitchen", "bedroom")])
+    house.states["sensor.outdoor_temp"] = house._state(outdoor)
+    await house.cycle()
+    assert house.states[FURNACE].state == state
+    decided = house.coordinator.shared_devices_live()[0]["reason"]
+    assert decided == ("self_regulated" if state == "cool" else "idle")
+    if state == "cool":
+        assert house.states[FURNACE].attributes["temperature"] == 24.0
+
+
+async def test_a_heat_only_room_with_radiators_does_not_call_the_shared_unit(hass, mock_config_entry):
+    """Its radiators heat it alone (#476): neither its wish nor its target reaches the unit."""
+    rooms = [
+        room("kitchen", devices=[device(setpoint_mode="direct")], climate_mode="auto"),
+        room("bedroom", devices=[device(setpoint_mode="direct"), device(TRV, "trv")], comfort_heat=24.0),
+    ]
+    house = House(hass, mock_config_entry, rooms, kitchen=21.5, bedroom=19.0)
+    await house.cycle()
+    assert house.states[FURNACE].state == "off"
+    assert house.states[TRV].state == "heat"
+    house.temp("kitchen", 19.0)
+    house.states[FURNACE].attributes["current_temperature"] = 18.0
+    await house.cycle(20)
+    assert (house.states[FURNACE].state, house.states[FURNACE].attributes["temperature"]) == ("heat", 21.0)
+
+
+async def test_a_heat_only_room_without_sensor_does_not_call_the_shared_unit(hass, mock_config_entry):
+    rooms = [
+        room("kitchen", climate_mode="auto"),
+        room("bedroom", devices=[device(), device(TRV, "trv")], temperature_sensor=""),
+    ]
+    house = House(hass, mock_config_entry, rooms, kitchen=21.5)
+    house.climate(FURNACE, current_temperature=18.0)
+    await house.cycle()
+    assert house.states[FURNACE].state == "off"

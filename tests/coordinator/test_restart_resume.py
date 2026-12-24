@@ -89,6 +89,18 @@ def test_an_ac_barred_from_heating_still_seeds_its_cooling_run():
     assert infer_running_mode(hass, room, outdoor_heating_max=28.0) == MODE_HEATING
 
 
+def test_a_cool_only_ac_seeds_its_cooling_run_alone():
+    hass = MagicMock()
+    room = {**_room(("climate.furnace", "ac"), ("climate.ac", "ac")), "climate_mode": "auto"}
+    room["devices"][1]["cool_only"] = True
+    states = {"climate.furnace": _state("heat", "idle"), "climate.ac": _state("cool", "cooling")}
+    hass.states.get = MagicMock(side_effect=states.get)
+    assert infer_running_mode(hass, room, outdoor_heating_max=22.0) == MODE_COOLING
+
+    states["climate.ac"] = _state("heat", "heating")
+    assert infer_running_mode(hass, room, outdoor_heating_max=22.0) == MODE_IDLE
+
+
 def test_a_device_roommind_switched_off_is_a_manual_run():
     """Across an integration reload the command cache survives: RoomMind's last word was off."""
     hass = MagicMock()
