@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock
 
 import pytest
 
@@ -65,9 +65,10 @@ async def process(
     forced_off=None,
     exclude=None,
     can_activate=None,
+    stays_off=None,
 ):
-    """Call async_process_room with sensible test defaults."""
-    return await mgr.async_process_room(
+    """Call async_process_room with sensible test defaults, and send resumed modes like async_idle_device."""
+    result = await mgr.async_process_room(
         area_id="living_room",
         room=room if room is not None else make_room(),
         settings=settings if settings is not None else dict(ENABLED),
@@ -78,7 +79,15 @@ async def process(
         exclude_eids=exclude or set(),
         force_off=force_off,
         can_activate=can_activate or (lambda _eid: True),
+        stays_off_eids=stays_off,
     )
+    for resumed in result.resumed.values():
+        await resumed.send()
+    return result
+
+
+def resumed_modes(result) -> dict:
+    return {eid: r.mode for eid, r in result.resumed.items()}
 
 
 @pytest.mark.asyncio
@@ -459,6 +468,179 @@ async def test_setback_without_force_off_skips_drain(monkeypatch):
 
     assert mgr.state_for(AC_EID).phase == "blow"
     assert result.phase == "blow"
+
+
+async def _finish_setback_run(monkeypatch, *, restart=False, room_after=None, state_after="fan_only", **kwargs):
+    """Run a setback AC from cool through its blow phase; return the last result and the modes sent."""
+    import custom_components.roommind.managers.ac_coil_dry_manager as mod
+
+    now = [1000.0]
+    monkeypatch.setattr(mod.time, "time", lambda: now[0])
+    hass = build_hass()
+    mgr = AcCoilDryManager(hass)
+    room = make_room(device={"idle_action": "setback"})
+
+    await process(mgr, mode="cooling", room=room)
+    now[0] += 900.0
+    await process(mgr, mode="idle", room=room)
+    if restart:
+        dumped = mgr.get_state()
+        mgr = AcCoilDryManager(hass)
+        mgr.load_state(dumped)
+
+    now[0] += 20 * 60 + 1
+    hass.states.get.return_value.state = state_after
+    hass.services.async_call.reset_mock()
+    kwargs.setdefault("mode", "idle")
+    result = await process(mgr, room=room_after or room, **kwargs)
+    modes = [c.args[2]["hvac_mode"] for c in hass.services.async_call.call_args_list if c.args[1] == "set_hvac_mode"]
+    return result, modes
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.asyncio
+async def test_setback_unit_gets_its_mode_back_after_the_run(monkeypatch, restart):
+    """Left in fan_only, async_apply would switch a setback unit off (#685)."""
+    result, modes = await _finish_setback_run(monkeypatch, restart=restart)
+
+    assert modes == ["cool"]
+    assert resumed_modes(result) == {AC_EID: "cool"}
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"force_off": True},
+        {"mode": "heating"},
+        {"exclude": {AC_EID}},
+        {"stays_off": {AC_EID}},
+        {"state_after": "off"},
+        {"room_after": make_room(device={"idle_action": "off"})},
+    ],
+)
+@pytest.mark.asyncio
+async def test_setback_mode_is_not_given_back(monkeypatch, kwargs):
+    """Not against a shutdown, a new demand, a hand on the device or a changed config."""
+    result, modes = await _finish_setback_run(monkeypatch, **kwargs)
+
+    assert modes == []
+    assert resumed_modes(result) == {}
+
+
+@pytest.mark.parametrize(
+    ("reports", "resumed", "sent"),
+    [
+        # reported in the next cycle; 90 s late; never; switched off by hand meanwhile
+        (["cool"], [False], 1),
+        (["fan_only", "fan_only", "cool"], [True, True, False], 1),
+        (["fan_only"] * 6, [True] * 5 + [False], 1),
+        (["fan_only", "off", "off"], [True, False, False], 1),
+    ],
+)
+@pytest.mark.asyncio
+async def test_setback_mode_counts_until_the_unit_reports_it(monkeypatch, reports, resumed, sent):
+    """A unit that still reads fan_only a cycle later must not end in off (#685)."""
+    import custom_components.roommind.managers.ac_coil_dry_manager as mod
+
+    now = [1000.0]
+    monkeypatch.setattr(mod.time, "time", lambda: now[0])
+    hass = build_hass()
+    mgr = AcCoilDryManager(hass)
+    room = make_room(device={"idle_action": "setback"})
+    await process(mgr, mode="cooling", room=room)
+    now[0] += 900.0
+    await process(mgr, mode="idle", room=room)
+    now[0] += 20 * 60 + 1
+    hass.states.get.return_value.state = "fan_only"
+    hass.services.async_call.reset_mock()
+    assert resumed_modes(await process(mgr, mode="idle", room=room)) == {AC_EID: "cool"}
+
+    seen = []
+    for state in reports:
+        now[0] += 30.0
+        hass.states.get.return_value.state = state
+        seen.append(bool((await process(mgr, mode="idle", room=room)).resumed))
+
+    calls = [c for c in hass.services.async_call.call_args_list if c.args[1] == "set_hvac_mode"]
+    assert seen == resumed
+    assert len(calls) == sent
+
+
+@pytest.mark.parametrize(("minutes_away", "modes"), [(10, ["cool"]), (31, [])])
+@pytest.mark.asyncio
+async def test_setback_mode_waits_for_an_unavailable_unit_but_not_for_good(monkeypatch, minutes_away, modes):
+    """A cloud unit back late after a restart mid-run still gets its mode (#685)."""
+    import custom_components.roommind.managers.ac_coil_dry_manager as mod
+
+    now = [1000.0]
+    monkeypatch.setattr(mod.time, "time", lambda: now[0])
+    hass = build_hass()
+    room = make_room(device={"idle_action": "setback"})
+    mgr = AcCoilDryManager(hass)
+    await process(mgr, mode="cooling", room=room)
+    now[0] += 900.0
+    await process(mgr, mode="idle", room=room)
+    dumped = mgr.get_state()
+    mgr = AcCoilDryManager(hass)
+    mgr.load_state(dumped)
+    hass.services.async_call.reset_mock()
+
+    now[0] += 20 * 60 + 1
+    hass.states.get.return_value.state = "unavailable"
+    assert not (await process(mgr, mode="idle", room=room)).resumed
+    now[0] += minutes_away * 60
+    hass.states.get.return_value.state = "fan_only"
+    await process(mgr, mode="idle", room=room)
+
+    sent = [c.args[2]["hvac_mode"] for c in hass.services.async_call.call_args_list if c.args[1] == "set_hvac_mode"]
+    assert sent == modes
+
+
+@pytest.mark.asyncio
+async def test_setback_mode_is_sent_again_after_a_failed_call(monkeypatch):
+    """The unit is held meanwhile; the next try goes out as soon as the backoff allows it."""
+    import custom_components.roommind.managers.ac_coil_dry_manager as mod
+
+    send = AsyncMock(side_effect=[False, True])
+    now = [1000.0]
+    monkeypatch.setattr(mod.time, "time", lambda: now[0])
+    mgr = AcCoilDryManager(build_hass(state="fan_only"))
+    mgr.load_state({AC_EID: {"wet_seconds": 0.0, "mode": "fan_only", "prev_hvac_mode": "cool"}})
+    monkeypatch.setattr(mod, "async_climate_command", send)
+    room = make_room(device={"idle_action": "setback"})
+
+    for _ in range(3):
+        assert resumed_modes(await process(mgr, mode="idle", room=room)) == {AC_EID: "cool"}
+        now[0] += 30.0
+
+    assert send.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_setback_mode_comes_back_after_control_was_off_mid_run(monkeypatch):
+    """The pending restore runs first; a new run must not overwrite the mode with fan_only."""
+    import custom_components.roommind.managers.ac_coil_dry_manager as mod
+
+    now = [1000.0]
+    monkeypatch.setattr(mod.time, "time", lambda: now[0])
+    hass = build_hass()
+    mgr = AcCoilDryManager(hass)
+    room = make_room(device={"idle_action": "setback"})
+
+    await process(mgr, mode="cooling", room=room)
+    now[0] += 900.0
+    await process(mgr, mode="idle", room=room)
+    hass.states.get.return_value.state = "fan_only"
+    hass.services.async_call.reset_mock()
+    await process(mgr, mode="idle", room=room, commandable=False)
+    hass.services.async_call.assert_not_called()
+
+    result = await process(mgr, mode="idle", room=room)
+
+    hass.services.async_call.assert_any_call(
+        "climate", "set_hvac_mode", {"entity_id": AC_EID, "hvac_mode": "cool"}, blocking=True, context=ANY
+    )
+    assert resumed_modes(result) == {AC_EID: "cool"}
 
 
 @pytest.mark.asyncio

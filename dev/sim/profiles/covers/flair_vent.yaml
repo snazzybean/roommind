@@ -1,0 +1,5 @@
+description: Smart vent moved as tilt (Flair), no position.
+tilt: true
+tilt_only: true
+tilt_travel_s: 10
+max_shading: 0

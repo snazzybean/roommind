@@ -168,9 +168,12 @@ export class RsSegmented extends LitElement {
   private _fit(): void {
     if (!this.options.some((o) => o.icon)) return;
     this.removeAttribute("compact");
-    const cut = [...this.renderRoot.querySelectorAll<HTMLElement>("button span")].some(
-      (el) => el.scrollWidth > el.clientWidth + 1,
-    );
+    const cut = [...this.renderRoot.querySelectorAll<HTMLElement>("button span")].some((el) => {
+      // scrollWidth is rounded: half a pixel too much already cuts the label off
+      const text = document.createRange();
+      text.selectNodeContents(el);
+      return text.getBoundingClientRect().width > el.getBoundingClientRect().width + 0.1;
+    });
     this.toggleAttribute("compact", cut);
   }
 

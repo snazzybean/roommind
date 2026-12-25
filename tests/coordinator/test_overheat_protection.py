@@ -8,6 +8,8 @@ import pytest
 
 import custom_components.roommind.managers.compressor_group_manager as cgm
 from custom_components.roommind.const import MODE_HEATING, MODE_IDLE
+from custom_components.roommind.managers.shared_device_arbiter import SharedDecision
+from custom_components.roommind.managers.shared_device_controller import SharedOutcome
 
 from .conftest import _create_coordinator, _make_store_mock, make_mock_states_get
 from .test_master_device import _make_master_state, _room_with_device
@@ -296,3 +298,30 @@ async def test_climate_control_off_forgets_the_hold(hass, mock_config_entry):
     assert coordinator._compressor_manager.get_state("g1").overheat_hold == {}
     assert result["rooms"][LIVING]["overheat_hold_active"] is False
     coordinator.cancel_master_delay_timers()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("decided", "running", "held"),
+    [
+        (MODE_HEATING, MODE_HEATING, "closes"),  # the boiler's own room still takes its heat
+        (MODE_IDLE, MODE_HEATING, "pending"),  # only its min run keeps it on
+        (MODE_IDLE, MODE_IDLE, "hold"),
+    ],
+)
+async def test_master_with_rooms_of_its_own(hass, mock_config_entry, decided, running, held):
+    """A main device that is a room device too (#642): its own rooms count as others that want heat."""
+    coordinator, rooms, master = _setup(hass, mock_config_entry, temps={LIVING: "22.0", OFFICE: "22.0"})
+    manager = coordinator._compressor_manager
+    state = manager.get_state("g1")
+    manager.set_desired_action("g1", "idle")
+    assert manager.room_overheat_hold("g1", LIVING, was_heating=True, heating=False) == ("wait", None)
+    coordinator._shared.outcomes["climate.boiler"] = SharedOutcome(
+        SharedDecision(mode=decided, reason=""), [], running=running
+    )
+
+    await coordinator._async_follow_fed_master("g1", manager.get_groups()["g1"], master, rooms)
+
+    assert state.overheat_new == set()
+    assert set(state.overheat_pending) == ({LIVING} if held == "pending" else set())
+    assert set(state.overheat_hold) == ({LIVING} if held == "hold" else set())

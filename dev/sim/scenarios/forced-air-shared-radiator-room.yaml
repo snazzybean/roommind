@@ -1,0 +1,26 @@
+name: forced-air-shared-radiator-room
+extends: forced-air-shared-thermostat
+description: >
+  The forced-air house with an extra heater of its own in the bedroom (radiator valve on a hot
+  water loop), which the furnace alone leaves cold because the kitchen gets too warm first. The
+  bedroom orchestrates both: the furnace is its fast source, the radiator its base. While the
+  kitchen keeps the furnace from running, the radiator has to take over instead of waiting for a
+  furnace that does not come (#276).
+house:
+  rooms:
+    bedroom:
+      devices: [{entity_id: climate.bedroom_radiator, profile: generic_trv}]
+roommind:
+  rooms:
+    bedroom:
+      devices:
+        - {entity_id: climate.furnace, type: ac}
+        - {entity_id: climate.bedroom_radiator, type: trv, heating_system_type: radiator}
+      heat_source_orchestration: true
+expect-: true
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  - {metric: device.commands_per_hour, entity_id: climate.furnace, max: 15}
+  - {metric: comfort.in_band_pct, room: bedroom, min: 95}
+  - {metric: room.temp_max, room: kitchen, max: 24}

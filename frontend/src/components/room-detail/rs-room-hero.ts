@@ -6,6 +6,7 @@ import type {
   PresenceAwayAction,
   RoomConfig,
   RoomLiveData,
+  SharedDevice,
 } from "../../types";
 import {
   hintText,
@@ -53,6 +54,7 @@ export class RsRoomHero extends LitElement {
   @property({ type: Boolean }) public isOutdoor = false;
   /** Global and room switch together (the room's switch from the unsaved local state). */
   @property({ type: Boolean }) public climateControlActive = true;
+  @property({ attribute: false }) public sharedDevices: SharedDevice[] = [];
   @property({ type: String }) public controlMode: "mpc" | "bangbang" = "mpc";
   @property({ attribute: false }) public overrideInfo: EffectiveOverride = NO_OVERRIDE;
   @property({ attribute: false }) public outdoorTemp: number | null = null;
@@ -633,6 +635,7 @@ export class RsRoomHero extends LitElement {
       displayDelta: (d) => toDisplayDelta(d, this.hass),
       formatTemp: (c) => formatTempLocale(c, this.hass, 0, 1),
       unit: tempUnit(this.hass),
+      sharedDevices: this.sharedDevices,
     }).filter((h) => !(withTarget && inReason.has(h.id)));
     const boostHours = boostHoursLeft(live.boost_applied_at, live.n_observations);
     const chips: HeroChip[] = hints
@@ -649,14 +652,16 @@ export class RsRoomHero extends LitElement {
               ? localize("hero.uniform_mode_info", l)
               : h.id === "overheat_hold"
                 ? localize("hero.overheat_hold_info", l)
-                : h.id === "setback"
-                  ? localize("hero.setback_info", l)
-                  : h.id === "battery"
-                    ? localize("hero.battery_info", l)
-                    : h.id === "learning_paused" &&
-                        live.learning_paused_reason === "outdoor_unavailable"
-                      ? localize("hero.mpc_learning_paused.outdoor_unavailable", l)
-                      : undefined,
+                : h.id === "shared_device"
+                  ? localize("hero.shared_device_info", l)
+                  : h.id === "setback"
+                    ? localize("hero.setback_info", l)
+                    : h.id === "battery"
+                      ? localize("hero.battery_info", l)
+                      : h.id === "learning_paused" &&
+                          live.learning_paused_reason === "outdoor_unavailable"
+                        ? localize("hero.mpc_learning_paused.outdoor_unavailable", l)
+                        : undefined,
       }));
     // Compressor protection without a known end has no card hint; the hero names it anyway.
     if (

@@ -9,6 +9,9 @@ import "./rs-icon-button";
 /** Open dialogs, newest last: only the top one answers Esc (all listen on window). */
 const openDialogs: RsEditDialog[] = [];
 
+/** Esc belongs to an open dialog, wherever the focus is. */
+export const hasOpenDialog = () => openDialogs.length > 0;
+
 /**
  * The panel's modal dialog. Takes the focus on open (close button), keeps Tab inside and gives
  * the focus back to the opener when it closes or is removed. `sheet` turns it into a bottom
@@ -25,6 +28,8 @@ export class RsEditDialog extends LitElement {
   @property({ type: Boolean, reflect: true }) public sheet = false;
   /** Narrow box for short content such as a confirmation. */
   @property({ type: Boolean, reflect: true }) public compact = false;
+  /** Slot `footer` stays in view below the scrolling body (what "Done" would do). */
+  @property({ type: Boolean }) public hasFooter = false;
   /** Shown at the top of the body (role alert), so a failed save is seen inside the dialog. */
   @property({ type: String }) public error = "";
 
@@ -255,6 +260,12 @@ export class RsEditDialog extends LitElement {
         display: block;
       }
 
+      .dialog-footer {
+        flex: none;
+        padding: 12px 24px;
+        border-top: 1px solid var(--rs-border);
+      }
+
       .info-panel {
         margin-bottom: 16px;
         padding: 12px 14px;
@@ -349,6 +360,7 @@ export class RsEditDialog extends LitElement {
             }
             <slot></slot>
           </div>
+          ${this.hasFooter ? html`<div class="dialog-footer"><slot name="footer"></slot></div>` : nothing}
         </div>
         <span class="guard" tabindex="0" @focus=${() => this._wrap(true)}></span>
       </div>

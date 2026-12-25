@@ -11,6 +11,7 @@ import type {
   RoomLiveData,
   RoomMode,
   PresenceAwayAction,
+  SharedDevice,
 } from "../types";
 import { localize, type TranslationKey } from "./localize";
 import type { EffectiveOverride } from "./override";
@@ -19,6 +20,7 @@ import { VACATION_SENTINEL } from "./constants";
 import { serverNow } from "./server-clock";
 import { sameDayInZone } from "./analytics-time";
 import { formatTimeOfDay, type TimeLocale } from "./time-format";
+import { sharedDeviceHint } from "./shared-device";
 
 /**
  * Resolve the effective area_id for an entity.
@@ -171,6 +173,7 @@ export type RoomHintId =
   | "not_controlled"
   | "override"
   | "outdoor_pause"
+  | "shared_device"
   | "compressor"
   | "uniform_mode"
   | "setback"
@@ -206,6 +209,8 @@ export interface RoomHintContext {
   /** °C as display text without unit (°F installs). */
   formatTemp: (celsius: number) => string;
   unit: string;
+  /** Devices serving several rooms (`rooms/list`), with room names. */
+  sharedDevices?: SharedDevice[];
   now?: number;
 }
 
@@ -224,9 +229,9 @@ export function formatClock(unixS: number, locale: TimeLocale, now = Date.now())
 
 /**
  * Everything worth a hint for a room, most important first: mold risk, air quality, humidity,
- * device battery, window open, not controlled, override (with end), outdoor limit, compressor
- * protection, away / room empty, mold prevention, overheat protection (valves held open), price
- * shift, setback, pre-heat, learning, room fan on.
+ * device battery, window open, not controlled, override (with end), outdoor limit, shared device
+ * working for another room, compressor protection, away / room empty, mold prevention, overheat
+ * protection (valves held open), price shift, setback, pre-heat, learning, room fan on.
  * Rooms without control only get the measured ones (mold risk, air quality, humidity, battery).
  */
 export function roomHints(
@@ -302,6 +307,8 @@ export function roomHints(
   }
   const pause = outdoorPauseHint(live, ctx.formatTemp, ctx.unit);
   if (pause) hints.push(pause);
+  const shared = sharedDeviceHint(ctx.sharedDevices, config.area_id, live.mode);
+  if (shared) hints.push(shared);
   if (live.compressor_protection_reason === "uniform_mode") {
     hints.push({
       id: "uniform_mode",

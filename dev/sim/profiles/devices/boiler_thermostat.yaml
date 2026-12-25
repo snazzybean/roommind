@@ -1,0 +1,20 @@
+description: Room thermostat that switches a condensing boiler (Tado wireless sensor, Nest, OpenTherm); modulates by its own gap.
+model: boiler
+capabilities:
+  hvac_modes: ["off", "heat"]
+  min_temp: 5
+  max_temp: 25
+  target_temp_step: 0.1
+  unit: C
+params:
+  supply_control: thermostat
+  hysteresis_k: 0.2
+  modulation_band_k: 3.0         # full supply once the room is this far below the setpoint; 0 = on/off
+  supply_min_c: 30
+  supply_temp_c: 60
+  heating_curve: false            # no outdoor sensor: up to supply_temp_c in any weather
+  efficiency: 0.92               # at 50 °C water
+  efficiency_per_k: 0.003        # condensing: 0.97 at 35 °C, 0.89 at 60 °C
+  serves: all
+  warmup_s: 120
+quirks: []

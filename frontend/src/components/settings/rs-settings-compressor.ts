@@ -1,5 +1,7 @@
 /**
- * rs-settings-compressor – Compressor protection group management.
+ * rs-settings-compressor – what more than one room hangs on: devices that serve several rooms
+ * (#276, edited in the panel's own dialog) and groups behind the rooms' devices (boiler,
+ * outdoor unit; edited here).
  */
 import { html, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -8,9 +10,20 @@ import type {
   CompressorGroup,
   ConflictResolution,
   MasterOffMode,
+  RoomConfig,
+  SharedDevice,
 } from "../../types";
 import { localize, type TranslationKey } from "../../utils/localize";
 import { getSelectValue } from "../../utils/events";
+import { roomNameOf } from "../../utils/schedule-usage";
+import {
+  controlsClimate,
+  devicesOfSeveralRooms,
+  isOwnEntity,
+  sharedDeviceIcon,
+  sharedDeviceShort,
+  type EquipmentDevice,
+} from "../../utils/shared-device";
 import "../shared/rs-confirm-button";
 import "../shared/rs-icon-button";
 import "../shared/rs-edit-dialog";
@@ -47,6 +60,16 @@ export function compressorGroupProblem(
   return null;
 }
 
+export type MasterSetpointSource = "none" | "fixed" | "rooms";
+
+export function masterSetpointSource(group: CompressorGroup): MasterSetpointSource {
+  if (group.setpoint_source === "rooms") return "rooms";
+  return group.on_temperature != null ? "fixed" : "none";
+}
+
+export const compressorGroupLabel = (group: CompressorGroup, idx: number, language: string) =>
+  group.name || `${localize("compressor.group", language)} ${idx + 1}`;
+
 /** A main device gets a mode (climate) or is turned on and off (switch, input_boolean). */
 const MASTER_DOMAINS = ["climate", "switch", "input_boolean"];
 
@@ -55,6 +78,11 @@ export class RsSettingsCompressor extends RsSettingsBase {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ type: Array }) public compressorGroups: CompressorGroup[] = [];
 
+  @property({ attribute: false }) public rooms: Record<string, RoomConfig> = {};
+  @property({ attribute: false }) public sharedDevices: SharedDevice[] = [];
+
+  /** The dialog asking which of the two kinds is added. */
+  @state() private _choosing = false;
   /** Id of the group whose dialog is open. */
   @state() private _editId: string | null = null;
 
@@ -66,6 +94,10 @@ export class RsSettingsCompressor extends RsSettingsBase {
     css`
       .dialog-body {
         --rs-form-inline: var(--rs-space-6);
+      }
+      .choices rs-list-row {
+        margin-inline: calc(-1 * var(--rs-space-6));
+        --rs-list-row-padding: var(--rs-space-6);
       }
       .members {
         display: flex;
@@ -99,31 +131,109 @@ export class RsSettingsCompressor extends RsSettingsBase {
     const l = this.hass.language;
     const groups = this.compressorGroups;
     const editing = groups.findIndex((g) => g.id === this._editId);
+    const devices = devicesOfSeveralRooms(this.rooms, roomNameOf(this.rooms, this.hass.areas));
+    const any = groups.length + devices.length > 0;
     return html`
       ${
-        groups.length
+        any
           ? html`<div class="settings-section first">
+              ${devices.map((entry) => this._renderDeviceRow(entry))}
               ${groups.map((group, idx) => this._renderGroupRow(group, idx))}
             </div>`
           : nothing
       }
-      <div class="settings-section ${groups.length ? "" : "first"}">
+      <div class="settings-section ${any ? "" : "first"}">
         <rs-list-row
           clickable
           plain-icon
+          wrap
           variant="primary"
           icon="mdi:plus"
-          .heading=${localize("compressor.add_group", l)}
-          .secondary=${groups.length ? "" : localize("compressor.no_groups", l)}
-          @row-click=${this._addGroup}
+          .heading=${localize("shared.add", l)}
+          .secondary=${any ? "" : localize("shared.nothing_needed", l)}
+          @row-click=${() => (this._choosing = true)}
         ></rs-list-row>
       </div>
+      ${this._choosing ? this._renderChooser() : nothing}
       ${editing >= 0 ? this._renderDialog(groups[editing], editing) : nothing}
     `;
   }
 
+  /** A device several rooms have: how many, what it does right now, who is not counted. */
+  private _renderDeviceRow({ device, rooms }: EquipmentDevice) {
+    const l = this.hass.language;
+    const id = device.entity_id;
+    const live = this.sharedDevices.find((d) => d.entity_id === id);
+    const now = live && sharedDeviceShort(live);
+    const silent = rooms.filter((r) => !controlsClimate(this.rooms[r])).length;
+    const group = this.compressorGroups.findIndex((g) => g.master_entity === id);
+    const parts = [
+      localize("shared.rooms", l, { count: rooms.length }),
+      now ? localize(now.key, l, now.params) : "",
+      silent
+        ? localize(silent === 1 ? "shared.no_say_one" : "shared.no_say", l, { count: silent })
+        : "",
+      group >= 0
+        ? localize("shared.also_group", l, {
+            name: this._groupLabel(this.compressorGroups[group], group),
+          })
+        : "",
+    ];
+    const tone = now?.tone ?? "default";
+    return html`<rs-list-row
+      clickable
+      chevron
+      .icon=${sharedDeviceIcon(device, this.hass)}
+      .iconColor=${tone === "heat" ? "var(--rs-heat)" : tone === "cool" ? "var(--rs-cool)" : ""}
+      .heading=${(this.hass.states[id]?.attributes?.friendly_name as string) || id}
+      .secondary=${parts.filter(Boolean).join(" · ")}
+      @row-click=${() => this._ask("open-shared-device", { entityId: id })}
+    ></rs-list-row>`;
+  }
+
+  private _renderChooser() {
+    const l = this.hass.language;
+    const choose = (then: () => void) => () => {
+      this._choosing = false;
+      then();
+    };
+    return html`<rs-edit-dialog
+      open
+      compact
+      sheet
+      icon="mdi:plus"
+      .heading=${localize("shared.choose_title", l)}
+      @rs-dialog-closed=${() => (this._choosing = false)}
+    >
+      <div class="choices">
+        <rs-list-row
+          clickable
+          wrap
+          chevron
+          icon="mdi:home-group"
+          .heading=${localize("shared.choose_device", l)}
+          .secondary=${localize("shared.choose_device_hint", l)}
+          @row-click=${choose(() => this._ask("add-shared-device"))}
+        ></rs-list-row>
+        <rs-list-row
+          clickable
+          wrap
+          chevron
+          icon="mdi:water-boiler"
+          .heading=${localize("shared.choose_group", l)}
+          .secondary=${localize("shared.choose_group_hint", l)}
+          @row-click=${choose(() => this._addGroup())}
+        ></rs-list-row>
+      </div>
+    </rs-edit-dialog>`;
+  }
+
+  private _ask(name: string, detail?: unknown) {
+    this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }));
+  }
+
   private _groupLabel(group: CompressorGroup, idx: number): string {
-    return group.name || `${localize("compressor.group", this.hass.language)} ${idx + 1}`;
+    return compressorGroupLabel(group, idx, this.hass.language);
   }
 
   /** One group: name, its devices and main device at a glance; the dialog edits it. */
@@ -332,7 +442,6 @@ export class RsSettingsCompressor extends RsSettingsBase {
   private _renderMasterOptions(group: CompressorGroup, idx: number) {
     const l = this.hass.language;
     const thermostat = group.master_entity.startsWith("climate.");
-    const setpoints = group.on_temperature != null;
     return html`
       <div>
         ${numberRow({
@@ -398,54 +507,39 @@ export class RsSettingsCompressor extends RsSettingsBase {
               })
             : nothing
         }
-        ${
-          thermostat
-            ? html`
-                <rs-list-row
-                  switch
-                  wrap
-                  .heading=${localize("compressor.setpoints", l)}
-                  .checked=${setpoints}
-                  @toggle-changed=${(e: CustomEvent<boolean>) => this._setSetpoints(group, idx, e.detail)}
-                >
-                  <rs-info-icon
-                    slot="end"
-                    .text=${localize("compressor.setpoints_hint", l)}
-                  ></rs-info-icon>
-                </rs-list-row>
-                ${
-                  setpoints
-                    ? html`
-                        ${numberRow({
-                          hass: this.hass,
-                          kind: "temperature",
-                          label: localize("compressor.on_temperature", l),
-                          info: localize("compressor.on_temperature_hint", l),
-                          min: 5,
-                          max: 90,
-                          value: group.on_temperature ?? 60,
-                          onChange: (v) => this._updateGroup(idx, "on_temperature", v),
-                        })}
-                        ${numberRow({
-                          hass: this.hass,
-                          kind: "temperature",
-                          label: localize("compressor.off_temperature", l),
-                          info: localize("compressor.off_temperature_hint", l),
-                          min: 5,
-                          max: 90,
-                          value: group.off_temperature ?? 5,
-                          onChange: (v) => this._updateGroup(idx, "off_temperature", v),
-                        })}
-                      `
-                    : nothing
-                }
-              `
-            : nothing
-        }
       </div>
+      ${thermostat ? this._renderMasterSetpoint(group, idx) : nothing}
+    `;
+  }
+
+  /** What a thermostat as main device gets as setpoint: nothing, a fixed value or the rooms' need. */
+  private _renderMasterSetpoint(group: CompressorGroup, idx: number) {
+    const l = this.hass.language;
+    const source = masterSetpointSource(group);
+    const offTemperature = group.off_mode === "temperature" || group.off_temperature != null;
+    return html`
+      <rs-field
+        .label=${localize("compressor.setpoint_source", l)}
+        .info=${localize("compressor.setpoint_source_hint", l)}
+      >
+        <rs-segmented
+          wrap
+          .label=${localize("compressor.setpoint_source", l)}
+          .options=${(["none", "fixed", "rooms"] as const).map((value) => ({
+            value,
+            label: localize(`compressor.setpoint_source_${value}`, l),
+          }))}
+          .value=${source}
+          @value-changed=${(e: CustomEvent<{ value: string }>) => {
+            if (e.detail.value && e.detail.value !== source)
+              this._setSetpointSource(group, idx, e.detail.value as MasterSetpointSource);
+          }}
+        ></rs-segmented>
+      </rs-field>
       ${
-        thermostat && setpoints
-          ? html`<rs-field
+        source === "none"
+          ? nothing
+          : html`<rs-field
               .label=${localize("compressor.off_mode", l)}
               .info=${localize("compressor.off_mode_hint", l)}
             >
@@ -458,34 +552,102 @@ export class RsSettingsCompressor extends RsSettingsBase {
                 ]}
                 .value=${group.off_mode ?? "off"}
                 @value-changed=${(e: CustomEvent<{ value: string }>) => {
-                  if (e.detail.value)
-                    this._updateGroup(idx, "off_mode", e.detail.value as MasterOffMode);
+                  if (e.detail.value) this._setOffMode(group, idx, e.detail.value as MasterOffMode);
                 }}
               ></rs-segmented>
             </rs-field>`
+      }
+      ${
+        source === "fixed" || (source === "rooms" && offTemperature)
+          ? html`<div>
+              ${
+                source === "fixed"
+                  ? numberRow({
+                      hass: this.hass,
+                      kind: "temperature",
+                      label: localize("compressor.on_temperature", l),
+                      info: localize("compressor.on_temperature_hint", l),
+                      min: 5,
+                      max: 90,
+                      value: group.on_temperature ?? 60,
+                      onChange: (v) => this._updateGroup(idx, "on_temperature", v),
+                    })
+                  : nothing
+              }
+              ${numberRow({
+                hass: this.hass,
+                kind: "temperature",
+                label: localize("compressor.off_temperature", l),
+                info: localize("compressor.off_temperature_hint", l),
+                min: 5,
+                max: 90,
+                value: group.off_temperature ?? 5,
+                onChange: (v) => this._updateGroup(idx, "off_temperature", v),
+              })}
+            </div>`
           : nothing
       }
     `;
   }
 
-  /** Setpoints on: start from the thermostat's own setpoint and lowest value; off: mode only. */
-  private _setSetpoints(group: CompressorGroup, idx: number, on: boolean) {
+  private _replaceGroup(idx: number, group: CompressorGroup) {
     const updated = [...this.compressorGroups];
-    if (!on) {
-      updated[idx] = { ...group, on_temperature: null, off_temperature: null, off_mode: "off" };
-    } else {
-      const attrs = this.hass.states[group.master_entity]?.attributes ?? {};
-      const inRange = (v: unknown, fallback: number) => {
-        const c = typeof v === "number" ? toCelsius(v, this.hass) : NaN;
-        return c >= 5 && c <= 90 ? Math.round(c * 2) / 2 : fallback;
-      };
-      updated[idx] = {
-        ...group,
-        on_temperature: inRange(attrs.temperature, 60),
-        off_temperature: inRange(attrs.min_temp, 5),
-      };
-    }
+    updated[idx] = group;
     this._fireGroups(updated);
+  }
+
+  /** The thermostat's own value (°C), as a starting point for a fixed temperature. */
+  private _masterValue(group: CompressorGroup, attribute: string, fallback: number): number {
+    const v = this.hass.states[group.master_entity]?.attributes?.[attribute];
+    const c = typeof v === "number" ? toCelsius(v, this.hass) : NaN;
+    return c >= 5 && c <= 90 ? Math.round(c * 2) / 2 : fallback;
+  }
+
+  private _setSetpointSource(group: CompressorGroup, idx: number, source: MasterSetpointSource) {
+    const rest = { ...group };
+    delete rest.setpoint_source;
+    if (source === "none") {
+      this._replaceGroup(idx, {
+        ...rest,
+        on_temperature: null,
+        off_temperature: null,
+        off_mode: "off",
+      });
+    } else if (source === "fixed") {
+      const off = group.off_temperature ?? this._masterValue(group, "min_temp", 5);
+      const now = this._masterValue(group, "temperature", 60);
+      this._replaceGroup(idx, {
+        ...rest,
+        // A resting thermostat shows no value to heat with, one led by the rooms a passing one
+        on_temperature:
+          now > off && group.setpoint_source !== "rooms"
+            ? now
+            : Math.min(60, this._masterValue(group, "max_temp", 60)),
+        off_temperature: off,
+      });
+    } else {
+      this._replaceGroup(idx, {
+        ...rest,
+        setpoint_source: "rooms",
+        on_temperature: null,
+        off_temperature: group.off_mode === "temperature" ? (group.off_temperature ?? null) : null,
+      });
+    }
+  }
+
+  private _setOffMode(group: CompressorGroup, idx: number, mode: MasterOffMode) {
+    const fromRooms = masterSetpointSource(group) === "rooms";
+    this._replaceGroup(idx, {
+      ...group,
+      off_mode: mode,
+      // From the rooms, a setpoint for "off" only makes sense where the heat mode stays on
+      off_temperature:
+        mode === "temperature"
+          ? (group.off_temperature ?? this._masterValue(group, "min_temp", 5))
+          : fromRooms
+            ? null
+            : group.off_temperature,
+    });
   }
 
   private _renderMember(entityId: string, groupIdx: number) {
@@ -531,11 +693,7 @@ export class RsSettingsCompressor extends RsSettingsBase {
 
   private _memberFilter = (entity: { entity_id: string }): boolean => {
     const id = entity.entity_id;
-    const platform = this.hass.entities?.[id]?.platform;
-    if (
-      platform ? platform === "roommind" : id.substring(id.indexOf(".") + 1).startsWith("roommind_")
-    )
-      return false;
+    if (isOwnEntity(id, this.hass)) return false;
     for (const g of this.compressorGroups) {
       if (g.members.includes(id)) return false;
       if (g.master_entity === id) return false;
@@ -545,11 +703,7 @@ export class RsSettingsCompressor extends RsSettingsBase {
 
   private _masterFilter = (entity: { entity_id: string }): boolean => {
     const id = entity.entity_id;
-    const platform = this.hass.entities?.[id]?.platform;
-    if (
-      platform ? platform === "roommind" : id.substring(id.indexOf(".") + 1).startsWith("roommind_")
-    )
-      return false;
+    if (isOwnEntity(id, this.hass)) return false;
     for (const g of this.compressorGroups) {
       if (g.members.includes(id)) return false;
       if (g.master_entity === id) return false;

@@ -16,6 +16,7 @@ import type {
   RoomWithoutArea,
   PriceStatus,
   PresenceAwayAction,
+  SharedDevice,
 } from "../types";
 import { localize } from "../utils/localize";
 import { errorText } from "../utils/errors";
@@ -28,6 +29,8 @@ import { formatTempLocale, tempUnit } from "../utils/temperature";
 import { describePriceStatus } from "../utils/price-status";
 import { fanModeLabel, type FanModeOption } from "../utils/device-utils";
 import { formatTimeOfDay, timeLocale } from "../utils/time-format";
+import { devicesOfSeveralRooms } from "../utils/shared-device";
+import { roomNameOf } from "../utils/schedule-usage";
 import { tokens, alertStyles } from "../styles/tokens";
 import {
   SETTINGS_GROUPS,
@@ -44,7 +47,7 @@ import "./settings/rs-settings-control";
 import "./settings/rs-settings-presence";
 import "./settings/rs-settings-vacation";
 import "./settings/rs-settings-valve";
-import { compressorGroupProblem } from "./settings/rs-settings-compressor";
+import { compressorGroupLabel, compressorGroupProblem } from "./settings/rs-settings-compressor";
 import "./settings/rs-settings-coil-dry";
 import "./settings/rs-settings-mold";
 import "./settings/rs-settings-notifications";
@@ -193,6 +196,7 @@ const REFRESH_MS = 5000;
 export class RsSettings extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ attribute: false }) public rooms: Record<string, RoomConfig> = {};
+  @property({ attribute: false }) public sharedDevices: SharedDevice[] = [];
   @property({ attribute: false }) public roomsWithoutArea: RoomWithoutArea[] = [];
   @property({ attribute: false }) public priceStatus: PriceStatus | null = null;
   /** Requested category (from the URL); unknown or unavailable ones fall back. */
@@ -541,6 +545,8 @@ export class RsSettings extends LitElement {
       case "compressor":
         return html`<rs-settings-compressor
           .hass=${this.hass}
+          .rooms=${this.rooms}
+          .sharedDevices=${this.sharedDevices}
           .compressorGroups=${this._compressorGroups}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-compressor>`;
@@ -760,21 +766,15 @@ export class RsSettings extends LitElement {
             }
           : { text: off, on: false };
       case "compressor": {
-        const groups = this._compressorGroups.length;
-        if (!groups) return { text: localize("settings.summary.compressor_none", l) };
-        const devices = this._compressorGroups.reduce((n, g) => n + g.members.length, 0);
-        return {
-          text: [
-            localize(groups === 1 ? "settings.summary.groups_one" : "settings.summary.groups", l, {
-              count: count(groups),
-            }),
-            localize(
-              devices === 1 ? "settings.summary.devices_one" : "settings.summary.devices",
-              l,
-              { count: count(devices) },
-            ),
-          ].join(" · "),
-        };
+        const nameOf = roomNameOf(this.rooms, this.hass.areas);
+        const names = [
+          ...devicesOfSeveralRooms(this.rooms, nameOf).map(
+            ({ device: { entity_id: id } }) =>
+              (this.hass.states[id]?.attributes?.friendly_name as string) || id,
+          ),
+          ...this._compressorGroups.map((g, i) => compressorGroupLabel(g, i, l)),
+        ];
+        return { text: names.join(", ") || localize("settings.summary.not_set_up", l) };
       }
       case "coil_dry":
         return this._coilDryEnabled

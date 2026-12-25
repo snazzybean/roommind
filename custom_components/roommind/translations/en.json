@@ -48,36 +48,36 @@
   },
   "services": {
     "set_override": {
-      "name": "Set override",
-      "description": "Holds a temperature or preset on a RoomMind room with an end you choose. Without targets it holds the band in force, so it can also extend or shorten a running override.",
+      "name": "Set temporary temperature",
+      "description": "Sets a temperature or preset in a RoomMind room for as long as you choose. Without either it keeps the current targets, so it can also extend or shorten a temporary temperature that is already set.",
       "fields": {
         "preset": {
           "name": "Preset",
-          "description": "Comfort or eco targets of the room. Leave empty to set temperatures or hold what is in force."
+          "description": "Comfort or eco targets of the room. Leave empty to set temperatures or keep the current targets."
         },
         "temperature": {
           "name": "Temperature",
-          "description": "Target in Heat only or Cool only. In Auto it sets the heating side."
+          "description": "Target in Heat only or Cool only. In Auto it sets the heating target."
         },
         "target_temp_low": {
           "name": "Heat to",
-          "description": "Heating target of the band (Auto)."
+          "description": "Heating target in Auto."
         },
         "target_temp_high": {
           "name": "Cool above",
-          "description": "Cooling target of the band (Auto)."
+          "description": "Cooling target in Auto."
         },
         "duration": {
           "name": "Duration",
-          "description": "How long the override holds."
+          "description": "How long the temporary temperature applies."
         },
         "until": {
           "name": "Until",
-          "description": "When the override ends."
+          "description": "When the temporary temperature ends."
         },
         "until_next_change": {
           "name": "Until the next schedule change",
-          "description": "Hold until the active schedule changes next. Without a schedule it holds until changed, a schedule that cannot be read ends it after 6 hours."
+          "description": "Applies until the active schedule changes next. Without a schedule it applies until changed, a schedule that cannot be read ends it after 6 hours."
         }
       }
     }

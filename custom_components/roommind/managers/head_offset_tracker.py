@@ -32,6 +32,11 @@ _STATE_OF_ACTION = {"heating": "heat", "preheating": "heat", "cooling": "cool", 
 _STATES = ("heat", "cool", "idle")
 
 
+def shared_offset_key(entity_id: str, area_id: str) -> str:
+    """Where the offset of a device serving several rooms (#276) from one of them is kept."""
+    return f"{entity_id}@{area_id}"
+
+
 class HeadOffsetTracker:
     """Per-AC EMA of the device sensor's offset from the room sensor, for heating, cooling and idle."""
 
@@ -88,6 +93,10 @@ class HeadOffsetTracker:
             self._applied[key] = applied
         return applied
 
+    def for_room(self, area_id: str) -> RoomHeadOffsets:
+        """The offsets of shared devices from the sensor of this room."""
+        return RoomHeadOffsets(self, area_id)
+
     def prune(self, known_eids: set[str]) -> None:
         """Drop offsets of devices that are no longer configured anywhere."""
         stale = [eid for eid in self._offsets if eid not in known_eids]
@@ -120,3 +129,14 @@ class HeadOffsetTracker:
                     continue
                 if abs(offset) <= HEAD_OFFSET_MAX_K:
                     self._offsets.setdefault(eid, {})[state] = [offset, n]
+
+
+class RoomHeadOffsets:
+    """What a shared device's setpoint needs to be meant in the frame of the room that leads it."""
+
+    def __init__(self, tracker: HeadOffsetTracker, area_id: str) -> None:
+        self._tracker = tracker
+        self._area_id = area_id
+
+    def offset(self, entity_id: str, intent: str) -> float:
+        return self._tracker.offset(shared_offset_key(entity_id, self._area_id), intent)

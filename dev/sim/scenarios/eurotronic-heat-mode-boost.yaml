@@ -1,0 +1,74 @@
+name: eurotronic-heat-mode-boost
+description: >
+  Two rooms with Eurotronic Spirit Zigbee valves (SPZB0001 through deCONZ). "heat" is the
+  device's boost: the valve opens fully, after 16 min or with the next setpoint the device is back
+  in "auto". RoomMind switched it to "heat" again within seconds, all night (#687). In "auto"
+  the proportional setpoint of 34 (reported max_temp 35) was dropped, the device takes 30 at
+  most, and the room did not heat from a low setpoint (#688).
+tags: [trv, mpc, device-quirk]
+refs: [687, 688]
+start: 2026-01-12T00:00
+duration: 3d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: temperate}
+house:
+  building: bestand_teilsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    wohnzimmer:
+      name: Wohnzimmer
+      floor_area_m2: 24
+      exterior_wall_m2: 14
+      initial: {temperature: 18.0}
+      windows: [{orientation: S, area_m2: 3.0}]
+      devices:
+        - {entity_id: climate.wohnzimmer_ventil, profile: eurotronic_spzb0001}
+      sensors:
+        temperature: {entity_id: sensor.wohnzimmer_temp}
+    buero:
+      name: Büro
+      floor_area_m2: 12
+      exterior_wall_m2: 9
+      initial: {temperature: 18.0}
+      windows: [{orientation: E, area_m2: 1.5}]
+      devices:
+        - {entity_id: climate.buero_ventil, profile: eurotronic_spzb0001}
+      sensors:
+        temperature: {entity_id: sensor.buero_temp}
+helpers:
+  schedule:
+    plan: {weekdays: ["06:30-22:00"], weekend: ["07:30-22:00"]}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+    weather_entity: weather.simhome
+    control_mode: mpc
+  rooms:
+    wohnzimmer:
+      devices: [{entity_id: climate.wohnzimmer_ventil, type: trv, heating_system_type: radiator, idle_action: "off"}]
+      temperature_sensor: sensor.wohnzimmer_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan}]
+      comfort_temp: 21.0
+      eco_temp: 17.0
+    buero:
+      devices: [{entity_id: climate.buero_ventil, type: trv, heating_system_type: radiator, idle_action: setback, setpoint_mode: direct}]
+      temperature_sensor: sensor.buero_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan}]
+      comfort_temp: 18.0
+      eco_temp: 15.0
+      preheat_enabled: false
+      follow_device_setpoint: true
+timeline:
+  - {at: "+1d14h", do: device.manual, entity_id: climate.buero_ventil, hvac_mode: heat, temperature: 30}
+expect:
+  - {invariant: no_rejected_commands}
+  # v2.2.1: 15 / 128 commands/h, living room 44 h at 30 °C; with "heat" hidden by hand it cooled down to 9.7 °C
+  - {metric: device.commands_per_hour, entity_id: climate.wohnzimmer_ventil, max: 4}
+  - {metric: device.commands_per_hour, entity_id: climate.buero_ventil, max: 1}
+  - {metric: device.redundant_commands, entity_id: climate.wohnzimmer_ventil, max: 0, label: no setpoint the valve drops}
+  - {metric: comfort.in_band_pct, room: wohnzimmer, min: 70}
+  - {check: "dev('climate.wohnzimmer_ventil').mode != 'heat' and dev('climate.buero_ventil').mode != 'heat'", at: "+1d08h", label: no boost while heating up}
+  - {check: "dev('climate.buero_ventil').mode == 'auto' and dev('climate.buero_ventil').target == 15", at: "+1d23h", label: setback held in auto at night}
+  - {check: "room.buero.override_active == false and room.buero.heat_target == 18.0", at: "+1d14h05m", label: a boost started on the valve is no new room target}

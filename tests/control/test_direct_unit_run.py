@@ -183,3 +183,17 @@ def test_bangbang_keeps_a_direct_units_own_heating_run(action, expected):
     room = _room("heat_only", ["climate.ac1"], direct={"climate.ac1"})
     ctrl = _controller(room, MODE_HEATING, {"climate.ac1": _state(action, state="heat")}, outdoor_temp=5.0)
     assert ctrl._evaluate_bangbang(21.4, TargetTemps(heat=21.0, cool=None)) == expected
+
+
+def test_a_split_that_only_cools_leaves_the_direct_furnace_its_own_run():
+    room = _room("auto", ["climate.ac1", "climate.split"], direct={"climate.ac1"})
+    room["devices"][1]["cool_only"] = True
+    states = {"climate.ac1": _state("heating", state="heat"), "climate.split": _state("off", state="off")}
+    targets = TargetTemps(heat=21.0, cool=24.0)
+    ctrl = _controller(room, MODE_HEATING, states, outdoor_temp=5.0)
+    assert ctrl._evaluate_mpc(21.0, targets)[0] == MODE_HEATING
+    # Only the furnace's own run counts, and cooling takes both units
+    states["climate.ac1"], states["climate.split"] = _state("idle", state="heat"), _state("heating", state="heat")
+    assert ctrl._evaluate_mpc(21.0, targets) == (MODE_IDLE, 0.0)
+    states["climate.split"] = _state("cooling")
+    assert _controller(room, MODE_COOLING, states)._evaluate_mpc(24.0, targets) == (MODE_IDLE, 0.0)

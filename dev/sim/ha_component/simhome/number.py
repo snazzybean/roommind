@@ -31,7 +31,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
 
 def valve_device_info(dev: SimDevice) -> DeviceInfo:
     """One device for the TRV and its degree numbers or battery, as Zigbee2MQTT creates it (the panel looks there)."""
-    return DeviceInfo(identifiers={(DOMAIN, dev.entity_id)}, name=dev.spec.name, model=dev.spec.model)
+    return DeviceInfo(
+        identifiers={(DOMAIN, dev.entity_id)},
+        name=dev.spec.name,
+        model=dev.spec.capabilities.get("device_model", dev.spec.model),
+    )
 
 
 class SimValveNumber(SimEntity, NumberEntity):

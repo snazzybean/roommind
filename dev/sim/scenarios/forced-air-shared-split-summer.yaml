@@ -1,0 +1,27 @@
+name: forced-air-shared-split-summer
+extends: forced-air-shared-split-winter
+description: >
+  The same house in summer; the furnace can only heat. The split cools its bedroom, the furnace
+  gets no command.
+start: 2026-07-10T00:00
+weather: {profile: hot-summer}
+house:
+  rooms:
+    kitchen:
+      initial: {temperature: 24}
+      devices:
+        - entity_id: climate.furnace
+          profile: ecobee
+          heat_capacity_w: 6000
+          defrost_interval_s: 0
+          heat_output_tau_s: 120
+          serves_rooms: {living: 0.4, bedroom: 0.3}
+          capabilities: {hvac_modes: ["off", heat], range_setpoint: false}
+    living: {initial: {temperature: 24}}
+    bedroom: {initial: {temperature: 24}}
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  - {metric: device.active_h, entity_id: climate.furnace, max: 0, label: the furnace stays off}
+  - {metric: device.active_h, entity_id: climate.bedroom_split, min: 2, label: the split cools}
+  - {metric: comfort.in_band_pct, room: bedroom, min: 95}

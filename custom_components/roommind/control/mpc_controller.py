@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import partial
@@ -74,6 +74,7 @@ from ..utils.device_utils import (
     ValveEntities,
     get_ac_eids,
     get_all_entity_ids,
+    get_cool_only_eids,
     get_device_by_eid,
     get_direct_setpoint_eids,
     get_idle_action,
@@ -103,7 +104,7 @@ from .thermal_model import RoomModelManager
 
 if TYPE_CHECKING:
     from ..managers.device_setpoint_tracker import DeviceSetpointTracker
-    from ..managers.head_offset_tracker import HeadOffsetTracker
+    from ..managers.head_offset_tracker import HeadOffsetTracker, RoomHeadOffsets
     from ..managers.heat_source_orchestrator import HeatSourcePlan
     from ..managers.solar_sensor_manager import RoomSolar
 
@@ -644,7 +645,7 @@ async def async_turn_off_climate(
 
     Some TRVs (e.g. Shelly) only support hvac_modes: ["heat"] with no "off".
     For these devices, setting the temperature to min_temp effectively closes
-    the valve.  For cooling-only devices without "off", max_temp is used.
+    the valve.  While the device cools, max_temp is used, a range opens to both limits.
     """
     state = hass.states.get(entity_id)
     hvac_modes: list[str] = (state.attributes.get("hvac_modes") or []) if state else []
@@ -707,7 +708,8 @@ async def async_turn_off_climate(
 
     # Fallback: device does not support "off" → set to min_temp / max_temp
     assert state is not None  # guaranteed: hvac_modes non-empty implies state exists
-    is_cooling = "cool" in hvac_modes or "heat_cool" in hvac_modes
+    # The side it sits in counts: max_temp would heat one that can cool but is in heat
+    is_cooling = state.state != "heat" and ("cool" in hvac_modes or "heat_cool" in hvac_modes)
     fallback_temp = state.attributes.get("max_temp") if is_cooling else state.attributes.get("min_temp")
 
     if fallback_temp is None:
@@ -736,10 +738,18 @@ async def async_turn_off_climate(
     # Redundancy: skip if already at fallback temp
     is_range = state.attributes.get("target_temp_low") is not None
     if is_range:
-        cur_check = (
-            state.attributes.get("target_temp_low") if not is_cooling else state.attributes.get("target_temp_high")
-        )
-        if cur_check is not None and round(cur_check, 1) == round(fallback_temp, 1):
+        low, high = fallback_temp, fallback_temp
+        min_temp = state.attributes.get("min_temp")
+        if is_cooling and "heat_cool" in hvac_modes and min_temp is not None:
+            # Both ends at max_temp would heat
+            low = min_temp
+        cur_low, cur_high = state.attributes.get("target_temp_low"), state.attributes.get("target_temp_high")
+        cur_check = cur_high if is_cooling else cur_low
+        if (
+            cur_check is not None
+            and round(cur_check, 1) == round(fallback_temp, 1)
+            and (low == high or (cur_low is not None and round(cur_low, 1) == round(low, 1)))
+        ):
             return
         if cur_check is None and _should_use_cache(state):
             cached = _last_commands.get(entity_id)
@@ -749,11 +759,11 @@ async def async_turn_off_climate(
                 if (
                     c_low is not None
                     and c_high is not None
-                    and round(c_low, 1) == round(fallback_temp, 1)
-                    and round(c_high, 1) == round(fallback_temp, 1)
+                    and round(c_low, 1) == round(low, 1)
+                    and round(c_high, 1) == round(high, 1)
                 ):
                     return
-        svc_data: dict = {"entity_id": entity_id, "target_temp_low": fallback_temp, "target_temp_high": fallback_temp}
+        svc_data: dict = {"entity_id": entity_id, "target_temp_low": low, "target_temp_high": high}
     else:
         current_temp_setting = state.attributes.get("temperature")
         if current_temp_setting is not None and round(current_temp_setting, 1) == round(fallback_temp, 1):
@@ -790,6 +800,15 @@ async def async_turn_off_climate(
         )
 
 
+@dataclass(frozen=True)
+class ResumedMode:
+    """The mode a setback device goes back to after its coil dried (#685)."""
+
+    mode: str
+    # Sends it, once; only called when the setback holds and does not end in off
+    send: Callable[[], Awaitable[None]]
+
+
 async def async_idle_device(
     hass: HomeAssistant,
     entity_id: str,
@@ -803,6 +822,7 @@ async def async_idle_device(
     head_offset: float = 0.0,
     window_open: bool = False,
     room_running: bool = False,
+    resumed: ResumedMode | None = None,
 ) -> bool:
     """Idle a climate device per its configured idle_action.
 
@@ -828,6 +848,9 @@ async def async_idle_device(
     plan expects no run of for ``SETBACK_RELEASE_BLOCKS`` (#255) and those its
     uniform-mode compressor group rules out (#533). A setback device in one of them,
     and a fan_only device when ``"fan_only"`` is listed, is turned off instead.
+
+    ``resumed``: the mode a setback device goes back to after its coil dried; it counts
+    until the device reports it, else its fan_only would end in off (#685).
 
     ``head_offset`` is the learned offset of an AC's own sensor from the room
     while it is stopped. It moves the setback into the device's frame, so a unit
@@ -860,6 +883,10 @@ async def async_idle_device(
         state = hass.states.get(entity_id)
         if state is None:
             return False
+        if state.state == "cool":
+            # min_temp is the hardest cooling demand here, and no battery valve cools
+            await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+            return False
         effective_setpoint = _resolve_idle_setpoint(
             state,
             fallback_temp,
@@ -873,7 +900,7 @@ async def async_idle_device(
     # --- SETBACK branch ---
     if idle_action == IDLE_ACTION_SETBACK:
         state = hass.states.get(entity_id)
-        current_hvac = state.state if state else None
+        current_hvac = (resumed.mode if resumed else state.state) if state else None
         device = get_device_by_eid(devices, entity_id)
         is_trv = device is not None and device.get("type") == DEVICE_TYPE_TRV
         # A TRV has only the heat side; its auto often runs the head's own program
@@ -883,9 +910,10 @@ async def async_idle_device(
             and "heat" in (state.attributes.get("hvac_modes") or [] if state else [])
         )
         side_hvac = "heat" if set_mode else current_hvac
-        if set_mode and heat_mode_is_boost(hass, entity_id):
-            # Its "auto" is manual heating on the setpoint, its "heat" a boost (#562)
-            set_mode = False
+        if is_trv and current_hvac == "auto" and heat_mode_is_boost(hass, entity_id):
+            # Its "auto" is manual heating on the setpoint, its "heat" a boost (#562), which the user may have
+            # hidden with customize (#687)
+            side_hvac, set_mode = "heat", False
 
         if side_hvac in release_setback:
             _LOGGER.debug(
@@ -988,6 +1016,8 @@ async def async_idle_device(
                 )
                 await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
                 return False
+            if resumed is not None:
+                await resumed.send()
             if action == SETBACK_WAIT:
                 return setback_limits.waiting_ok(entity_id)
             if action != SETBACK_SEND:
@@ -1001,6 +1031,8 @@ async def async_idle_device(
                     await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
                     return False
                 ha_t = max(ha_t, learned) if side == "heat" else min(ha_t, learned)
+            if resumed is not None:
+                await resumed.send()
             last = _last_commands.get(entity_id)
             last_at = _sent_at.get((entity_id, "set_temperature"))
             tried = last is not None and last.get("service") == "set_temperature" and last.get("temperature") == ha_t
@@ -1275,11 +1307,10 @@ def boost_cap_ha(hass: HomeAssistant, state: Any) -> float | None:
     whole degrees gets a whole-degree ceiling, so what it reads back equals what was sent;
     devices showing tenths keep the 0.5 K margin. The device_setpoint display uses the same cap (#507).
     """
-    raw_max = state.attributes.get("max_temp") if state else None
-    if raw_max is None:
+    max_t = device_max_ha(hass, state)
+    if max_t is None:
         return None
     try:
-        max_t = float(raw_max)
         step = float(state.attributes.get("target_temp_step") or 0.0)
     except (TypeError, ValueError):
         return None
@@ -1309,12 +1340,9 @@ def below_max_temp(hass: HomeAssistant, state: Any, data: dict[str, Any]) -> dic
     A device switched on from off can also report a lower max_temp than the one its setpoint
     was planned against (HomeKit shows HA's default 35 °C while off).
     """
-    try:
-        dev_max = float(state.attributes["max_temp"])
-    except (KeyError, TypeError, ValueError):
-        return data
+    dev_max = device_max_ha(hass, state)
     cap = boost_cap_ha(hass, state)
-    if cap is None:
+    if dev_max is None or cap is None:
         return data
     for key in ("temperature", "target_temp_low", "target_temp_high"):
         value = data.get(key)
@@ -1330,17 +1358,64 @@ def below_max_temp(hass: HomeAssistant, state: Any, data: dict[str, Any]) -> dic
 # Integrations whose HVAC mode "heat" is a boost to the maximum, not plain heating; their
 # devices heat on a bare setpoint (#562)
 HEAT_MODE_BOOST_PLATFORMS = frozenset({"netatmo"})
+# Eurotronic Spirit Zigbee, Comet Zigbee and Comet Zero: "heat" is the boost flag, "auto" plain
+# heating (deCONZ, Zigbee2MQTT). ZHA offers them without "auto", its "heat" is plain (#687)
+HEAT_MODE_BOOST_MODELS = frozenset({"SPZB0001", "COZB0001", "CoZB_dha"})
+# deCONZ knows no limits of its own and shows HA's default 35 for a Spirit (takes 30) and a Comet
+# (28, same model id); both keep their old setpoint when sent more (#688)
+UNKNOWN_MAX_ABOVE = 30.0
+MODEL_MAX_TEMP = {"SPZB0001": 28.0}
 
 
-def heat_mode_is_boost(hass: HomeAssistant, entity_id: str) -> bool:
-    """Whether switching *entity_id* to "heat" would boost it instead (Netatmo, #562)."""
+def _registry_entry(hass: HomeAssistant, entity_id: str) -> Any | None:
     from homeassistant.helpers import entity_registry as er
 
     try:
-        entry = er.async_get(hass).async_get(entity_id)
+        return er.async_get(hass).async_get(entity_id)
     except (KeyError, AttributeError, TypeError):
+        return None
+
+
+def _device_model(hass: HomeAssistant, entity_id: str) -> str | None:
+    """Model id of the device *entity_id* belongs to; Zigbee2MQTT has it in ``model_id``, others in ``model``."""
+    from homeassistant.helpers import device_registry as dr
+
+    entry = _registry_entry(hass, entity_id)
+    device_id = getattr(entry, "device_id", None)
+    if not device_id:
+        return None
+    try:
+        device = dr.async_get(hass).async_get(device_id)
+    except (KeyError, AttributeError, TypeError):
+        return None
+    return (device.model_id or device.model) if device is not None else None
+
+
+def device_max_ha(hass: HomeAssistant, state: Any) -> float | None:
+    """The device's max_temp in HA units, lowered to what its model takes (#688); None without one."""
+    try:
+        reported = float(state.attributes["max_temp"])
+    except (KeyError, AttributeError, TypeError, ValueError):
+        return None
+    if reported <= celsius_to_ha_temp(hass, UNKNOWN_MAX_ABOVE):
+        return reported
+    limit = MODEL_MAX_TEMP.get(_device_model(hass, state.entity_id) or "")
+    return reported if limit is None else celsius_to_ha_temp(hass, limit)
+
+
+def _boosts_on_heat_by_model(hass: HomeAssistant, entity_id: str) -> bool:
+    if _device_model(hass, entity_id) not in HEAT_MODE_BOOST_MODELS:
         return False
-    return entry is not None and entry.platform in HEAT_MODE_BOOST_PLATFORMS
+    state = hass.states.get(entity_id)
+    return state is not None and "auto" in (state.attributes.get("hvac_modes") or [])
+
+
+def heat_mode_is_boost(hass: HomeAssistant, entity_id: str) -> bool:
+    """Whether switching *entity_id* to "heat" would boost it instead (Netatmo #562, Eurotronic #687)."""
+    entry = _registry_entry(hass, entity_id)
+    if entry is None:
+        return False
+    return entry.platform in HEAT_MODE_BOOST_PLATFORMS or _boosts_on_heat_by_model(hass, entity_id)
 
 
 def without_boost_heat_mode(hass: HomeAssistant, service: str, data: dict) -> dict | None:
@@ -1349,10 +1424,14 @@ def without_boost_heat_mode(hass: HomeAssistant, service: str, data: dict) -> di
     Netatmo maps "heat" to its boost preset (valves 30 °C, thermostats max) and a setpoint to
     its manual mode, which it reports as "auto": switching to "heat" every run started a
     boost/manual loop (#562). A setpoint alone switches such a device to manual heating.
+    A Eurotronic valve gets "auto" instead, its plain heating: no integration switches it on
+    with a setpoint alone (#687).
     """
     eid = data.get("entity_id")
     if not eid or data.get("hvac_mode") != "heat" or not heat_mode_is_boost(hass, eid):
         return data
+    if _boosts_on_heat_by_model(hass, eid):
+        return {**data, "hvac_mode": "auto"}
     if service == "set_hvac_mode":
         return None
     return {k: v for k, v in data.items() if k != "hvac_mode"}
@@ -1433,8 +1512,16 @@ MIN_ACTIVE_UPDATES = 20  # ~1 h of heating or cooling data
 _SETBACK_RELEASE_ALL = frozenset(("heat", "cool"))
 
 
+def acs_not_heating(room_config: dict, *, outdoor_heating_max: float) -> frozenset[str]:
+    """The room's ACs that never heat: those set to cool only, all where the thermostats heat alone."""
+    devices = room_config.get("devices", [])
+    if ac_heating_excluded(room_config, outdoor_heating_max=outdoor_heating_max):
+        return frozenset(get_ac_eids(devices))
+    return get_cool_only_eids(devices)
+
+
 def ac_heating_excluded(room_config: dict, *, outdoor_heating_max: float) -> bool:
-    """The room's ACs never heat, its thermostats heat alone.
+    """None of the room's ACs heats, its thermostats heat alone.
 
     Heat only with thermostats (#476): a room with ACs only keeps heating with its heat
     pumps, and heat source orchestration is the explicit choice to heat with the AC as
@@ -1452,9 +1539,10 @@ def ac_heating_excluded(room_config: dict, *, outdoor_heating_max: float) -> boo
 
 def check_acs_can_heat(hass: HomeAssistant, room_config: dict, *, outdoor_heating_max: float) -> bool:
     """Check if any AC entity in the room supports heating and may heat."""
-    if ac_heating_excluded(room_config, outdoor_heating_max=outdoor_heating_max):
-        return False
+    not_heating = acs_not_heating(room_config, outdoor_heating_max=outdoor_heating_max)
     for eid in get_ac_eids(room_config.get("devices", [])):
+        if eid in not_heating:
+            continue
         state = hass.states.get(eid)
         if state is None:
             continue
@@ -1827,11 +1915,7 @@ def infer_running_mode(
     heating = cooling = False
     # An AC sitting heating out may still run from an older release; that is no run of this
     # room. Where it still cools (an AC barred from heating in an auto room), its cooling counts.
-    sitting_out = (
-        set(get_ac_eids(room_config.get("devices", [])))
-        if ac_heating_excluded(room_config, outdoor_heating_max=outdoor_heating_max)
-        else set()
-    )
+    sitting_out = acs_not_heating(room_config, outdoor_heating_max=outdoor_heating_max)
     cools = room_config.get("climate_mode") != CLIMATE_MODE_HEAT_ONLY
     for eid in get_all_entity_ids(room_config.get("devices", [])):
         if eid in sitting_out and not cools:
@@ -1937,7 +2021,7 @@ class MPCController:
         q_occupancy: float = 0.0,
         q_rebound: float | None = None,
         previous_heat_sources: str = "none",
-        head_offsets: HeadOffsetTracker | None = None,
+        head_offsets: HeadOffsetTracker | RoomHeadOffsets | None = None,
         price_level: str | None = None,
         planning_temp: float | None = None,
         device_setpoints: DeviceSetpointTracker | None = None,
@@ -2015,6 +2099,9 @@ class MPCController:
         self._planned = False
         # Devices the idle branch of async_apply holds at their setback target (#509)
         self.setback_eids: list[str] = []
+        # A device serving several rooms (#276): lowest heating / highest cooling setpoint (°C) that
+        # keeps its thermostat running although its own room is satisfied, see run_shared()
+        self._setpoint_bound: float | None = None
         # Per device, the hvac modes its uniform-mode compressor group rules out (#533, set by async_apply)
         self._conflicting_modes: dict[str, frozenset[str]] = {}
 
@@ -2041,6 +2128,14 @@ class MPCController:
             self.has_external_sensor,
         )
         self._ac_boost_delta = ac_boost_delta(cw)
+
+    def run_shared(self, plans: Iterable[MPCController], setpoint_bound: float | None) -> None:
+        """Drive one device for several rooms (#276): what their plans agree on, and the run's setpoint bound."""
+        plans = list(plans)
+        self._setpoint_bound = setpoint_bound
+        self._planned = bool(plans) and all(p._planned for p in plans)
+        if plans:
+            self._setback_release = frozenset.intersection(*(p._setback_release for p in plans))
 
     async def async_evaluate(
         self,
@@ -2157,11 +2252,14 @@ class MPCController:
         past the target and stops on its own once through it. The min run, counted from
         RoomMind's start, ran out while the unit still idled, so the run was cut at the
         target a few minutes in and the starts doubled against the unit alone. Only when
-        every AC is direct, no TRV heats along on its boost, never into the target of the
+        every AC in the run is direct, no TRV heats along on its boost, never into the target of the
         other side and at most ``DIRECT_RUN_STOP_K`` past the target: a unit reading warm (or
         reporting its mode as action) would otherwise cool on to the hard ceiling.
         """
-        if self.previous_mode != mode or not self.acs or not self._direct_eids.issuperset(self.acs):
+        acs = set(self.acs)
+        if mode == MODE_HEATING:
+            acs -= acs_not_heating(self.room_config, outdoor_heating_max=self.outdoor_heating_max)
+        if self.previous_mode != mode or not acs or not self._direct_eids.issuperset(acs):
             return False
         # Only an auto room has a target on the other side (cool_only mirrors heat onto cool)
         both_sides = self.climate_mode == "auto"
@@ -2182,7 +2280,7 @@ class MPCController:
             ):
                 return False
             running = ("cooling",)
-        for eid in self.acs:
+        for eid in acs:
             state = self.hass.states.get(eid)
             if (
                 state is not None
@@ -2643,7 +2741,7 @@ class MPCController:
             return MODE_HEATING
         if can_heat:
             return MODE_HEATING
-        if can_cool:
+        if can_cool and targets.cool is not None:
             return MODE_COOLING
         return MODE_IDLE
 
@@ -2806,9 +2904,13 @@ class MPCController:
         compressor_group_modes: dict[str, str] | None = None,
         force_off: bool = False,
         window_open: bool = False,
+        shared_eids: frozenset[str] = frozenset(),
+        resumed: dict[str, ResumedMode] | None = None,
         valves_held_open: set[str] | None = None,
     ) -> None:
         """Apply the determined mode with proportional valve control.
+
+        ``shared_eids`` also serve other rooms (#276): the room gets no command and no hold state of theirs.
 
         ``window_open``: the room idles for an open window, a setback device goes to its limit.
         ``valves_held_open`` are TRVs whose valves stay fully open although the room does not
@@ -2824,6 +2926,7 @@ class MPCController:
         ends in off, else the unit keeps the whole group from switching (#533).
         ``compressor_group_modes`` gives a Managed auto room's units the group's mode
         instead of heat_cool (#533).
+        ``resumed``: setback units going back to their mode after coil drying (#685).
         """
         _forced_on = compressor_forced_on or set()
         _forced_off = compressor_forced_off or set()
@@ -2846,7 +2949,7 @@ class MPCController:
         _group_modes = compressor_group_modes or {}
         self.setback_eids = []
         for eid in self.thermostats + self.acs:
-            if eid not in _forced_on:
+            if eid not in _forced_on and eid not in shared_eids:
                 _overshoot_sent.discard(eid)
                 _hold_modulated.discard(eid)
 
@@ -2874,17 +2977,17 @@ class MPCController:
 
         can_heat, can_cool = self._get_can_heat_cool()
 
-        _exclude = exclude_eids or set()
+        _exclude = (exclude_eids or set()) | shared_eids
         thermostats = [e for e in self.thermostats if e not in _exclude]
         # ACs were previously never filtered because exclude_eids only ever
         # carried TRVs (valve protection is TRV-only).  Coil dry excludes ACs.
         acs = [e for e in self.acs if e not in _exclude]
         # ACs barred from heating sit heating runs out; in idle their setback ends in off only
         # where they never cool (heat only), a cooling setback of an auto room stays
-        no_heat = (
-            set(acs) if ac_heating_excluded(self.room_config, outdoor_heating_max=self.outdoor_heating_max) else set()
+        no_heat = acs_not_heating(self.room_config, outdoor_heating_max=self.outdoor_heating_max) & set(acs)
+        sitting_out: frozenset[str] = (
+            no_heat if mode == MODE_HEATING or self.climate_mode == CLIMATE_MODE_HEAT_ONLY else frozenset()
         )
-        sitting_out = no_heat if mode == MODE_HEATING or self.climate_mode == CLIMATE_MODE_HEAT_ONLY else set()
 
         if not self.has_external_sensor:
             for eid in thermostats:
@@ -2963,6 +3066,20 @@ class MPCController:
                 if _group_mode == "off":
                     # Its group turns to the other way: no direct reversal (#533)
                     await self._call("set_hvac_mode", {"entity_id": eid, "hvac_mode": "off"})
+                    continue
+                if eid in no_heat:
+                    # Cools on its own; heat_cool, auto or its group's heating would make it heat
+                    if _group_mode != "heat" and can_cool and ha_cool_target is not None and "cool" in ac_modes:
+                        await self._call("set_hvac_mode", {"entity_id": eid, "hvac_mode": "cool"})
+                        await self._call(
+                            "set_temperature",
+                            {"entity_id": eid, "temperature": ha_cool_target, "hvac_mode": "cool"},
+                            temp_intent="cool",
+                        )
+                    elif eid in _forced_on:
+                        await self._async_hold_retarget(eid, targets, current_temp)
+                    else:
+                        await self._async_sit_out(eid, targets)
                     continue
                 _group_target = ha_heat_target if _group_mode == "heat" else ha_cool_target
                 if _group_mode in ac_modes and _group_target is not None:
@@ -3047,6 +3164,12 @@ class MPCController:
             return
 
         if mode == MODE_HEATING and heat_source_plan is not None:
+            for eid in sorted(sitting_out):
+                # Not in the plan, which knows heat sources only
+                if eid in _forced_on:
+                    await self._async_hold_retarget(eid, targets, current_temp)
+                else:
+                    await self._async_sit_out(eid, targets)
             # Orchestrated heating: route power to specific devices per plan
             for cmd in heat_source_plan.commands:
                 if cmd.entity_id in _exclude:
@@ -3294,7 +3417,9 @@ class MPCController:
                     continue
                 direct_t = self._direct_setpoint_ha(eid, direct_target)
                 t = max(ac_cool_target, effective_target - self._ac_boost_for(eid))
-                ha_t = direct_t if direct_t is not None else self._cooling_setpoint_ha(eid, t)
+                ha_t = self._past_bound(
+                    eid, direct_t if direct_t is not None else self._cooling_setpoint_ha(eid, t), heating=False
+                )
                 await self._call("set_hvac_mode", {"entity_id": eid, "hvac_mode": "cool"})
                 await self._call(
                     "set_temperature",
@@ -3358,6 +3483,7 @@ class MPCController:
                     force_off=force_off,
                     release_setback=self._release_setback_for(eid, sitting_out, no_heat),
                     window_open=window_open,
+                    resumed=(resumed or {}).get(eid),
                 ):
                     self.setback_eids.append(eid)
                 await self._async_release_valve(eid)
@@ -3378,7 +3504,7 @@ class MPCController:
                 until = None
         return {"devices": list(self.setback_eids), "until": until}
 
-    def _release_setback_for(self, eid: str, sitting_out: set[str], no_heat: set[str]) -> frozenset[str]:
+    def _release_setback_for(self, eid: str, sitting_out: frozenset[str], no_heat: frozenset[str]) -> frozenset[str]:
         """Modes in which ``eid``'s setback ends in off: always while sitting out, heat for an AC barred from heating, else when opted in (#255) or against its group (#533)."""
         if eid in sitting_out:
             return _SETBACK_RELEASE_ALL | self._group_conflicts(eid)
@@ -3773,9 +3899,21 @@ class MPCController:
     ) -> float:
         """HA-unit heating setpoint: direct target (+offset) or the capped proportional boost."""
         direct = self._direct_setpoint_ha(eid, effective_target if direct_target is None else direct_target)
-        if direct is not None:
-            return direct
-        return self._boost_setpoint_ha(eid, proportional_celsius, effective_target)
+        if direct is None:
+            direct = self._boost_setpoint_ha(eid, proportional_celsius, effective_target)
+        return self._past_bound(eid, direct, heating=True)
+
+    def _past_bound(self, eid: str, ha_t: float, *, heating: bool) -> float:
+        """*ha_t*, moved to the setpoint bound of a shared device's run where it falls short of it (#276)."""
+        if self._setpoint_bound is None:
+            return ha_t
+        bound = celsius_to_ha_temp(self.hass, self._setpoint_bound)
+        state = self.hass.states.get(eid)
+        if heating:
+            cap = boost_cap_ha(self.hass, state)
+            return max(ha_t, bound if cap is None else min(bound, cap))
+        low = state.attributes.get("min_temp") if state else None
+        return min(ha_t, max(bound, low) if isinstance(low, int | float) else bound)
 
     def _boost_setpoint_ha(self, eid: str, celsius: float, effective_target: float) -> float:
         """HA-unit proportional heating setpoint, kept below the device's max_temp (``boost_cap_ha``)."""
@@ -3796,7 +3934,8 @@ class MPCController:
         """
         if eid in self._direct_eids or not self.has_external_sensor or current_temp is None:
             return None
-        if self._approach_rate >= 1.0:
+        # A setpoint bound moves in small steps that have to reach the device
+        if self._approach_rate >= 1.0 or self._setpoint_bound is not None:
             return 0.0
         if abs(current_temp - effective_target) <= 1.0:
             return PROPORTIONAL_DEADBAND_NEAR_TARGET_C
@@ -3840,12 +3979,27 @@ class MPCController:
             return False
         if desired_mode is None and state.state == "off":
             return False
+        if self._short_of_bound(record, data):
+            return False
         if self._setpoint_dropped(record, state):
             # One more send per switch-on, also when it fails
             _proportional_sent[eid] = replace(record, switched_on=False)
             _dwell_reasserting[eid] = record.at
             return False
         return True
+
+    def _short_of_bound(self, record: _ProportionalSend, data: dict) -> bool:
+        """The held value leaves a shared device's thermostat standing still and *data* moves past it."""
+        if self._setpoint_bound is None:
+            return False
+        bound = celsius_to_ha_temp(self.hass, self._setpoint_bound)
+        for key, held in record.values.items():
+            if key not in data:
+                continue
+            value = float(data[key])
+            if held < min(bound, value) - 0.05 if data.get("hvac_mode") != "cool" else held > max(bound, value) + 0.05:
+                return True
+        return False
 
     def _setpoint_dropped(self, record: _ProportionalSend, state: Any) -> bool:
         """True when a device switched on with this setpoint shows another one well after the send.

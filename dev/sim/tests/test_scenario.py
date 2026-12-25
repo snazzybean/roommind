@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 import pytest
+from helpers import scenario
 
 from roommind_sim.scenario import ScenarioError, load_scenario_dict
 from roommind_sim.scenario.loader import deep_merge
@@ -157,3 +158,23 @@ def test_all_device_profiles_load():
     for kind in ("devices", "buildings", "sensors", "covers", "people", "weather"):
         for path in (PROFILE_DIR / kind).glob("*.yaml"):
             assert load_profile(kind, path.stem, "test") is not None
+
+
+@pytest.mark.parametrize(
+    ("served", "message"),
+    [
+        (["nirgends"], "no other room"),
+        (["kueche"], "no other room"),
+        ({"wohnen": 0.7, "schlafen": 0.5}, "add up to at most 1"),
+        ({"wohnen": 0}, "add up to at most 1"),
+        ("wohnen", "list of rooms or a mapping"),
+    ],
+)
+def test_serves_rooms_names_other_rooms_with_valid_shares(served, message):
+    rooms = {
+        "kueche": {"devices": [{"entity_id": "climate.ofen", "profile": "ecobee", "serves_rooms": served}]},
+        "wohnen": {},
+        "schlafen": {},
+    }
+    with pytest.raises(ScenarioError, match=message):
+        load_scenario_dict(scenario(rooms))

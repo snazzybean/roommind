@@ -9,12 +9,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from custom_components.roommind.const import DOMAIN
+from custom_components.roommind.const import DOMAIN, MASTER_OPTION_DEFAULTS
 from custom_components.roommind.websocket_api import (
     _csv_to_points,
     _safe_float,
     websocket_covers_clear_override,
     websocket_delete_room,
+    websocket_device_rooms,
     websocket_get_analytics,
     websocket_get_diagnostics,
     websocket_get_settings,
@@ -25,6 +26,7 @@ from custom_components.roommind.websocket_api import (
     websocket_save_settings,
     websocket_thermal_reset,
     websocket_thermal_reset_all,
+    websocket_update_device,
 )
 
 # The HA @async_response decorator wraps async handlers into synchronous
@@ -86,6 +88,7 @@ async def test_list_rooms_empty(ws_hass, store, connection):
             "rooms_without_area": [],
             "server_time": 1_700_000_000.0,
             "outdoor_temp": None,
+            "shared_devices": [],
             "outdoor_humidity": None,
             "vacation_active": False,
             "vacation_temp": None,
@@ -2036,14 +2039,14 @@ async def test_analytics_model_has_occupancy_sensors_false(ws_hass, store, conne
 
 
 def test_register_websocket_commands(hass):
-    """async_register_websocket_commands registers all 13 commands."""
+    """async_register_websocket_commands registers all commands."""
     from unittest.mock import patch
 
     from custom_components.roommind.websocket_api import async_register_websocket_commands
 
     with patch("custom_components.roommind.websocket_api.websocket_api.async_register_command") as mock_reg:
         async_register_websocket_commands(hass)
-        assert mock_reg.call_count == 13
+        assert mock_reg.call_count == 15
 
 
 @pytest.mark.asyncio
@@ -2940,6 +2943,7 @@ async def test_save_settings_compressor_master_switch_and_setpoints(ws_hass, sto
         "on_temperature": 60,
         "off_temperature": 10,
         "off_mode": "temperature",
+        "setpoint_source": "rooms",
         "overheat_protection": True,
         "overheat_hold_seconds": 240,
     }
@@ -2953,6 +2957,7 @@ async def test_save_settings_compressor_master_switch_and_setpoints(ws_hass, sto
     assert saved["master_entity"] == master
     assert (saved["min_rooms"], saved["start_delay_seconds"], saved["run_on_seconds"]) == (2, 120, 600)
     assert (saved["on_temperature"], saved["off_temperature"], saved["off_mode"]) == (60.0, 10.0, "temperature")
+    assert saved["setpoint_source"] == "rooms"
     assert (saved["overheat_protection"], saved["overheat_hold_seconds"]) == (True, 240)
 
 
@@ -2965,6 +2970,7 @@ async def test_save_settings_compressor_master_switch_and_setpoints(ws_hass, sto
         {"on_temperature": 95},
         {"off_temperature": 2},
         {"off_mode": "pause"},
+        {"setpoint_source": "guess"},
         {"overheat_hold_seconds": 59},
         {"overheat_hold_seconds": 1801},
     ],
@@ -4102,6 +4108,10 @@ async def test_save_room_one_role_per_entity_against_the_stored_room(ws_hass, st
     assert connection.send_error.call_args[0][1] == "invalid_entity"
 
 
+_FURNACE = {"entity_id": "climate.furnace", "type": "ac"}
+_DAMPER = {"devices": [{**_FURNACE, "damper_entities": ["switch.vent"]}]}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "first,second,ok",
@@ -4114,6 +4124,10 @@ async def test_save_room_one_role_per_entity_against_the_stored_room(ws_hass, st
         ({"room_fan_entity": "fan.hall"}, {"ventilation_entity": "fan.hall"}, False),
         ({"dehumidifier_entity": "switch.plug"}, {"room_fan_entity": "switch.plug"}, False),
         ({"room_fan_entity": "fan.hall"}, {"room_fan_entity": "fan.hall"}, True),
+        (_DAMPER, {"dehumidifier_entity": "switch.vent"}, False),
+        ({"ventilation_entity": "switch.vent"}, _DAMPER, False),
+        (_DAMPER, _DAMPER, True),
+        ({"covers": ["cover.vent"]}, {"devices": [{**_FURNACE, "damper_entities": ["cover.vent"]}]}, False),
     ],
 )
 async def test_save_room_one_role_per_entity_across_rooms(ws_hass, store, connection, first, second, ok):
@@ -4127,6 +4141,189 @@ async def test_save_room_one_role_per_entity_across_rooms(ws_hass, store, connec
         connection.send_error.assert_not_called()
     else:
         assert connection.send_error.call_args[0][1] == "invalid_entity"
+
+
+async def _command(ws_hass, connection, handler, msg):
+    connection.send_result.reset_mock()
+    connection.send_error.reset_mock()
+    msg = handler._ws_schema({"id": 9, "entity_id": "climate.furnace", **msg})
+    await handler.__wrapped__.__wrapped__(ws_hass, connection, msg)
+    return connection.send_result.call_args[0][1] if connection.send_result.called else None
+
+
+async def _device_rooms(ws_hass, connection, *rooms):
+    msg = {"type": "roommind/devices/rooms", "rooms": list(rooms)}
+    return await _command(ws_hass, connection, websocket_device_rooms, msg)
+
+
+async def _update_device(ws_hass, connection, area_id, **kw):
+    msg = {"type": "roommind/devices/update", "area_id": area_id, **kw}
+    return await _command(ws_hass, connection, websocket_update_device, msg)
+
+
+@pytest.mark.asyncio
+async def test_a_device_moves_in_and_out_without_touching_the_rest_of_the_room(ws_hass, store, connection):
+    await store.async_load()
+    await store.async_save_room("kitchen", {"devices": [{**_FURNACE, "idle_action": "setback"}]})
+    own = {**_FURNACE, "role": "secondary", "damper_entities": ["cover.duct"]}
+    await store.async_save_room(
+        "bedroom",
+        {
+            "devices": [own, {"entity_id": "climate.trv", "type": "trv"}],
+            "valve_protection_exclude": ["climate.furnace"],
+        },
+    )
+    gone = await _device_rooms(ws_hass, connection, {"area_id": "bedroom", "device": None})
+    assert gone["removed"][0]["device"]["damper_entities"] == ["cover.duct"]
+    assert gone["removed"][0]["valve_protection_exclude"] is True
+    assert store.get_room("bedroom")["valve_protection_exclude"] == []
+    # Another tab adds a device before the undo
+    devices = store.get_room("bedroom")["devices"]
+    await store.async_save_room("bedroom", {"devices": [*devices, {"entity_id": "climate.new", "type": "ac"}]})
+
+    await _device_rooms(ws_hass, connection, *gone["removed"])
+    room = store.get_room("bedroom")
+    assert [d["entity_id"] for d in room["devices"]] == ["climate.trv", "climate.new", "climate.furnace"]
+    back = room["devices"][-1]
+    assert (back["role"], back["damper_entities"], back["idle_action"]) == ("secondary", ["cover.duct"], "setback")
+    assert room["valve_protection_exclude"] == ["climate.furnace"]
+
+
+@pytest.mark.asyncio
+async def test_a_furnace_gets_all_its_rooms_at_once(ws_hass, store, connection):
+    await store.async_load()
+    await store.async_save_room("kitchen", {"temperature_sensor": "sensor.own", "comfort_heat": 22.0})
+    result = await _device_rooms(
+        ws_hass,
+        connection,
+        {"area_id": "kitchen", "device": _FURNACE, "temperature_sensor": "sensor.area"},
+        {"area_id": "bedroom", "device": _FURNACE, "temperature_sensor": "sensor.bedroom"},
+        {"area_id": "hall", "device": _FURNACE},
+    )
+    assert result == {"changed": ["kitchen", "bedroom", "hall"], "removed": []}
+    rooms = store.get_rooms()
+    assert all(r["devices"][0]["entity_id"] == "climate.furnace" for r in rooms.values())
+    # What a room has already stays, a new one starts with the defaults
+    assert (rooms["kitchen"]["temperature_sensor"], rooms["kitchen"]["comfort_heat"]) == ("sensor.own", 22.0)
+    assert (rooms["bedroom"]["temperature_sensor"], rooms["bedroom"]["comfort_heat"]) == ("sensor.bedroom", 21.0)
+    assert rooms["hall"]["temperature_sensor"] == ""
+
+    gone = await _device_rooms(ws_hass, connection, *({"area_id": a, "device": None} for a in rooms))
+    assert [r["area_id"] for r in gone["removed"]] == ["kitchen", "bedroom", "hall"]
+    assert not any(r["devices"] for r in store.get_rooms().values())
+    assert store.get_room("bedroom")["temperature_sensor"] == "sensor.bedroom"
+
+
+@pytest.mark.asyncio
+async def test_one_refused_room_keeps_the_device_out_of_all(ws_hass, store, connection):
+    await store.async_load()
+    await store.async_save_room("bath", {"ventilation_entity": "switch.vent"})
+    before = store.get_rooms()
+    bad = {**_FURNACE, "damper_entities": ["switch.vent"]}
+    assert (
+        await _device_rooms(
+            ws_hass, connection, {"area_id": "hall", "device": _FURNACE}, {"area_id": "cellar", "device": bad}
+        )
+        is None
+    )
+    assert connection.send_error.call_args[0][1] == "invalid_entity"
+    assert store.get_rooms() == before
+
+
+@pytest.mark.asyncio
+async def test_moving_a_device_twice_or_wrongly_changes_nothing(ws_hass, store, connection):
+    await store.async_load()
+    await store.async_save_room("kitchen", {"devices": [{**_FURNACE, "role": "primary"}]})
+    before = store.get_rooms()
+    nothing = {"changed": [], "removed": []}
+    assert await _device_rooms(ws_hass, connection, {"area_id": "kitchen", "device": _FURNACE}) == nothing
+    assert await _device_rooms(ws_hass, connection, {"area_id": "hall", "device": None}) == nothing
+    # A sensor picked for a room that has the device already is no repetition
+    kitchen = {"area_id": "kitchen", "device": _FURNACE, "temperature_sensor": "sensor.kitchen"}
+    assert (await _device_rooms(ws_hass, connection, kitchen))["changed"] == ["kitchen"]
+    assert await _device_rooms(ws_hass, connection, {**kitchen, "temperature_sensor": "sensor.x"}) == nothing
+    before["kitchen"]["temperature_sensor"] = "sensor.kitchen"
+    assert store.get_rooms() == before
+    hall = {"area_id": "hall", "device": _FURNACE}
+    other = {"area_id": "hall", "device": {"entity_id": "climate.other", "type": "ac"}}
+    for rooms in ([other], [hall, hall]):
+        assert await _device_rooms(ws_hass, connection, *rooms) is None
+        assert connection.send_error.call_args[0][1] == "invalid_format"
+    assert store.get_rooms() == before
+
+
+@pytest.mark.asyncio
+async def test_a_device_change_reaches_every_room_but_not_its_dampers(ws_hass, store, connection):
+    await store.async_load()
+    trv = {"entity_id": "climate.trv", "type": "trv"}
+    await store.async_save_room("kitchen", {"devices": [trv, {**_FURNACE, "max_boost": 4.0}]})
+    await store.async_save_room("bedroom", {"devices": [_FURNACE]})
+    changes = {"idle_action": "setback", "max_boost": None, "damper_entities": ["cover.duct"]}
+    assert await _update_device(ws_hass, connection, "bedroom", changes=changes) == {"success": True}
+    kitchen, bedroom = (store.get_room(a)["devices"] for a in ("kitchen", "bedroom"))
+    assert [d["entity_id"] for d in kitchen] == ["climate.trv", "climate.furnace"]
+    assert (kitchen[1]["idle_action"], bedroom[0]["idle_action"]) == ("setback", "setback")
+    assert "max_boost" not in kitchen[1] and "max_boost" not in bedroom[0]
+    assert bedroom[0]["damper_entities"] == ["cover.duct"] and "damper_entities" not in kitchen[1]
+
+
+@pytest.mark.asyncio
+async def test_a_device_change_ends_different_settings_left_in_its_rooms(ws_hass, store, connection):
+    """Stored apart by an older release: the panel shows one value for all, so all get it."""
+    await store.async_load()
+    for area in ("kitchen", "bedroom", "bath"):
+        await store.async_save_room(area, {"devices": [_FURNACE]})
+    store._data["bedroom"]["devices"] = [{**_FURNACE, "setpoint_mode": "proportional", "role": "secondary"}]
+    store._data["kitchen"]["devices"] = [{**_FURNACE, "setpoint_mode": "direct"}]
+    await _update_device(ws_hass, connection, "kitchen", changes={"setpoint_mode": "direct", "role": "primary"})
+    devices = {a: r["devices"][0] for a, r in store.get_rooms().items()}
+    assert {d["setpoint_mode"] for d in devices.values()} == {"direct"}
+    assert [devices[a]["role"] for a in ("kitchen", "bedroom", "bath")] == ["primary", "secondary", "auto"]
+    # Even the type: what the named room's device takes must not fail in another room
+    trv = {"devices": [{"entity_id": "climate.furnace", "type": "trv"}], "thermostats": ["climate.furnace"], "acs": []}
+    store._data["kitchen"].update(trv)
+    await _update_device(ws_hass, connection, "kitchen", changes={"idle_action": "low"})
+    connection.send_error.assert_not_called()
+    assert {(d["type"], d["idle_action"]) for r in store.get_rooms().values() for d in r["devices"]} == {("trv", "low")}
+
+
+@pytest.mark.asyncio
+async def test_a_device_in_several_rooms_refreshes_once(ws_hass, store, connection):
+    await store.async_load()
+    coordinator = MagicMock(async_room_added=AsyncMock())
+    ws_hass.data[DOMAIN]["coordinator"] = coordinator
+    await _device_rooms(ws_hass, connection, *({"area_id": a, "device": _FURNACE} for a in ("kitchen", "hall")))
+    coordinator.async_room_added.assert_awaited_once()
+    assert [r["area_id"] for r in coordinator.async_room_added.await_args[0]] == ["kitchen", "hall"]
+
+
+@pytest.mark.asyncio
+async def test_a_device_change_is_checked_like_a_room_save(ws_hass, store, connection):
+    await store.async_load()
+    await store.async_save_room("kitchen", {"devices": [_FURNACE]})
+    before = store.get_rooms()
+    for area, changes, code in (
+        ("hall", {"idle_action": "off"}, "not_found"),
+        ("kitchen", {"idle_action": "low"}, "invalid_format"),
+        ("kitchen", {"nonsense": 1}, "invalid_format"),
+        ("kitchen", {"damper_entities": ["switch.roommind_x"]}, "invalid_format"),
+    ):
+        assert await _update_device(ws_hass, connection, area, changes=changes) is None
+        assert connection.send_error.call_args[0][1] == code
+    assert store.get_rooms() == before
+
+
+@pytest.mark.asyncio
+async def test_valve_protection_is_set_for_every_room_of_the_device(ws_hass, store, connection):
+    await store.async_load()
+    for area in ("kitchen", "bedroom"):
+        await store.async_save_room(area, {"devices": [{"entity_id": "climate.furnace", "type": "trv"}]})
+    await store.async_save_room("hall", {"devices": [{"entity_id": "climate.trv", "type": "trv"}]})
+    await _update_device(ws_hass, connection, "kitchen", valve_protection_exclude=True)
+    excluded = {a: r["valve_protection_exclude"] for a, r in store.get_rooms().items()}
+    assert excluded == {"kitchen": ["climate.furnace"], "bedroom": ["climate.furnace"], "hall": []}
+    await _update_device(ws_hass, connection, "kitchen", valve_protection_exclude=False)
+    assert not any(r["valve_protection_exclude"] for r in store.get_rooms().values())
 
 
 @pytest.mark.asyncio
@@ -4247,6 +4444,8 @@ async def test_list_rooms_forwards_humidity_control(ws_hass, store, connection):
         "websocket_thermal_reset_all",
         "websocket_boost_learning",
         "websocket_get_diagnostics",
+        "websocket_device_rooms",
+        "websocket_update_device",
     ],
 )
 def test_configuration_commands_need_an_admin(handler_name):
@@ -4455,16 +4654,7 @@ async def test_save_settings_compressor_master_option_defaults_are_not_stored(ws
     )
     await _save_settings(ws_hass, connection, validated)
     saved = store.get_settings()["compressor_groups"][0]
-    for key in (
-        "min_rooms",
-        "start_delay_seconds",
-        "run_on_seconds",
-        "on_temperature",
-        "off_temperature",
-        "off_mode",
-        "overheat_protection",
-        "overheat_hold_seconds",
-    ):
+    for key in MASTER_OPTION_DEFAULTS:
         assert key not in saved
 
 

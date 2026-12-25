@@ -76,7 +76,7 @@ class SimClimate(SimEntity, ClimateEntity):
         if "off" in dev.hvac_modes:
             features |= ClimateEntityFeature.TURN_OFF | ClimateEntityFeature.TURN_ON
         self._attr_supported_features = features
-        if dev.spec.valve_numbers() or dev.spec.battery_entity():
+        if dev.spec.valve_numbers() or dev.spec.battery_entity() or dev.spec.capabilities.get("device_model"):
             self._attr_device_info = valve_device_info(dev)
 
     @callback

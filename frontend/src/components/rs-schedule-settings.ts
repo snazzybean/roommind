@@ -209,6 +209,7 @@ export class RsScheduleSettings extends RsScheduleBase {
     const hasMultiple = this.schedules.length >= 2;
     const unit = tempUnit(this.hass);
     const fmt = (c: number) => formatTempLocale(c, this.hass, 0, 1);
+    const fixedTime = this.overrideDurationMode === "minutes";
     const band = (heat: number, cool: number) =>
       this.climateMode === "auto"
         ? `${fmt(heat)}–${fmt(cool)}\u00a0${unit}`
@@ -339,8 +340,8 @@ export class RsScheduleSettings extends RsScheduleBase {
         chevron
         icon="mdi:hand-back-right-outline"
         .heading=${localize("schedule.manual_title", l)}
-        .secondary=${localize("schedule.manual_duration_label", l)}
-        .value=${this._manualDurationText(l)}
+        .secondary=${fixedTime ? localize("schedule.manual_duration_label", l) : this._manualDurationText(l)}
+        .value=${fixedTime ? this._manualDurationText(l) : ""}
         @row-click=${open("manual")}
       ></rs-list-row>
       ${

@@ -1,0 +1,26 @@
+name: forced-air-shared-split-winter
+extends: forced-air-shared-auto
+description: >
+  One furnace for three rooms and a split of its own in the bedroom that is set to cooling only
+  (`cool_only`). The furnace alone heats, as if the split were not there; without the switch the
+  split takes over part of the bedroom's heating (1.9 h in 2 days).
+refs: [276]
+tags: [shared-device, forced-air, ac]
+duration: 2d
+house:
+  rooms:
+    bedroom:
+      devices: [{entity_id: climate.bedroom_split, profile: generic_split_ac, initial_mode: "off"}]
+roommind:
+  rooms:
+    bedroom:
+      devices:
+        - {entity_id: climate.furnace, type: ac}
+        - {entity_id: climate.bedroom_split, type: ac, cool_only: true}
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  - {metric: device.active_h, entity_id: climate.bedroom_split, max: 0, label: the split never heats}
+  - {metric: device.active_h, entity_id: climate.furnace, min: 10, label: the furnace heats}
+  - {metric: device.commands_per_hour, entity_id: climate.furnace, max: 15}
+  - {metric: device.worst_room_p95_k, entity_id: climate.furnace, max: 2}

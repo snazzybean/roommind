@@ -10,6 +10,7 @@ from roommind_sim.analysis.metrics import (
     _cover_metrics,
     _device_metrics,
     _room_metrics,
+    _shared_device_metrics,
     _truth_beta_device,
     _truth_beta_s,
 )
@@ -362,6 +363,24 @@ def test_restarts_within_ten_minutes_of_a_stop_are_counted():
     assert m["restarts_10min"] == 1
 
 
+def test_shortest_off_period_leaves_out_the_ends_of_the_run():
+    devices = [{"entity_id": "climate.d", "profile": "generic_split_ac"}]
+    scn = load_scenario_dict(scenario({"r": {"devices": devices}}, duration="1d"))
+    base = {"active": False, "target": 21.0, "electric_w": 0, "heat_w": 0}
+
+    def shortest(modes: list[str]) -> float | None:
+        samples = [
+            {"t": scn.start + 60 * i, "rooms": {"r": {"t_air": 20.0}}, "devices": {"climate.d": {**base, "mode": m}}}
+            for i, m in enumerate(modes)
+        ]
+        run_data = RunData(None, scn, samples, [], [], scn.start + 60 * len(modes), {})  # type: ignore[arg-type]
+        return _device_metrics(run_data, "climate.d", 24.0)["shortest_off_min"]
+
+    on, off = ["heat"], ["off"]
+    assert shortest(off * 2 + on * 3 + off * 20 + on + off * 9 + on + off) == 9.0
+    assert shortest(off * 5 + on * 3 + off * 2) is None
+
+
 def test_notify_metrics_count_messages_per_local_day():
     """Messages a recording phone got (#592); other commands and entities do not count."""
     from roommind_sim.analysis.metrics import _notify_metrics
@@ -384,3 +403,44 @@ def test_notify_metrics_count_messages_per_local_day():
     run = RunData(None, scn, [], [], events, t0 + 48 * 3600, {})  # type: ignore[arg-type]
     m = _notify_metrics(run, "notify.a")
     assert m == {"messages": 4, "max_messages_per_day": 2}
+
+
+def test_truth_beta_device_counts_the_share_of_a_ducted_unit_in_another_room():
+    rooms = {
+        "kueche": {"devices": [{"entity_id": "climate.ofen", "profile": "ecobee", "serves_rooms": {"wohnen": 0.6}}]},
+        "wohnen": {},
+    }
+    scn = load_scenario_dict(scenario(rooms))
+    t0 = scn.start
+    samples = [
+        {"t": t0, "devices": {"climate.ofen": {"action": "idle", "heat_w": 0.0}}},
+        {"t": t0 + 3600, "devices": {"climate.ofen": {"action": "heating", "heat_w": 1000.0}}},
+    ]
+    run = RunData(None, scn, samples, [], [], t0 + 7200, {})  # type: ignore[arg-type]
+    # 1000 W x 0.6 to the living room per full label, 3.6 MJ/K -> 0.6 K/h; the kitchen keeps 0.4
+    assert _truth_beta_device(run, "wohnen", 3.6e6, "heating") == pytest.approx(0.6)
+    assert _truth_beta_device(run, "kueche", 3.6e6, "heating") == pytest.approx(0.4)
+
+
+def test_a_shared_device_reports_how_far_its_worst_room_is_off():
+    rooms = {
+        "kueche": {"devices": [{"entity_id": "climate.ofen", "profile": "ecobee", "serves_rooms": ["schlafen"]}]},
+        "schlafen": {},
+    }
+    scn = load_scenario_dict(scenario(rooms))
+    t0 = scn.start
+    samples = [
+        {"t": t0 + i * 3600, "rooms": {"kueche": {"t_air": 23.0}, "schlafen": {"t_air": 20.0}}} for i in range(3)
+    ]
+    live = {"heat_target": 21.0, "cool_target": 24.0}
+    observer = [{"t": t0, "rooms": {"kueche": live, "schlafen": live}}]
+
+    def config(mode: str) -> dict:
+        devices = [{"entity_id": "climate.ofen"}]
+        return {"rooms": {a: {"climate_mode": mode, "devices": devices} for a in ("kueche", "schlafen")}}
+
+    run = RunData(None, scn, samples, observer, [], t0 + 7200, config("heat_only"))  # type: ignore[arg-type]
+    assert _shared_device_metrics(run, "climate.ofen") == {"worst_room_p95_k": 2.0, "rooms_off_target_kh": 4.0}
+    run = RunData(None, scn, samples, observer, [], t0 + 7200, config("auto"))  # type: ignore[arg-type]
+    assert _shared_device_metrics(run, "climate.ofen") == {"worst_room_p95_k": 1.0, "rooms_off_target_kh": 1.0}
+    assert _shared_device_metrics(run, "climate.other") == {}

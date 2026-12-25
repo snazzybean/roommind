@@ -1,0 +1,17 @@
+name: forced-air-shared-auto
+extends: forced-air-shared-thermostat
+description: >
+  The same furnace and thermostat with all three rooms in auto, the mode a new room starts with
+  (#276): up to its cool target a room is fine, so the warm kitchen lets the bedroom have more.
+refs: [276]
+roommind:
+  rooms:
+    kitchen: {climate_mode: auto, comfort_heat: 21.0, comfort_cool: 24.0}
+    living: {climate_mode: auto, comfort_heat: 21.0, comfort_cool: 24.0}
+    bedroom: {climate_mode: auto, comfort_heat: 21.0, comfort_cool: 24.0}
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  - {metric: device.commands_per_hour, entity_id: climate.furnace, max: 15}
+  - {metric: device.worst_room_p95_k, entity_id: climate.furnace, max: 2}
+  - {metric: room.temp_max, room: kitchen, max: 27}

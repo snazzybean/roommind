@@ -5,6 +5,8 @@ from __future__ import annotations
 import pytest
 from helpers import run, world
 
+from roommind_sim.devices.base import DeviceEnv
+
 
 def _one(profile: str, temp: float = 20.0, **dev):  # noqa: ANN003
     w = world(
@@ -491,6 +493,20 @@ def test_demand_controlled_supply_follows_the_most_open_valve_251():
     assert boiler.t_water > 40  # wide open: towards the curve
 
 
+def test_a_room_thermostat_modulates_the_boiler_by_its_own_gap_642():
+    w = _boiler_house(supply_control="thermostat", supply_min_c=30, modulation_band_k=3.0, heating_curve=False)
+    trv, boiler = w.devices["climate.trv"], w.devices["climate.boiler"]
+    trv.call("set_temperature", {"temperature": 25, "hvac_mode": "heat"}, w.now)
+    room = boiler.sensor_c if boiler.sensor_c is not None else 20.0
+    boiler.call("set_temperature", {"temperature": round(room) + 6}, w.now)
+    run(w, 900)
+    assert boiler.hvac_action == "heating" and boiler.t_water > 50
+    assert boiler.sensor_c == pytest.approx(w.zones[boiler.spec.room].t_air, abs=0.1)
+    boiler.call("set_temperature", {"temperature": 5}, w.now)
+    run(w, 1800)
+    assert boiler.hvac_action == "idle" and boiler.t_water < 35
+
+
 def test_supply_sensor_needs_a_boiler_251():
     with pytest.raises(ValueError, match="boiler"):
         world({"r": {"devices": [], "sensors": {"supply": {"entity_id": "sensor.flow", "device": "climate.none"}}}})
@@ -508,3 +524,113 @@ def test_netatmo_heat_is_a_boost_and_a_setpoint_manual_562():
     assert (d.state(w.now), d.target) == ("heat", 30)
     d.call("set_temperature", {"temperature": 20}, w.now)
     assert (d.state(w.now), d.target) == ("auto", 20)
+
+
+def test_eurotronic_heat_is_a_boost_and_auto_plain_heating_687():
+    w, d = _one("eurotronic_spzb0001")
+    d.call("set_temperature", {"temperature": 21, "hvac_mode": "heat"}, w.now)
+    assert (d.state(w.now), d.target) == ("auto", 21)
+    d.call("set_hvac_mode", {"hvac_mode": "heat"}, w.now)
+    d.call("set_temperature", {"temperature": 34, "hvac_mode": "heat"}, w.now)  # more than it takes (#688)
+    assert (d.state(w.now), d.target) == ("heat", 30)
+    run(w, 1000)
+    assert (d.state(w.now), d.target) == ("auto", 21)
+    d.call("set_hvac_mode", {"hvac_mode": "heat"}, w.now)
+    d.call("set_temperature", {"temperature": 20}, w.now)
+    assert (d.state(w.now), d.target) == ("auto", 20)
+    d.call("set_hvac_mode", {"hvac_mode": "off"}, w.now)
+    d.call("set_temperature", {"temperature": 22}, w.now)
+    assert d.state(w.now) == "off"
+
+
+def _ducted(served: object) -> tuple:
+    rooms = {
+        "kueche": {
+            "devices": [
+                {"entity_id": "climate.ofen", "profile": "ecobee", "defrost_interval_s": 0, "serves_rooms": served}
+            ]
+        },
+        "wohnen": {},
+        "schlafen": {},
+    }
+    w = world(rooms)
+    return w, w.devices["climate.ofen"]
+
+
+def test_ducted_unit_splits_its_output_by_the_given_shares():
+    w, d = _ducted({"wohnen": 0.5, "schlafen": 0.2})
+    assert d.spec.room_shares() == pytest.approx({"kueche": 0.3, "wohnen": 0.5, "schlafen": 0.2})
+    d.call("set_temperature", {"temperature": 90, "hvac_mode": "heat"}, w.now)
+    env = DeviceEnv(now=w.now, zone=w.zones["kueche"], outdoor=w.weather.at(w.now), zones=w.zones)
+    gains = d.step(10.0, env)
+    total = sum(g.conv_w for g in gains.values())
+    assert total > 0
+    assert {r: g.conv_w / total for r, g in gains.items()} == pytest.approx(
+        {"kueche": 0.3, "wohnen": 0.5, "schlafen": 0.2}
+    )
+
+
+def test_ducted_unit_list_splits_equally():
+    _, d = _ducted(["wohnen"])
+    assert d.spec.room_shares() == pytest.approx({"kueche": 0.5, "wohnen": 0.5})
+    _, d = _ducted([])
+    assert d.spec.room_shares() == {"kueche": 1.0}
+
+
+def test_a_damper_sends_the_heat_to_the_open_rooms_and_can_jam():
+    from roommind_sim.world import WorldError
+
+    dampers = {"kueche": "cover.kueche_vent"}
+    unit = {"entity_id": "climate.ofen", "profile": "ecobee", "defrost_interval_s": 0, "dampers": dampers}
+    vent = {"entity_id": "cover.kueche_vent", "profile": "duct_damper", "windows": []}
+    w = world({"kueche": {"devices": [{**unit, "serves_rooms": ["wohnen"]}], "covers": [vent]}, "wohnen": {}})
+    d = w.devices["climate.ofen"]
+    assert d._room_shares({}) == pytest.approx({"kueche": 0.5, "wohnen": 0.5})
+    assert d._room_shares({"cover.kueche_vent": 0.0}) == pytest.approx({"kueche": 0.05 / 1.05, "wohnen": 1 / 1.05})
+    assert d.duct_open == pytest.approx(0.525)
+
+    w._set_param("cover.kueche_vent.stuck_at", 0)
+    w.covers["cover.kueche_vent"].command("open_cover", {})
+    run(w, 60)
+    assert w.covers["cover.kueche_vent"].opening == 0.0
+    w._set_param("cover.kueche_vent.stuck_at", None)
+    run(w, 60)
+    assert w.covers["cover.kueche_vent"].opening == 1.0
+    with pytest.raises(WorldError):
+        w._set_param("cover.unknown.stuck_at", 0)
+
+
+def test_the_blower_alone_evens_out_the_served_rooms():
+    unit = {"entity_id": "climate.ofen", "profile": "ecobee", "defrost_interval_s": 0, "serves_rooms": ["wohnen"]}
+    unit |= {"mix_w_per_k": 400, "fan_w": 400, "capabilities": {"fan_modes": ["auto", "on"]}}
+    w = world({"kueche": {"devices": [unit]}, "wohnen": {}})
+    d = w.devices["climate.ofen"]
+    w.zones["kueche"].t_air, w.zones["wohnen"].t_air = 24.0, 20.0
+
+    def gains() -> dict[str, float]:
+        env = DeviceEnv(now=w.now, zone=w.zones["kueche"], outdoor=w.weather.at(w.now), zones=w.zones)
+        return {r: g.conv_w for r, g in d.step(10.0, env).items()}
+
+    assert gains() == {"kueche": 0.0, "wohnen": 0.0}
+    d.call("set_fan_mode", {"fan_mode": "on"}, w.now)
+    # 200 W/K per room against the mixture at 22 °C, plus half the blower's own heat
+    assert gains() == pytest.approx({"kueche": -200.0, "wohnen": 600.0})
+    assert d.hvac_action == "fan"
+    d.spec.params["fan_needs_mode"] = True
+    assert gains() == {"kueche": 0.0, "wohnen": 0.0}
+
+
+def test_a_floor_heating_manifold_warms_every_room_it_serves():
+    rooms = {
+        "wohnen": {"devices": [{"entity_id": "climate.fbh", "profile": "ufh_zone", "serves_rooms": ["bad"]}]},
+        "bad": {},
+        "flur": {},
+    }
+    w = world(rooms)
+    d = w.devices["climate.fbh"]
+    d.call("set_temperature", {"temperature": 28, "hvac_mode": "heat"}, w.now)
+    before = {a: z.t_air for a, z in w.zones.items()}
+    run(w, 4 * 3600)
+    gained = {a: z.t_air - before[a] for a, z in w.zones.items()}
+    assert d.t_slab > 23 and d.t_slabs["bad"] > 23
+    assert min(gained["wohnen"], gained["bad"]) > gained["flur"] + 0.5

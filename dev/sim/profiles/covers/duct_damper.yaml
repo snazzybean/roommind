@@ -1,0 +1,4 @@
+description: Register or zone damper in a duct (Keen, DIY vent), position only (100 = open).
+travel_s: 20
+tilt: false
+max_shading: 0

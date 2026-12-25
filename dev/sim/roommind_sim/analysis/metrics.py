@@ -23,7 +23,9 @@ def compute_metrics(run: RunData) -> dict[str, Any]:
     return {
         "duration_h": round(duration_h, 3),
         "rooms": {area: _room_metrics(run, area) for area in run.scenario.rooms},
-        "devices": {eid: _device_metrics(run, eid, duration_h) for eid in _device_ids(run)},
+        "devices": {
+            eid: _device_metrics(run, eid, duration_h) | _shared_device_metrics(run, eid) for eid in _device_ids(run)
+        },
         "covers": {c.entity_id: _cover_metrics(run, c.entity_id, c.room) for c in _covers(run)},
         "model": _model_metrics(run),
         "appliances": {
@@ -466,6 +468,44 @@ def _air_quality_metrics(run: RunData, area: str) -> dict[str, Any]:
     }
 
 
+def _shared_device_metrics(run: RunData, eid: str) -> dict[str, Any]:
+    """How evenly a device in several rooms' configs (#276) serves them; empty for any other device.
+
+    A room's deviation: from its heat target (heat only) or cool target (cool only), in auto
+    rooms from the band. ``worst_room_p95_k`` is the 95th percentile of the largest one,
+    ``rooms_off_target_kh`` all rooms' Kelvin hours more than ``HEAT_BAND_K`` off.
+    """
+    modes = {
+        area: room.get("climate_mode", "auto")
+        for area, room in run.rooms_config().items()
+        if area in run.scenario.rooms and eid in {d.get("entity_id") for d in room.get("devices", [])}
+    }
+    if len(modes) < 2 or not run.samples:
+        return {}
+    worst: list[float] = []
+    off_kh = 0.0
+    prev_t = run.samples[0]["t"]
+    for s in run.samples:
+        dt_h, prev_t = (s["t"] - prev_t) / 3600, s["t"]
+        observed = (run.observer_at(s["t"]) or {}).get("rooms") or {}
+        largest = 0.0
+        for area, mode in modes.items():
+            live = observed.get(area) or {}
+            heat, cool = live.get("heat_target"), live.get("cool_target")
+            t_air = s["rooms"][area]["t_air"]
+            low = cool if mode == "cool_only" else heat
+            high = heat if mode == "heat_only" else cool
+            off = max(0.0, low - t_air if low is not None else 0.0, t_air - high if high is not None else 0.0)
+            largest = max(largest, off)
+            off_kh += max(0.0, off - HEAT_BAND_K) * dt_h
+        worst.append(largest)
+    worst.sort()
+    return {
+        "worst_room_p95_k": round(worst[int(len(worst) * 0.95)], 2),
+        "rooms_off_target_kh": round(off_kh, 1),
+    }
+
+
 def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]:
     """Per device; ``commands*`` count only the climate entity.
 
@@ -476,12 +516,18 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
     device's own setpoint does not (it dropped the value), so the device cannot heat.
     ``restarts_10min``: commanded runs that start within 10 min of the previous run's end
     (a stop RoomMind took back right away).
+    ``duct_open_min``: smallest open share of the ducts while it runs (units with ``dampers``).
     ``at_max_h``: the device's own setpoint sits at its max_temp (an integration's boost
     preset, #562); RoomMind's proportional boost stays a step below it.
+    ``off_h``/``fan_only_h``: hours the device itself sits in that mode.
+    ``shortest_off_min``: shortest time it was off between two other modes.
     """
     cmds = [c for c in run.commands if c["entity_id"] == eid]
     lost_h = 0.0
     at_max_h = 0.0
+    mode_h = {"off": 0.0, "fan_only": 0.0}
+    offs: list[float] = []
+    off_since: float | None = None
     sent_i = -1
     spec = next(d for d in run.scenario.all_devices() if d.entity_id == eid)
     numbers = set(spec.valve_numbers().values())
@@ -503,7 +549,7 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
     runs = [iv for iv in modes if iv.value in ACTIVE_MODES]
     electric_wh = heat_wh = active_h = 0.0
     starts = 0
-    prev = None
+    prev = prev_mode = None
     was_active = False
     for s in run.samples:
         d = s["devices"].get(eid)
@@ -513,6 +559,13 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
             sent_i += 1
         if prev is not None:
             dt_h = (s["t"] - prev) / 3600
+            if d.get("mode") in mode_h:
+                mode_h[d["mode"]] += dt_h
+            if d.get("mode") == "off" and prev_mode not in ("off", None):
+                off_since = s["t"]
+            elif d.get("mode") != "off" and off_since is not None:
+                offs.append(s["t"] - off_since)
+                off_since = None
             if sent_i >= 0 and d.get("mode") == "heat" and d.get("target") is not None:
                 room_t = s["rooms"][spec.room]["t_air"]
                 to_c = (lambda v: (v - 32.0) * 5.0 / 9.0) if unit_f else (lambda v: v)
@@ -531,8 +584,14 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
                 travel = (travel or 0.0) + abs(d["valve"] - last_valve)
             last_valve = d["valve"]
         was_active = d["active"]
+        prev_mode = d.get("mode")
         prev = s["t"]
     days = max(duration_h / 24, 1e-9)
+    ducts = [
+        d["duct_open"]
+        for s in run.samples
+        if (d := s.get("devices", {}).get(eid) or {}).get("action") in ("heating", "cooling") and "duct_open" in d
+    ]
     return {
         "commands": len(cmds),
         "commands_per_hour": round(len(cmds) / duration_h, 2),
@@ -552,6 +611,10 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
         "valve_commands_per_hour": round(len(valve_cmds) / duration_h, 2) if numbers else None,
         "setpoint_lost_h": round(lost_h, 2),
         "at_max_h": round(at_max_h, 2),
+        "off_h": round(mode_h["off"], 2),
+        "shortest_off_min": round(min(offs) / 60, 1) if offs else None,
+        "fan_only_h": round(mode_h["fan_only"], 2),
+        "duct_open_min": min(ducts) if ducts else None,
     }
 
 
@@ -674,22 +737,36 @@ def _model_metrics(run: RunData) -> dict[str, Any]:
     return out
 
 
+def _delivering_devices(run: RunData, area: str) -> list[tuple[str, float]]:
+    """``(entity_id, share of its output this room gets)`` for every device heating or cooling *area*.
+
+    The room's own devices and ducted units of other rooms that serve it (``serves_rooms``).
+    """
+    found: list[tuple[str, float]] = []
+    for room in run.scenario.rooms.values():
+        for dev in room.devices:
+            shares = dev.room_shares() if hasattr(dev, "room_shares") else {room.area_id: 1.0}
+            if area in shares:
+                found.append((dev.entity_id, shares[area]))
+    return found
+
+
 def _truth_beta_device(run: RunData, area: str, capacity_j_k: float, action: str) -> float | None:
-    """Heating/cooling rate in RoomMind's units (K/h at full label), from the room's devices.
+    """Heating/cooling rate in RoomMind's units (K/h at full label), from the devices serving the room.
 
     RoomMind labels a step with the share of its devices that report ``action``, so the
-    truth is the delivered sensible power per unit of that share: sum(P) / sum(share).
+    truth is the sensible power the room gets per unit of that share: sum(P x room share) / sum(label).
     """
-    eids = [d.entity_id for d in run.scenario.rooms[area].devices]
+    devices = _delivering_devices(run, area)
     sign = 1.0 if action == "heating" else -1.0
     power = share = 0.0
     for s in run.samples:
-        devs = [s.get("devices", {}).get(eid) or {} for eid in eids]
-        running = sum(1 for d in devs if d.get("action") == action)
-        if not eids or not running:
+        devs = [(s.get("devices", {}).get(eid) or {}, room_share) for eid, room_share in devices]
+        running = sum(1 for d, _ in devs if d.get("action") == action)
+        if not devices or not running:
             continue
-        power += sum(max(0.0, sign * d.get("heat_w", 0.0)) for d in devs)
-        share += running / len(eids)
+        power += sum(max(0.0, sign * d.get("heat_w", 0.0)) * room_share for d, room_share in devs)
+        share += running / len(devices)
     if share <= 0 or capacity_j_k <= 0:
         return None
     return power / share * 3600.0 / capacity_j_k

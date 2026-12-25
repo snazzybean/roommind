@@ -1,0 +1,75 @@
+name: coil-dry-setback-returns
+description: >
+  Hot summer days with evaporator drying on and "When idle: Setback" without a distance. After a
+  drying run the unit was left in fan_only, where the setback cannot hold it, so it went off
+  instead of back to cool (#685) and stayed off all evening once the schedule raised the target.
+  The bedroom's unit reports its new mode 45 s late, the study's 90 s (cloud polling), so the
+  cycles after the run still read fan_only.
+refs: [685]
+tags: [ac, idle, coil-dry]
+start: 2026-07-06T09:30
+duration: 2d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: temperate, monthly_mean_c: [27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27]}
+house:
+  building: bestand_teilsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    wohnzimmer:
+      floor_area_m2: 24
+      initial: {temperature: 25.0}
+      windows: [{orientation: S, area_m2: 3}]
+      devices: [{entity_id: climate.wz_ac, profile: generic_split_ac}]
+      sensors: {temperature: {entity_id: sensor.wz_temp}}
+    schlafzimmer:
+      floor_area_m2: 16
+      initial: {temperature: 25.0}
+      windows: [{orientation: W, area_m2: 2}]
+      devices: [{entity_id: climate.sz_ac, profile: daikin_ac}]
+      sensors: {temperature: {entity_id: sensor.sz_temp}}
+    buero:
+      floor_area_m2: 14
+      initial: {temperature: 25.0}
+      windows: [{orientation: E, area_m2: 2}]
+      devices:
+        - {entity_id: climate.buero_ac, profile: generic_split_ac, quirks: [{type: state_lag, seconds: 90}]}
+      sensors: {temperature: {entity_id: sensor.buero_temp}}
+helpers:
+  schedule:
+    tag: {daily: ["10:00-20:00"]}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+    coil_dry_enabled: true
+    coil_dry_minutes: 10
+  rooms:
+    wohnzimmer:
+      devices: [{entity_id: climate.wz_ac, type: ac, idle_action: setback, setback_offset: 0, setpoint_mode: direct}]
+      temperature_sensor: sensor.wz_temp
+      climate_mode: cool_only
+      schedules: [{entity_id: schedule.tag}]
+      comfort_cool: 24.0
+      eco_cool: 27.0
+    schlafzimmer:
+      devices: [{entity_id: climate.sz_ac, type: ac, idle_action: setback, setback_offset: 0, setpoint_mode: direct}]
+      temperature_sensor: sensor.sz_temp
+      climate_mode: cool_only
+      schedules: [{entity_id: schedule.tag}]
+      comfort_cool: 24.0
+      eco_cool: 27.0
+    buero:
+      devices: [{entity_id: climate.buero_ac, type: ac, idle_action: setback, setback_offset: 0, setpoint_mode: direct}]
+      temperature_sensor: sensor.buero_temp
+      climate_mode: cool_only
+      schedules: [{entity_id: schedule.tag}]
+      comfort_cool: 24.0
+      eco_cool: 27.0
+expect:
+  - {metric: device.fan_only_h, entity_id: climate.wz_ac, min: 0.3, label: the living room unit dries its coil}
+  - {metric: device.fan_only_h, entity_id: climate.sz_ac, min: 0.3, label: the bedroom unit dries its coil}
+  - {metric: device.fan_only_h, entity_id: climate.buero_ac, min: 0.3, label: the study unit dries its coil}
+  - {metric: device.off_h, entity_id: climate.wz_ac, max: 1, label: back to cool after drying instead of off}
+  - {metric: device.off_h, entity_id: climate.sz_ac, max: 1, label: the same with a state 45 s late}
+  - {metric: device.off_h, entity_id: climate.buero_ac, max: 1, label: the same with a state 90 s late}
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}

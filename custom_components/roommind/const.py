@@ -8,7 +8,7 @@ from homeassistant.const import Platform
 from homeassistant.core import Context, HomeAssistant
 
 DOMAIN = "roommind"
-VERSION = "2.2.1"
+VERSION = "2.3.0"
 
 # Platforms
 PLATFORMS = [Platform.SENSOR, Platform.SWITCH, Platform.BINARY_SENSOR, Platform.CLIMATE]
@@ -245,6 +245,43 @@ HEAD_OFFSET_MIN_SAMPLES = 10  # Readings before the offset is applied to setpoin
 HEAD_OFFSET_MAX_K = 4.0  # Larger differences are a misplaced or broken sensor, not a bias to correct
 HEAD_OFFSET_GRID_K = 0.5  # Applied offsets are multiples of this; below a quarter of a degree nothing changes
 HEAD_OFFSET_HYSTERESIS_K = 0.375  # The applied offset moves only once the learned one is this far from it
+# One climate device for several rooms (#276), see SharedDeviceArbiter
+SHARED_BALANCE_HYSTERESIS_K = 0.3  # Between starting and stopping while one room is too cold and another too warm
+SHARED_LEAD_HYSTERESIS_K = 0.3  # Another room takes the lead only once it is this much further from its target
+SHARED_SETBACK_TOLERANCE_K = 1.0  # A room on its eco target may get this much past comfort for the others
+SHARED_MIN_RUN_S = 600  # As the rooms' own runs of fast systems (two plan blocks)
+SHARED_MAX_EXCESS_K = 1.0  # A room getting this much further past its limit ends the min run
+SHARED_MAX_EXCESS_COOL_K = 2.0  # ... while cooling: 1 K is gone in 4 min, too short a run for a compressor
+SHARED_MIN_OFF_S = 300  # Pause between two runs of the device
+SHARED_CHANGEOVER_S = 900  # Pause between heating and cooling
+SHARED_START_MARGIN_K = 1.0  # A run's setpoint starts this far past the thermostat's own reading
+SHARED_START_STEP_K = 0.5  # ... and moves on by this while the thermostat does not start
+SHARED_START_WAIT_S = 150  # Time the thermostat gets to start before the next step
+SHARED_START_MAX_MARGIN_K = 3.0
+
+# Dampers in the ducts of a shared device (managers/damper_manager.py). Positions are 0, 50 or
+# 100 %: more steps only cost moves (battery vents), and Flair vents have no others
+DAMPER_TOLERANCE = 0.15
+DAMPER_KEEP_OPEN_K = 1.0  # An open room closes only this far past its target: fewer moves, hardly warmer
+DAMPER_SHUT = 0.25  # Below this opening a room is cut off: it neither gets the device's heat nor asks for it
+DAMPER_CONFIRM_S = 60  # Time to report the new position, doubled per repeat up to the max
+DAMPER_RETRY_MAX_S = 1800
+DAMPER_MIN_DWELL_S = 300  # A damper that just moved closes no earlier than this
+DAMPER_START_WAIT_S = 180  # Then the device runs without the last confirmation if enough others are open
+DAMPER_CLOSE_GRACE_S = DAMPER_MIN_DWELL_S + DAMPER_START_WAIT_S  # A damper still open after this counts as open
+DAMPER_BLIND_S = 1800  # Then one open or unreadable duct is enough: a cold house is worse than a hot furnace
+
+# The fan of a shared device evens out its rooms (#276): opt-in, a furnace blower draws 300-500 W
+CIRCULATE_GAIN_START_K = 1.0  # The mixed air must be this much better for a room than its own
+CIRCULATE_GAIN_STOP_K = 0.5
+CIRCULATE_NEAR_TARGET_K = 0.5  # Only a room closer to its limit than this needs help
+CIRCULATE_MIN_RUN_S = 600
+CIRCULATE_MAX_RUN_S = 3600  # Mostly the rooms are even before
+CIRCULATE_REST_S = 900
+CIRCULATE_AFTER_RUN_S = 900  # After heating or cooling: ducts and a wet coil settle first
+CIRCULATE_QUIET_HOURS = (21, 7)  # Not next to a room on its eco target
+CIRCULATE_CONFIRM_S = 180  # Thermostats in the cloud show a new fan mode minutes later
+CIRCULATE_REFUSED_S = 21600  # A fan that refused in this hvac mode (Nest while off) is asked again after this
 # Comfort-weighted cost (°C² equivalent) of starting a run, for slow heating systems (UFH) only.
 # Fast systems get a start hysteresis in the controller; UFH keeps the optimizer's decisions
 # and toggled heat/idle every 30 s cycle at the target without it (#429).
@@ -484,6 +521,15 @@ MASTER_ENTITY_DOMAINS = ("climate", "switch", "input_boolean")
 MASTER_OFF_MODE_OFF = "off"
 MASTER_OFF_MODE_TEMPERATURE = "temperature"
 MASTER_OFF_MODES = [MASTER_OFF_MODE_OFF, MASTER_OFF_MODE_TEMPERATURE]
+# Heating setpoint of a climate master: its fixed on temperature, or what the rooms need (#642)
+MASTER_SETPOINT_FIXED = "fixed"
+MASTER_SETPOINT_ROOMS = "rooms"
+# Gap between setpoint and reading at which a modulating room thermostat calls for full power
+MASTER_FULL_GAP_K = 3.0
+MASTER_GAP_GAIN = 4.0  # Gap per kelvin the leading room lacks, up to the full one
+MASTER_SETPOINT_GRID_K = 0.5
+MASTER_SETPOINT_HYSTERESIS_K = 0.6  # A tenth in the room is almost half a degree here
+MASTER_SETPOINT_SOURCES = [MASTER_SETPOINT_FIXED, MASTER_SETPOINT_ROOMS]
 # Start delay and run-on of a master device, in seconds
 MAX_MASTER_DELAY_S = 3600
 # Overheat protection of a boiler master: how long the last rooms' valves stay open after it stops
@@ -502,6 +548,7 @@ MASTER_OPTION_DEFAULTS: dict[str, object] = {
     "min_rooms": 1,
     "start_delay_seconds": 0,
     "run_on_seconds": 0,
+    "setpoint_source": MASTER_SETPOINT_FIXED,
     "on_temperature": None,
     "off_temperature": None,
     "off_mode": MASTER_OFF_MODE_OFF,

@@ -201,6 +201,8 @@ class World:
         boilers = [d for d in self.devices.values() if isinstance(d, Boiler)]
         loads = {b.entity_id: 0.0 for b in boilers}
         demands = {b.entity_id: 0.0 for b in boilers}
+        openings = {e: c.opening for e, c in self.covers.items()}
+        openings |= {e: 1.0 if a.on else 0.0 for e, a in self.appliances.items()}
         for dev in self.devices.values():
             if isinstance(dev, Boiler):
                 continue
@@ -215,6 +217,7 @@ class World:
                 zones=self.zones,
                 supply_temp_c=supply,
                 radiator_factor=radiator_factor[dev.room],
+                openings=openings,
             )
             for area, g in dev.step(dt, env).items():
                 if area in gains:
@@ -519,7 +522,7 @@ class World:
             raise WorldError(f"unknown entity {eid!r}")
 
     def _set_param(self, path: str, value: Any) -> None:
-        """``device.<entity_id>.<param>``, ``room.<area>.<zone param>``, ``weather.<key>``."""
+        """``device.<entity_id>.<param>``, ``cover.<name>.<param>``, ``room.<area>.<zone param>``, ``weather.<key>``."""
         head, _, rest = path.partition(".")
         if head == "device":
             eid, _, key = rest.rpartition(".")
@@ -529,6 +532,11 @@ class World:
             if eid not in self.devices:
                 raise WorldError(f"unknown device {eid!r}")
             self.devices[eid].spec.params[key] = value
+        elif head == "cover":
+            eid, _, key = path.rpartition(".")
+            if eid not in self.covers:
+                raise WorldError(f"unknown cover {eid!r}")
+            self.covers[eid].spec.params[key] = value
         elif head == "room":
             area, _, key = rest.partition(".")
             zone = self.zones.get(area)
@@ -592,6 +600,7 @@ class World:
                     ),
                     **({"t_slab": round(d.t_slab, 2)} if getattr(d, "t_slab", None) is not None else {}),
                     **({"t_rad": round(d.t_rad, 2)} if getattr(d, "t_rad", None) is not None else {}),
+                    **({"duct_open": round(d.duct_open, 2)} if d.spec.dampers() else {}),
                     **(
                         {"t_water": round(d.t_water, 2), "firing_w": round(d.firing_w), "trips": d.overheat_trips}
                         if isinstance(d, Boiler) and d.spec.params.get("water_capacity_kj_k") is not None

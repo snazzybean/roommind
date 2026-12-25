@@ -36,7 +36,20 @@ export const dashboardStyles = css`
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin: 0 0 12px;
+    /* room for the touch area of the clickable ones, which reaches past the pill */
+    padding-block: 6px;
+    margin: -6px 0 6px;
+  }
+
+  .start {
+    margin-bottom: 16px;
+  }
+
+  .start p {
+    margin: 4px 16px 8px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--secondary-text-color);
   }
 
   .pills > span {
@@ -50,7 +63,6 @@ export const dashboardStyles = css`
       scrollbar-width: none;
       /* the pills scroll inside the content box, the page itself never gets wider */
       max-width: 100%;
-      padding-bottom: 2px;
     }
 
     .pills::-webkit-scrollbar {

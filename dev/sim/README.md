@@ -111,6 +111,22 @@ at another time, e.g. to show a counter did not move), `dev('<entity_id>')`,
 of a solar sensor), `state('<entity_id>')` (HA state of helpers, fans and the sim appliances),
 `true_temp('<area>')`, `rh('<area>')` (true RH) and `outdoor`.
 
+Ducted units (`heat_pump` model, profiles `ecobee`, `ecobee_homekit`) can heat and cool more
+rooms than their own: `serves_rooms: [living, bedroom]` splits the output equally, `serves_rooms:
+{living: 0.4, bedroom: 0.3}` gives each listed room its share and the home room the rest. The
+thermostat reads its home room. The model truth (`model.*`, `beta_h`/`beta_c`) of every served
+room counts its share. Underfloor heating takes `serves_rooms` too (one manifold, one thermostat);
+every served room then has its own screed. For a device in several rooms' configs
+`device.worst_room_p95_k` is the 95th percentile of the furthest room's distance from its target
+and `device.rooms_off_target_kh` the kelvin hours outside +-0.5 K, summed over the rooms.
+`dampers: {kitchen: cover.kitchen_vent}` puts a damper (a cover of the room, `windows: []`, profile
+`duct_damper` or `flair_vent`, or a switch) into a served room's duct: the output goes to the open
+rooms, a closed damper still leaks `damper_leak` (0.05). `device.duct_open_min` is the smallest open
+share of the ducts while the unit ran. `mix_w_per_k` (default 0, ~400 for a furnace)
+lets the blower mix the air of the served rooms, while the unit runs and with the fan alone (`fan_only` or
+fan mode `on`); `fan_w` is what the blower draws. `sim.param` with `path: cover.kitchen_vent.stuck_at`
+jams a damper at that opening (0-100) whatever it is told, `value: null` frees it.
+
 Metric groups for `metric:` expectations: `room.*` / `comfort.*` (with `room:`), `device.*`,
 `cover.*`, `appliance.*`, `sensor.*` (with `entity_id:`) and `model.*`. Rooms also carry
 `rh_max`, `rh_mean` and `rh_over_60_h` / `_70_h` / `_80_h` (hours at or above).
@@ -188,6 +204,7 @@ clean signal (with a comment why).
 | Default | Where | Switch |
 |---|---|---|
 | Weather-compensated supply: straight heating curve from `supply_foot_c` (25 °C, underfloor 24) at +20 °C to `supply_temp_c` at `design_outdoor_c` | `generic_trv`, `generic_boiler`, `ufh_zone` params | `heating_curve: false` = fixed `supply_temp_c` |
+| Boiler behind a room thermostat (`supply_control: thermostat`): reads the air of its room, calls below its setpoint (`hysteresis_k`), supply from `supply_min_c` to `supply_temp_c` by the gap to its setpoint (`modulation_band_k`, 0 = on/off); condensing gain `efficiency_per_k` | profile `boiler_thermostat` | |
 | Radiator output ∝ excess temperature^1.3 (EN 442), rated output unchanged at the design point | `generic_trv` | `radiator_exponent` |
 | Forecasts drift from the weather with lead time (temperature ~1.4 K RMS on day 1, ~1.8 K on day 2; cloud cover ±15-20 %), the next hour is almost exact | `weather:` spec | `forecast_error: false` (perfect), or a dict with `temp_c`, `temp_c_per_day`, `cloud_pct`, `cloud_pct_per_day`, `ramp_h` |
 | Air-source units frost up while heating in humid air between -20 and +6 °C and defrost for `defrost_s` (300 s, no heat) after at least `defrost_interval_s` (2700 s); `hvac_action` meanwhile is `defrost_action` (`heating`) | `generic_split_ac`, `ecobee` | `defrost_interval_s: 0` |
@@ -198,6 +215,7 @@ clean signal (with a comment why).
 | Battery: `battery_pct` on a climate device adds `sensor.<object_id>_battery` (device class battery, %, on the device like Zigbee2MQTT, unavailable with the device); lower it with `sim.param` (`device.<entity_id>.battery_pct`), a dead device with `entity.unavailable` (#229) | any climate device | default none |
 | Thermostat that falls back to its previous setpoint `delay_s` after being switched on from off (tado X over Matter) | quirk `mode_switch_restores_setpoint`, profile `tado_x_matter` | metric `device.setpoint_lost_h` (heating, RoomMind's setpoint above the room, the device's not) |
 | Netatmo valve through HA's `netatmo` integration: `heat` = boost preset (setpoint at max_temp, applied `delay_s` after the call, so after the setpoint sent behind it), a setpoint = manual mode shown as `auto`; the entity is registered under platform `netatmo` (capability `integration`) | quirk `heat_mode_boost`, profile `netatmo_valve` (#562) | metric `device.at_max_h` |
+| Eurotronic Spirit Zigbee through deCONZ: `heat` = boost (setpoint 30, back in `auto` after `for_s` or with the next setpoint), `auto` = plain heating, setpoints above 30 dropped while `max_temp` says 35; the model is in the device registry (capability `device_model`) | quirks `heat_flag_boost`, `reject_values` (`max`), profile `eurotronic_spzb0001` (#687, #688) | metrics `device.commands_per_hour`, `device.redundant_commands` |
 | Integration that shows a written setpoint as sent while the TRV keeps it on its own grid and reports that `report_after_s` later; no `target_temp_step` (`target_temp_step: null`) | quirk `write_cache`, profile `sonoff_trvzb_zha` | |
 | Push integration that writes the HA state only when state or attributes change, so a refused call leaves `last_reported` where it was (with `no_state_feedback` `current_temperature: false` the entity stays silent while nothing changes); `reject_values` `validation: true` raises `ServiceValidationError` instead of `HomeAssistantError` | quirk `report_on_change` (#628) | |
 | Valve degree writes that never reach the TRV between `after_s` and `after_s + for_s` after HA start, while the call succeeds and the number entities keep the old degrees (Zigbee2MQTT behind a dead router, #640) | quirk `lost_valve_writes` | |

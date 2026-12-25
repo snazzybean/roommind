@@ -5,12 +5,14 @@ import { tokens } from "../../styles/tokens";
 /**
  * Summary pill like HA's badges: icon plus text from the default slot (`<b>` for the value).
  * `tone` colours the icon only (heat, cool, warn, error, ok), the text stays neutral.
+ * `clickable` makes it a button (native `click`).
  */
 @customElement("rs-pill")
 export class RsPill extends LitElement {
   @property({ type: String }) public icon = "";
   @property({ type: String, reflect: true }) public tone:
     "default" | "heat" | "cool" | "warn" | "error" | "ok" = "default";
+  @property({ type: Boolean }) public clickable = false;
 
   static styles = [
     tokens,
@@ -54,6 +56,31 @@ export class RsPill extends LitElement {
         --mdc-icon-size: 18px;
       }
 
+      button.pill {
+        position: relative;
+        margin: 0;
+        font-family: inherit;
+        cursor: pointer;
+      }
+
+      button.pill:hover {
+        background: linear-gradient(var(--rs-fill), var(--rs-fill))
+          var(--card-background-color, var(--primary-background-color));
+      }
+
+      button.pill:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: 1px;
+      }
+
+      @media (pointer: coarse) {
+        button.pill::before {
+          content: "";
+          position: absolute;
+          inset: -6px 0;
+        }
+      }
+
       ha-icon {
         color: var(--pill-icon);
         display: inline-flex;
@@ -66,9 +93,10 @@ export class RsPill extends LitElement {
   ];
 
   render() {
-    return html`<span class="pill"
-      ><ha-icon .icon=${this.icon} aria-hidden="true"></ha-icon><slot></slot
-    ></span>`;
+    const body = html`<ha-icon .icon=${this.icon} aria-hidden="true"></ha-icon><slot></slot>`;
+    return this.clickable
+      ? html`<button type="button" class="pill">${body}</button>`
+      : html`<span class="pill">${body}</span>`;
   }
 }
 

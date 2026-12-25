@@ -1,0 +1,40 @@
+name: multisplit-uniform-own-room-master
+extends: multisplit-uniform-mode-setback
+description: >
+  The same spring days, but the living room's unit is also the main device of the group (a hall
+  unit the others hang on). Office and living room want cooling in the afternoon, the shaded
+  bedroom still heat: the group turns for whoever needs it more, and the main device keeps its
+  minimum run and the pause between heating and cooling when it turns (#533, #642).
+refs: [533, 642]
+house:
+  rooms:
+    buero:
+      windows: [{orientation: W, area_m2: 5}]
+roommind:
+  settings:
+    compressor_groups:
+      - id: aussen
+        name: Aussengeraet
+        members: [climate.sz_split, climate.buero_split]
+        master_entity: climate.wz_split
+        min_run_minutes: 15
+        min_off_minutes: 5
+        enforce_uniform_mode: true
+        conflict_resolution: cooling_priority
+  rooms:
+    buero:
+      devices: [{entity_id: climate.buero_split, type: ac, idle_action: "off"}]
+      climate_mode: auto
+      comfort_heat: 21.0
+      comfort_cool: 23.5
+      eco_heat: 18.0
+      eco_cool: 26.0
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: min_run_commanded}
+  - {invariant: uniform_group_one_mode}
+  - {invariant: no_rejected_commands}
+  # Without holding the direction: 26 and 37 starts/day, the office heated and cooled within minutes
+  - {metric: device.starts_per_day, entity_id: climate.wz_split, max: 20}
+  - {metric: device.starts_per_day, entity_id: climate.buero_split, max: 30}
+  - {metric: comfort.in_band_pct, room: wohnzimmer, min: 83}

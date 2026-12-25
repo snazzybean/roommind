@@ -69,6 +69,7 @@ class RejectValues(Quirk):
     """Device-side validation (#396 Dyson Kelvin range, #162 Sonoff rejects 0). ``silent``: the
     integration takes the call without error and the device keeps its setpoint (#619).
     ``mode_min``: a floor per hvac mode below the reported ``min_temp`` (#624, #628).
+    ``max``: the device's own maximum below the reported ``max_temp`` (Eurotronic SPZB0001, #688).
     ``validation``: the refusal is a ``ServiceValidationError`` (Mitsubishi WF-RAC, #628)."""
 
     def before_command(self, dev, service, data, now):  # noqa: ANN001, ANN201
@@ -82,6 +83,8 @@ class RejectValues(Quirk):
             if value in [float(v) for v in self.p.get("values", [])]:
                 return refuse
             if floor is not None and value < float(floor):
+                return refuse
+            if "max" in self.p and value > float(self.p["max"]):
                 return refuse
             kelvin = self.p.get("kelvin_range")
             if kelvin and not (kelvin[0] <= dev.to_c(value) + 273.15 <= kelvin[1]):
@@ -503,3 +506,51 @@ class HeatModeBoost(Quirk):
 
     def restore(self, data):  # noqa: ANN001, ANN201
         self.boost_at = data.get("boost_at")
+
+
+@register("heat_flag_boost")
+class HeatFlagBoost(Quirk):
+    """Eurotronic SPZB0001 over deCONZ (#687): the mode "heat" sets the device's boost flag. The
+    valve opens fully and the setpoint reads ``boost_target`` until ``for_s`` have passed or a
+    setpoint or another mode arrives; then the device is back in "auto" (its manual heating), after
+    ``for_s`` on the setpoint from before. The integration ignores a mode sent with a setpoint, so
+    that neither boosts nor switches on. List it after ``reject_values``: a refused setpoint must
+    not get here, it leaves the boost running."""
+
+    def __init__(self, params: dict[str, Any]) -> None:
+        super().__init__(params)
+        self.until: float | None = None
+        self.kept: float | None = None
+        self.before: tuple[str, float] | None = None
+
+    def before_command(self, dev, service, data, now):  # noqa: ANN001, ANN201
+        self.before = (dev.hvac_mode, dev.target)
+        return None
+
+    def after_command(self, dev, service, data, now, result):  # noqa: ANN001, ANN201
+        before, self.before = self.before, None
+        if before is None or not result.ok:
+            return
+        mode, target = before
+        if service == "set_temperature":
+            dev.force_mode("auto" if mode == "heat" else mode)
+            self.until = None
+        elif service == "set_hvac_mode" and data.get("hvac_mode") == "heat":
+            self.kept = target if self.until is None else self.kept
+            self.until = now + float(self.p.get("for_s", 960))
+            dev.target = float(self.p.get("boost_target", 30))
+        elif service == "set_hvac_mode" and self.until is not None:
+            dev.target = self.kept
+            self.until = None
+
+    def on_step(self, dev, dt, now):  # noqa: ANN001, ANN201
+        if self.until is not None and now >= self.until:
+            dev.force_mode("auto")
+            dev.target = self.kept
+            self.until = None
+
+    def snapshot(self):  # noqa: ANN201
+        return {"until": self.until, "kept": self.kept}
+
+    def restore(self, data):  # noqa: ANN001, ANN201
+        self.until, self.kept = data.get("until"), data.get("kept")
