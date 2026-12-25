@@ -258,6 +258,12 @@ def test_extra_attributes(setup):
     )
     assert entity.extra_state_attributes == {
         "override_until": NEXT_EVENT.isoformat(),
+        "heat_source_mode": "auto",
+        "heat_source_mode_origin": "default",
+        "heat_source_override": None,
+        "heat_source_override_until": None,
+        "heat_source_waiting": False,
+        "heat_source_configuration_warning": "",
         "window_open": True,
         "presence_away": True,
         "occupancy_vacant": False,
@@ -1022,3 +1028,27 @@ async def test_turn_on_keeps_another_override(setup):
     room = _room(override_heat=23.0, override_cool=26.0, override_type="custom", override_until=None)
     await make(room).async_turn_on()
     assert "override_type" not in _written(store)
+
+
+@pytest.mark.asyncio
+async def test_heat_source_override_service_set_and_clear(setup):
+    make, _, store, _ = setup
+    entity = make(_room(temperature_sensor="sensor.room"))
+    await entity.async_set_heat_source_override_with_end({"source": "ac", "duration": timedelta(hours=1)})
+    written = _written(store)
+    assert written["heat_source_override"] == "ac"
+    assert written["heat_source_override_until"] > time.time()
+
+    await entity.async_clear_heat_source_override()
+    written = _written(store)
+    assert written["heat_source_override"] is None
+    assert written["heat_source_override_until"] is None
+
+
+@pytest.mark.parametrize(("climate_mode", "source"), [("heat_only", "ac"), ("cool_only", "auto")])
+@pytest.mark.asyncio
+async def test_heat_source_override_service_rejects_incompatible_modes(setup, climate_mode, source):
+    make, *_ = setup
+    entity = make(_room(temperature_sensor="sensor.room", climate_mode=climate_mode))
+    with pytest.raises(ServiceValidationError):
+        await entity.async_set_heat_source_override_with_end({"source": source, "permanent": True})

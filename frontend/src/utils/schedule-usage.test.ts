@@ -2,17 +2,24 @@ import { describe, expect, test } from "vitest";
 import type { RoomConfig } from "../types";
 import { roomNameOf, scheduleUsage, usageText } from "./schedule-usage";
 
-const room = (area_id: string, schedules: string[], covers: string[] = []): RoomConfig =>
+const room = (
+  area_id: string,
+  schedules: string[],
+  covers: string[] = [],
+  sources: string[] = [],
+): RoomConfig =>
   ({
     area_id,
     schedules: schedules.map((entity_id) => ({ entity_id })),
     cover_schedules: covers.map((entity_id) => ({ entity_id, mode: "force" })),
+    heat_source_schedules: sources.map((entity_id) => ({ entity_id })),
   }) as unknown as RoomConfig;
 
 const rooms = {
   kueche: room("kueche", ["schedule.a"]),
   bad: room("bad", ["schedule.a", "schedule.b"]),
   wohnzimmer: room("wohnzimmer", [], ["schedule.a", "schedule.c"]),
+  studio: room("studio", [], [], ["schedule.d"]),
 };
 const name = (id: string) => id.toUpperCase();
 
@@ -21,8 +28,14 @@ describe("scheduleUsage", () => {
     expect(scheduleUsage(rooms, "schedule.a")).toEqual({
       climate: ["kueche", "bad"],
       cover: ["wohnzimmer"],
+      heat_source: [],
     });
-    expect(scheduleUsage(rooms, "schedule.x")).toEqual({ climate: [], cover: [] });
+    expect(scheduleUsage(rooms, "schedule.d")).toEqual({
+      climate: [],
+      cover: [],
+      heat_source: ["studio"],
+    });
+    expect(scheduleUsage(rooms, "schedule.x")).toEqual({ climate: [], cover: [], heat_source: [] });
   });
 });
 

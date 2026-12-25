@@ -80,6 +80,36 @@
           "description": "Vale fino al prossimo cambio del programma attivo. Senza programma vale finché non viene modificata; un programma non leggibile la termina dopo 6 ore."
         }
       }
+    },
+    "set_heat_source_override": {
+      "name": "Imposta override fonte di riscaldamento",
+      "description": "Forza temporaneamente la scelta automatica, Solo AC o Solo termosifoni, indipendentemente dall'override della temperatura.",
+      "fields": {
+        "source": {
+          "name": "Fonte di riscaldamento",
+          "description": "Automatica ignora temporaneamente una fonte forzata dalla programmazione. AC e termosifoni non ripiegano mai sull'altra fonte."
+        },
+        "duration": {
+          "name": "Durata",
+          "description": "Per quanto tempo vale l'override della fonte."
+        },
+        "until": {
+          "name": "Fino a",
+          "description": "Quando termina l'override della fonte."
+        },
+        "until_next_change": {
+          "name": "Fino al prossimo cambio fonti",
+          "description": "Mantiene fino al prossimo cambio della programmazione delle fonti, non di quella della temperatura."
+        },
+        "permanent": {
+          "name": "Permanente",
+          "description": "Mantiene finché l'override della fonte non viene annullato."
+        }
+      }
+    },
+    "clear_heat_source_override": {
+      "name": "Ripristina programmazione fonti",
+      "description": "Annulla l'override della fonte e torna alla programmazione senza modificare l'override della temperatura."
     }
   },
   "selector": {
@@ -87,6 +117,13 @@
       "options": {
         "comfort": "Comfort",
         "eco": "Eco"
+      }
+    },
+    "heat_source_mode": {
+      "options": {
+        "auto": "Automatica",
+        "ac": "Solo AC",
+        "radiators": "Solo termosifoni"
       }
     }
   }

@@ -35,6 +35,7 @@ from .const import (
     DEFAULT_OUTDOOR_COOLING_MIN,
     DEFAULT_OUTDOOR_HEATING_MAX,
     DOMAIN,
+    HEAT_SOURCE_MODE_AC,
     HEATING_BOOST_TARGET,
     HEATING_SYSTEM_RADIATOR,
     HISTORY_ROTATE_CYCLES,
@@ -75,6 +76,7 @@ from .const import (
     async_device_call,
     build_override_live,
     has_override,
+    is_heat_source_override_active,
     is_override_active,
     is_override_off,
     is_override_suppressed,
@@ -179,6 +181,11 @@ from .utils.device_utils import (
     get_valve_entities,
     room_contributes_to_group,
     shared_device_entry,
+)
+from .utils.heat_source_mode import (
+    find_rejected_block_sources,
+    heat_source_configuration_warning,
+    resolve_heat_source_mode,
 )
 from .utils.history_store import HistoryStore
 from .utils.presence_utils import PRESENCE_AWAY, PRESENCE_HOME, is_room_vacant, presence_state
@@ -494,6 +501,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         )
         # Heat source orchestration state (per room)
         self._heat_source_states: dict[str, str] = {}
+        self._heat_source_schedule_blocks_cache: dict[str, dict] = {}
+        self._block_source_warned: set[tuple[str, str, str, str]] = set()
+        self._heat_source_config_warned: set[tuple[str, str]] = set()
         # Track which rooms already have entity platform entities registered
         self._entity_areas: set[str] = set()
         # Min-run enforcement: timestamp when current non-idle mode started
@@ -1477,6 +1487,32 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return round(ha_temp_to_celsius(self.hass, float(value)), 1) if value is not None else None
         except (TypeError, ValueError):
             return None
+    def _expire_heat_source_override(self, room: dict) -> dict:
+        """Return the room without an expired source override and clear it race-safely."""
+        source = room.get("heat_source_override")
+        if source is None or is_heat_source_override_active(room):
+            return room
+        until = room.get("heat_source_override_until")
+        area_id = room.get("area_id", "unknown")
+        self.hass.async_create_task(self._async_end_heat_source_override_if_unchanged(area_id, source, until))
+        return {**room, "heat_source_override": None, "heat_source_override_until": None}
+
+    async def _async_end_heat_source_override_if_unchanged(
+        self, area_id: str, source: str, until: float | None
+    ) -> None:
+        """Do not erase a source override replaced while the room cycle was running."""
+        store = self.hass.data[DOMAIN]["store"]
+        current = store.get_room(area_id)
+        if (
+            current is None
+            or current.get("heat_source_override") != source
+            or current.get("heat_source_override_until") != until
+        ):
+            return
+        await store.async_update_room(
+            area_id,
+            {"heat_source_override": None, "heat_source_override_until": None},
+        )
 
     async def _async_adopt_device_setpoints(self, room: dict, settings: dict) -> dict:
         """Take a change made on a device over until the schedule changes next (#259, #637).
@@ -1652,6 +1688,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         room = self._without_pending_override_seed(room)
         room = self._end_override_when_everyone_left(room, settings)
         area_id = room.get("area_id", "unknown")
+        room = self._expire_heat_source_override(room)
         self._model_inputs.pop(area_id, None)
         if not room.get("is_outdoor", False):
             room = await self._async_adopt_device_setpoints(room, settings)
@@ -1699,6 +1736,16 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 "q_occupancy": 0.0,
                 "q_residual": 0.0,
                 "active_heat_sources": None,
+                "heat_source_mode": "auto",
+                "heat_source_mode_origin": "default",
+                "heat_source_override": None,
+                "heat_source_override_until": None,
+                "heat_source_schedule_index": -1,
+                "heat_source_next_change": None,
+                "heat_source_waiting": False,
+                "heat_source_reason": "",
+                "heat_source_configuration_warning": "",
+                "heat_source_schedule_warnings": [],
                 "compressor_protection_active": False,
                 "compressor_protection_reason": None,
                 "compressor_protection_until": None,
@@ -1742,7 +1789,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             get_active_schedule_entity,
             make_preheat_lead_resolver,
             make_target_resolver,
+            next_schedule_change,
             read_schedule_blocks,
+            resolve_schedule_index,
         )
 
         schedule_entity_id = get_active_schedule_entity(self.hass, room)
@@ -1757,6 +1806,59 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # schedule is loaded, so a typo in a deselected schedule surfaces once
         # that schedule is picked.
         schedule_temp_warnings = find_rejected_block_temps(schedule_blocks, partial(ha_temp_to_celsius, self.hass))
+
+        heat_source_schedule_index = resolve_schedule_index(
+            self.hass,
+            room,
+            schedules_key="heat_source_schedules",
+            selector_key="heat_source_schedule_selector_entity",
+        )
+        heat_source_schedule_entity_id = get_active_schedule_entity(
+            self.hass,
+            room,
+            schedules_key="heat_source_schedules",
+            selector_key="heat_source_schedule_selector_entity",
+        )
+        heat_source_schedule_blocks = (
+            await read_schedule_blocks(
+                self.hass,
+                heat_source_schedule_entity_id,
+                cache=self._heat_source_schedule_blocks_cache,
+            )
+            if heat_source_schedule_entity_id
+            else None
+        )
+        heat_source_mode = resolve_heat_source_mode(room, heat_source_schedule_blocks, heat_source_schedule_index)
+        heat_source_config_warning = heat_source_configuration_warning(room, heat_source_mode.mode)
+        if heat_source_mode.mode == HEAT_SOURCE_MODE_AC and ac_heating_excluded(
+            room, outdoor_heating_max=_heating_max(settings)
+        ):
+            heat_source_config_warning = "AC is selected but AC heating is excluded in this room"
+        if heat_source_config_warning:
+            warning_key = (area_id, heat_source_config_warning)
+            if warning_key not in self._heat_source_config_warned:
+                self._heat_source_config_warned.add(warning_key)
+                _LOGGER.warning("Room '%s': %s", area_id, heat_source_config_warning)
+        else:
+            self._heat_source_config_warned = {
+                (room_id, text) for room_id, text in self._heat_source_config_warned if room_id != area_id
+            }
+        heat_source_next_change = (
+            next_schedule_change(
+                self.hass,
+                room,
+                schedules_key="heat_source_schedules",
+                selector_key="heat_source_schedule_selector_entity",
+            )
+            if heat_source_schedule_entity_id
+            else None
+        )
+        heat_source_schedule_warnings = find_rejected_block_sources(heat_source_schedule_blocks)
+        for warning in heat_source_schedule_warnings:
+            key = (area_id, warning["day"], warning["from"], warning["value"])
+            if key not in self._block_source_warned:
+                self._block_source_warned.add(key)
+                _LOGGER.warning("Room '%s': rejecting invalid heat source schedule block %s", area_id, warning)
 
         # Determine dual heat/cool target temperatures
         # Returns TargetTemps(heat, cool). None values mean "force off".
@@ -1945,6 +2047,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             q_occupancy=q_occupancy,
             q_rebound=q_rebound,
             previous_heat_sources=self._heat_source_states.get(area_id, "none"),
+            forced_heat_source=heat_source_mode.forced_source,
+            heat_source_origin=heat_source_mode.origin,
             head_offsets=self._head_offsets,
             price_level=self._price_level_for(room),
             planning_temp=planning_temp,
@@ -2072,18 +2176,24 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         }
 
         not_heating = acs_not_heating(room, outdoor_heating_max=_heating_max(settings))
+        if heat_source_mode.forced_source == HEAT_SOURCE_MODE_AC:
+            # A forced AC override takes the ACs back over even in heat_only; cool-only units stay out.
+            not_heating = get_cool_only_eids(room.get("devices", []))
 
-        # Heat source orchestration: smart routing for rooms with both TRVs and ACs
+        # Automatic routing keeps its original gate. A forced schedule/override also produces a
+        # plan with orchestration disabled, and does not fall through to commanding all devices.
         heat_source_plan = None
-        if (
-            room.get("heat_source_orchestration", False)
-            and mode == MODE_HEATING
+        forced_heat_source = heat_source_mode.forced_source
+        automatic_heat_source = (
+            forced_heat_source is None
+            and room.get("heat_source_orchestration", False)
             and has_external_sensor
             and get_trv_eids(room.get("devices", []))
             and get_ac_eids(room.get("devices", []))
             # Without an AC that heats the thermostats do it alone, as in heat only (#476)
             and not not_heating.issuperset(get_ac_eids(room.get("devices", [])))
-        ):
+        )
+        if mode == MODE_HEATING and (forced_heat_source is not None or automatic_heat_source):
             heat_source_plan = evaluate_heat_sources(
                 # A shared AC the other rooms keep off cannot be the source, the radiators heat then
                 room_config=self._without_devices(room, frozenset(self._shared.held_back(room, shared_eids))),
@@ -2095,14 +2205,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 previous_active_sources=self._heat_source_states.get(area_id, "none"),
                 hass=self.hass,
                 price_level=self._price_level_for(room),
+                forced_source=forced_heat_source,
+                source_origin=heat_source_mode.origin,
             )
             if heat_source_plan is not None:
                 self._heat_source_states[area_id] = heat_source_plan.active_sources
             else:
-                # Orchestrator returned None (e.g. missing current/target temp).
-                # The non-orchestrated async_apply path commands all devices,
-                # so clear stale state to prevent the master-demand filter
-                # from acting on a previous orchestration decision.
                 self._heat_source_states.pop(area_id, None)
         else:
             # Orchestration not active for this room — remove stale state
@@ -2601,6 +2709,26 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             display_mode=display_mode,
             display_pf=display_pf,
             heat_source_plan=heat_source_plan,
+            heat_source_live={
+                "heat_source_mode": heat_source_mode.mode,
+                "heat_source_mode_origin": heat_source_mode.origin,
+                "heat_source_override": (
+                    room.get("heat_source_override") if is_heat_source_override_active(room) else None
+                ),
+                "heat_source_override_until": (
+                    room.get("heat_source_override_until") if is_heat_source_override_active(room) else None
+                ),
+                "heat_source_schedule_index": heat_source_schedule_index,
+                "heat_source_next_change": heat_source_next_change,
+                "heat_source_waiting": bool(
+                    heat_source_mode.forced_source
+                    and heat_source_plan is not None
+                    and heat_source_plan.active_sources == "none"
+                ),
+                "heat_source_reason": heat_source_plan.reason if heat_source_plan is not None else "",
+                "heat_source_configuration_warning": heat_source_config_warning,
+                "heat_source_schedule_warnings": heat_source_schedule_warnings,
+            },
             device_max_temp=device_max_temp,
             ac_device_max_temp=ac_device_max_temp,
             boost_caps=(min(trv_caps) if trv_caps else None, min(ac_caps) if ac_caps else None),
@@ -3041,6 +3169,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         compressor_protection_reason: str | None = None,
         compressor_protection_until: float | None = None,
         coil_dry: CoilDryRoomResult | None = None,
+        heat_source_live: dict[str, Any] | None = None,
     ) -> dict:
         """Build the final room state dictionary."""
         _room_devices = room.get("devices", [])
@@ -3160,6 +3289,21 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             "cover_forced_reason": (cover_result.forced_reason if cover_eids else ""),
             "active_cover_schedule_index": (cover_result.active_cover_schedule_index if cover_eids else -1),
             "active_heat_sources": self._heat_source_states.get(area_id),
+            **(
+                heat_source_live
+                or {
+                    "heat_source_mode": "auto",
+                    "heat_source_mode_origin": "default",
+                    "heat_source_override": None,
+                    "heat_source_override_until": None,
+                    "heat_source_schedule_index": -1,
+                    "heat_source_next_change": None,
+                    "heat_source_waiting": False,
+                    "heat_source_reason": "",
+                    "heat_source_configuration_warning": "",
+                    "heat_source_schedule_warnings": [],
+                }
+            ),
             "compressor_protection_active": compressor_protection_reason is not None,
             "compressor_protection_reason": compressor_protection_reason,
             "compressor_protection_until": compressor_protection_until,

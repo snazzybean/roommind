@@ -24,6 +24,8 @@ import "./rs-device-section";
 import type { CoilDryGlobal } from "./rs-device-settings";
 import "./rs-sensor-section";
 import "./rs-override-section";
+import "./rs-heat-source-override-section";
+import "./rs-heat-source-schedule";
 import "./rs-presence-section";
 import "./rs-covers-section";
 import "./rs-heat-source-section";
@@ -62,7 +64,13 @@ import { NO_OVERRIDE, type EffectiveOverride } from "../utils/override";
 import { tokens } from "../styles/tokens";
 
 type EditableSection =
-  ScheduleCardPart | "devices" | "sensors" | "presence" | "covers" | "heatSource";
+  | ScheduleCardPart
+  | "devices"
+  | "sensors"
+  | "presence"
+  | "covers"
+  | "heatSource"
+  | "heatSourceSchedule";
 
 type RoomFields = Record<string, unknown>;
 
@@ -255,6 +263,14 @@ const ROOM_FIELDS: [string, RoomFieldSync][] = [
     "heat_source_price_aware",
     plain("_heatSourcePriceAware", (c) => c?.heat_source_price_aware ?? false),
   ],
+  ["heat_source_schedules", plain("_heatSourceSchedules", (c) => c?.heat_source_schedules ?? [])],
+  [
+    "heat_source_schedule_selector_entity",
+    plain(
+      "_heatSourceScheduleSelectorEntity",
+      (c) => c?.heat_source_schedule_selector_entity ?? "",
+    ),
+  ],
 ];
 
 const ROOM_FIELD = new Map(ROOM_FIELDS);
@@ -373,6 +389,8 @@ export class RsRoomDetail extends LitElement {
   @state() private _heatSourcePrimaryDelta = 1.5;
   @state() private _heatSourceOutdoorThreshold = 5.0;
   @state() private _heatSourceAcMinOutdoor = -15.0;
+  @state() private _heatSourceSchedules: ScheduleEntry[] = [];
+  @state() private _heatSourceScheduleSelectorEntity = "";
   @state() private _optimisticCoverResume = false;
   /** Override as the override control shows it (optimistic until the poll confirms). */
   @state() private _override: EffectiveOverride = NO_OVERRIDE;
@@ -611,6 +629,12 @@ export class RsRoomDetail extends LitElement {
     if (!this.area) return nothing;
     const l = this.hass.language;
     const outdoor = this._isOutdoor;
+    const hasSourceControl =
+      !outdoor &&
+      this._climateMode !== "cool_only" &&
+      !!this._selectedTempSensor &&
+      this._devices.some((device) => device.type === "ac") &&
+      this._devices.some((device) => device.type === "trv");
 
     return html`
       <div class="layout">
@@ -633,18 +657,30 @@ export class RsRoomDetail extends LitElement {
             ${
               this.config && !outdoor
                 ? html`<rs-override-section
-                    slot="control"
-                    .hass=${this.hass}
-                    .config=${this.config}
-                    .climateMode=${this._climateMode}
-                    .comfortHeat=${this._comfortHeat}
-                    .comfortCool=${this._comfortCool}
-                    .ecoHeat=${this._ecoHeat}
-                    .ecoCool=${this._ecoCool}
-                    .language=${l}
-                    .disabled=${!(this.climateControlActive && this._climateControlEnabled)}
-                    @override-state=${this._onOverrideState}
-                  ></rs-override-section>`
+                      slot="control"
+                      .hass=${this.hass}
+                      .config=${this.config}
+                      .climateMode=${this._climateMode}
+                      .comfortHeat=${this._comfortHeat}
+                      .comfortCool=${this._comfortCool}
+                      .ecoHeat=${this._ecoHeat}
+                      .ecoCool=${this._ecoCool}
+                      .language=${l}
+                      .disabled=${!(this.climateControlActive && this._climateControlEnabled)}
+                      @override-state=${this._onOverrideState}
+                    ></rs-override-section>
+                    ${
+                      hasSourceControl
+                        ? html`<rs-heat-source-override-section
+                            slot="control"
+                            .hass=${this.hass}
+                            .config=${this.config}
+                            .language=${l}
+                            .climateMode=${this._climateMode}
+                            .disabled=${!(this.climateControlActive && this._climateControlEnabled)}
+                          ></rs-heat-source-override-section>`
+                        : nothing
+                    }`
                 : nothing
             }
           </rs-room-hero>
@@ -769,6 +805,24 @@ export class RsRoomDetail extends LitElement {
           @preheat-changed=${this._onPreheatChanged}
           @follow-device-setpoint-changed=${this._onFollowDeviceSetpointChanged}
         ></rs-schedule-settings>
+      </rs-list-card>
+
+      <rs-list-card
+        .heading=${localize("room.section.heat_source_schedule", l)}
+        @edit-click=${this._openEdit("heatSourceSchedule")}
+      >
+        <rs-heat-source-schedule
+          .hass=${this.hass}
+          .rooms=${this.rooms}
+          .roomId=${this.area.area_id}
+          .roomName=${this._displayName || this.area.name}
+          .schedules=${this._heatSourceSchedules}
+          .selectorEntity=${this._heatSourceScheduleSelectorEntity}
+          .activeIndex=${live?.heat_source_schedule_index ?? -1}
+          .configurationWarning=${live?.heat_source_configuration_warning ?? ""}
+          .editing=${false}
+          @open-schedule-editor=${this._onOpenScheduleEditor}
+        ></rs-heat-source-schedule>
       </rs-list-card>
 
       <rs-list-card
@@ -1250,6 +1304,35 @@ export class RsRoomDetail extends LitElement {
             @cover-resume-auto=${this._onCoverResumeAuto}
           ></rs-covers-section>
         </rs-edit-dialog>`;
+      case "heatSourceSchedule":
+        return html`<rs-edit-dialog
+          open
+          icon="mdi:calendar-clock"
+          .heading=${localize("room.section.heat_source_schedule", lang)}
+          .error=${this._error}
+          @rs-dialog-closed=${this._closeEdit}
+        >
+          <rs-heat-source-schedule
+            .hass=${this.hass}
+            .rooms=${this.rooms}
+            .roomId=${this.area.area_id}
+            .roomName=${this._displayName || this.area.name}
+            .schedules=${this._heatSourceSchedules}
+            .selectorEntity=${this._heatSourceScheduleSelectorEntity}
+            .activeIndex=${this.config?.live?.heat_source_schedule_index ?? -1}
+            .configurationWarning=${this.config?.live?.heat_source_configuration_warning ?? ""}
+            .editing=${true}
+            @heat-source-schedules-changed=${(event: CustomEvent<{ value: ScheduleEntry[] }>) => {
+              this._heatSourceSchedules = event.detail.value;
+              this._autoSave();
+            }}
+            @heat-source-schedule-selector-changed=${(event: CustomEvent<{ value: string }>) => {
+              this._heatSourceScheduleSelectorEntity = event.detail.value;
+              this._autoSave();
+            }}
+            @open-schedule-editor=${this._onOpenScheduleEditor}
+          ></rs-heat-source-schedule>
+        </rs-edit-dialog>`;
       case "heatSource":
         return html`<rs-edit-dialog
           open
@@ -1291,7 +1374,7 @@ export class RsRoomDetail extends LitElement {
    * helper's assignment) goes out first, the page switch unmounts this element.
    */
   private async _onOpenScheduleEditor(
-    e: CustomEvent<{ entityId: string; kind?: "climate" | "cover" }>,
+    e: CustomEvent<{ entityId: string; kind?: "climate" | "cover" | "heat_source" }>,
   ) {
     e.stopPropagation();
     if (this._saveDebounce) {

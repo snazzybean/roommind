@@ -19,6 +19,8 @@ from custom_components.roommind.websocket_api import (
     websocket_get_analytics,
     websocket_get_diagnostics,
     websocket_get_settings,
+    websocket_heat_source_override_clear,
+    websocket_heat_source_override_set,
     websocket_list_rooms,
     websocket_override_clear,
     websocket_override_set,
@@ -38,6 +40,8 @@ _save_room = websocket_save_room.__wrapped__
 _delete_room = websocket_delete_room.__wrapped__.__wrapped__
 _override_set = websocket_override_set.__wrapped__
 _override_clear = websocket_override_clear.__wrapped__
+_heat_source_override_set = websocket_heat_source_override_set.__wrapped__
+_heat_source_override_clear = websocket_heat_source_override_clear.__wrapped__
 _get_settings = websocket_get_settings.__wrapped__
 _save_settings = websocket_save_settings.__wrapped__.__wrapped__
 _thermal_reset = websocket_thermal_reset.__wrapped__.__wrapped__
@@ -2046,7 +2050,7 @@ def test_register_websocket_commands(hass):
 
     with patch("custom_components.roommind.websocket_api.websocket_api.async_register_command") as mock_reg:
         async_register_websocket_commands(hass)
-        assert mock_reg.call_count == 15
+        assert mock_reg.call_count == 17
 
 
 @pytest.mark.asyncio
@@ -4723,3 +4727,125 @@ async def test_max_boost_schema_optional_and_range():
     for bad in (1.5, 15.5):
         with pytest.raises(vol.Invalid):
             _validate({"entity_id": "climate.ac", "type": "ac", "max_boost": bad})
+
+
+async def _save_mixed_source_room(ws_hass, store, connection, area_id="living"):
+    """Create a full-control room eligible for source forcing."""
+    await store.async_load()
+    await _save_room(
+        ws_hass,
+        connection,
+        {
+            "id": 2,
+            "type": "roommind/rooms/save",
+            "area_id": area_id,
+            "thermostats": ["climate.trv"],
+            "acs": ["climate.ac"],
+            "temperature_sensor": "sensor.room_temp",
+        },
+    )
+    connection.send_error.assert_not_called()
+    connection.send_result.reset_mock()
+
+
+@pytest.mark.asyncio
+async def test_heat_source_override_set_and_clear(ws_hass, store, connection):
+    await _save_mixed_source_room(ws_hass, store, connection)
+    await _override_set(
+        ws_hass,
+        connection,
+        {"id": 3, "area_id": "living", "override_type": "boost", "permanent": True},
+    )
+    await _heat_source_override_set(
+        ws_hass,
+        connection,
+        {"id": 4, "area_id": "living", "source": "ac", "duration": 2},
+    )
+    room = store.get_room("living")
+    assert room["heat_source_override"] == "ac"
+    assert room["heat_source_override_until"] > time.time()
+
+    await _heat_source_override_clear(ws_hass, connection, {"id": 5, "area_id": "living"})
+    room = store.get_room("living")
+    assert room["heat_source_override"] is None
+    assert room["heat_source_override_until"] is None
+    # Restoring the source program does not clear the independent temperature hold.
+    assert room["override_type"] == "boost"
+    assert room["override_heat"] is not None
+
+
+@pytest.mark.asyncio
+async def test_heat_source_auto_override_can_be_permanent(ws_hass, store, connection):
+    await _save_mixed_source_room(ws_hass, store, connection)
+    await _heat_source_override_set(
+        ws_hass,
+        connection,
+        {"id": 3, "area_id": "living", "source": "auto", "permanent": True},
+    )
+    room = store.get_room("living")
+    assert room["heat_source_override"] == "auto"
+    assert room["heat_source_override_until"] is None
+
+
+@pytest.mark.asyncio
+async def test_forced_source_requires_mixed_full_control_room(ws_hass, store, connection):
+    await store.async_load()
+    await _save_room(
+        ws_hass,
+        connection,
+        {"id": 2, "type": "roommind/rooms/save", "area_id": "empty"},
+    )
+    await _heat_source_override_set(
+        ws_hass,
+        connection,
+        {"id": 3, "area_id": "empty", "source": "radiators", "duration": 1},
+    )
+    assert connection.send_error.call_args.args[1] == "invalid"
+    assert store.get_room("empty").get("heat_source_override") is None
+
+
+@pytest.mark.parametrize(
+    ("climate_mode", "source"),
+    [("heat_only", "ac"), ("cool_only", "radiators"), ("cool_only", "auto")],
+)
+@pytest.mark.asyncio
+async def test_heat_source_override_rejects_incompatible_climate_modes(
+    ws_hass, store, connection, climate_mode, source
+):
+    await _save_mixed_source_room(ws_hass, store, connection)
+    await _save_room(
+        ws_hass,
+        connection,
+        {
+            "id": 3,
+            "type": "roommind/rooms/save",
+            "area_id": "living",
+            "climate_mode": climate_mode,
+        },
+    )
+    await _heat_source_override_set(
+        ws_hass,
+        connection,
+        {"id": 4, "area_id": "living", "source": source, "duration": 1},
+    )
+    assert connection.send_error.call_args.args[1] == "invalid"
+    assert store.get_room("living").get("heat_source_override") is None
+
+
+@pytest.mark.asyncio
+async def test_save_room_heat_source_schedules(ws_hass, store, connection):
+    await store.async_load()
+    await _save_room(
+        ws_hass,
+        connection,
+        {
+            "id": 2,
+            "type": "roommind/rooms/save",
+            "area_id": "living",
+            "heat_source_schedules": [{"entity_id": "schedule.sources"}],
+            "heat_source_schedule_selector_entity": "input_number.source_program",
+        },
+    )
+    room = store.get_room("living")
+    assert room["heat_source_schedules"] == [{"entity_id": "schedule.sources"}]
+    assert room["heat_source_schedule_selector_entity"] == "input_number.source_program"

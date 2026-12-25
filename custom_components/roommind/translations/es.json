@@ -80,6 +80,36 @@
           "description": "Se aplica hasta el próximo cambio del horario activo. Sin horario se aplica hasta que se cambie; un horario que no se puede leer la termina tras 6 horas."
         }
       }
+    },
+    "set_heat_source_override": {
+      "name": "Establecer anulación de fuente de calor",
+      "description": "Fuerza temporalmente el modo automático, solo AC o solo radiadores, independientemente de la anulación de temperatura.",
+      "fields": {
+        "source": {
+          "name": "Fuente de calor",
+          "description": "Automático ignora temporalmente una fuente forzada por el programa. No hay cambio a la otra fuente."
+        },
+        "duration": {
+          "name": "Duración",
+          "description": "Duración de la anulación de fuente."
+        },
+        "until": {
+          "name": "Hasta",
+          "description": "Cuándo termina la anulación."
+        },
+        "until_next_change": {
+          "name": "Hasta el próximo cambio del programa de fuentes",
+          "description": "Usa el programa de fuentes, no el de temperaturas."
+        },
+        "permanent": {
+          "name": "Permanente",
+          "description": "Se mantiene hasta borrar la anulación."
+        }
+      }
+    },
+    "clear_heat_source_override": {
+      "name": "Restaurar programa de fuentes",
+      "description": "Borra la anulación de fuente y vuelve al programa sin cambiar la anulación de temperatura."
     }
   },
   "selector": {
@@ -87,6 +117,13 @@
       "options": {
         "comfort": "Confort",
         "eco": "Eco"
+      }
+    },
+    "heat_source_mode": {
+      "options": {
+        "auto": "Automática",
+        "ac": "Solo AC",
+        "radiators": "Solo radiadores"
       }
     }
   }
