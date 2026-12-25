@@ -14,8 +14,11 @@ import {
   splitOverMidnight,
   withTemps,
   blockPosition,
+  blockSource,
   withPosition,
   withPositions,
+  withSource,
+  withSources,
   hasPositions,
   createBlock,
   COVER_TEMPLATES,
@@ -232,6 +235,29 @@ describe("cover positions", () => {
       [0, 420, 0],
       [1320, 1440, 0],
     ]);
+  });
+});
+
+describe("heat source blocks", () => {
+  test("blockSource accepts only the three supported modes and defaults to auto", () => {
+    expect(blockSource({ start: 0, end: 60, data: { source: "ac" } })).toBe("ac");
+    expect(blockSource({ start: 0, end: 60, data: { source: "radiators" } })).toBe("radiators");
+    expect(blockSource({ start: 0, end: 60, data: { source: "auto" } })).toBe("auto");
+    expect(blockSource({ start: 0, end: 60, data: { source: "heat_pump" } })).toBe("auto");
+    expect(blockSource({ start: 0, end: 60 })).toBe("auto");
+  });
+
+  test("withSource preserves unrelated data and withSources fills new blocks", () => {
+    expect(withSource({ note: "keep" }, "ac")).toEqual({ note: "keep", source: "ac" });
+    const week = emptyWeek();
+    week[0] = [
+      { start: 0, end: 60 },
+      { start: 60, end: 120, data: { source: "radiators" } },
+    ];
+    const filled = withSources(week);
+    expect(filled[0].map((block) => blockSource(block))).toEqual(["auto", "radiators"]);
+    expect(filled[0][0].data?.source).toBe("auto");
+    expect(withSources(filled)).toBe(filled);
   });
 });
 

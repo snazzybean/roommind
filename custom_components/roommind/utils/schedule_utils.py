@@ -50,7 +50,7 @@ def find_active_block(schedule_blocks: dict, ts: float) -> dict[str, Any] | None
     Caller must check ``schedule_blocks is None`` before calling.
     """
     dt = dt_util.as_local(datetime.fromtimestamp(ts, tz=UTC))
-    day_name = _WEEKDAYS[dt.weekday()]
+    day_name = WEEKDAYS[dt.weekday()]
     current_time = dt.time()
     day_blocks = schedule_blocks.get(day_name, [])
     for block in day_blocks:
@@ -92,7 +92,7 @@ def sanitize_block_temp(
 
 # Weekday order used when reporting rejected blocks, so the panel lists them
 # in calendar order rather than dict insertion order.
-_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 # Block data keys that carry a target temperature.
 _BLOCK_TEMP_FIELDS = ("temperature", "heat_temperature", "cool_temperature")
@@ -117,7 +117,7 @@ def find_rejected_block_temps(
         return []
 
     rejected: list[dict[str, Any]] = []
-    for day in _WEEKDAYS:
+    for day in WEEKDAYS:
         for block in schedule_blocks.get(day, []) or []:
             data = block.get("data") or {}
             for field in _BLOCK_TEMP_FIELDS:
@@ -544,18 +544,27 @@ def resolve_schedule_index(
 def get_active_schedule_entity(
     hass: HomeAssistant,
     room: dict,
+    *,
+    schedules_key: str = "schedules",
+    selector_key: str = "schedule_selector_entity",
 ) -> str | None:
     """Return the entity_id of the currently active schedule, or None."""
-    schedules = room.get("schedules", [])
-    idx = resolve_schedule_index(hass, room)
+    schedules = room.get(schedules_key, [])
+    idx = resolve_schedule_index(hass, room, schedules_key=schedules_key, selector_key=selector_key)
     if 0 <= idx < len(schedules):
         return schedules[idx].get("entity_id", "") or None
     return None
 
 
-def next_schedule_change(hass: HomeAssistant, room: dict) -> float | None:
+def next_schedule_change(
+    hass: HomeAssistant,
+    room: dict,
+    *,
+    schedules_key: str = "schedules",
+    selector_key: str = "schedule_selector_entity",
+) -> float | None:
     """Return the timestamp of the active schedule's next block boundary, or None without one."""
-    entity_id = get_active_schedule_entity(hass, room)
+    entity_id = get_active_schedule_entity(hass, room, schedules_key=schedules_key, selector_key=selector_key)
     state = hass.states.get(entity_id) if entity_id else None
     return _next_event(state)
 
@@ -569,14 +578,21 @@ def _next_event(state: Any) -> float | None:
     return raw.timestamp()
 
 
-def override_hold_until(hass: HomeAssistant, room: dict, now: float | None = None) -> float | None:
+def override_hold_until(
+    hass: HomeAssistant,
+    room: dict,
+    now: float | None = None,
+    *,
+    schedules_key: str = "schedules",
+    selector_key: str = "schedule_selector_entity",
+) -> float | None:
     """End of an override held until the schedule changes; None holds until changed.
 
     None without a schedule and under a schedule without blocks (it never changes).
     A schedule that cannot be read (missing, unavailable, a past `next_event`) ends
     the hold after `SCHEDULE_UNREADABLE_HOLD_HOURS`, else it would never end.
     """
-    entity_id = get_active_schedule_entity(hass, room)
+    entity_id = get_active_schedule_entity(hass, room, schedules_key=schedules_key, selector_key=selector_key)
     if not entity_id:
         return None
     now = time.time() if now is None else now
@@ -590,7 +606,14 @@ def override_hold_until(hass: HomeAssistant, room: dict, now: float | None = Non
     return now + SCHEDULE_UNREADABLE_HOLD_HOURS * 3600
 
 
-def override_until_for_room(hass: HomeAssistant, room: dict, now: float | None = None) -> float | None:
+def override_until_for_room(
+    hass: HomeAssistant,
+    room: dict,
+    now: float | None = None,
+    *,
+    schedules_key: str = "schedules",
+    selector_key: str = "schedule_selector_entity",
+) -> float | None:
     """Return when a manual target set now ends under the room's override duration, None = until changed.
 
     Default is the active schedule's next change, like a thermostat's temporary hold
@@ -606,7 +629,29 @@ def override_until_for_room(hass: HomeAssistant, room: dict, now: float | None =
             minutes = DEFAULT_OVERRIDE_DURATION_MINUTES
         minutes = max(MIN_OVERRIDE_DURATION_MINUTES, min(MAX_OVERRIDE_DURATION_MINUTES, minutes))
         return (time.time() if now is None else now) + minutes * 60
-    return override_hold_until(hass, room, now)
+    return override_hold_until(hass, room, now, schedules_key=schedules_key, selector_key=selector_key)
+
+
+def heat_source_override_hold_until(hass: HomeAssistant, room: dict, now: float | None = None) -> float | None:
+    """End a source override at the next heat-source schedule change."""
+    return override_hold_until(
+        hass,
+        room,
+        now,
+        schedules_key="heat_source_schedules",
+        selector_key="heat_source_schedule_selector_entity",
+    )
+
+
+def heat_source_override_until_for_room(hass: HomeAssistant, room: dict, now: float | None = None) -> float | None:
+    """Default source-override end, using the heat-source schedule in schedule mode."""
+    return override_until_for_room(
+        hass,
+        room,
+        now,
+        schedules_key="heat_source_schedules",
+        selector_key="heat_source_schedule_selector_entity",
+    )
 
 
 async def read_schedule_blocks(

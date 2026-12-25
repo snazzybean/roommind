@@ -21,10 +21,12 @@ import {
   SNAP_MINUTES,
   blockPosition,
   blockPreheat,
+  blockSource,
   blockTemps,
   timeRange,
   usesComfort,
   type BlockPreheat,
+  type HeatSourceScheduleMode,
   type ScheduleBlock,
 } from "../../utils/schedule-week";
 import type { PreheatSides } from "../../utils/preheat-sides";
@@ -71,6 +73,8 @@ export class RsBlockForm extends LitElement {
   @property({ type: String }) public blockKey = "";
   /** Block of a cover schedule: position instead of temperature. */
   @property({ type: Boolean }) public cover = false;
+  /** Block of a heat-source schedule: Auto, AC-only or radiators-only. */
+  @property({ type: Boolean }) public heatSource = false;
   /** Every room uses the cover schedule only to allow shading: the position does not count. */
   @property({ type: Boolean }) public gateOnly = false;
   /** What the block's pre-heat choice controls in the rooms using it; "" hides it (no room starts early). */
@@ -82,6 +86,7 @@ export class RsBlockForm extends LitElement {
   @state() private _heat = 21;
   @state() private _cool = 24;
   @state() private _position: number = COVER_CLOSED;
+  @state() private _source: HeatSourceScheduleMode = "auto";
   @state() private _preheat: BlockPreheat = "room";
   /** Lead limit shown for "limit", kept while switching between the choices. */
   @state() private _preheatMinutes = DEFAULT_PREHEAT_MINUTES;
@@ -194,6 +199,7 @@ export class RsBlockForm extends LitElement {
     this._heat = t.heat ?? t.single ?? this.defaults.heat;
     this._cool = t.cool ?? t.single ?? this.defaults.cool;
     this._position = blockPosition(this.block) ?? COVER_CLOSED;
+    this._source = blockSource(this.block);
     this._preheat = blockPreheat(this.block);
     this._preheatMinutes =
       typeof this._preheat === "number" ? this._preheat : DEFAULT_PREHEAT_MINUTES;
@@ -244,7 +250,9 @@ export class RsBlockForm extends LitElement {
       ${
         this.cover
           ? this._renderPosition()
-          : html`${this._renderTemperature()}${this.preheatSides ? this._renderPreheat() : nothing}`
+          : this.heatSource
+            ? this._renderSource()
+            : html`${this._renderTemperature()}${this.preheatSides ? this._renderPreheat() : nothing}`
       }
       <div class="footer">
         <ha-button variant="danger" appearance="plain" @click=${this._onDelete}>
@@ -327,6 +335,29 @@ export class RsBlockForm extends LitElement {
         )}
         @value-changed=${this._onPosition}
       ></rs-number-field>
+    </div>`;
+  }
+
+  private _renderSource() {
+    const l = this.hass.language;
+    return html`<div class="section">
+      <p class="section-title">${localize("heat_source.schedule_block_label", l)}</p>
+      <rs-segmented
+        wrap
+        .label=${localize("heat_source.schedule_block_label", l)}
+        .options=${[
+          { value: "auto", label: localize("heat_source.mode_auto", l), icon: "mdi:autorenew" },
+          { value: "ac", label: localize("heat_source.mode_ac", l), icon: "mdi:air-conditioner" },
+          {
+            value: "radiators",
+            label: localize("heat_source.mode_radiators", l),
+            icon: "mdi:radiator",
+          },
+        ]}
+        .value=${this._source}
+        @value-changed=${this._onSource}
+      ></rs-segmented>
+      <p class="hint">${localize("heat_source.schedule_block_hint", l)}</p>
     </div>`;
   }
 
@@ -488,6 +519,11 @@ export class RsBlockForm extends LitElement {
     if (e.detail.value == null) return;
     this._position = e.detail.value;
     this._fire("block-position", { position: this._position });
+  }
+
+  private _onSource(event: CustomEvent<{ value: HeatSourceScheduleMode }>) {
+    this._source = event.detail.value;
+    this._fire("block-source", { source: this._source });
   }
 
   private _onDelete() {

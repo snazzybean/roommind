@@ -1,7 +1,7 @@
 import type { RoomConfig } from "../types";
 import { localize } from "./localize";
 
-export type ScheduleKind = "climate" | "cover";
+export type ScheduleKind = "climate" | "cover" | "heat_source";
 
 /** Rooms (area ids) using a schedule helper, for the temperature and for the covers. */
 export function scheduleUsage(
@@ -14,6 +14,7 @@ export function scheduleUsage(
   return {
     climate: all.filter((r) => uses(r.schedules)).map((r) => r.area_id),
     cover: all.filter((r) => uses(r.cover_schedules)).map((r) => r.area_id),
+    heat_source: all.filter((r) => uses(r.heat_source_schedules)).map((r) => r.area_id),
   };
 }
 
@@ -31,9 +32,10 @@ export function usageText(
   exceptRoom = "",
 ): string {
   const usage = scheduleUsage(rooms, entityId);
-  const other: ScheduleKind = kind === "climate" ? "cover" : "climate";
+  const others = (["climate", "cover", "heat_source"] as const).filter(
+    (candidate) => candidate !== kind,
+  );
   const same = usage[kind].filter((id) => id !== exceptRoom).map(nameOf);
-  const elsewhere = usage[other].map(nameOf);
   const parts: string[] = [];
   if (same.length) {
     parts.push(
@@ -42,12 +44,16 @@ export function usageText(
         : same.join(", "),
     );
   }
-  if (elsewhere.length) {
-    parts.push(
-      localize(other === "cover" ? "schedules.covers_in" : "schedules.temperature_in", language, {
-        rooms: elsewhere.join(", "),
-      }),
-    );
+  const labels = {
+    climate: "schedules.temperature_in",
+    cover: "schedules.covers_in",
+    heat_source: "schedules.heat_sources_in",
+  } as const;
+  for (const other of others) {
+    const elsewhere = usage[other].map(nameOf);
+    if (elsewhere.length) {
+      parts.push(localize(labels[other], language, { rooms: elsewhere.join(", ") }));
+    }
   }
   return parts.join(" · ");
 }

@@ -41,3 +41,22 @@ test("plus moves an exact value to the next grid point in °F", async () => {
   stepper.shadowRoot!.querySelectorAll("button")[1].click();
   expect(changes).toEqual([{ heat: 71 }]);
 });
+
+test("a heat-source block emits its selected source", async () => {
+  const el = new RsBlockForm();
+  el.hass = { language: "en", config: { unit_system: { temperature: "°C" } } } as HomeAssistant;
+  el.heatSource = true;
+  el.block = { start: 360, end: 480, data: { source: "ac" } };
+  el.blockKey = "source-360";
+  const sources: string[] = [];
+  el.addEventListener("block-source", (event) =>
+    sources.push((event as CustomEvent<{ source: string }>).detail.source),
+  );
+  document.body.append(el);
+  await el.updateComplete;
+  const segmented = el.shadowRoot!.querySelector("rs-segmented")!;
+  segmented.dispatchEvent(
+    new CustomEvent("value-changed", { detail: { value: "radiators" }, bubbles: true }),
+  );
+  expect(sources).toEqual(["radiators"]);
+});

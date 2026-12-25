@@ -554,3 +554,27 @@ def test_cheap_electricity_in_the_cold_leaves_a_preheat_to_the_primary_rules():
     assert _orchestrated(0.0, price_level="cheap")._resolve_run_system(19.0, 21.0) == "underfloor"
     running_floor = _orchestrated(0.0, price_level="cheap", previous_heat_sources="primary")
     assert running_floor._resolve_run_system(20.5, 21.0) == "underfloor"
+
+
+def test_forced_ac_in_heat_only_does_not_switch_run_rules_to_ac():
+    """The coordinator parks AC in heat_only, so the run-system probe must agree."""
+    ctrl = _controller(
+        {
+            "climate_mode": "heat_only",
+            "acs": ["climate.ac1"],
+            "thermostats": ["climate.trv"],
+            "heat_source_orchestration": False,
+            "heating_system_type": "underfloor",
+        },
+        outdoor_temp=10.0,
+        heating_system_type="underfloor",
+        forced_heat_source="ac",
+    )
+    ac = MagicMock()
+    ac.state = "off"
+    ac.attributes = {"hvac_modes": ["off", "heat", "cool"]}
+    trv = MagicMock()
+    trv.state = "heat"
+    trv.attributes = {"hvac_modes": ["off", "heat"]}
+    ctrl.hass.states.get = MagicMock(side_effect=lambda eid: ac if eid == "climate.ac1" else trv)
+    assert ctrl._resolve_run_system(20.5, 21.0) == "underfloor"

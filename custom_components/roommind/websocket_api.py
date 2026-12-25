@@ -13,6 +13,8 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
+    CLIMATE_MODE_COOL_ONLY,
+    CLIMATE_MODE_HEAT_ONLY,
     CLIMATE_MODES,
     CONFLICT_RESOLUTIONS,
     CONTROL_MODE_BANGBANG,
@@ -23,6 +25,9 @@ from .const import (
     DEFAULT_CONTROL_MODE,
     DEFAULT_OUTDOOR_HEATING_MAX,
     DOMAIN,
+    HEAT_SOURCE_MODE_AC,
+    HEAT_SOURCE_MODE_AUTO,
+    HEAT_SOURCE_MODES,
     HUMIDITY_DEVICE_DOMAINS,
     HUMIDITY_LIMIT_GAP,
     MASTER_ENTITY_DOMAINS,
@@ -52,6 +57,7 @@ from .const import (
     ROOM_FAN_MODES,
     VENTILATION_DOMAINS,
     build_override_live,
+    is_heat_source_override_active,
     is_override_suppressed,
 )
 from .control.direct_valve import async_release_valve
@@ -84,7 +90,13 @@ from .utils.device_utils import (
     get_device_by_eid,
     get_valve_entities,
 )
-from .utils.schedule_utils import mask_override_band, next_schedule_change, override_preset_band
+from .utils.schedule_utils import (
+    heat_source_override_hold_until,
+    heat_source_override_until_for_room,
+    mask_override_band,
+    next_schedule_change,
+    override_preset_band,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -208,6 +220,8 @@ _ROOM_SAVE_FIELDS = (
     "heat_source_outdoor_threshold",
     "heat_source_ac_min_outdoor",
     "heat_source_price_aware",
+    "heat_source_schedules",
+    "heat_source_schedule_selector_entity",
     "valve_protection_exclude",
     "climate_control_enabled",
     "co2_sensor",
@@ -487,6 +501,20 @@ async def websocket_list_rooms(
             "cover_reason": live.get("cover_reason", ""),
             "active_cover_schedule_index": live.get("active_cover_schedule_index", -1),
             "active_heat_sources": live.get("active_heat_sources"),
+            "heat_source_mode": live.get("heat_source_mode", "auto"),
+            "heat_source_mode_origin": live.get("heat_source_mode_origin", "default"),
+            "heat_source_override": (
+                room_config.get("heat_source_override") if is_heat_source_override_active(room_config) else None
+            ),
+            "heat_source_override_until": (
+                room_config.get("heat_source_override_until") if is_heat_source_override_active(room_config) else None
+            ),
+            "heat_source_schedule_index": live.get("heat_source_schedule_index", -1),
+            "heat_source_next_change": live.get("heat_source_next_change"),
+            "heat_source_waiting": live.get("heat_source_waiting", False),
+            "heat_source_reason": live.get("heat_source_reason", ""),
+            "heat_source_configuration_warning": live.get("heat_source_configuration_warning", ""),
+            "heat_source_schedule_warnings": live.get("heat_source_schedule_warnings", []),
             "learning_paused_reason": learning_paused_reason,
             "compressor_protection_active": live.get("compressor_protection_active", False),
             "compressor_protection_reason": live.get("compressor_protection_reason"),
@@ -679,6 +707,8 @@ _DEVICE_SCHEMA = vol.Schema(
         vol.Optional("heat_source_outdoor_threshold"): vol.All(vol.Coerce(float), vol.Range(min=-20, max=25)),
         vol.Optional("heat_source_ac_min_outdoor"): vol.All(vol.Coerce(float), vol.Range(min=-30, max=40)),
         vol.Optional("heat_source_price_aware"): bool,
+        vol.Optional("heat_source_schedules"): [{vol.Required("entity_id"): str}],
+        vol.Optional("heat_source_schedule_selector_entity"): str,
         vol.Optional("climate_control_enabled"): bool,
         vol.Optional("co2_sensor"): str,
         vol.Optional("co2_threshold"): vol.All(
@@ -1172,6 +1202,116 @@ async def websocket_override_clear(
 
 
 # ---------------------------------------------------------------------------
+# Heat source override: independent from the temperature override
+# ---------------------------------------------------------------------------
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "roommind/heat_source_override/set",
+        vol.Required("area_id"): str,
+        vol.Required("source"): vol.In(HEAT_SOURCE_MODES),
+        vol.Optional("duration"): vol.Coerce(float),
+        vol.Optional("permanent", default=False): bool,
+        vol.Optional("until_schedule_change", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def websocket_heat_source_override_set(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Force auto, AC-only or radiators-only for a room."""
+    store = hass.data[DOMAIN]["store"]
+    area_id = msg["area_id"]
+    room = store.get_room(area_id)
+    if room is None:
+        connection.send_error(msg["id"], "not_found", f"Room '{area_id}' not found")
+        return
+    if room.get("is_outdoor", False):
+        connection.send_error(msg["id"], "invalid", "Outdoor rooms do not have heat source control")
+        return
+
+    source = msg["source"]
+    climate_mode = room.get("climate_mode", "auto")
+    if climate_mode == CLIMATE_MODE_COOL_ONLY:
+        connection.send_error(msg["id"], "invalid", "A heat-source override cannot be used in cool_only mode")
+        return
+    if source == HEAT_SOURCE_MODE_AC and climate_mode == CLIMATE_MODE_HEAT_ONLY:
+        connection.send_error(msg["id"], "invalid", "AC-only cannot be selected in heat_only mode")
+        return
+    if source != HEAT_SOURCE_MODE_AUTO:
+        devices = room.get("devices", [])
+        has_ac = any(device.get("type") == "ac" for device in devices)
+        has_trv = any(device.get("type") == "trv" for device in devices)
+        if not has_ac or not has_trv or not room.get("temperature_sensor"):
+            connection.send_error(
+                msg["id"],
+                "invalid",
+                "A forced heat source requires a full-control room with both AC and radiators",
+            )
+            return
+
+    duration = msg.get("duration")
+    permanent = msg.get("permanent", False)
+    until_schedule_change = msg.get("until_schedule_change", False)
+    if sum((duration is not None, permanent, until_schedule_change)) > 1:
+        connection.send_error(msg["id"], "invalid", "Set only one override end")
+        return
+    if duration is not None and duration <= 0:
+        connection.send_error(msg["id"], "invalid", "Duration must be longer than zero")
+        return
+
+    now = time.time()
+    if duration is not None:
+        override_until = now + duration * 3600
+    elif permanent:
+        override_until = None
+    elif until_schedule_change:
+        override_until = heat_source_override_hold_until(hass, room, now)
+    else:
+        override_until = heat_source_override_until_for_room(hass, room, now)
+
+    await store.async_update_room(
+        area_id,
+        {"heat_source_override": source, "heat_source_override_until": override_until},
+    )
+    coordinator = _get_coordinator(hass)
+    if coordinator:
+        await coordinator.async_request_refresh()
+    connection.send_result(msg["id"], {"success": True, "heat_source_override_until": override_until})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "roommind/heat_source_override/clear",
+        vol.Required("area_id"): str,
+    }
+)
+@websocket_api.async_response
+async def websocket_heat_source_override_clear(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Clear the source override and return to the source schedule."""
+    store = hass.data[DOMAIN]["store"]
+    area_id = msg["area_id"]
+    if store.get_room(area_id) is None:
+        connection.send_error(msg["id"], "not_found", f"Room '{area_id}' not found")
+        return
+    await store.async_update_room(
+        area_id,
+        {"heat_source_override": None, "heat_source_override_until": None},
+    )
+    coordinator = _get_coordinator(hass)
+    if coordinator:
+        await coordinator.async_request_refresh()
+    connection.send_result(msg["id"], {"success": True})
+
+
+# ---------------------------------------------------------------------------
 # Get settings
 # ---------------------------------------------------------------------------
 
@@ -1622,6 +1762,8 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_delete_room)
     websocket_api.async_register_command(hass, websocket_override_set)
     websocket_api.async_register_command(hass, websocket_override_clear)
+    websocket_api.async_register_command(hass, websocket_heat_source_override_set)
+    websocket_api.async_register_command(hass, websocket_heat_source_override_clear)
     websocket_api.async_register_command(hass, websocket_get_settings)
     websocket_api.async_register_command(hass, websocket_save_settings)
     websocket_api.async_register_command(hass, websocket_get_analytics)

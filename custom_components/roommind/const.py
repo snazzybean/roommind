@@ -8,7 +8,7 @@ from homeassistant.const import Platform
 from homeassistant.core import Context, HomeAssistant
 
 DOMAIN = "roommind"
-VERSION = "2.2.1"
+VERSION = "2.3.0"
 
 # Platforms
 PLATFORMS = [Platform.SENSOR, Platform.SWITCH, Platform.BINARY_SENSOR, Platform.CLIMATE]
@@ -457,6 +457,16 @@ SOLAR_SENSOR_DEVIATION_TAU_MIN: float = 20.0  # smoothing of the current deviati
 SOLAR_SENSOR_DEVIATION_FADE_H: float = 2.0  # forecasts fade the current deviation back to the profile
 COVER_SMOOTHING_RISE_MINUTES: float = 10.0  # faster EMA while the shading excess climbs
 
+# Heat source selection: weekly schedule and independent manual override.
+# "auto" is a real override mode: it temporarily bypasses a forced schedule block.
+HEAT_SOURCE_MODE_AUTO = "auto"
+HEAT_SOURCE_MODE_AC = "ac"
+HEAT_SOURCE_MODE_RADIATORS = "radiators"
+HEAT_SOURCE_MODES = [HEAT_SOURCE_MODE_AUTO, HEAT_SOURCE_MODE_AC, HEAT_SOURCE_MODE_RADIATORS]
+HEAT_SOURCE_ORIGIN_OVERRIDE = "override"
+HEAT_SOURCE_ORIGIN_SCHEDULE = "schedule"
+HEAT_SOURCE_ORIGIN_DEFAULT = "default"
+
 # Heat source orchestration — smart routing for rooms with multiple heating device types
 DEFAULT_HEAT_SOURCE_PRIMARY_DELTA = 1.5  # °C gap to engage primary (boiler/radiator)
 DEFAULT_HEAT_SOURCE_OUTDOOR_THRESHOLD = 5.0  # °C outdoor: above = prefer AC, below = prefer boiler
@@ -573,6 +583,14 @@ def is_override_active(room: dict) -> bool:
         return False
     override_until = room.get("override_until")
     return override_until is None or time.time() < override_until
+
+
+def is_heat_source_override_active(room: dict, now: float | None = None) -> bool:
+    """Return True when an independent heat-source override is active."""
+    if room.get("heat_source_override") not in HEAT_SOURCE_MODES:
+        return False
+    override_until = room.get("heat_source_override_until")
+    return override_until is None or (time.time() if now is None else now) < override_until
 
 
 PRESENCE_OVERRIDE_KEEP = "keep"

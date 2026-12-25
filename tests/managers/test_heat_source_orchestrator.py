@@ -492,3 +492,135 @@ class TestPriceAwareSourceChoice:
         for level in ("normal", None):
             result = evaluate_heat_sources(_make_room(), MODE_HEATING, 0.5, 20.5, 21.0, 12.0, "none", hass, level)
             assert result.active_sources == "secondary"
+
+
+class TestForcedHeatSources:
+    """Scheduled and manual source forcing never falls back to the other source."""
+
+    def test_forced_ac_ignores_gap_price_and_hysteresis(self):
+        result = evaluate_heat_sources(
+            _make_room(),
+            MODE_HEATING,
+            0.8,
+            16.0,
+            24.0,
+            0.0,
+            "primary",
+            _make_hass(["heat", "cool", "off"]),
+            "expensive",
+            forced_source="ac",
+            source_origin="override",
+        )
+        assert result.active_sources == "secondary"
+        assert [cmd.active for cmd in result.commands if cmd.device_type == "thermostat"] == [False]
+        assert [cmd.power_fraction for cmd in result.commands if cmd.device_type == "ac"] == [0.8]
+        assert "override: AC-only" in result.reason
+
+    def test_forced_radiators_parks_ac(self):
+        result = evaluate_heat_sources(
+            _make_room(),
+            MODE_HEATING,
+            0.6,
+            20.5,
+            21.0,
+            12.0,
+            "secondary",
+            _make_hass(["heat", "cool", "off"]),
+            forced_source="radiators",
+            source_origin="schedule",
+        )
+        assert result.active_sources == "primary"
+        assert [cmd.active for cmd in result.commands if cmd.device_type == "ac"] == [False]
+        assert "schedule: radiators-only" in result.reason
+
+    def test_forced_ac_unavailable_waits_without_radiators(self):
+        hass = _make_hass(["heat", "cool", "off"])
+        available_state = hass.states.get.return_value
+
+        def state_get(entity_id):
+            if entity_id == "climate.ac_1":
+                return None
+            return available_state
+
+        hass.states.get.side_effect = state_get
+        result = evaluate_heat_sources(
+            _make_room(), MODE_HEATING, 0.8, 18.0, 22.0, 10.0, "none", hass, forced_source="ac"
+        )
+        assert result.active_sources == "none"
+        assert not any(cmd.active for cmd in result.commands)
+
+    def test_forced_radiators_unavailable_waits_without_ac(self):
+        hass = _make_hass(["heat", "cool", "off"])
+        available_state = hass.states.get.return_value
+
+        def state_get(entity_id):
+            if entity_id == "climate.trv_1":
+                return None
+            return available_state
+
+        hass.states.get.side_effect = state_get
+        result = evaluate_heat_sources(
+            _make_room(), MODE_HEATING, 0.8, 18.0, 22.0, 10.0, "none", hass, forced_source="radiators"
+        )
+        assert result.active_sources == "none"
+        assert not any(cmd.active for cmd in result.commands)
+
+    def test_forced_ac_respects_minimum_outdoor_temperature(self):
+        result = evaluate_heat_sources(
+            _make_room(),
+            MODE_HEATING,
+            0.8,
+            18.0,
+            22.0,
+            -20.0,
+            "none",
+            _make_hass(["heat", "cool", "off"]),
+            forced_source="ac",
+        )
+        assert result.active_sources == "none"
+        assert "AC disabled" in result.reason
+
+    def test_forced_source_works_with_automatic_orchestration_disabled(self):
+        result = evaluate_heat_sources(
+            _make_room(orchestration=False),
+            MODE_HEATING,
+            0.5,
+            20.0,
+            21.0,
+            10.0,
+            "none",
+            _make_hass(["heat", "cool", "off"]),
+            forced_source="radiators",
+        )
+        assert result.active_sources == "primary"
+
+    def test_forced_source_fails_closed_with_missing_temperatures(self):
+        result = evaluate_heat_sources(
+            _make_room(),
+            MODE_HEATING,
+            0.5,
+            None,
+            None,
+            10.0,
+            "none",
+            _make_hass(["heat", "cool", "off"]),
+            forced_source="ac",
+        )
+        assert result.active_sources == "none"
+        assert not any(cmd.active for cmd in result.commands)
+
+    def test_forced_source_without_selected_device_type_is_not_none(self):
+        result = evaluate_heat_sources(
+            _make_room(acs=[]),
+            MODE_HEATING,
+            0.5,
+            20.0,
+            21.0,
+            10.0,
+            "none",
+            _make_hass(["heat", "cool", "off"]),
+            forced_source="ac",
+        )
+        assert result is not None
+        assert result.active_sources == "none"
+        assert not any(cmd.active for cmd in result.commands)

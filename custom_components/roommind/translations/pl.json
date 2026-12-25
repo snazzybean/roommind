@@ -80,6 +80,36 @@
           "description": "Obowiązuje do następnej zmiany aktywnego harmonogramu. Bez harmonogramu obowiązuje do odwołania, a jeśli harmonogramu nie można odczytać, kończy się po 6 godzinach."
         }
       }
+    },
+    "set_heat_source_override": {
+      "name": "Ustaw nadpisanie źródła ciepła",
+      "description": "Tymczasowo wymusza tryb automatyczny, tylko klimatyzację lub tylko grzejniki, niezależnie od nadpisania temperatury.",
+      "fields": {
+        "source": {
+          "name": "Źródło ciepła",
+          "description": "Automatyczny tymczasowo pomija źródło wymuszone przez harmonogram. Brak przełączenia na drugie źródło."
+        },
+        "duration": {
+          "name": "Czas trwania",
+          "description": "Jak długo obowiązuje nadpisanie źródła."
+        },
+        "until": {
+          "name": "Do",
+          "description": "Kiedy nadpisanie wygaśnie."
+        },
+        "until_next_change": {
+          "name": "Do następnej zmiany harmonogramu źródeł",
+          "description": "Używa harmonogramu źródeł, a nie temperatur."
+        },
+        "permanent": {
+          "name": "Stałe",
+          "description": "Obowiązuje do usunięcia nadpisania."
+        }
+      }
+    },
+    "clear_heat_source_override": {
+      "name": "Przywróć harmonogram źródeł",
+      "description": "Usuwa nadpisanie źródła i wraca do harmonogramu bez zmiany nadpisania temperatury."
     }
   },
   "selector": {
@@ -87,6 +117,13 @@
       "options": {
         "comfort": "Komfort",
         "eco": "Eco"
+      }
+    },
+    "heat_source_mode": {
+      "options": {
+        "auto": "Automatycznie",
+        "ac": "Tylko klimatyzacja",
+        "radiators": "Tylko grzejniki"
       }
     }
   }

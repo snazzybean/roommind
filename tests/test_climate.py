@@ -505,7 +505,7 @@ async def test_async_setup_entry_creates_entities_for_all_rooms():
 
     with patch("custom_components.roommind.climate.entity_platform.async_get_current_platform") as platform:
         await async_setup_entry(hass, entry, async_add_entities)
-    platform.return_value.async_register_entity_service.assert_called_once()
+    assert platform.return_value.async_register_entity_service.call_count == 3
 
     assert coordinator.async_add_climate_entities is async_add_entities
     async_add_entities.assert_called_once()
@@ -535,7 +535,7 @@ async def test_async_setup_entry_no_rooms():
 
     with patch("custom_components.roommind.climate.entity_platform.async_get_current_platform") as platform:
         await async_setup_entry(hass, entry, async_add_entities)
-    platform.return_value.async_register_entity_service.assert_called_once()
+    assert platform.return_value.async_register_entity_service.call_count == 3
 
     async_add_entities.assert_not_called()
 
