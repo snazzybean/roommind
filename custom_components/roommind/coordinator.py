@@ -1487,6 +1487,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return round(ha_temp_to_celsius(self.hass, float(value)), 1) if value is not None else None
         except (TypeError, ValueError):
             return None
+
     def _expire_heat_source_override(self, room: dict) -> dict:
         """Return the room without an expired source override and clear it race-safely."""
         source = room.get("heat_source_override")
