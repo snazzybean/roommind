@@ -54,7 +54,17 @@ export class RsHeatSourceSchedule extends RsScheduleBase {
           ? html`<div class="entries">
               ${this.schedules.map((entry, index) => this._renderEntry(entry, index))}
             </div>`
-          : html`<div class="no-schedules">${localize("heat_source.schedule_empty", l)}</div>`
+          : this.editing
+            ? html`<div class="no-schedules">${localize("heat_source.schedule_empty", l)}</div>`
+            : html`<rs-list-row
+                clickable
+                plain-icon
+                variant="primary"
+                icon="mdi:plus"
+                .heading=${localize("heat_source.add_schedule", l)}
+                .secondary=${localize("heat_source.schedule_empty", l)}
+                @row-click=${this._onEditClick}
+              ></rs-list-row>`
       }
       ${this.editing && isAdmin(this.hass) ? this._renderCreate() : nothing}
       ${
@@ -100,7 +110,7 @@ export class RsHeatSourceSchedule extends RsScheduleBase {
       .heading=${name}
       .secondary=${secondary}
       .status=${state === "active" ? "on" : "off"}
-      @row-click=${() => this._openEditor(entry.entity_id)}
+      @row-click=${this.editing ? () => this._openEditor(entry.entity_id) : this._onEditClick}
     >
       ${
         this.editing
@@ -149,6 +159,11 @@ export class RsHeatSourceSchedule extends RsScheduleBase {
       }}
     ></rs-schedule-create>`;
   }
+
+  private _onEditClick = (event: Event) => {
+    event.stopPropagation();
+    this.dispatchEvent(new CustomEvent("edit-click", { bubbles: true, composed: true }));
+  };
 
   private _openEditor(entityId: string) {
     this.dispatchEvent(
