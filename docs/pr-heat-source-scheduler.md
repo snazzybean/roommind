@@ -2,8 +2,8 @@
 
 ## Summary
 
-Add a weekly heat-source schedule per room and an independent manual override with three modes:
-`auto`, `ac` and `radiators`.
+Add a weekly heat-source schedule per room and an independent manual override with four choices:
+Schedule, Automatic, AC only and Radiators only.
 
 The implementation reuses native Home Assistant `schedule` helpers and the existing RoomMind
 schedule/coordinator patterns. It does not change temperature schedules or temperature overrides.
