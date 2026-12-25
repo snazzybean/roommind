@@ -9,9 +9,15 @@ RoomMind supports an independent weekly heat-source schedule per room. Each bloc
 2. The active block of the room's heat-source schedule.
 3. Automatic heat-source orchestration (the default when no source schedule is configured).
 
-An `auto` **manual override is not the same as clearing it**: it temporarily bypasses a forced
-schedule block and runs the normal automatic rules until its own end. Use **Restore schedule** to
-clear the override and return to the currently active source block.
+The source override control mirrors the temperature override: its first choice is **Schedule**
+(no override, follow the active source block). The other choices are:
+
+- `auto`: temporarily run the normal automatic orchestration, ignoring a forced source block, until
+  the override ends;
+- `ac`: AC only;
+- `radiators`: radiators only.
+
+Selecting **Schedule** clears any active source override without touching the temperature override.
 
 ## Schedule storage
 
@@ -54,8 +60,9 @@ Automatic mode retains the normal orchestration rules and their existing fallbac
 - If a schedule selects a source that is not configured in the room, live data and the room panel
   expose a configuration warning; the room still fails closed rather than silently using the other
   source.
-- Manual `ac` overrides are rejected in `heat_only`; all source overrides are rejected in
-  `cool_only`.
+- `ac` remains selectable in `heat_only`: a forced AC override takes the AC back over even though
+  automatic `heat_only` would heat with the radiators alone.
+- Source overrides are rejected only in `cool_only`, where heating sources do not apply.
 
 ## Override duration
 

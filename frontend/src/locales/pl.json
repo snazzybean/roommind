@@ -1384,5 +1384,6 @@
   "heat_source.error_clear": "Nie udało się przywrócić harmonogramu źródeł",
   "heat_source.schedule_block_label": "Źródło ciepła",
   "heat_source.schedule_block_hint": "Automatycznie używa normalnej orkiestracji. Wymuszone źródło nie przechodzi na drugie.",
-  "heat_source.legend_auto": "Używane również w przedziałach bez bloków."
+  "heat_source.legend_auto": "Używane również w przedziałach bez bloków.",
+  "heat_source.mode_schedule": "Harmonogram"
 }

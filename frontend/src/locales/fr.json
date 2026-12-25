@@ -1384,5 +1384,6 @@
   "heat_source.error_clear": "Impossible de restaurer le programme des sources",
   "heat_source.schedule_block_label": "Source de chaleur",
   "heat_source.schedule_block_hint": "Automatique utilise l'orchestration normale. Aucun repli sur l'autre source forcée.",
-  "heat_source.legend_auto": "Également utilisé pour les périodes sans bloc."
+  "heat_source.legend_auto": "Également utilisé pour les périodes sans bloc.",
+  "heat_source.mode_schedule": "Programme"
 }

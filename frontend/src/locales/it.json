@@ -1384,5 +1384,6 @@
   "heat_source.error_clear": "Impossibile ripristinare la programmazione fonti",
   "heat_source.schedule_block_label": "Fonte di riscaldamento",
   "heat_source.schedule_block_hint": "Automatica usa la normale orchestrazione. Le fonti forzate non ripiegano mai sull'altra fonte.",
-  "heat_source.legend_auto": "Usata anche negli intervalli senza blocchi."
+  "heat_source.legend_auto": "Usata anche negli intervalli senza blocchi.",
+  "heat_source.mode_schedule": "Programma"
 }

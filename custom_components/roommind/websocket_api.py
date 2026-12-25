@@ -14,7 +14,6 @@ from homeassistant.helpers import entity_registry as er
 
 from .const import (
     CLIMATE_MODE_COOL_ONLY,
-    CLIMATE_MODE_HEAT_ONLY,
     CLIMATE_MODES,
     CONFLICT_RESOLUTIONS,
     CONTROL_MODE_BANGBANG,
@@ -25,7 +24,6 @@ from .const import (
     DEFAULT_CONTROL_MODE,
     DEFAULT_OUTDOOR_HEATING_MAX,
     DOMAIN,
-    HEAT_SOURCE_MODE_AC,
     HEAT_SOURCE_MODE_AUTO,
     HEAT_SOURCE_MODES,
     HUMIDITY_DEVICE_DOMAINS,
@@ -1237,9 +1235,6 @@ async def websocket_heat_source_override_set(
     climate_mode = room.get("climate_mode", "auto")
     if climate_mode == CLIMATE_MODE_COOL_ONLY:
         connection.send_error(msg["id"], "invalid", "A heat-source override cannot be used in cool_only mode")
-        return
-    if source == HEAT_SOURCE_MODE_AC and climate_mode == CLIMATE_MODE_HEAT_ONLY:
-        connection.send_error(msg["id"], "invalid", "AC-only cannot be selected in heat_only mode")
         return
     if source != HEAT_SOURCE_MODE_AUTO:
         devices = room.get("devices", [])
