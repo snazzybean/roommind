@@ -78,7 +78,7 @@ export class RoomMindPanel extends LitElement {
   @state() private _scheduleEntity: string | null = null;
   @state() private _scheduleRoom = "";
   /** "cover" / "climate" when the opener knew the kind, "" = the editor tells from its use. */
-  @state() private _scheduleKind: "" | "climate" | "cover" = "";
+  @state() private _scheduleKind: "" | "climate" | "cover" | "heat_source" = "";
   @state() private _scheduleOffAction: "eco" | "off" = "eco";
   /** The open room came from its analytics page; back returns there. */
   @state() private _roomFromAnalytics = false;
@@ -840,7 +840,11 @@ export class RoomMindPanel extends LitElement {
   }
 
   private _onOpenScheduleEditor(
-    e: CustomEvent<{ entityId: string; areaId: string; kind?: "" | "climate" | "cover" }>,
+    e: CustomEvent<{
+      entityId: string;
+      areaId: string;
+      kind?: "" | "climate" | "cover" | "heat_source";
+    }>,
   ) {
     this._scheduleEntity = e.detail.entityId;
     this._scheduleRoom = e.detail.areaId;
@@ -1119,7 +1123,8 @@ export class RoomMindPanel extends LitElement {
       const query = new URLSearchParams(window.location.search);
       this._scheduleRoom = query.get("room") ?? "";
       const kind = query.get("kind");
-      this._scheduleKind = kind === "cover" || kind === "climate" ? kind : "";
+      this._scheduleKind =
+        kind === "cover" || kind === "climate" || kind === "heat_source" ? kind : "";
       this._activeTab = this._scheduleRoom ? "areas" : "schedules";
     } else if (path === "/schedules") {
       this._activeTab = "schedules";

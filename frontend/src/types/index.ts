@@ -4,6 +4,8 @@
 
 export type ClimateMode = "auto" | "heat_only" | "cool_only";
 export type OverrideDurationMode = "schedule" | "minutes" | "permanent";
+export type HeatSourceMode = "auto" | "ac" | "radiators";
+export type HeatSourceModeOrigin = "override" | "schedule" | "default";
 
 export type RoomMode = "idle" | "heating" | "cooling";
 
@@ -112,6 +114,16 @@ export interface RoomLiveData {
   cover_reason?: string;
   active_cover_schedule_index: number;
   active_heat_sources: string | null;
+  heat_source_mode?: HeatSourceMode;
+  heat_source_mode_origin?: HeatSourceModeOrigin;
+  heat_source_override?: HeatSourceMode | null;
+  heat_source_override_until?: number | null;
+  heat_source_schedule_index?: number;
+  heat_source_next_change?: number | null;
+  heat_source_waiting?: boolean;
+  heat_source_reason?: string;
+  heat_source_configuration_warning?: string;
+  heat_source_schedule_warnings?: ScheduleSourceWarning[];
   learning_paused_reason: "outdoor_unavailable" | null;
   /** Model updates so far (one per ~3 min of learning). */
   n_observations?: number;
@@ -137,6 +149,13 @@ export interface ScheduleTempWarning {
   from: string; // "HH:MM:SS"
   field: "temperature" | "heat_temperature" | "cool_temperature";
   value: string; // the offending raw value; may not be numeric
+}
+
+export interface ScheduleSourceWarning {
+  day: string;
+  from: string;
+  field: "source";
+  value: string;
 }
 
 export type DeviceType = "trv" | "ac";
@@ -320,6 +339,10 @@ export interface RoomConfig {
   heat_source_ac_min_outdoor?: number;
   /** Orchestration: expensive electricity prefers the primary source, cheap the AC. */
   heat_source_price_aware?: boolean;
+  heat_source_schedules?: ScheduleEntry[];
+  heat_source_schedule_selector_entity?: string;
+  heat_source_override?: HeatSourceMode | null;
+  heat_source_override_until?: number | null;
   climate_control_enabled?: boolean;
   override_duration_mode?: OverrideDurationMode;
   override_duration_minutes?: number;

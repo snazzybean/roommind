@@ -24,6 +24,7 @@ interface ScheduleItem {
   name: string;
   rooms: string[];
   coverRooms: string[];
+  sourceRooms: string[];
 }
 
 @customElement("rs-schedule-overview")
@@ -32,7 +33,7 @@ export class RsScheduleOverview extends LitElement {
   @property({ attribute: false }) public rooms: Record<string, RoomConfig> = {};
 
   @state() private _creating = false;
-  @state() private _createKind: "climate" | "cover" = "climate";
+  @state() private _createKind: "climate" | "cover" | "heat_source" = "climate";
 
   private _items(): ScheduleItem[] {
     const lang = this.hass.language;
@@ -49,6 +50,9 @@ export class RsScheduleOverview extends LitElement {
           name: (this.hass.states[entityId].attributes?.friendly_name as string) || entityId,
           rooms: rooms.filter((r) => uses(r.schedules)).map((r) => roomName(r.area_id)),
           coverRooms: rooms.filter((r) => uses(r.cover_schedules)).map((r) => roomName(r.area_id)),
+          sourceRooms: rooms
+            .filter((r) => uses(r.heat_source_schedules))
+            .map((r) => roomName(r.area_id)),
         };
       })
       .sort((a, b) => a.name.localeCompare(b.name, lang));
@@ -57,22 +61,34 @@ export class RsScheduleOverview extends LitElement {
   render() {
     const l = this.hass.language;
     const items = this._items();
-    // Only for covers means not for the editor; a helper no room uses yet may become either
-    const covers = items.filter((i) => i.coverRooms.length && !i.rooms.length);
-    const rooms = items.filter((i) => !covers.includes(i));
+    // Dedicated cards make the schedule's kind explicit; mixed-use helpers stay in the room card.
+    const covers = items.filter(
+      (i) => i.coverRooms.length && !i.rooms.length && !i.sourceRooms.length,
+    );
+    const sources = items.filter(
+      (i) => i.sourceRooms.length && !i.rooms.length && !i.coverRooms.length,
+    );
+    const rooms = items.filter((i) => !covers.includes(i) && !sources.includes(i));
     return html`
       <rs-list-card .heading=${localize("schedules.rooms_title", l)}>
         ${
           rooms.length
-            ? rooms.map((i) => this._renderRow(i, false))
+            ? rooms.map((i) => this._renderRow(i, i.sourceRooms.length ? "heat_source" : "climate"))
             : html`<p class="empty">${localize("schedules.empty", l)}</p>`
         }
         ${isAdmin(this.hass) ? this._renderCreate() : nothing}
       </rs-list-card>
       ${
+        sources.length
+          ? html`<rs-list-card .heading=${localize("schedules.heat_sources_title", l)}>
+              ${sources.map((i) => this._renderRow(i, "heat_source"))}
+            </rs-list-card>`
+          : nothing
+      }
+      ${
         covers.length
           ? html`<rs-list-card .heading=${localize("schedules.covers_title", l)}>
-              ${covers.map((i) => this._renderRow(i, true))}
+              ${covers.map((i) => this._renderRow(i, "cover"))}
             </rs-list-card>`
           : nothing
       }
@@ -80,12 +96,12 @@ export class RsScheduleOverview extends LitElement {
     `;
   }
 
-  private _renderRow(item: ScheduleItem, cover: boolean) {
+  private _renderRow(item: ScheduleItem, kind: "climate" | "cover" | "heat_source") {
     const l = this.hass.language;
     const used = usageText(
       this.rooms,
       item.entityId,
-      cover ? "cover" : "climate",
+      kind,
       roomNameOf(this.rooms, this.hass.areas),
       l,
     );
@@ -94,15 +110,14 @@ export class RsScheduleOverview extends LitElement {
       clickable
       chevron
       wrap
-      icon=${cover ? "mdi:blinds" : "mdi:calendar-clock"}
+      icon=${kind === "cover" ? "mdi:blinds" : kind === "heat_source" ? "mdi:swap-horizontal" : "mdi:calendar-clock"}
       icon-label=${localize("detail.more_info", l)}
       .iconColor=${on ? "var(--primary-color)" : ""}
       .heading=${item.name}
       .secondary=${[used || localize("schedules.unused", l), this._stateText(item.entityId)]
         .filter(Boolean)
         .join(" · ")}
-      @row-click=${() =>
-        this._open(item.entityId, cover ? "cover" : item.rooms.length ? "climate" : "")}
+      @row-click=${() => this._open(item.entityId, kind)}
       @icon-click=${() => this._moreInfo(item.entityId)}
     ></rs-list-row>`;
   }
@@ -146,16 +161,23 @@ export class RsScheduleOverview extends LitElement {
             icon: "mdi:thermometer",
           },
           { value: "cover", label: localize("schedules.kind_cover", l), icon: "mdi:blinds" },
+          {
+            value: "heat_source",
+            label: localize("schedules.kind_heat_source", l),
+            icon: "mdi:swap-horizontal",
+          },
         ]}
         .value=${this._createKind}
-        @value-changed=${(e: CustomEvent<{ value: string }>) =>
-          (this._createKind = e.detail.value === "cover" ? "cover" : "climate")}
+        @value-changed=${(e: CustomEvent<{ value: "climate" | "cover" | "heat_source" }>) =>
+          (this._createKind = e.detail.value)}
       ></rs-segmented>
       <rs-schedule-create
         .hass=${this.hass}
         .kind=${this._createKind}
         @create-cancelled=${() => (this._creating = false)}
-        @schedule-created=${(e: CustomEvent<{ entityId: string; kind: "climate" | "cover" }>) => {
+        @schedule-created=${(
+          e: CustomEvent<{ entityId: string; kind: "climate" | "cover" | "heat_source" }>,
+        ) => {
           this._creating = false;
           this._open(e.detail.entityId, e.detail.kind);
         }}
@@ -163,7 +185,7 @@ export class RsScheduleOverview extends LitElement {
     </div>`;
   }
 
-  private _open(entityId: string, kind: "" | "climate" | "cover") {
+  private _open(entityId: string, kind: "" | "climate" | "cover" | "heat_source") {
     this.dispatchEvent(
       new CustomEvent("open-schedule-editor", {
         detail: { entityId, areaId: "", kind },

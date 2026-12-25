@@ -80,6 +80,36 @@
           "description": "Applies until the active schedule changes next. Without a schedule it applies until changed, a schedule that cannot be read ends it after 6 hours."
         }
       }
+    },
+    "set_heat_source_override": {
+      "name": "Set heat source override",
+      "description": "Temporarily forces automatic selection, AC-only or radiators-only, independently of the temperature override.",
+      "fields": {
+        "source": {
+          "name": "Heat source",
+          "description": "Automatic temporarily bypasses a forced source schedule. AC and radiators never fall back to the other source."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "How long the source override holds."
+        },
+        "until": {
+          "name": "Until",
+          "description": "When the source override ends."
+        },
+        "until_next_change": {
+          "name": "Until the next source schedule change",
+          "description": "Hold until the heat-source schedule changes next, not the temperature schedule."
+        },
+        "permanent": {
+          "name": "Permanent",
+          "description": "Hold until the source override is cleared."
+        }
+      }
+    },
+    "clear_heat_source_override": {
+      "name": "Restore heat source schedule",
+      "description": "Clears the heat-source override and returns to the source schedule without changing the temperature override."
     }
   },
   "selector": {
@@ -87,6 +117,13 @@
       "options": {
         "comfort": "Comfort",
         "eco": "Eco"
+      }
+    },
+    "heat_source_mode": {
+      "options": {
+        "auto": "Automatic",
+        "ac": "AC only",
+        "radiators": "Radiators only"
       }
     }
   }

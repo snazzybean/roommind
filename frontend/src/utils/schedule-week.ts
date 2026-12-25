@@ -509,6 +509,34 @@ export function hasPositions(week: Week): boolean {
   return week.some((day) => day.some((b) => b.data?.position !== undefined));
 }
 
+// ─── Heat source selection ─────────────────────────────────────────────
+
+export type HeatSourceScheduleMode = "auto" | "ac" | "radiators";
+
+export function blockSource(block: ScheduleBlock): HeatSourceScheduleMode {
+  const source = block.data?.source;
+  return source === "ac" || source === "radiators" ? source : "auto";
+}
+
+export function withSource(data: BlockData | undefined, source: HeatSourceScheduleMode): BlockData {
+  return { ...(data ?? {}), source };
+}
+
+/** Give every source-schedule block an explicit mode, including newly dragged blocks. */
+export function withSources(week: Week): Week {
+  if (week.every((day) => day.every((block) => block.data?.source === blockSource(block)))) {
+    return week;
+  }
+  return week.map((day) =>
+    day.map((block) => {
+      const source = blockSource(block);
+      return block.data?.source === source
+        ? block
+        : { ...block, data: withSource(block.data, source) };
+    }),
+  );
+}
+
 // ─── Templates ───────────────────────────────────────────────────────
 
 export interface WeekTemplate {
