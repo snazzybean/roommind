@@ -2944,6 +2944,8 @@ async def test_save_settings_compressor_master_switch_and_setpoints(ws_hass, sto
         "off_temperature": 10,
         "off_mode": "temperature",
         "setpoint_source": "rooms",
+        "overheat_protection": True,
+        "overheat_hold_seconds": 240,
     }
     validated = websocket_save_settings._ws_schema(
         {"id": 31, "type": "roommind/settings/save", "compressor_groups": [group]}
@@ -2956,6 +2958,7 @@ async def test_save_settings_compressor_master_switch_and_setpoints(ws_hass, sto
     assert (saved["min_rooms"], saved["start_delay_seconds"], saved["run_on_seconds"]) == (2, 120, 600)
     assert (saved["on_temperature"], saved["off_temperature"], saved["off_mode"]) == (60.0, 10.0, "temperature")
     assert saved["setpoint_source"] == "rooms"
+    assert (saved["overheat_protection"], saved["overheat_hold_seconds"]) == (True, 240)
 
 
 @pytest.mark.parametrize(
@@ -2968,6 +2971,8 @@ async def test_save_settings_compressor_master_switch_and_setpoints(ws_hass, sto
         {"off_temperature": 2},
         {"off_mode": "pause"},
         {"setpoint_source": "guess"},
+        {"overheat_hold_seconds": 59},
+        {"overheat_hold_seconds": 1801},
     ],
 )
 def test_save_settings_compressor_master_options_invalid(change):
@@ -2986,6 +2991,7 @@ def test_save_settings_compressor_master_option_defaults():
     assert validated["min_rooms"] == 1
     assert (validated["start_delay_seconds"], validated["run_on_seconds"]) == (0, 0)
     assert (validated["on_temperature"], validated["off_temperature"], validated["off_mode"]) == (None, None, "off")
+    assert (validated["overheat_protection"], validated["overheat_hold_seconds"]) == (False, 300)
 
 
 @pytest.mark.asyncio

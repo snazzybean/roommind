@@ -532,6 +532,12 @@ MASTER_SETPOINT_HYSTERESIS_K = 0.6  # A tenth in the room is almost half a degre
 MASTER_SETPOINT_SOURCES = [MASTER_SETPOINT_FIXED, MASTER_SETPOINT_ROOMS]
 # Start delay and run-on of a master device, in seconds
 MAX_MASTER_DELAY_S = 3600
+# Overheat protection of a boiler master: how long the last rooms' valves stay open after it stops
+DEFAULT_OVERHEAT_HOLD_S = 300
+MIN_OVERHEAT_HOLD_S = 60
+MAX_OVERHEAT_HOLD_S = 1800
+# Seconds until the valves follow an overheat protection decision (refresh after the boiler's turn)
+OVERHEAT_REFRESH_S = 1.0
 # Setpoints sent to a climate master (its own unit, e.g. a boiler's flow temperature)
 MIN_MASTER_TEMPERATURE = 5.0
 MAX_MASTER_TEMPERATURE = 90.0
@@ -546,6 +552,8 @@ MASTER_OPTION_DEFAULTS: dict[str, object] = {
     "on_temperature": None,
     "off_temperature": None,
     "off_mode": MASTER_OFF_MODE_OFF,
+    "overheat_protection": False,
+    "overheat_hold_seconds": DEFAULT_OVERHEAT_HOLD_S,
 }
 
 

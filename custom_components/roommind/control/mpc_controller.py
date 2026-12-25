@@ -2906,12 +2906,15 @@ class MPCController:
         window_open: bool = False,
         shared_eids: frozenset[str] = frozenset(),
         resumed: dict[str, ResumedMode] | None = None,
+        valves_held_open: set[str] | None = None,
     ) -> None:
         """Apply the determined mode with proportional valve control.
 
         ``shared_eids`` also serve other rooms (#276): the room gets no command and no hold state of theirs.
 
         ``window_open``: the room idles for an open window, a setback device goes to its limit.
+        ``valves_held_open`` are TRVs whose valves stay fully open although the room does not
+        heat: overheat protection of the group's boiler, which hands its remaining heat on.
 
         ``force_off`` signals that the room was shut down on purpose
         (schedule_off_action / presence_away_action = "off") rather than merely
@@ -2927,6 +2930,7 @@ class MPCController:
         """
         _forced_on = compressor_forced_on or set()
         _forced_off = compressor_forced_off or set()
+        _held_open = valves_held_open or set()
 
         # Backward compat: accept legacy keyword
         if target_temp is not _SENTINEL:
@@ -3424,6 +3428,9 @@ class MPCController:
                     deadband=self._proportional_deadband(eid, current_temp, effective_target),
                 )
             for eid in thermostats:
+                if eid in _held_open:
+                    await self._async_hold_open(eid, trv_heat_boost, effective_target)
+                    continue
                 if eid in _forced_on and eid in _forced_off:
                     # Held by its uniform-mode group in the old mode: the min run ends there (#533)
                     if not await self._async_hold_valve(eid, targets):
@@ -3447,6 +3454,10 @@ class MPCController:
                 await self._async_release_valve(eid)
         elif mode == MODE_IDLE:
             for eid in thermostats + acs:
+                if eid in _held_open:
+                    # Overheat protection: the boiler is off, its heat still needs somewhere to go
+                    await self._async_hold_open(eid, trv_heat_boost, effective_target)
+                    continue
                 if eid in _forced_on:
                     # Compressor min-run: keep the device running. Its last active
                     # setpoint does that; falling back to the room target at once
@@ -3579,6 +3590,26 @@ class MPCController:
             thermostat_off=eid in self._valve_off_eids,
         )
         return True
+
+    async def _async_hold_open(self, eid: str, boost_celsius: float, effective_target: float) -> None:
+        """Keep a TRV fully open (heat mode, boost setpoint, a direct valve at 100 %).
+
+        No retarget like the compressor hold: a target lowered when everyone left would close it.
+        A TRV that takes a valve position only while off (#537) stays off, its valve opens.
+        """
+        if await self._async_drive_valve_only(eid, 1.0, effective_target):
+            return
+        await self._call("set_hvac_mode", {"entity_id": eid, "hvac_mode": "heat"})
+        await self._async_drive_valve(eid, 1.0, effective_target)
+        await self._call(
+            "set_temperature",
+            {
+                "entity_id": eid,
+                "temperature": self._boost_setpoint_ha(eid, boost_celsius, effective_target),
+                "hvac_mode": "heat",
+            },
+            temp_intent="heat",
+        )
 
     async def _async_release_valve(self, eid: str) -> None:
         """Give a TRV with direct valve control its own regulation back (also in Managed Mode)."""
