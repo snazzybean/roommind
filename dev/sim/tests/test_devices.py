@@ -526,6 +526,23 @@ def test_netatmo_heat_is_a_boost_and_a_setpoint_manual_562():
     assert (d.state(w.now), d.target) == ("auto", 20)
 
 
+def test_eurotronic_heat_is_a_boost_and_auto_plain_heating_687():
+    w, d = _one("eurotronic_spzb0001")
+    d.call("set_temperature", {"temperature": 21, "hvac_mode": "heat"}, w.now)
+    assert (d.state(w.now), d.target) == ("auto", 21)
+    d.call("set_hvac_mode", {"hvac_mode": "heat"}, w.now)
+    d.call("set_temperature", {"temperature": 34, "hvac_mode": "heat"}, w.now)  # more than it takes (#688)
+    assert (d.state(w.now), d.target) == ("heat", 30)
+    run(w, 1000)
+    assert (d.state(w.now), d.target) == ("auto", 21)
+    d.call("set_hvac_mode", {"hvac_mode": "heat"}, w.now)
+    d.call("set_temperature", {"temperature": 20}, w.now)
+    assert (d.state(w.now), d.target) == ("auto", 20)
+    d.call("set_hvac_mode", {"hvac_mode": "off"}, w.now)
+    d.call("set_temperature", {"temperature": 22}, w.now)
+    assert d.state(w.now) == "off"
+
+
 def _ducted(served: object) -> tuple:
     rooms = {
         "kueche": {

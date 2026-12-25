@@ -60,13 +60,19 @@ class House:
 
         self.store.async_update_room = AsyncMock(side_effect=update_room)
         hass.data = {"roommind": {"store": self.store}}
-        hass.states.get = MagicMock(side_effect=self.states.get)
+        hass.states.get = MagicMock(side_effect=self._get)
         hass.config.units.temperature_unit = "°C"
         self.sent: list[tuple[str, str, dict]] = []
         self.stuck: set[str] = set()
         hass.services.async_call = AsyncMock(side_effect=self._call)
         with self.clock():
             self.coordinator = _create_coordinator(hass, config_entry)
+
+    def _get(self, eid: str) -> SimpleNamespace | None:
+        state = self.states.get(eid)
+        if state is not None:
+            state.entity_id = eid
+        return state
 
     @staticmethod
     def _state(state: str, **attributes) -> SimpleNamespace:

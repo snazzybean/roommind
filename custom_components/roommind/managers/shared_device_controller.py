@@ -36,7 +36,7 @@ from ..const import (
     TargetTemps,
 )
 from ..control.direct_valve import held_off_opening
-from ..control.mpc_controller import PLAN_DT_MINUTES, MPCController, infer_running_mode
+from ..control.mpc_controller import PLAN_DT_MINUTES, MPCController, device_max_ha, infer_running_mode
 from ..control.residual_heat import ac_heat_min_run_blocks, get_min_run_blocks
 from ..utils.device_utils import (
     DEVICE_TYPE_AC,
@@ -625,7 +625,7 @@ class SharedDeviceController:
 
     def _limits(self, eid: str) -> tuple[float | None, float | None]:
         state = self.hass.states.get(eid)
-        low, high = (state.attributes.get(k) if state else None for k in ("min_temp", "max_temp"))
+        low, high = state.attributes.get("min_temp") if state else None, device_max_ha(self.hass, state)
         return (
             ha_temp_to_celsius(self.hass, low) if low is not None else None,
             ha_temp_to_celsius(self.hass, high) if high is not None else None,

@@ -98,6 +98,7 @@ from .control.mpc_controller import (
     boost_limits,
     check_acs_can_heat,
     command_backoff,
+    device_max_ha,
     get_can_heat_cool,
     infer_running_mode,
     is_hold_throttled,
@@ -1509,7 +1510,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 changes = self.device_setpoints.observe(
                     eid,
                     state.state,
-                    state.attributes,
+                    # A boost shows the model's own maximum, below a max_temp that is only HA's default (#687)
+                    {**state.attributes, "max_temp": device_max_ha(self.hass, state)},
                     *self._setpoint_tolerances(state),
                     narrower_range=device.get("type") == "ac",
                 )
@@ -1610,7 +1612,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         live = ((self.data or {}).get("rooms") or {}).get(room.get("area_id", "unknown")) or {}
         band = band_in_force(room, live)
         target = band[0] if side == "heat" else band[1]
-        limit = state.attributes.get("max_temp" if offset > 0 else "min_temp")
+        limit = device_max_ha(self.hass, state) if offset > 0 else state.attributes.get("min_temp")
         try:
             limit = float(limit) if limit is not None else None
         except (TypeError, ValueError):
@@ -2039,8 +2041,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         trv_caps: list[float] = []
         for eid in get_trv_eids(room.get("devices", [])):
             st = self.hass.states.get(eid)
-            if st and st.attributes.get("max_temp") is not None:
-                trv_max_temps.append(ha_temp_to_celsius(self.hass, st.attributes["max_temp"]))
+            if (max_ha := device_max_ha(self.hass, st)) is not None:
+                trv_max_temps.append(ha_temp_to_celsius(self.hass, max_ha))
             if (cap := boost_cap_ha(self.hass, st)) is not None:
                 trv_caps.append(ha_temp_to_celsius(self.hass, cap))
         device_max_temp = min(trv_max_temps) if trv_max_temps else None
