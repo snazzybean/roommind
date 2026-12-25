@@ -520,11 +520,14 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
     ``at_max_h``: the device's own setpoint sits at its max_temp (an integration's boost
     preset, #562); RoomMind's proportional boost stays a step below it.
     ``off_h``/``fan_only_h``: hours the device itself sits in that mode.
+    ``shortest_off_min``: shortest time it was off between two other modes.
     """
     cmds = [c for c in run.commands if c["entity_id"] == eid]
     lost_h = 0.0
     at_max_h = 0.0
     mode_h = {"off": 0.0, "fan_only": 0.0}
+    offs: list[float] = []
+    off_since: float | None = None
     sent_i = -1
     spec = next(d for d in run.scenario.all_devices() if d.entity_id == eid)
     numbers = set(spec.valve_numbers().values())
@@ -546,7 +549,7 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
     runs = [iv for iv in modes if iv.value in ACTIVE_MODES]
     electric_wh = heat_wh = active_h = 0.0
     starts = 0
-    prev = None
+    prev = prev_mode = None
     was_active = False
     for s in run.samples:
         d = s["devices"].get(eid)
@@ -558,6 +561,11 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
             dt_h = (s["t"] - prev) / 3600
             if d.get("mode") in mode_h:
                 mode_h[d["mode"]] += dt_h
+            if d.get("mode") == "off" and prev_mode not in ("off", None):
+                off_since = s["t"]
+            elif d.get("mode") != "off" and off_since is not None:
+                offs.append(s["t"] - off_since)
+                off_since = None
             if sent_i >= 0 and d.get("mode") == "heat" and d.get("target") is not None:
                 room_t = s["rooms"][spec.room]["t_air"]
                 to_c = (lambda v: (v - 32.0) * 5.0 / 9.0) if unit_f else (lambda v: v)
@@ -576,6 +584,7 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
                 travel = (travel or 0.0) + abs(d["valve"] - last_valve)
             last_valve = d["valve"]
         was_active = d["active"]
+        prev_mode = d.get("mode")
         prev = s["t"]
     days = max(duration_h / 24, 1e-9)
     ducts = [
@@ -603,6 +612,7 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
         "setpoint_lost_h": round(lost_h, 2),
         "at_max_h": round(at_max_h, 2),
         "off_h": round(mode_h["off"], 2),
+        "shortest_off_min": round(min(offs) / 60, 1) if offs else None,
         "fan_only_h": round(mode_h["fan_only"], 2),
         "duct_open_min": min(ducts) if ducts else None,
     }

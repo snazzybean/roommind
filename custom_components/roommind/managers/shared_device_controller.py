@@ -48,6 +48,7 @@ from ..utils.device_utils import (
     is_ac_type,
     is_trv_type,
 )
+from ..utils.sensor_utils import runs_by_itself
 from ..utils.temp_utils import ha_temp_to_celsius
 from .ac_coil_dry_manager import CoilDryRoomResult
 from .ac_dry_manager import AcDryRoomResult
@@ -241,6 +242,7 @@ class SharedDeviceController:
         self._circulation = circulation
         self._master_setpoints = master_setpoints
         self._idle_since: dict[str, float] = {}
+        self._reports_idle: set[str] = set()
         self._missing_since: dict[str, float] = {}
         self._dried_at: dict[str, float] = {}
         # The room a drying run began for
@@ -367,7 +369,9 @@ class SharedDeviceController:
         forced_on = self._protect(eid, outcome, now)
         decision = outcome.decision
         mode = decision.mode
-        if mode == MODE_IDLE:
+        if mode == MODE_IDLE and runs_by_itself(self.hass, eid, self._reports_idle):
+            self._idle_since[eid] = now
+        elif mode == MODE_IDLE:
             self._idle_since.setdefault(eid, now)
         else:
             self._idle_since.pop(eid, None)

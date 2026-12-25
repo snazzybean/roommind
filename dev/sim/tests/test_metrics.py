@@ -363,6 +363,24 @@ def test_restarts_within_ten_minutes_of_a_stop_are_counted():
     assert m["restarts_10min"] == 1
 
 
+def test_shortest_off_period_leaves_out_the_ends_of_the_run():
+    devices = [{"entity_id": "climate.d", "profile": "generic_split_ac"}]
+    scn = load_scenario_dict(scenario({"r": {"devices": devices}}, duration="1d"))
+    base = {"active": False, "target": 21.0, "electric_w": 0, "heat_w": 0}
+
+    def shortest(modes: list[str]) -> float | None:
+        samples = [
+            {"t": scn.start + 60 * i, "rooms": {"r": {"t_air": 20.0}}, "devices": {"climate.d": {**base, "mode": m}}}
+            for i, m in enumerate(modes)
+        ]
+        run_data = RunData(None, scn, samples, [], [], scn.start + 60 * len(modes), {})  # type: ignore[arg-type]
+        return _device_metrics(run_data, "climate.d", 24.0)["shortest_off_min"]
+
+    on, off = ["heat"], ["off"]
+    assert shortest(off * 2 + on * 3 + off * 20 + on + off * 9 + on + off) == 9.0
+    assert shortest(off * 5 + on * 3 + off * 2) is None
+
+
 def test_notify_metrics_count_messages_per_local_day():
     """Messages a recording phone got (#592); other commands and entities do not count."""
     from roommind_sim.analysis.metrics import _notify_metrics

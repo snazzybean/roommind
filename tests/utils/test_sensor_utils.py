@@ -1,10 +1,12 @@
-"""Tests for sensor_utils.read_sensor_value."""
+"""Tests for sensor_utils."""
 
 from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from custom_components.roommind.utils.sensor_utils import read_sensor_value
+import pytest
+
+from custom_components.roommind.utils.sensor_utils import read_sensor_value, runs_by_itself
 
 
 def _make_hass(entity_id: str, state_value: str) -> MagicMock:
@@ -153,3 +155,65 @@ def test_climate_entity_does_not_read_state(caplog):
         result = read_sensor_value(hass, "climate.study", "study", "temperature")
     assert result == 21.0
     assert "could not parse" not in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# runs_by_itself
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("mode", "action", "reading", "expected"),
+    [
+        ("heat", "heating", 20.0, True),
+        ("heat", "preheating", 21.0, True),
+        ("heat", "defrosting", 20.0, True),
+        ("heat", "heating", 21.5, False),  # reports the mode as action
+        ("heat", "idle", 20.0, False),
+        ("heat", None, 21.0, True),
+        ("heat", None, 21.5, False),
+        ("cool", "cooling", 21.0, True),
+        ("cool", "cooling", 20.5, False),
+        ("cool", None, 21.0, True),
+        ("cool", None, 20.5, False),
+        ("off", "heating", 20.0, False),
+        ("fan_only", "fan", 20.0, False),
+        ("heat", "heating", None, False),
+        ("heat", "heating", "unknown", False),
+    ],
+)
+def test_runs_by_itself(mode, action, reading, expected):
+    hass = _make_hass("climate.ac", mode)
+    hass.states.get.return_value.attributes = {
+        "hvac_action": action,
+        "current_temperature": reading,
+        "temperature": 21.0,
+    }
+    assert runs_by_itself(hass, "climate.ac", set()) is expected
+
+
+def test_runs_by_itself_without_state():
+    assert runs_by_itself(_make_hass_no_state(), "climate.ac", set()) is False
+
+
+@pytest.mark.parametrize("mode", ["heat", "cool"])
+@pytest.mark.parametrize(("unit", "setpoint", "margin"), [("°C", 21.0, 1.0), ("°F", 70.0, 1.8)])
+def test_a_device_that_reports_idle_is_believed_a_little_past_its_setpoint(mode, unit, setpoint, margin):
+    """A unit that regulates past its setpoint; far past it another room's run is what it reports."""
+    hass = _make_hass("climate.ac", mode)
+    hass.config.units.temperature_unit = unit
+    sign = 1 if mode == "heat" else -1
+    attributes = {"hvac_action": f"{mode}ing", "temperature": setpoint}
+    hass.states.get.return_value.attributes = attributes
+    reports_idle: set[str] = set()
+
+    def runs(past: float) -> bool:
+        attributes["current_temperature"] = setpoint + sign * past
+        return runs_by_itself(hass, "climate.ac", reports_idle)
+
+    assert runs(margin - 0.2) is False
+    attributes["hvac_action"] = "idle"
+    assert runs(0) is False
+    attributes["hvac_action"] = f"{mode}ing"
+    assert runs(margin - 0.2) is True
+    assert runs(margin + 0.2) is False

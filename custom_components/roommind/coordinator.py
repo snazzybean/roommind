@@ -172,6 +172,7 @@ from .utils.device_utils import (
     get_direct_setpoint_eids,
     get_max_boosts,
     get_room_heating_system_type,
+    get_setback_auto_off,
     get_setpoint_offset,
     get_setpoint_offsets,
     get_trv_eids,
@@ -192,7 +193,7 @@ from .utils.schedule_utils import (
     resolve_schedule_index,
     set_band_sides,
 )
-from .utils.sensor_utils import read_sensor_value
+from .utils.sensor_utils import read_sensor_value, runs_by_itself
 from .utils.temp_utils import celsius_delta_to_ha, celsius_to_ha_temp, ha_temp_to_celsius, ha_temp_unit_str
 
 _LOGGER = logging.getLogger(__name__)
@@ -499,6 +500,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._mode_on_since: dict[str, float] = {}
         # When the room last went idle; a setback device stays on for a while after it (#255)
         self._idle_since: dict[str, float] = {}
+        # Devices whose hvac_action is real, not the mode repeated (runs_by_itself, #692)
+        self._reports_idle: set[str] = set()
         # Power of each room's last heating/cooling tick; a compressor hold keeps that run's setpoint (#452)
         self._last_run_pf: dict[str, float] = {}
         # Rooms whose previous mode no longer needs seeding from the devices (see infer_running_mode)
@@ -2573,6 +2576,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             or (ac_dry.settling and mode == MODE_IDLE)
             or self._shared_air_drying(shared_eids, delivered_mode),
             compressor_held=compressor_forced_on,
+            setback_eids=controller.setback_eids,
             delivered_mode=(delivered_mode if own_room["devices"] or shared_mode is not None else None)
             if shared_eids
             else _OWN_MODE,
@@ -2739,6 +2743,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         supply_withheld: bool = False,
         ac_drying: bool = False,
         compressor_held: set[str] | None = None,
+        setback_eids: Iterable[str] = (),
         delivered_mode: Any = _OWN_MODE,
         shared_power: float | None = None,
     ) -> tuple[str, float]:
@@ -2937,7 +2942,13 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._mode_on_since[area_id] = time.time()
         elif mode == MODE_IDLE:
             self._mode_on_since.pop(area_id, None)
-        if mode == MODE_IDLE:
+        if mode == MODE_IDLE and any(
+            get_setback_auto_off(room["devices"], eid) and runs_by_itself(self.hass, eid, self._reports_idle)
+            for eid in {*setback_eids, *(compressor_held or ())}
+        ):
+            # The unit still runs by itself or for its group: no pause yet that setback_auto_off could end (#692)
+            self._idle_since[area_id] = time.time()
+        elif mode == MODE_IDLE:
             self._idle_since.setdefault(area_id, time.time())
         else:
             self._idle_since.pop(area_id, None)
