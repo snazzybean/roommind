@@ -1384,5 +1384,6 @@
   "heat_source.error_clear": "Failed to restore the heat source schedule",
   "heat_source.schedule_block_label": "Heat source",
   "heat_source.schedule_block_hint": "Automatic uses normal orchestration. Forced sources never fall back to the other source.",
-  "heat_source.legend_auto": "Also used for uncovered times."
+  "heat_source.legend_auto": "Also used for uncovered times.",
+  "heat_source.mode_schedule": "Schedule"
 }

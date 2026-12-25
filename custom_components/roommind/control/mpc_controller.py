@@ -35,7 +35,6 @@ from ..const import (
     DEFAULT_HEAT_SOURCE_AC_MIN_OUTDOOR,
     DEFAULT_OUTDOOR_COOLING_MIN,
     DEFAULT_OUTDOOR_HEATING_MAX,
-    HEAT_SOURCE_MODE_AC,
     HEATING_BOOST_TARGET,
     HOLD_OVERSHOOT_MARGIN,
     MIN_POWER_FRACTION,
@@ -2335,11 +2334,7 @@ class MPCController:
                 forced_source=self._forced_heat_source,
                 source_origin=self._heat_source_origin,
             )
-            if self._forced_heat_source == HEAT_SOURCE_MODE_AC and ac_heating_excluded(
-                self.room_config, outdoor_heating_max=self.outdoor_heating_max
-            ):
-                sources = "none"
-            elif self._forced_heat_source is not None:
+            if self._forced_heat_source is not None:
                 sources = plan.active_sources if plan is not None else "none"
             else:
                 sources = (

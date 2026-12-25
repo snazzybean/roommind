@@ -16,6 +16,8 @@ const NEXT = "next";
 const PERMANENT = "perm";
 const OPTIMISTIC_TIMEOUT_MS = 15000;
 
+type SourceChoice = "schedule" | HeatSourceMode;
+
 /** Independent manual override of the source selected by the weekly source schedule. */
 @customElement("rs-heat-source-override-section")
 export class RsHeatSourceOverrideSection extends LitElement {
@@ -25,7 +27,7 @@ export class RsHeatSourceOverrideSection extends LitElement {
   @property() public climateMode: ClimateMode = "auto";
   @property({ type: Boolean }) public disabled = false;
 
-  @state() private _pending: HeatSourceMode | null = null;
+  @state() private _pending: Exclude<SourceChoice, "schedule"> | null = null;
   @state() private _error = "";
   @state() private _optimistic: { source: HeatSourceMode; until: number | null } | null = null;
   @state() private _optimisticClear = false;
@@ -89,8 +91,13 @@ export class RsHeatSourceOverrideSection extends LitElement {
   render() {
     const l = this.language;
     const active = this._activeOverride;
-    const value = this._pending ?? active?.source ?? null;
+    const value: SourceChoice = this._pending ?? active?.source ?? "schedule";
     const options: RsSegmentOption[] = [
+      {
+        value: "schedule",
+        label: localize("heat_source.mode_schedule", l),
+        icon: "mdi:calendar-clock",
+      },
       { value: "auto", label: localize("heat_source.mode_auto", l), icon: "mdi:autorenew" },
       { value: "ac", label: localize("heat_source.mode_ac", l), icon: "mdi:air-conditioner" },
       {
@@ -100,10 +107,7 @@ export class RsHeatSourceOverrideSection extends LitElement {
       },
     ].map((option) => ({
       ...option,
-      disabled:
-        (this.disabled && !active) ||
-        (this.climateMode === "cool_only" && !active) ||
-        (option.value === "ac" && this.climateMode === "heat_only"),
+      disabled: (this.disabled && !active) || (this.climateMode === "cool_only" && !active),
     }));
     return html`
       <div class="qlabel">${localize("heat_source.override_label", l)}</div>
@@ -116,13 +120,6 @@ export class RsHeatSourceOverrideSection extends LitElement {
       ></rs-segmented>
       ${this._renderConfigurationWarning()} ${this._renderStatus()}
       ${this._pending ? this._renderDurations() : nothing}
-      ${
-        active
-          ? html`<ha-button appearance="outlined" @click=${this._clear}>
-              ${localize("heat_source.restore_schedule", l)}
-            </ha-button>`
-          : nothing
-      }
       ${
         this.disabled && !active
           ? html`<div class="note">${localize("detail.override.control_off", l)}</div>`
@@ -206,10 +203,16 @@ export class RsHeatSourceOverrideSection extends LitElement {
     `;
   }
 
-  private _onChoice(event: CustomEvent<{ value: HeatSourceMode }>) {
+  private _onChoice(event: CustomEvent<{ value: SourceChoice }>) {
     event.stopPropagation();
     this._error = "";
-    this._pending = this._pending === event.detail.value ? null : event.detail.value;
+    const value = event.detail.value;
+    if (value === "schedule") {
+      this._pending = null;
+      if (this._activeOverride) void this._clear();
+      return;
+    }
+    this._pending = this._pending === value ? null : value;
   }
 
   private _onDuration(event: CustomEvent<{ value: string }>) {

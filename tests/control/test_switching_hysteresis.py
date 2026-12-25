@@ -556,8 +556,8 @@ def test_cheap_electricity_in_the_cold_leaves_a_preheat_to_the_primary_rules():
     assert running_floor._resolve_run_system(20.5, 21.0) == "underfloor"
 
 
-def test_forced_ac_in_heat_only_does_not_switch_run_rules_to_ac():
-    """The coordinator parks AC in heat_only, so the run-system probe must agree."""
+def test_forced_ac_in_heat_only_uses_ac_run_rules():
+    """A forced AC override in heat_only takes over the AC, so its run rules apply."""
     ctrl = _controller(
         {
             "climate_mode": "heat_only",
@@ -577,4 +577,4 @@ def test_forced_ac_in_heat_only_does_not_switch_run_rules_to_ac():
     trv.state = "heat"
     trv.attributes = {"hvac_modes": ["off", "heat"]}
     ctrl.hass.states.get = MagicMock(side_effect=lambda eid: ac if eid == "climate.ac1" else trv)
-    assert ctrl._resolve_run_system(20.5, 21.0) == "underfloor"
+    assert ctrl._resolve_run_system(20.5, 21.0) == ""

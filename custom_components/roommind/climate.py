@@ -41,7 +41,6 @@ from .const import (
     DEFAULT_COMFORT_HEAT,
     DEFAULT_OUTDOOR_HEATING_MAX,
     DOMAIN,
-    HEAT_SOURCE_MODE_AC,
     HEAT_SOURCE_MODE_AUTO,
     HEAT_SOURCE_MODES,
     MAX_TARGET_TEMP,
@@ -864,8 +863,6 @@ class RoomMindRoomClimate(_RoomPerWrite, CoordinatorEntity, ClimateEntity):
         climate_mode = room.get("climate_mode", "auto")
         if climate_mode == CLIMATE_MODE_COOL_ONLY:
             raise ServiceValidationError("A heat-source override cannot be used in cool_only mode")
-        if source == HEAT_SOURCE_MODE_AC and climate_mode == CLIMATE_MODE_HEAT_ONLY:
-            raise ServiceValidationError("AC-only cannot be selected in heat_only mode")
         if source != HEAT_SOURCE_MODE_AUTO and (
             not get_ac_eids(room.get("devices", []))
             or not get_trv_eids(room.get("devices", []))

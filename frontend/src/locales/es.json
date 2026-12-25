@@ -1384,5 +1384,6 @@
   "heat_source.error_clear": "No se pudo restaurar el programa de fuentes",
   "heat_source.schedule_block_label": "Fuente de calor",
   "heat_source.schedule_block_hint": "Automática usa la orquestación normal. Las fuentes forzadas no cambian a la otra.",
-  "heat_source.legend_auto": "También se usa en los intervalos sin bloques."
+  "heat_source.legend_auto": "También se usa en los intervalos sin bloques.",
+  "heat_source.mode_schedule": "Programa"
 }

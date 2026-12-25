@@ -25,7 +25,6 @@ import type { CoilDryGlobal } from "./rs-device-settings";
 import "./rs-sensor-section";
 import "./rs-override-section";
 import "./rs-heat-source-override-section";
-import "./rs-heat-source-schedule";
 import "./rs-presence-section";
 import "./rs-covers-section";
 import "./rs-heat-source-section";
@@ -64,13 +63,7 @@ import { NO_OVERRIDE, type EffectiveOverride } from "../utils/override";
 import { tokens } from "../styles/tokens";
 
 type EditableSection =
-  | ScheduleCardPart
-  | "devices"
-  | "sensors"
-  | "presence"
-  | "covers"
-  | "heatSource"
-  | "heatSourceSchedule";
+  ScheduleCardPart | "devices" | "sensors" | "presence" | "covers" | "heatSource";
 
 type RoomFields = Record<string, unknown>;
 
@@ -808,24 +801,6 @@ export class RsRoomDetail extends LitElement {
       </rs-list-card>
 
       <rs-list-card
-        .heading=${localize("room.section.heat_source_schedule", l)}
-        @edit-click=${this._openEdit("heatSourceSchedule")}
-      >
-        <rs-heat-source-schedule
-          .hass=${this.hass}
-          .rooms=${this.rooms}
-          .roomId=${this.area.area_id}
-          .roomName=${this._displayName || this.area.name}
-          .schedules=${this._heatSourceSchedules}
-          .selectorEntity=${this._heatSourceScheduleSelectorEntity}
-          .activeIndex=${live?.heat_source_schedule_index ?? -1}
-          .configurationWarning=${live?.heat_source_configuration_warning ?? ""}
-          .editing=${false}
-          @open-schedule-editor=${this._onOpenScheduleEditor}
-        ></rs-heat-source-schedule>
-      </rs-list-card>
-
-      <rs-list-card
         .heading=${localize("room.section.devices", l)}
         .aside=${deviceCount ? localize(deviceCount === 1 ? "detail.devices.count_one" : "detail.devices.count", l, { count: deviceCount }) : ""}
         @edit-click=${this._onDevicesEditClick}
@@ -910,6 +885,14 @@ export class RsRoomDetail extends LitElement {
                 .outdoorTemp=${this.outdoorTemp}
                 .climateMode=${this._climateMode}
                 .acCoolOnly=${this._acHeatingLocked()}
+                .roomId=${this.area.area_id}
+                .rooms=${this.rooms}
+                .roomName=${this._displayName || this.area.name}
+                .heatSourceSchedules=${this._heatSourceSchedules}
+                .heatSourceScheduleSelectorEntity=${this._heatSourceScheduleSelectorEntity}
+                .activeScheduleIndex=${live?.heat_source_schedule_index ?? -1}
+                .configurationWarning=${live?.heat_source_configuration_warning ?? ""}
+                @open-schedule-editor=${this._onOpenScheduleEditor}
               ></rs-heat-source-section>
             </rs-list-card>`
           : nothing
@@ -1304,35 +1287,6 @@ export class RsRoomDetail extends LitElement {
             @cover-resume-auto=${this._onCoverResumeAuto}
           ></rs-covers-section>
         </rs-edit-dialog>`;
-      case "heatSourceSchedule":
-        return html`<rs-edit-dialog
-          open
-          icon="mdi:calendar-clock"
-          .heading=${localize("room.section.heat_source_schedule", lang)}
-          .error=${this._error}
-          @rs-dialog-closed=${this._closeEdit}
-        >
-          <rs-heat-source-schedule
-            .hass=${this.hass}
-            .rooms=${this.rooms}
-            .roomId=${this.area.area_id}
-            .roomName=${this._displayName || this.area.name}
-            .schedules=${this._heatSourceSchedules}
-            .selectorEntity=${this._heatSourceScheduleSelectorEntity}
-            .activeIndex=${this.config?.live?.heat_source_schedule_index ?? -1}
-            .configurationWarning=${this.config?.live?.heat_source_configuration_warning ?? ""}
-            .editing=${true}
-            @heat-source-schedules-changed=${(event: CustomEvent<{ value: ScheduleEntry[] }>) => {
-              this._heatSourceSchedules = event.detail.value;
-              this._autoSave();
-            }}
-            @heat-source-schedule-selector-changed=${(event: CustomEvent<{ value: string }>) => {
-              this._heatSourceScheduleSelectorEntity = event.detail.value;
-              this._autoSave();
-            }}
-            @open-schedule-editor=${this._onOpenScheduleEditor}
-          ></rs-heat-source-schedule>
-        </rs-edit-dialog>`;
       case "heatSource":
         return html`<rs-edit-dialog
           open
@@ -1355,7 +1309,23 @@ export class RsRoomDetail extends LitElement {
             .outdoorTemp=${this.outdoorTemp}
             .climateMode=${this._climateMode}
             .acCoolOnly=${this._acHeatingLocked()}
+            .roomId=${this.area.area_id}
+            .rooms=${this.rooms}
+            .roomName=${this._displayName || this.area.name}
+            .heatSourceSchedules=${this._heatSourceSchedules}
+            .heatSourceScheduleSelectorEntity=${this._heatSourceScheduleSelectorEntity}
+            .activeScheduleIndex=${this.config?.live?.heat_source_schedule_index ?? -1}
+            .configurationWarning=${this.config?.live?.heat_source_configuration_warning ?? ""}
             @setting-changed=${this._onHeatSourceSettingChanged}
+            @heat-source-schedules-changed=${(event: CustomEvent<{ value: ScheduleEntry[] }>) => {
+              this._heatSourceSchedules = event.detail.value;
+              this._autoSave();
+            }}
+            @heat-source-schedule-selector-changed=${(event: CustomEvent<{ value: string }>) => {
+              this._heatSourceScheduleSelectorEntity = event.detail.value;
+              this._autoSave();
+            }}
+            @open-schedule-editor=${this._onOpenScheduleEditor}
           ></rs-heat-source-section>
         </rs-edit-dialog>`;
     }

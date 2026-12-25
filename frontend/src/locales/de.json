@@ -1384,5 +1384,6 @@
   "heat_source.error_clear": "Quellenplan konnte nicht wiederhergestellt werden",
   "heat_source.schedule_block_label": "Wärmequelle",
   "heat_source.schedule_block_hint": "Automatik nutzt die normale Steuerung. Erzwungene Quellen wechseln nicht zur anderen.",
-  "heat_source.legend_auto": "Gilt auch für Zeiten ohne Block."
+  "heat_source.legend_auto": "Gilt auch für Zeiten ohne Block.",
+  "heat_source.mode_schedule": "Plan"
 }

@@ -1830,10 +1830,6 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         )
         heat_source_mode = resolve_heat_source_mode(room, heat_source_schedule_blocks, heat_source_schedule_index)
         heat_source_config_warning = heat_source_configuration_warning(room, heat_source_mode.mode)
-        if heat_source_mode.mode == HEAT_SOURCE_MODE_AC and ac_heating_excluded(
-            room, outdoor_heating_max=_heating_max(settings)
-        ):
-            heat_source_config_warning = "AC is selected but AC heating is excluded in this room"
         if heat_source_config_warning:
             warning_key = (area_id, heat_source_config_warning)
             if warning_key not in self._heat_source_config_warned:
@@ -2271,6 +2267,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             plan_unlisted_eids = set(all_device_eids) - {cmd.entity_id for cmd in heat_source_plan.commands}
         # ACs that do not heat sit the heating run out like parked devices (#476). In a Managed room
         # in auto the heating is a placeholder, a cool-only unit cools there on its own meanwhile.
+        # A forced AC override already narrowed `not_heating` to cool-only units, so it is not parked.
         sitting_out: frozenset[str] = frozenset()
         cools_by_itself = (
             not has_external_sensor

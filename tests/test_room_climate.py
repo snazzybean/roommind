@@ -1045,7 +1045,7 @@ async def test_heat_source_override_service_set_and_clear(setup):
     assert written["heat_source_override_until"] is None
 
 
-@pytest.mark.parametrize(("climate_mode", "source"), [("heat_only", "ac"), ("cool_only", "auto")])
+@pytest.mark.parametrize(("climate_mode", "source"), [("cool_only", "auto")])
 @pytest.mark.asyncio
 async def test_heat_source_override_service_rejects_incompatible_modes(setup, climate_mode, source):
     make, *_ = setup

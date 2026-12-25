@@ -4806,7 +4806,7 @@ async def test_forced_source_requires_mixed_full_control_room(ws_hass, store, co
 
 @pytest.mark.parametrize(
     ("climate_mode", "source"),
-    [("heat_only", "ac"), ("cool_only", "radiators"), ("cool_only", "auto")],
+    [("cool_only", "radiators"), ("cool_only", "auto")],
 )
 @pytest.mark.asyncio
 async def test_heat_source_override_rejects_incompatible_climate_modes(
@@ -4830,6 +4830,23 @@ async def test_heat_source_override_rejects_incompatible_climate_modes(
     )
     assert connection.send_error.call_args.args[1] == "invalid"
     assert store.get_room("living").get("heat_source_override") is None
+
+
+@pytest.mark.asyncio
+async def test_heat_source_override_ac_allowed_in_heat_only(ws_hass, store, connection):
+    await _save_mixed_source_room(ws_hass, store, connection)
+    await _save_room(
+        ws_hass,
+        connection,
+        {"id": 3, "type": "roommind/rooms/save", "area_id": "living", "climate_mode": "heat_only"},
+    )
+    await _heat_source_override_set(
+        ws_hass,
+        connection,
+        {"id": 4, "area_id": "living", "source": "ac", "duration": 1},
+    )
+    connection.send_error.assert_not_called()
+    assert store.get_room("living")["heat_source_override"] == "ac"
 
 
 @pytest.mark.asyncio
