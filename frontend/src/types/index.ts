@@ -184,6 +184,40 @@ export interface DeviceConfig {
   valve_closing_entity?: string; // number entity for direct valve closing degree (0-100%)
   valve_closing_mode?: "closing_degree" | "idle_opening" | "single"; // idle_opening: the second entity is the opening while idle (SONOFF TRV-ZBT); single: no second entity (Bosch BTH-RA)
   valve_thermostat_off?: boolean; // the TRV stays off while RoomMind holds its valve (Shelly TRV BLE takes a position only while off)
+  cool_only?: boolean; // AC next to another heat source that never heats
+  circulate?: boolean; // shared device: its fan alone evens out the rooms between runs (#276)
+  damper_entities?: string[]; // this room's dampers in the duct of a shared device
+  damper_min_open?: number | null; // % of the rooms that stay open while it runs, unset = 50
+}
+
+/** A device several rooms use, as RoomMind settled it in the last cycle (#276). */
+export interface SharedDevice {
+  entity_id: string;
+  mode: RoomMode;
+  reason: string;
+  /** Room the device runs for. */
+  lead: string | null;
+  /** Room that is past its limit and holds the device back. */
+  blocker: string | null;
+  /** What the blocker keeps the device from: heating = it is too warm already. */
+  blocked_mode?: RoomMode | null;
+  circulating: boolean;
+  rooms: SharedDeviceRoom[];
+}
+
+export interface SharedDeviceRoom {
+  area_id: string;
+  /** Added by the panel (`withRoomNames`). */
+  name?: string;
+  /** What the room asks for. */
+  mode: RoomMode;
+  /** Why the room has no say, null = it has. */
+  abstain: "window" | "off" | "sensor" | "pending" | null;
+  temp: number | null;
+  heat_target: number | null;
+  cool_target: number | null;
+  /** Damper position 0-1, null without damper. */
+  opening: number | null;
 }
 
 export type ConflictResolution =
@@ -210,6 +244,8 @@ export interface CompressorGroup {
   /** Seconds a wanted switch must hold before the main device follows: on, off. */
   start_delay_seconds?: number;
   run_on_seconds?: number;
+  /** Where the climate main device's setpoint comes from; "rooms" = follows the coldest room (#642). */
+  setpoint_source?: "fixed" | "rooms";
   /** Climate main device: setpoint when heating and when off (its own unit), null = mode only. */
   on_temperature?: number | null;
   off_temperature?: number | null;
@@ -416,6 +452,8 @@ export interface HassArea {
   picture: string | null;
   floor_id: string | null;
   icon?: string | null;
+  /** Temperature sensor picked for the area in Home Assistant. */
+  temperature_entity_id?: string | null;
 }
 
 export interface HassFloor {

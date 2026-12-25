@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import floor_registry as fr
 
@@ -50,6 +51,20 @@ def rooms_without_area(hass: HomeAssistant, rooms: dict[str, dict]) -> dict[str,
     """Stored rooms whose area was deleted; they rest until the area is back or the user deletes them."""
     running = rooms_with_area(hass, rooms)
     return {area_id: room for area_id, room in rooms.items() if area_id not in running}
+
+
+def entity_area_id(hass: HomeAssistant, entity_id: str) -> str | None:
+    """The area a device entity is in, its own or its device's; None when Home Assistant knows none."""
+    try:
+        entry = er.async_get(hass).async_get(entity_id)
+        if entry is None:
+            return None
+        if entry.area_id is not None:
+            return str(entry.area_id)
+        device = dr.async_get(hass).async_get(entry.device_id) if entry.device_id else None
+    except (KeyError, AttributeError, TypeError):
+        return None
+    return str(device.area_id) if device is not None and device.area_id is not None else None
 
 
 def assign_area_once(hass: HomeAssistant, entity_id: str, area_id: str, domain: str) -> None:

@@ -1,0 +1,36 @@
+name: forced-air-shared-circulation
+extends: forced-air-shared-thermostat
+description: >
+  The furnace and thermostat of forced-air-shared-thermostat, its blower drawing the return air from
+  all rooms and handing every room the mixture (400 W/K, 400 W electric). With circulation on for the
+  device, RoomMind runs the fan alone while a room is cold and the others hold spare heat but the
+  furnace may not run (the kitchen is too warm already) or need not (#276).
+refs: [276]
+house:
+  rooms:
+    kitchen:
+      devices:
+        - entity_id: climate.furnace
+          profile: ecobee
+          capabilities: {fan_modes: ["auto", "on"]}
+          heat_capacity_w: 6000
+          cool_capacity_w: 6000
+          defrost_interval_s: 0
+          heat_output_tau_s: 120
+          serves_rooms: {living: 0.4, bedroom: 0.3}
+          mix_w_per_k: 400
+          fan_w: 400
+          initial_mode: heat
+roommind:
+  rooms:
+    kitchen: {devices: [{entity_id: climate.furnace, type: ac, circulate: true}]}
+    living: {devices: [{entity_id: climate.furnace, type: ac, circulate: true}]}
+    bedroom: {devices: [{entity_id: climate.furnace, type: ac, circulate: true}]}
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  # The same blower without circulation: worst room p95 2.75 K, 110 Kh off target, 18.2 kWh/d;
+  # with it 2.2 K, 85 Kh, 18.6 kWh/d (2.7 h of fan alone a day)
+  - {metric: device.commands_per_hour, entity_id: climate.furnace, max: 15}
+  - {metric: device.worst_room_p95_k, entity_id: climate.furnace, max: 2.5}
+  - {metric: device.rooms_off_target_kh, entity_id: climate.furnace, max: 95}

@@ -16,10 +16,16 @@ from ..const import (
     DEFAULT_COMPRESSOR_MIN_RUN_MINUTES,
     DEFAULT_CONFLICT_RESOLUTION,
     MASTER_OFF_MODE_OFF,
+    MASTER_SETPOINT_FIXED,
+    MASTER_SETPOINT_ROOMS,
     UNIFORM_SWITCH_MAX_WAIT_S,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# An idle uniform-mode group counts as heating/cooling this long after it last wanted to: rooms start and
+# stop several times an hour, idle units would otherwise switch between off and fan with each of them (#681)
+UNIFORM_LAST_MODE_HOLD_S = 1800.0
 
 # hvac modes an indoor unit must not hold while the shared outdoor unit runs the given way (#533):
 # heating takes the whole circuit, cooling shares it with dry and fan (Daikin, Pioneer, Panasonic manuals).
@@ -48,6 +54,7 @@ class CompressorGroupConfig:
     start_delay_seconds: float = 0.0
     run_on_seconds: float = 0.0
     # Climate master only: setpoint when heating, setpoint when off, and whether off keeps its heat mode
+    setpoint_source: str = MASTER_SETPOINT_FIXED
     on_temperature: float | None = None
     off_temperature: float | None = None
     off_mode: str = MASTER_OFF_MODE_OFF
@@ -56,6 +63,19 @@ class CompressorGroupConfig:
     def master_domain(self) -> str:
         """Domain of the master entity ("" without one)."""
         return self.master_entity.split(".", 1)[0] if self.master_entity else ""
+
+    @property
+    def setpoint_from_rooms(self) -> bool:
+        return self.setpoint_source == MASTER_SETPOINT_ROOMS and self.master_domain == "climate"
+
+    @property
+    def sends_setpoint(self) -> bool:
+        """Whether heating sets the master's setpoint; only then its off temperature counts."""
+        return self.setpoint_from_rooms or self.on_temperature is not None
+
+    @property
+    def rests_on_setpoint(self) -> bool:
+        return self.sends_setpoint and self.off_temperature is not None
 
 
 @dataclass
@@ -68,8 +88,12 @@ class CompressorGroupState:
     master_action: str | None = None
     # What the members' rooms ask for, before the master guard and command (#533)
     desired_action: str | None = None
+    # The room the master hangs in is too warm to heat for the members (#642)
+    held_back: bool = False
     # The way the outdoor unit last ran or was wanted to: units resting in it may restart any time
     last_mode_action: str | None = None
+    # When it last did (monotonic)
+    last_mode_at: float | None = None
     # A switch to this action waiting for members in the other mode, since (monotonic)
     switch_wait_action: str | None = None
     switch_wait_since: float | None = None
@@ -114,6 +138,7 @@ class CompressorGroupManager:
                 min_rooms=max(1, int(g.get("min_rooms", 1) or 1)),
                 start_delay_seconds=float(g.get("start_delay_seconds", 0) or 0),
                 run_on_seconds=float(g.get("run_on_seconds", 0) or 0),
+                setpoint_source=g.get("setpoint_source") or MASTER_SETPOINT_FIXED,
                 on_temperature=g.get("on_temperature"),
                 off_temperature=g.get("off_temperature"),
                 off_mode=g.get("off_mode", MASTER_OFF_MODE_OFF) or MASTER_OFF_MODE_OFF,
@@ -215,6 +240,11 @@ class CompressorGroupManager:
             state.compressor_off_since = monotonic()
             state.compressor_on_since = None
 
+    def is_only_active(self, entity_id: str) -> bool:
+        """Whether nothing else in its group runs right now."""
+        state = self._states.get(self._entity_to_group.get(entity_id, ""))
+        return state is not None and state.active_members == {entity_id}
+
     def recently_started(self, entity_id: str, within_seconds: float) -> bool:
         """True if this member was marked active less than *within_seconds* ago.
 
@@ -263,9 +293,12 @@ class CompressorGroupManager:
         group = self._groups.get(gid) if gid is not None else None
         return group is not None and group.enforce_uniform_mode
 
-    def group_mode(self, entity_id: str, *, resting: bool = True) -> str | None:
-        """The way a uniform-mode group runs or turns to (heat/cool), None without one (#533)."""
-        gid = self._entity_to_group.get(entity_id)
+    def group_mode(self, entity_id: str, *, resting: bool = True, group_id: str | None = None) -> str | None:
+        """The way a uniform-mode group runs or turns to (heat/cool), None without one (#533).
+
+        ``group_id``: the group ``entity_id`` is the main device of, when it is no member itself.
+        """
+        gid = self._entity_to_group.get(entity_id, group_id)
         group = self._groups.get(gid) if gid is not None else None
         state = self._states.get(gid) if gid is not None else None
         if group is None or state is None or not group.enforce_uniform_mode:
@@ -295,15 +328,17 @@ class CompressorGroupManager:
             return "off"
         return applied
 
-    def conflicting_modes(self, entity_id: str, *, resting: bool = True) -> frozenset[str]:
+    def conflicting_modes(self, entity_id: str, *, resting: bool = True, group_id: str | None = None) -> frozenset[str]:
         """hvac modes a member must not hold while its uniform-mode group runs or turns the other way (#533).
 
         The wanted action counts before the applied one: a master that refuses the switch while
         a unit still sits in the old mode, or waits out its min off, must not keep that unit there.
-        For units at rest (``resting``) an idle group keeps the way it last ran, since its units
-        resting in that mode may start again; a room that wants to run is judged without it.
+        For units at rest (``resting``) an idle group keeps the way it last ran, since it may start
+        that way again; a room that wants to run is judged without it.
         """
-        return UNIFORM_MODE_CONFLICTS.get(self.group_mode(entity_id, resting=resting) or "", frozenset())
+        return UNIFORM_MODE_CONFLICTS.get(
+            self.group_mode(entity_id, resting=resting, group_id=group_id) or "", frozenset()
+        )
 
     def switch_wait_over(self, group_id: str, action: str) -> bool:
         """Whether a switch to ``action`` has waited long enough for members in the other mode (#533)."""
@@ -343,6 +378,16 @@ class CompressorGroupManager:
         state = self._states.get(group_id)
         if state is not None and state.last_mode_action is None and action in UNIFORM_MODE_CONFLICTS:
             state.last_mode_action = action
+            state.last_mode_at = monotonic()
+
+    def last_mode_recent(self, group_id: str) -> bool:
+        """Whether the group ran or wanted its last mode within ``UNIFORM_LAST_MODE_HOLD_S`` (#681)."""
+        state = self._states.get(group_id)
+        return (
+            state is not None
+            and state.last_mode_at is not None
+            and monotonic() - state.last_mode_at < UNIFORM_LAST_MODE_HOLD_S
+        )
 
     def delayed_action(self, group_id: str, wanted: str) -> tuple[str, float]:
         """Apply the group's start delay and run-on to the action the rooms want.
@@ -374,7 +419,7 @@ class CompressorGroupManager:
     def supply_withheld(self, entity_ids: Iterable[str], action: str) -> bool:
         """Whether rooms needed or a start delay keeps the master from *action* for all these units.
 
-        Only groups using those options count: when every unit that should bring the room heat or
+        Only groups using those options count, or whose master the room it hangs in holds back: when every unit that should bring the room heat or
         cooling waits for such a master, the room gets none of it.
         """
         eids = list(entity_ids)
@@ -384,7 +429,7 @@ class CompressorGroupManager:
             state = self._states.get(gid) if gid is not None else None
             if group is None or state is None or not (group.master_entity or group.action_script):
                 return False
-            if group.min_rooms <= 1 and group.start_delay_seconds <= 0:
+            if group.min_rooms <= 1 and group.start_delay_seconds <= 0 and not state.held_back:
                 return False
             # Not judged this cycle (startup, master unreadable, climate control off): unknown
             if state.desired_action is None or state.master_action is None or state.master_action == action:
@@ -449,6 +494,12 @@ class CompressorGroupManager:
             state.desired_action = action
             if action in UNIFORM_MODE_CONFLICTS:
                 state.last_mode_action = action
+                state.last_mode_at = monotonic()
+
+    def set_held_back(self, group_id: str, held_back: bool) -> None:
+        state = self._states.get(group_id)
+        if state is not None:
+            state.held_back = held_back
 
     def set_master_action(self, group_id: str, action: str) -> None:
         """Record the master entity's resolved action after commands are sent."""
@@ -463,6 +514,8 @@ class CompressorGroupManager:
         if action in UNIFORM_MODE_CONFLICTS:
             state.last_mode_action = action
             state.master_last_active = action
+        if action in UNIFORM_MODE_CONFLICTS or prev in UNIFORM_MODE_CONFLICTS:
+            state.last_mode_at = monotonic()
         if action != "idle" and (prev is None or prev == "idle"):
             state.master_on_since = monotonic()
             state.master_off_since = None

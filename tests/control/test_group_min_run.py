@@ -145,3 +145,12 @@ def test_prediction_bangbang_follows_the_group_min_run():
         model, forecast, [5.0] * 2, 21.5, AC_ROOM, [], compressor_groups=FURNACE["compressor_groups"], **kw
     )
     assert furnace[0] < default[0]
+
+
+def test_a_split_that_only_cools_has_no_say_in_the_heating_run():
+    room = make_room(thermostats=[], acs=["climate.ac", "climate.split"])
+    room["devices"][1]["cool_only"] = True
+    groups = _groups((["climate.ac"], 5), (["climate.split"], 30))
+    assert ac_heat_min_run_blocks(room["devices"], groups) == 1
+    assert ac_heat_min_run_blocks(room["devices"], groups[:1]) == 1
+    assert ac_heat_min_run_blocks(room["devices"][1:], groups) is None

@@ -53,6 +53,12 @@ class SimCover:
     def step(self, dt: float) -> bool:
         p = self.spec.params
         before = (round(self.position), round(self.tilt))
+        if (jam := p.get("stuck_at")) is not None:
+            if not self.tilt_only:
+                self.position = float(jam)
+            if self.has_tilt:
+                self.tilt = float(jam)
+            return before != (round(self.position), round(self.tilt))
         if not self.tilt_only:
             self.position = approach(self.position, self.target_position, 100 / float(p.get("travel_s", 25)), dt)
         if self.has_tilt:
@@ -64,6 +70,11 @@ class SimCover:
         if abs(self.position - self.target_position) > 0.5:
             return "opening" if self.target_position > self.position else "closing"
         return None
+
+    @property
+    def opening(self) -> float:
+        """How far a duct damper is open (0-1)."""
+        return (self.tilt if self.tilt_only else self.position) / 100
 
     def shading(self) -> float:
         """Fraction of solar gain blocked (0 = none)."""

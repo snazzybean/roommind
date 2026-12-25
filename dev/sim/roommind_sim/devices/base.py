@@ -35,6 +35,7 @@ class DeviceEnv:
     zones: dict[str, Zone]
     supply_temp_c: float | None = None  # from a boiler master, None = own default
     radiator_factor: float = 1.0  # convective boost on radiators from a running room fan
+    openings: dict[str, float] = field(default_factory=dict)  # duct dampers by entity (0-1)
 
 
 @dataclass

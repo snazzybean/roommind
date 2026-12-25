@@ -24,7 +24,7 @@
     },
     "deprecated_entities": {
       "title": "Entità RoomMind da sostituire",
-      "description": "Ogni stanza ha ora un'unica entità clima (`climate.roommind_` più l'ID della stanza) che mostra e controlla la stanza: temperatura obiettivo, preset comfort/eco, modalità e cosa sta facendo RoomMind. Le vecchie entità per stanza funzionano ancora, ma verranno rimosse in una versione futura. Queste sono ancora referenziate direttamente da automazioni o script:\n\n{entities}\n\nCosa usare al loro posto:\n- sensore temperatura obiettivo → temperatura obiettivo dell'entità clima\n- sensore modalità → il suo `hvac_action`\n- entità override → `climate.set_temperature` o un preset dell'entità clima (vale come impostato per la stanza in Modifiche manuali, di default fino al prossimo cambio di programma, il preset Programma (`none`) torna al programma)\n\nQuesto avviso scompare quando nulla le usa più (controllo all'avvio di Home Assistant)."
+      "description": "Ogni stanza ha ora un'unica entità clima (`climate.roommind_` più l'ID della stanza) che mostra e controlla la stanza: temperatura obiettivo, preimpostazioni comfort/eco, modalità e cosa sta facendo RoomMind. Le vecchie entità per stanza funzionano ancora, ma verranno rimosse in una versione futura. Queste sono ancora referenziate direttamente da automazioni o script:\n\n{entities}\n\nCosa usare al loro posto:\n- sensore temperatura obiettivo → temperatura obiettivo dell'entità clima\n- sensore modalità → il suo `hvac_action`\n- entità override → `climate.set_temperature` o una preimpostazione dell'entità clima (vale come impostato per la stanza in Modifiche manuali, di default fino al prossimo cambio di programma, la preimpostazione Programma (`none`) torna al programma)\n\nQuesto avviso scompare quando nulla le usa più (controllo all'avvio di Home Assistant)."
     }
   },
   "entity": {
@@ -48,36 +48,36 @@
   },
   "services": {
     "set_override": {
-      "name": "Imposta override",
-      "description": "Mantiene una temperatura o un preset in una stanza RoomMind con una fine a scelta. Senza obiettivi mantiene la fascia in vigore, così può anche prolungare o accorciare un override in corso.",
+      "name": "Imposta temperatura temporanea",
+      "description": "Imposta una temperatura o una preimpostazione in una stanza RoomMind per il tempo che vuoi. Senza nessuna delle due restano gli obiettivi attuali, così si può anche prolungare o accorciare una temperatura temporanea già impostata.",
       "fields": {
         "preset": {
-          "name": "Preset",
-          "description": "Obiettivi comfort o eco della stanza. Lascia vuoto per impostare temperature o mantenere quelle in vigore."
+          "name": "Preimpostazione",
+          "description": "Obiettivi comfort o eco della stanza. Lascia vuoto per impostare temperature o mantenere gli obiettivi attuali."
         },
         "temperature": {
           "name": "Temperatura",
-          "description": "Obiettivo in Solo riscaldamento o Solo raffrescamento. In Auto imposta il lato riscaldamento."
+          "description": "Obiettivo in Solo caldo o Solo freddo. In Auto imposta l'obiettivo di riscaldamento."
         },
         "target_temp_low": {
           "name": "Riscalda fino a",
-          "description": "Obiettivo di riscaldamento della fascia (Auto)."
+          "description": "Obiettivo di riscaldamento in Auto."
         },
         "target_temp_high": {
           "name": "Raffresca sopra",
-          "description": "Obiettivo di raffrescamento della fascia (Auto)."
+          "description": "Obiettivo di raffrescamento in Auto."
         },
         "duration": {
           "name": "Durata",
-          "description": "Per quanto tempo vale l'override."
+          "description": "Per quanto tempo vale la temperatura temporanea."
         },
         "until": {
           "name": "Fino a",
-          "description": "Quando termina l'override."
+          "description": "Quando termina la temperatura temporanea."
         },
         "until_next_change": {
-          "name": "Fino al prossimo cambio della programmazione",
-          "description": "Mantiene fino al prossimo cambio della programmazione attiva. Senza programmazione resta finché non viene modificata; una programmazione non leggibile la termina dopo 6 ore."
+          "name": "Fino al prossimo cambio di programma",
+          "description": "Vale fino al prossimo cambio del programma attivo. Senza programma vale finché non viene modificata; un programma non leggibile la termina dopo 6 ore."
         }
       }
     }

@@ -1,15 +1,18 @@
 import { LitElement, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
-import type { HomeAssistant, PriceStatus } from "../../types";
+import type { HomeAssistant, PriceStatus, SharedDevice } from "../../types";
 import { floorGroups, type AreaInfo, type FloorOrder } from "../../utils/dashboard";
 import { hasDevices } from "../../utils/room-state";
 import { localize, type TranslationKey } from "../../utils/localize";
+import { sharedDeviceShort } from "../../utils/shared-device";
 import { formatTempLocale, tempUnit } from "../../utils/temperature";
 import { VACATION_SENTINEL } from "../../utils/constants";
 import { tokens } from "../../styles/tokens";
 import { dashboardStyles } from "./dashboard-styles";
 import "./rs-room-card";
+import "../shared/rs-list-card";
+import "../shared/rs-list-row";
 import "../shared/rs-pill";
 
 export interface HouseSummary {
@@ -39,6 +42,7 @@ export class RsDashboard extends LitElement {
   @property({ attribute: false }) public floorOrder: FloorOrder = { ha: [], own: [] };
   @property({ type: String }) public controlMode: "mpc" | "bangbang" = "mpc";
   @property({ type: Boolean }) public climateControlActive = true;
+  @property({ attribute: false }) public sharedDevices: SharedDevice[] = [];
   @property({ attribute: false }) public summary!: HouseSummary;
 
   static styles = [tokens, dashboardStyles];
@@ -63,7 +67,7 @@ export class RsDashboard extends LitElement {
     }
     const groups = floorGroups(visible, this.hass, this.groupByFloor, this.floorOrder);
     return html`
-      ${this._renderPills(visible)}
+      ${this._renderPills(visible)} ${this._renderStart(visible)}
       ${groups.map(
         (g) => html`
           ${
@@ -84,6 +88,7 @@ export class RsDashboard extends LitElement {
                   .tempSensorCount=${i.tempSensorCount}
                   .controlMode=${this.controlMode}
                   .climateControlActive=${this.climateControlActive}
+                  .sharedDevices=${this.sharedDevices}
                 ></rs-room-card>`,
             )}
           </div>
@@ -128,6 +133,7 @@ export class RsDashboard extends LitElement {
             >${localize("panel.pill.cooling", l)} <b>${cooling}</b></rs-pill
           >`
         : nothing,
+      ...this._sharedPills(),
       s.outdoorTemp != null
         ? html`<rs-pill icon="mdi:thermometer"
             >${localize("panel.pill.outdoor", l)}
@@ -168,8 +174,66 @@ export class RsDashboard extends LitElement {
     </div>`;
   }
 
+  /** What a device of several rooms does and for whom; opens its editor. */
+  private _sharedPills() {
+    const l = this.hass.language;
+    const served = (entityId: string) =>
+      this.infos.filter((i) => i.config?.devices?.some((d) => d.entity_id === entityId)).length;
+    return this.sharedDevices
+      .filter((d) => served(d.entity_id) > 1)
+      .map((d) => {
+        const { key, params, tone } = sharedDeviceShort(d);
+        const name =
+          (this.hass.states[d.entity_id]?.attributes?.friendly_name as string) || d.entity_id;
+        return html`<rs-pill
+          clickable
+          .icon=${tone === "heat" ? "mdi:fire" : tone === "cool" ? "mdi:snowflake" : "mdi:hvac"}
+          .tone=${tone}
+          @click=${() => this._fire("open-shared-device", { entityId: d.entity_id })}
+          >${name} <b>${localize(key, l, params)}</b></rs-pill
+        >`;
+      });
+  }
+
+  /** Nothing set up yet: the two ways a house is heated start in different places. */
+  private _renderStart(visible: AreaInfo[]) {
+    if (visible.length < 2 || this.infos.some((i) => hasDevices(i.config))) return nothing;
+    const l = this.hass.language;
+    return html`<rs-list-card class="start" .heading=${localize("panel.start.title", l)}>
+      <rs-list-row
+        clickable
+        wrap
+        icon="mdi:radiator"
+        .heading=${localize("panel.start.own", l)}
+        .secondary=${localize("panel.start.own_hint", l)}
+        @row-click=${this._toRooms}
+        ><ha-icon slot="end" icon="mdi:arrow-down" aria-hidden="true"></ha-icon
+      ></rs-list-row>
+      <rs-list-row
+        clickable
+        wrap
+        chevron
+        icon="mdi:home-group"
+        .heading=${localize("panel.start.shared", l)}
+        .secondary=${localize("panel.start.shared_hint", l)}
+        @row-click=${() => this._fire("add-shared-device")}
+      ></rs-list-row>
+      <p>${localize("panel.start.both", l)}</p>
+    </rs-list-card>`;
+  }
+
+  private _toRooms = () => {
+    const card = this.renderRoot.querySelector("rs-room-card");
+    card?.scrollIntoView({ block: "center" });
+    card?.renderRoot.querySelector<HTMLElement>("a")?.focus({ preventScroll: true });
+  };
+
+  private _fire(name: string, detail?: unknown) {
+    this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }));
+  }
+
   private _requestEdit() {
-    this.dispatchEvent(new CustomEvent("edit-requested", { bubbles: true, composed: true }));
+    this._fire("edit-requested");
   }
 }
 

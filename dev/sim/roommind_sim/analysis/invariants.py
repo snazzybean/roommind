@@ -422,7 +422,9 @@ def no_device_heat_over_open_window(run: RunData, grace_s: float = 300.0) -> lis
                 running = [
                     eid
                     for eid in eids
-                    if (dev := s["devices"].get(eid)) and dev.get("active") and dev.get("action") in ("heating", "cooling")
+                    if (dev := s["devices"].get(eid))
+                    and dev.get("active")
+                    and dev.get("action") in ("heating", "cooling")
                 ]
                 if running:
                     out.append(

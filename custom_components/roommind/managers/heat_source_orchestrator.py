@@ -27,7 +27,7 @@ from ..const import (
     HEAT_SOURCE_SECONDARY_POWER_SCALE,
     MODE_HEATING,
 )
-from ..utils.device_utils import get_ac_eids, get_trv_eids, has_reliable_hvac_modes
+from ..utils.device_utils import get_ac_eids, get_cool_only_eids, get_trv_eids, has_reliable_hvac_modes
 from ..utils.price_utils import LEVEL_CHEAP, LEVEL_EXPENSIVE
 
 _LOGGER = logging.getLogger(__name__)
@@ -107,7 +107,8 @@ def evaluate_heat_sources(
         return None
 
     thermostats = get_trv_eids(room_config.get("devices", []))
-    acs = get_ac_eids(room_config.get("devices", []))
+    cool_only = get_cool_only_eids(room_config.get("devices", []))
+    acs = [eid for eid in get_ac_eids(room_config.get("devices", [])) if eid not in cool_only]
     if not thermostats or not acs:
         return None
 

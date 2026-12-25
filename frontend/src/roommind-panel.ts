@@ -5,6 +5,7 @@ import type {
   PriceStatus,
   RoomConfig,
   RoomWithoutArea,
+  SharedDevice,
   PresenceAwayAction,
 } from "./types";
 import { loadHaElements } from "./load-ha-elements";
@@ -14,7 +15,10 @@ import { showToast } from "./utils/toast";
 import { errorText } from "./utils/errors";
 import { tokens } from "./styles/tokens";
 import { fireSaveStatus } from "./utils/events";
+import { withRoomNames } from "./utils/shared-device";
+import type { CoilDryGlobal } from "./components/rs-device-settings";
 import { computeAreaInfos, type AreaInfo } from "./utils/dashboard";
+import { roomNameOf } from "./utils/schedule-usage";
 import type { HouseSummary } from "./components/dashboard/rs-dashboard";
 import {
   getSettingsCategory,
@@ -26,10 +30,16 @@ import "./components/dashboard/rs-dashboard";
 import "./components/dashboard/rs-dashboard-edit";
 import "./components/schedule/rs-schedule-editor";
 import "./components/schedule/rs-schedule-overview";
+import type { RsRoomDetail } from "./components/rs-room-detail";
+import "./components/shared-device/rs-shared-devices";
+import type { RsSharedDevices } from "./components/shared-device/rs-shared-devices";
 import type { RsScheduleEditor } from "./components/schedule/rs-schedule-editor";
 import "./components/shared/rs-icon-button";
+import { hasOpenDialog } from "./components/shared/rs-edit-dialog";
 
 type TabId = "areas" | "analytics" | "schedules" | "settings";
+
+const SHARED_DEVICE_EVENTS = ["open-shared-device", "add-shared-device", "join-shared-device"];
 
 /** Panel width from which settings show list and panel side by side (design system). */
 const SETTINGS_WIDE_MIN = 900;
@@ -59,6 +69,7 @@ export class RoomMindPanel extends LitElement {
   @state() private _activeTab: TabId = "areas";
   @state() private _rooms: Record<string, RoomConfig> = {};
   @state() private _roomsWithoutArea: RoomWithoutArea[] = [];
+  @state() private _sharedDevices: SharedDevice[] = [];
   @state() private _roomsLoaded = false;
   /** First rooms/list failed: shown instead of the dashboard until a load succeeds. */
   @state() private _roomsError = "";
@@ -84,10 +95,12 @@ export class RoomMindPanel extends LitElement {
   @state() private _outdoorHeatingMax = 22;
   @state() private _priceStatus: PriceStatus | null = null;
   @state() private _valveProtectionEnabled = false;
-  @state() private _coilDryEnabled = false;
-  @state() private _coilDryMinutes = 20;
-  @state() private _coilDryMode = "fan_only";
-  @state() private _coilDryFanMode = "low";
+  @state() private _coilDry: CoilDryGlobal = {
+    enabled: false,
+    minutes: 20,
+    mode: "fan_only",
+    fanMode: "low",
+  };
   @state() private _moldDetectionEnabled = false;
   @state() private _moldPreventionEnabled = false;
   @state() private _moldPreventionIntensity = "medium";
@@ -110,7 +123,6 @@ export class RoomMindPanel extends LitElement {
   private _routeApplied = false;
   private _saveStatusTimeout?: ReturnType<typeof setTimeout>;
   private _areaInfosCache: AreaInfo[] = [];
-  private _boundVisibilityHandler?: () => void;
   private _boundConnectionReady?: () => void;
   /** Bumped on every dashboard settings save; polls started before it keep their old layout. */
   private _layoutEpoch = 0;
@@ -320,6 +332,7 @@ export class RoomMindPanel extends LitElement {
     this._loadRooms();
     this._refreshInterval = setInterval(() => this._loadRooms(), 5000);
     this.addEventListener("save-status", this._onSaveStatus as EventListener);
+    for (const type of SHARED_DEVICE_EVENTS) this.addEventListener(type, this._onSharedDevice);
     window.addEventListener("keydown", this._onSettingsKey);
     if (this._editing) window.addEventListener("keydown", this._onEditKey);
     this._resizeObserver ??= new ResizeObserver((entries) => {
@@ -331,22 +344,7 @@ export class RoomMindPanel extends LitElement {
       this._applyRoute();
       this._routeApplied = true;
     }
-    // Visibility handler survives disconnectedCallback (intentionally not removed).
-    // HA's ha-panel-custom has a bug: after disconnect it clears _setProperties
-    // but doesn't re-create the panel element on reconnect if the config hasn't
-    // changed. This leaves a blank panel. Reload recovers from this state.
-    if (!this._boundVisibilityHandler) {
-      this._boundVisibilityHandler = () => {
-        if (document.hidden) return;
-        if (!this.isConnected) {
-          window.location.reload();
-          return;
-        }
-        this._loadRooms();
-        this.requestUpdate();
-      };
-      document.addEventListener("visibilitychange", this._boundVisibilityHandler);
-    }
+    document.addEventListener("visibilitychange", this._onVisibility);
   }
 
   disconnectedCallback() {
@@ -357,12 +355,11 @@ export class RoomMindPanel extends LitElement {
     }
     if (this._saveStatusTimeout) clearTimeout(this._saveStatusTimeout);
     this.removeEventListener("save-status", this._onSaveStatus as EventListener);
+    for (const type of SHARED_DEVICE_EVENTS) this.removeEventListener(type, this._onSharedDevice);
     window.removeEventListener("keydown", this._onEditKey);
     window.removeEventListener("keydown", this._onSettingsKey);
     this._resizeObserver?.disconnect();
-    // NOTE: _boundVisibilityHandler intentionally NOT removed here.
-    // It must survive disconnect to detect when tab becomes visible again
-    // and trigger re-navigation if HA removed our element during idle.
+    document.removeEventListener("visibilitychange", this._onVisibility);
     if (this._boundConnectionReady) {
       this.hass?.connection?.removeEventListener("ready", this._boundConnectionReady);
       this._boundConnectionReady = undefined;
@@ -498,8 +495,48 @@ export class RoomMindPanel extends LitElement {
       }
 
       <div class="content">${this._renderTab()}</div>
+      <rs-shared-devices
+        .hass=${this.hass}
+        .rooms=${this._rooms}
+        .sharedDevices=${this._sharedDevices}
+        .climateControlActive=${this._climateControlActive}
+        .valveProtectionEnabled=${this._valveProtectionEnabled}
+        .coilDry=${this._coilDry}
+        .refresh=${this._refreshSharedDevices}
+        @area-selected=${this._onAreaSelected}
+      ></rs-shared-devices>
     `;
   }
+
+  /** A room page open behind the dialog takes what was just saved instead of its own last state. */
+  private _refreshSharedDevices = async () => {
+    this.renderRoot
+      .querySelector<RsRoomDetail>("rs-room-detail")
+      ?.takeOver([
+        "devices",
+        "valve_protection_exclude",
+        "temperature_sensor",
+        "climate_control_enabled",
+      ]);
+    await this._loadRooms();
+    // The host reads the new rooms from its property right after this
+    await this.updateComplete;
+  };
+
+  private _settledRooms = async () => {
+    await this.renderRoot.querySelector<RsSharedDevices>("rs-shared-devices")?.settled();
+    return this._rooms;
+  };
+
+  /** Settings, a room or the dashboard ask for the one place devices of several rooms have. */
+  private _onSharedDevice = (e: Event) => {
+    const { entityId = "", areaId = "" } =
+      (e as CustomEvent<{ entityId?: string; areaId?: string } | undefined>).detail ?? {};
+    const dialogs = this.renderRoot.querySelector<RsSharedDevices>("rs-shared-devices");
+    if (e.type === "open-shared-device") dialogs?.edit(entityId, areaId);
+    else if (e.type === "join-shared-device") void dialogs?.join(entityId, areaId);
+    else dialogs?.create(entityId, areaId);
+  };
 
   private _renderTab() {
     if (this._scheduleEntity && this._roomsLoaded) {
@@ -562,6 +599,8 @@ export class RoomMindPanel extends LitElement {
             .area=${area}
             .config=${config}
             .rooms=${this._rooms}
+            .sharedDevices=${this._sharedDevices}
+            .settledRooms=${this._settledRooms}
             .hass=${this.hass}
             .presenceEnabled=${this._presenceEnabled}
             .priceConfigured=${!!this._priceEntity}
@@ -572,10 +611,7 @@ export class RoomMindPanel extends LitElement {
             .valveProtectionEnabled=${this._valveProtectionEnabled}
             .controlMode=${this._controlMode}
             .outdoorHeatingMax=${this._outdoorHeatingMax}
-            .coilDryEnabled=${this._coilDryEnabled}
-            .coilDryMinutes=${this._coilDryMinutes}
-            .coilDryMode=${this._coilDryMode}
-            .coilDryFanMode=${this._coilDryFanMode}
+            .coilDry=${this._coilDry}
             .outdoorTemp=${this._outdoorTemp}
             .vacationActive=${this._vacationActive}
             .vacationUntil=${this._vacationUntil}
@@ -635,6 +671,7 @@ export class RoomMindPanel extends LitElement {
       .floorOrder=${common.floorOrder}
       .controlMode=${common.controlMode}
       .climateControlActive=${common.climateControlActive}
+      .sharedDevices=${this._sharedDevices}
       .summary=${summary}
       @area-selected=${this._onAreaSelected}
       @room-updated=${this._onRoomUpdated}
@@ -646,6 +683,7 @@ export class RoomMindPanel extends LitElement {
     return html`<rs-settings
       .hass=${this.hass}
       .rooms=${this._rooms}
+      .sharedDevices=${this._sharedDevices}
       .roomsWithoutArea=${this._roomsWithoutArea}
       .priceStatus=${this._priceStatus}
       .category=${this._settingsCategory}
@@ -685,8 +723,15 @@ export class RoomMindPanel extends LitElement {
     this._navigateBack("/settings");
   };
 
+  private _onVisibility = () => {
+    if (document.hidden) return;
+    this._loadRooms();
+    this.requestUpdate();
+  };
+
   private _onSettingsKey = (e: KeyboardEvent) => {
     if (e.key !== "Escape" || e.defaultPrevented || !this._settingsSubpage()) return;
+    if (hasOpenDialog()) return;
     const path = e.composedPath();
     const inControl = path.some(
       (el) =>
@@ -733,6 +778,7 @@ export class RoomMindPanel extends LitElement {
         coil_dry_mode: string;
         coil_dry_fan_mode: string;
         server_time?: number;
+        shared_devices?: SharedDevice[];
         mold_detection_enabled: boolean;
         mold_prevention_enabled: boolean;
         mold_prevention_intensity: string;
@@ -743,6 +789,10 @@ export class RoomMindPanel extends LitElement {
       this._roomsAppliedId = fetchId;
       noteServerTime(result.server_time);
       this._rooms = result.rooms;
+      this._sharedDevices = withRoomNames(
+        result.shared_devices ?? [],
+        roomNameOf(result.rooms, this.hass.areas),
+      );
       this._roomsWithoutArea = result.rooms_without_area ?? [];
       this._vacationActive = result.vacation_active ?? false;
       this._vacationTemp = result.vacation_temp ?? null;
@@ -763,10 +813,12 @@ export class RoomMindPanel extends LitElement {
       this._outdoorHeatingMax = result.outdoor_heating_max ?? 22;
       this._priceStatus = result.price_status ?? null;
       this._valveProtectionEnabled = result.valve_protection_enabled ?? false;
-      this._coilDryEnabled = result.coil_dry_enabled ?? false;
-      this._coilDryMinutes = result.coil_dry_minutes ?? 20;
-      this._coilDryMode = result.coil_dry_mode ?? "fan_only";
-      this._coilDryFanMode = result.coil_dry_fan_mode ?? "low";
+      this._coilDry = {
+        enabled: result.coil_dry_enabled ?? false,
+        minutes: result.coil_dry_minutes ?? 20,
+        mode: result.coil_dry_mode ?? "fan_only",
+        fanMode: result.coil_dry_fan_mode ?? "low",
+      };
       this._moldDetectionEnabled = result.mold_detection_enabled ?? false;
       this._moldPreventionEnabled = result.mold_prevention_enabled ?? false;
       this._moldPreventionIntensity = result.mold_prevention_intensity ?? "medium";

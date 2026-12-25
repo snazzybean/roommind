@@ -23,7 +23,7 @@ from ..const import (
     RADIATOR_SHORT_RUN_AFTERGLOW_K,
     RESIDUAL_HEAT_CUTOFF,
 )
-from ..utils.device_utils import get_ac_eids, get_trv_eids
+from ..utils.device_utils import get_ac_eids, get_cool_only_eids, get_trv_eids
 
 
 def compute_residual_heat(
@@ -147,7 +147,8 @@ def ac_heat_min_run_blocks(
     the air down and the room rebounded past the target (sim). None when that does not apply or
     an AC is in no group: the caller keeps its own rule.
     """
-    acs = get_ac_eids(devices)
+    cool_only = get_cool_only_eids(devices)
+    acs = [eid for eid in get_ac_eids(devices) if eid not in cool_only]
     if not acs or dt_minutes <= 0 or run_system or (get_trv_eids(devices) and not room_system):
         return None
     longest = 0.0

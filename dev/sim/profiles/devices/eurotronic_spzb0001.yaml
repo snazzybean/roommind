@@ -1,0 +1,15 @@
+description: Eurotronic Spirit Zigbee (SPZB0001) through deCONZ. "heat" is the device's boost, "auto" its manual heating; reports max_temp 35 but keeps its setpoint when sent more than 30.
+extends: generic_trv
+capabilities:
+  hvac_modes: ["off", "auto", "heat"]
+  min_temp: 7
+  max_temp: 35
+  target_temp_step: null
+  integration: deconz
+  device_model: SPZB0001
+params:
+  initial_mode: auto
+  initial_target_c: 14.0
+quirks:
+  - {type: reject_values, max: 30, silent: true}
+  - {type: heat_flag_boost, for_s: 960}

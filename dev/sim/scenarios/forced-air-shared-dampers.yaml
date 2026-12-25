@@ -1,0 +1,44 @@
+name: forced-air-shared-dampers
+extends: forced-air-shared-thermostat
+description: >
+  The same furnace with a smart register in every room's duct (#276, #43): two that take a
+  position, one Flair-like vent that only knows tilt. The bedroom can be heated on without
+  roasting the kitchen, while at least half of the ducts stay open.
+refs: [276, 43]
+house:
+  rooms:
+    kitchen:
+      covers: [{entity_id: cover.kitchen_vent, profile: duct_damper, windows: []}]
+      devices:
+        - entity_id: climate.furnace
+          profile: ecobee
+          heat_capacity_w: 6000
+          cool_capacity_w: 6000
+          defrost_interval_s: 0
+          heat_output_tau_s: 120
+          serves_rooms: {living: 0.4, bedroom: 0.3}
+          dampers: {kitchen: cover.kitchen_vent, living: cover.living_vent, bedroom: cover.bedroom_vent}
+          initial_mode: heat
+    living:
+      covers: [{entity_id: cover.living_vent, profile: duct_damper, windows: []}]
+    bedroom:
+      covers: [{entity_id: cover.bedroom_vent, profile: flair_vent, windows: []}]
+roommind:
+  rooms:
+    kitchen:
+      devices: [{entity_id: climate.furnace, type: ac, damper_entities: [cover.kitchen_vent]}]
+    living:
+      devices: [{entity_id: climate.furnace, type: ac, damper_entities: [cover.living_vent]}]
+    bedroom:
+      devices: [{entity_id: climate.furnace, type: ac, damper_entities: [cover.bedroom_vent]}]
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  # Without dampers: worst room p95 3.2 K, kitchen up to 25.1 °C, bedroom 38 % in band
+  - {metric: device.commands_per_hour, entity_id: climate.furnace, max: 15}
+  - {metric: device.worst_room_p95_k, entity_id: climate.furnace, max: 2.1}
+  - {metric: device.duct_open_min, entity_id: climate.furnace, min: 0.4}
+  - {metric: room.temp_max, room: kitchen, max: 23.5}
+  - {metric: comfort.in_band_pct, room: kitchen, min: 85}
+  - {metric: comfort.in_band_pct, room: living, min: 85}
+  - {metric: comfort.in_band_pct, room: bedroom, min: 85}

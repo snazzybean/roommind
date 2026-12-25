@@ -1,43 +1,37 @@
 import { LitElement, html, css, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { HomeAssistant, HassArea, DeviceConfig, DeviceType } from "../types";
+import type {
+  HomeAssistant,
+  HassArea,
+  DeviceConfig,
+  DeviceType,
+  RoomConfig,
+  SharedDevice,
+} from "../types";
 import { getEntitiesForArea } from "../utils/room-state";
 import { localize } from "../utils/localize";
-import { getSelectValue, openEntityInfo } from "../utils/events";
-import { tempUnit, toDisplayDelta } from "../utils/temperature";
-import { fanModeLabel, hasDirectValve, resolveHeatingSystemType } from "../utils/device-utils";
-import { formatMinutes, formatNumber } from "../utils/format";
+import { openEntityInfo } from "../utils/events";
+import { tempUnit } from "../utils/temperature";
+import { hasDirectValve, heatsRoom, resolveHeatingSystemType } from "../utils/device-utils";
+import { formatNumber } from "../utils/format";
+import {
+  detectHeatMedium,
+  devicesOfSeveralRooms,
+  otherRoomsOf,
+  sharedDeviceIcon,
+  shortList,
+  type EquipmentDevice,
+} from "../utils/shared-device";
+import { roomNameOf } from "../utils/schedule-usage";
 import { tokens } from "../styles/tokens";
 import { inputStyles } from "../styles/input-styles";
 import { formStyles } from "../styles/form-styles";
-import type { RsSegmentOption } from "./shared/rs-segmented";
+import type { CoilDryGlobal } from "./rs-device-settings";
+import "./rs-device-settings";
 import "./shared/rs-confirm-dialog";
-import "./shared/rs-field";
-import "./shared/rs-number-field";
 import "./shared/rs-info-icon";
 import "./shared/rs-list-row";
 import "./shared/rs-segmented";
-
-// Mirrors DEFAULT_IDLE_SETBACK_OFFSET in utils/device_utils.py.
-const IDLE_SETBACK_OFFSET_C = 2;
-/** Range of the per-device setback distance, °C (websocket_api schema). */
-const SETBACK_OFFSET_MIN = 0;
-const SETBACK_OFFSET_MAX = 10;
-// Mirrors MAX_BOOST_MIN/MAX in utils/device_utils.py (#601)
-const MAX_BOOST_MIN = 2;
-const MAX_BOOST_MAX = 15;
-// Below this the info text warns that the unit may stop early (sim, #601)
-const MAX_BOOST_ADVISED_C = 3;
-
-/**
- * UI-only sentinel for "inherit the global setting".  ha-select cannot render an
- * option whose value is the empty string, so the stored "" would show up as a
- * blank field.  Mapped back to "" on save; "__keep__" keeps its own meaning
- * (send no fan mode at all) and must not be folded into this.
- */
-const INHERIT = "__inherit__";
-
-const fromInherit = (value: string | undefined): string => (value === INHERIT ? "" : (value ?? ""));
 
 /** Below this own width the dialog shows the device list and one device's settings in turn. */
 const NARROW_PX = 600;
@@ -45,27 +39,32 @@ const NARROW_PX = 600;
 /** `_returnFocus` value: focus the first entry of the device list (after a removal). */
 const LIST_FOCUS = "\u0000list";
 
-type IdleAction = NonNullable<DeviceConfig["idle_action"]>;
-
+/**
+ * The room's climate devices: view rows and the devices dialog. A device of several rooms is
+ * only shown here; its row asks the panel for its own editor.
+ *
+ * Fires (composed) `device-changed` `{ devices }`, `edit-click` `{ entityId? }`,
+ * `valve-protection-exclude-toggle` `{ entityId, excluded }`, `open-shared-device`
+ * `{ entityId, areaId }`, `add-shared-device` `{ entityId?, areaId }` and `join-shared-device`
+ * `{ entityId, areaId }` for a device another room has already.
+ */
 @customElement("rs-device-section")
 export class RsDeviceSection extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ attribute: false }) public area!: HassArea;
   @property({ attribute: false }) public devices: DeviceConfig[] = [];
+  /** All rooms and the devices several of them use (#276). */
+  @property({ attribute: false }) public rooms: Record<string, RoomConfig> = {};
+  @property({ attribute: false }) public sharedDevices: SharedDevice[] = [];
   @property({ type: String }) public selectedTempSensor = "";
   @property({ attribute: false }) public valveProtectionExclude: Set<string> = new Set();
   @property({ type: Boolean }) public valveProtectionEnabled = false;
-  @property({ type: Boolean }) public coilDryEnabledGlobal = false;
-  @property({ type: Number }) public coilDryMinutesGlobal = 20;
-  @property({ type: String }) public coilDryModeGlobal = "fan_only";
-  @property({ type: String }) public coilDryFanModeGlobal = "low";
+  @property({ attribute: false }) public coilDry!: CoilDryGlobal;
 
   @property({ type: Boolean }) public editing = false;
   /** Device the edit view opens with (e.g. the row the user tapped). */
   @property({ type: String }) public focusEntity = "";
   @state() private _showBoostHint = false;
-  @state() private _selectedThermostats: Set<string> = new Set();
-  @state() private _selectedCoolingDevices: Set<string> = new Set();
   @state() private _heatingSystemType = "";
   @state() private _selectedForEdit = "";
   /** Narrow layout: the selected device's settings replace the list. */
@@ -79,6 +78,8 @@ export class RsDeviceSection extends LitElement {
   private _returnFocus = "";
   /** Device just added; focus moves to it once it arrived in `devices`. */
   private _focusAdded = "";
+  /** Every device that several rooms have, this room's or not. */
+  private _shared: EquipmentDevice[] = [];
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -96,15 +97,13 @@ export class RsDeviceSection extends LitElement {
   }
 
   protected willUpdate(changed: PropertyValues): void {
+    if (changed.has("rooms") || changed.has("devices")) {
+      this._shared = devicesOfSeveralRooms(this.rooms, this._nameOf());
+      this._heatingSystemType = resolveHeatingSystemType(
+        this.devices.filter((d) => !this._isShared(d.entity_id)),
+      );
+    }
     if (changed.has("devices")) {
-      this._selectedThermostats = new Set(
-        this.devices.filter((d) => d.type === "trv").map((d) => d.entity_id),
-      );
-      this._selectedCoolingDevices = new Set(
-        this.devices.filter((d) => d.type === "ac").map((d) => d.entity_id),
-      );
-      this._heatingSystemType = resolveHeatingSystemType(this.devices);
-
       // Keep _selectedForEdit valid: clear if device was removed,
       // auto-select first device when nothing is selected.
       const inRoom = new Set(this.devices.map((d) => d.entity_id));
@@ -112,8 +111,15 @@ export class RsDeviceSection extends LitElement {
         this._selectedForEdit = "";
         this._detailOpen = false;
       }
-      if (!this._selectedForEdit && this.devices.length > 0) {
-        this._selectedForEdit = this._orderedDevices()[0].entity_id;
+    }
+    if (changed.has("rooms") || changed.has("devices")) {
+      if (this._isShared(this._selectedForEdit)) {
+        this._selectedForEdit = "";
+        this._detailOpen = false;
+      }
+      if (!this._selectedForEdit) {
+        const own = this._orderedDevices().find((d) => !this._isShared(d.entity_id));
+        this._selectedForEdit = own?.entity_id ?? "";
       }
     }
     if (changed.has("focusEntity") && this.devices.some((d) => d.entity_id === this.focusEntity)) {
@@ -253,6 +259,10 @@ export class RsDeviceSection extends LitElement {
         outline-offset: 1px;
       }
 
+      .group.last {
+        margin-top: var(--rs-space-6);
+      }
+
       .room-section {
         margin-top: var(--rs-space-6);
         padding-top: var(--rs-space-5);
@@ -268,14 +278,68 @@ export class RsDeviceSection extends LitElement {
     return this._renderEditMode();
   }
 
+  private _nameOf() {
+    return roomNameOf(this.rooms, this.hass.areas);
+  }
+
+  /**
+   * Set up in its own editor. Dampers and fan of a device that lost its other rooms are only
+   * there too, and a damper left here could get no other job.
+   */
+  private _isShared(entityId: string): boolean {
+    const own = this.devices.find((d) => d.entity_id === entityId);
+    if (!own) return false;
+    return (
+      !!own.damper_entities?.length ||
+      !!own.circulate ||
+      this._shared.some((e) => e.device.entity_id === entityId)
+    );
+  }
+
+  private _ask(name: "open-shared-device" | "add-shared-device" | "join-shared-device", id = "") {
+    this.dispatchEvent(
+      new CustomEvent(name, {
+        detail: { ...(id ? { entityId: id } : {}), areaId: this.area.area_id },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
+  /** A device that serves other rooms already, offered for this one. */
+  private _renderJoinRow({ device, rooms }: EquipmentDevice, asQuestion: boolean) {
+    const l = this.hass.language;
+    const id = device.entity_id;
+    const name = this._name(id);
+    const nameOf = this._nameOf();
+    const served = localize("shared.serves_already", l, { rooms: shortList(rooms.map(nameOf)) });
+    return html`<rs-list-row
+      clickable
+      wrap
+      .icon=${sharedDeviceIcon(device, this.hass)}
+      .heading=${
+        asQuestion
+          ? localize("shared.join_question", l, { room: nameOf(this.area.area_id), device: name })
+          : name
+      }
+      .secondary=${served}
+      .value=${localize("shared.add", l)}
+      @row-click=${() => this._ask("join-shared-device", id)}
+    ></rs-list-row>`;
+  }
+
   private _renderViewMode() {
     const l = this.hass.language;
     const ordered = [
       ...this.devices.filter((d) => d.type === "trv"),
       ...this.devices.filter((d) => d.type !== "trv"),
     ];
+    // A room without any device most likely hangs on what heats the others; with own devices
+    // the question would stay for good, there the devices dialog has it
+    const offered = ordered.length ? [] : this._shared;
     return html`
       ${ordered.map((d) => this._renderViewRow(d))}
+      ${offered.map((e) => this._renderJoinRow(e, true))}
       <rs-list-row
         clickable
         plain-icon
@@ -292,7 +356,10 @@ export class RsDeviceSection extends LitElement {
   /** "Thermostat · Heizkörper · Absenkung · Direktes Ventil": type and what is set apart. */
   private _deviceSummary(device: DeviceConfig): string {
     const l = this.hass.language;
+    const others = this._isShared(device.entity_id) && this._sharedWith(device.entity_id);
+    if (others) return others;
     const parts: string[] = [localize(device.type === "trv" ? "card.thermostat" : "card.ac", l)];
+    if (device.cool_only) parts.push(localize("devices.cool_only", l));
     if (device.type === "trv" && this._heatingSystemType) {
       parts.push(
         this._heatingSystemType === "radiator"
@@ -326,38 +393,20 @@ export class RsDeviceSection extends LitElement {
   private _renderViewRow(device: DeviceConfig) {
     const l = this.hass.language;
     const entityId = device.entity_id;
-    const entityState = this.hass.states[entityId];
-    const friendlyName = (entityState?.attributes?.friendly_name as string) || entityId;
-    const attrs = entityState?.attributes ?? {};
-    const action = attrs.hvac_action as string | undefined;
-    const unavailable = !entityState || entityState.state === "unavailable";
-
-    let status = "";
-    let color = "";
-    if (unavailable) status = localize("detail.devices.unavailable", l);
-    else if (action === "heating" || action === "preheating") {
-      status = localize("card.state.heating", l);
-      color = "var(--rs-heat)";
-    } else if (action === "cooling") {
-      status = localize("card.state.cooling", l);
-      color = "var(--rs-cool)";
-    } else if (entityState.state === "off") status = localize("card.state.off", l);
-    const ct = attrs.current_temperature;
-    // Device readings are already in Home Assistant's unit.
-    const temp =
-      typeof ct === "number" ? `${formatNumber(ct, this.hass, 1)}\u00a0${tempUnit(this.hass)}` : "";
-    const value = [status, temp].filter(Boolean).join(" · ");
-
+    const status = this._liveStatus(entityId, false);
     return html`<rs-list-row
       clickable
       chevron
-      .icon=${device.type === "trv" ? "mdi:thermostat" : "mdi:air-conditioner"}
-      .iconColor=${color}
+      .icon=${this._icon(device)}
+      .iconColor=${status.color}
       icon-label=${localize("detail.more_info", l)}
-      .heading=${friendlyName}
+      .heading=${this._name(entityId)}
       .secondary=${this._deviceSummary(device)}
-      .value=${value}
-      @row-click=${(e: Event) => this._fireEdit(e, entityId)}
+      .value=${[status.text, status.temp].filter(Boolean).join(" · ")}
+      @row-click=${(e: Event) =>
+        this._isShared(entityId)
+          ? this._ask("open-shared-device", entityId)
+          : this._fireEdit(e, entityId)}
       @icon-click=${() => openEntityInfo(this, entityId)}
     ></rs-list-row>`;
   }
@@ -381,6 +430,20 @@ export class RsDeviceSection extends LitElement {
     return (this.hass.states[entityId]?.attributes?.friendly_name as string) || entityId;
   }
 
+  private _icon(device: DeviceConfig): string {
+    if (this._isShared(device.entity_id)) return sharedDeviceIcon(device, this.hass);
+    return device.type === "trv" ? "mdi:thermostat" : "mdi:air-conditioner";
+  }
+
+  /** "Gemeinsam mit Küche, Bad +2", empty when no other room has the device. */
+  private _sharedWith(entityId: string): string {
+    const nameOf = this._nameOf();
+    const others = otherRoomsOf(entityId, this.rooms, this.area.area_id, nameOf).map(nameOf);
+    return others.length
+      ? localize("devices.shared_with", this.hass.language, { rooms: shortList(others) })
+      : "";
+  }
+
   /** What the device does right now and its own reading, for list rows and the detail head. */
   private _liveStatus(
     entityId: string,
@@ -400,6 +463,8 @@ export class RsDeviceSection extends LitElement {
     } else if (action === "cooling") {
       text = localize("card.state.cooling", l);
       color = "var(--rs-cool)";
+    } else if (this.sharedDevices.some((d) => d.entity_id === entityId && d.circulating)) {
+      text = localize("devices.circulating", l);
     } else if (st.state === "off") {
       text = localize("card.state.off", l);
     } else if (withMode) {
@@ -445,7 +510,10 @@ export class RsDeviceSection extends LitElement {
   private _renderList() {
     const l = this.hass.language;
     const inRoom = new Set(this.devices.map((d) => d.entity_id));
-    const suggestions = this._areaClimateIds().filter((id) => !inRoom.has(id));
+    const shared = this._shared.filter((e) => !inRoom.has(e.device.entity_id));
+    const suggestions = this._areaClimateIds().filter(
+      (id) => !inRoom.has(id) && !shared.some((e) => e.device.entity_id === id),
+    );
     return html`<div class="list">
       ${
         this.devices.length
@@ -460,7 +528,13 @@ export class RsDeviceSection extends LitElement {
           : nothing
       }
       ${
-        !this.devices.length && !suggestions.length
+        shared.length
+          ? html`<h4 class="group-title">${localize("shared.serves_others", l)}</h4>
+              ${shared.map((e) => this._renderJoinRow(e, false))}`
+          : nothing
+      }
+      ${
+        !this.devices.length && !suggestions.length && !shared.length
           ? html`<p class="note">${localize("devices.no_climate", l)}</p>`
           : nothing
       }
@@ -472,41 +546,65 @@ export class RsDeviceSection extends LitElement {
         .label=${localize("detail.devices.add", l)}
         @value-changed=${this._onEntityPicked}
       ></ha-entity-picker>
+      ${this.devices.length ? nothing : this._renderSeveralRooms()}
     </div>`;
+  }
+
+  /** The way to a device for several rooms, from where somebody would add it to one. */
+  private _renderSeveralRooms(entityId = "") {
+    const l = this.hass.language;
+    return html`<rs-list-row
+      clickable
+      chevron
+      wrap
+      icon="mdi:home-group"
+      .heading=${localize("shared.several_rooms", l)}
+      .secondary=${localize("shared.several_rooms_hint", l)}
+      @row-click=${() => this._ask("add-shared-device", entityId)}
+    ></rs-list-row>`;
   }
 
   private _renderListRow(device: DeviceConfig) {
     const l = this.hass.language;
     const id = device.entity_id;
     const status = this._liveStatus(id, false);
-    const external = !this._areaClimateIds().includes(id);
-    const secondary = [
-      localize(device.type === "trv" ? "devices.type_thermostat" : "devices.type_ac", l),
-      status.text,
-      external ? localize("devices.other_area", l) : "",
-    ].filter(Boolean);
+    const shared = this._isShared(id);
+    const others = shared && this._sharedWith(id);
+    const secondary = others
+      ? [others]
+      : [
+          localize(device.type === "trv" ? "devices.type_thermostat" : "devices.type_ac", l),
+          status.text,
+          this._areaClimateIds().includes(id) ? "" : localize("devices.other_area", l),
+        ].filter(Boolean);
     return html`<rs-list-row
       clickable
       data-eid=${id}
-      .chevron=${this._narrow}
+      .chevron=${this._narrow || shared}
       .selected=${!this._narrow && id === this._selectedForEdit}
-      .icon=${device.type === "trv" ? "mdi:thermostat" : "mdi:air-conditioner"}
+      .icon=${this._icon(device)}
       .iconColor=${status.color}
       .heading=${this._name(id)}
       .secondary=${secondary.join(" · ")}
       .value=${status.temp}
-      @row-click=${() => this._openDetail(id)}
+      @row-click=${() => (shared ? this._ask("open-shared-device", id) : this._openDetail(id))}
     ></rs-list-row>`;
   }
 
   private _renderSuggestion(entityId: string) {
     const l = this.hass.language;
+    const nameOf = this._nameOf();
+    const others = otherRoomsOf(entityId, this.rooms, this.area.area_id, nameOf).map(nameOf);
     return html`<rs-list-row
       clickable
       plain-icon
       icon="mdi:plus"
       .heading=${this._name(entityId)}
-      .secondary=${localize("detail.devices.add_suggestion", l)}
+      .secondary=${
+        others.length
+          ? localize("devices.suggestion_also_in", l, { rooms: shortList(others) })
+          : localize("detail.devices.add_suggestion", l)
+      }
       .value=${this._liveStatus(entityId, false).temp}
       @row-click=${() => this._addDevice(entityId)}
     ></rs-list-row>`;
@@ -514,14 +612,22 @@ export class RsDeviceSection extends LitElement {
 
   /** Heating system type: one value for all TRVs of the room. */
   private _renderRoomSection() {
-    if (this._selectedThermostats.size === 0) return nothing;
+    // A device of several rooms has this in its own editor
+    if (!this.devices.some((d) => d.type === "trv" && !this._isShared(d.entity_id))) return nothing;
     const l = this.hass.language;
     return html`<section class="room-section group">
       <h4 class="group-title">
         ${localize("devices.heating_system_type", l)}
         <rs-info-icon .text=${localize("devices.heating_system_type_info", l)}></rs-info-icon>
       </h4>
-      <p class="note">${localize("devices.heating_system_type_scope", l)}</p>
+      <p class="note">
+        ${localize(
+          this.devices.some((d) => d.type === "trv" && this._isShared(d.entity_id))
+            ? "devices.heating_system_type_scope_own"
+            : "devices.heating_system_type_scope",
+          l,
+        )}
+      </p>
       <rs-segmented
         wrap
         .label=${localize("devices.heating_system_type", l)}
@@ -544,36 +650,13 @@ export class RsDeviceSection extends LitElement {
     </section>`;
   }
 
-  /** Segmented choice with the stored value kept visible even when it is not offered. */
-  private _choice(
-    label: string,
-    options: RsSegmentOption[],
-    value: string,
-    onPick: (value: string) => void,
-    extra?: RsSegmentOption,
-  ) {
-    const opts = extra && !options.some((o) => o.value === value) ? [...options, extra] : options;
-    return html`<rs-segmented
-      wrap
-      .label=${label}
-      .options=${opts}
-      .value=${value}
-      @value-changed=${(e: CustomEvent<{ value: string }>) => {
-        e.stopPropagation();
-        onPick(e.detail.value);
-      }}
-    ></rs-segmented>`;
-  }
-
   private _renderDeviceDetail(device: DeviceConfig) {
     const l = this.hass.language;
     const id = device.entity_id;
     const isTrv = device.type === "trv";
     const status = this._liveStatus(id, true);
     const external = !this._areaClimateIds().includes(id);
-    const hasSensor = !!this.selectedTempSensor;
-    const hasValve = hasDirectValve(device);
-    const showValve = this._showValveFields(device);
+    const otherHeater = this.devices.some((d) => d !== device && heatsRoom(d, this.hass));
 
     return html`
       <rs-list-row
@@ -591,472 +674,26 @@ export class RsDeviceSection extends LitElement {
         @icon-click=${() => openEntityInfo(this, id)}
       ></rs-list-row>
 
-      <div class="group">
-        <h4 class="group-title">
-          ${localize("devices.type_label", l)}
-          <rs-info-icon .text=${localize("devices.type_info", l)}></rs-info-icon>
-        </h4>
-        ${this._choice(
-          localize("devices.type_label", l),
-          [
-            {
-              value: "trv",
-              label: localize("devices.type_thermostat", l),
-              icon: "mdi:thermostat",
-            },
-            { value: "ac", label: localize("devices.type_ac", l), icon: "mdi:air-conditioner" },
-          ],
-          device.type,
-          (v) => this._onDeviceTypeChange(id, v as DeviceType),
-        )}
-        ${hasSensor ? nothing : html`<p class="note">${localize("devices.managed_note", l)}</p>`}
-      </div>
-
-      ${hasSensor && !hasValve ? this._renderControlGroup(device) : nothing}
-      ${hasValve && device.valve_thermostat_off ? nothing : this._renderIdleGroup(device)}
-      ${isTrv && (showValve || this.valveProtectionEnabled) ? this._renderValveGroup(device) : nothing}
-      ${device.type === "ac" ? this._renderCoilDryGroup(device) : nothing}
-      <div class="group">${this._renderRemove(device)}</div>
-    `;
-  }
-
-  private _renderControlGroup(device: DeviceConfig) {
-    const l = this.hass.language;
-    const id = device.entity_id;
-    return html`<div class="group">
-      <h4 class="group-title">
-        ${localize("devices.setpoint_mode", l)}
-        <rs-info-icon .text=${localize("devices.setpoint_mode_info", l)}></rs-info-icon>
-      </h4>
-      ${this._choice(
-        localize("devices.setpoint_mode", l),
-        [
-          { value: "proportional", label: localize("devices.setpoint_mode_proportional", l) },
-          { value: "direct", label: localize("devices.setpoint_mode_direct", l) },
-        ],
-        device.setpoint_mode ?? "proportional",
-        (v) => this._onSetpointModeChange(id, v),
-      )}
-      ${
-        device.setpoint_mode === "direct"
-          ? html`<rs-number-field
-              .hass=${this.hass}
-              kind="temperature-delta"
-              .label=${localize("devices.setpoint_offset", l)}
-              .info=${localize("devices.setpoint_offset_info", l)}
-              .value=${device.setpoint_offset ?? 0}
-              .min=${-10}
-              .max=${10}
-              @value-changed=${(e: CustomEvent<{ value: number }>) =>
-                this._onSetpointOffsetChange(id, e.detail.value)}
-            ></rs-number-field>`
-          : device.type === "ac"
-            ? html`<rs-number-field
-                .hass=${this.hass}
-                kind="temperature-delta"
-                allow-empty
-                .label=${localize("devices.max_boost", l)}
-                .info=${localize("devices.max_boost_info", l, {
-                  delta: `${formatNumber(toDisplayDelta(MAX_BOOST_ADVISED_C, this.hass), this.hass)}\u00a0${tempUnit(this.hass)}`,
-                })}
-                .value=${device.max_boost ?? null}
-                .min=${MAX_BOOST_MIN}
-                .max=${MAX_BOOST_MAX}
-                @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
-                  this._onMaxBoostChange(id, e.detail.value)}
-              ></rs-number-field>`
-            : nothing
-      }
-    </div>`;
-  }
-
-  private _renderIdleGroup(device: DeviceConfig) {
-    const l = this.hass.language;
-    const id = device.entity_id;
-    const isTrv = device.type === "trv";
-    const st = this.hass.states[id];
-    const hvacModes = (st?.attributes?.hvac_modes ?? []) as string[];
-    const fanModes = (st?.attributes?.fan_modes ?? []) as string[];
-    const idle: IdleAction = device.idle_action ?? "off";
-    const option = (value: IdleAction) => ({
-      value,
-      label: localize(`devices.idle_action_${value}`, l),
-    });
-    const options = isTrv
-      ? [option("off"), option("low"), option("setback")]
-      : [
-          option("off"),
-          ...(hvacModes.includes("fan_only") ? [option("fan_only")] : []),
-          option("setback"),
-        ];
-    return html`<div class="group">
-      <h4 class="group-title">
-        ${localize("devices.idle_action", l)}
-        <rs-info-icon
-          .text=${
-            isTrv ? localize("devices.idle_info_trv", l) : localize("devices.idle_info_ac", l)
-          }
-        ></rs-info-icon>
-      </h4>
-      ${this._choice(
-        localize("devices.idle_action", l),
-        options,
-        idle,
-        (v) => this._onIdleActionChange(id, v),
-        option(idle),
-      )}
-      ${
-        !isTrv && idle === "fan_only"
-          ? html`<rs-field .info=${localize("devices.idle_fan_mode_info", l)}>
-              <ha-select
-                .label=${localize("devices.idle_fan_mode", l)}
-                .value=${device.idle_fan_mode === "" ? "__keep__" : (device.idle_fan_mode ?? "low")}
-                .options=${[
-                  { value: "__keep__", label: localize("devices.idle_fan_mode_keep", l) },
-                  ...fanModes.map((fm) => ({ value: fm, label: this._fanModeLabel(id, fm) })),
-                ]}
-                @selected=${(e: Event) => {
-                  const v = getSelectValue(e);
-                  this._onIdleFanModeChange(id, v === "__keep__" ? "" : v);
-                }}
-                @closed=${(e: Event) => e.stopPropagation()}
-                fixedMenuPosition
-              >
-                <ha-list-item value="__keep__"
-                  >${localize("devices.idle_fan_mode_keep", l)}</ha-list-item
-                >
-                ${fanModes.map(
-                  (fm) =>
-                    html`<ha-list-item value=${fm}>${this._fanModeLabel(id, fm)}</ha-list-item>`,
-                )}
-              </ha-select>
-            </rs-field>`
-          : nothing
-      }
-      ${
-        idle === "setback"
-          ? html`<rs-number-field
-              .hass=${this.hass}
-              kind="temperature-delta"
-              allow-empty
-              .label=${localize("devices.setback_offset", l)}
-              .info=${localize("devices.setback_offset_info", l, {
-                delta: `${formatNumber(toDisplayDelta(this._autoSetbackOffset(device), this.hass), this.hass)}\u00a0${tempUnit(this.hass)}`,
-              })}
-              .value=${device.setback_offset ?? null}
-              .min=${SETBACK_OFFSET_MIN}
-              .max=${SETBACK_OFFSET_MAX}
-              @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
-                this._onSetbackOffsetChange(id, e.detail.value)}
-            ></rs-number-field>`
-          : nothing
-      }
-      ${
-        !isTrv && idle === "setback" && this.selectedTempSensor
-          ? html`<rs-list-row
-              switch
-              wrap
-              .heading=${localize("devices.setback_auto_off", l)}
-              .checked=${device.setback_auto_off ?? false}
-              @toggle-changed=${(e: CustomEvent<boolean>) =>
-                this._onSetbackAutoOffChange(id, e.detail)}
-            >
-              <rs-info-icon
-                slot="end"
-                .text=${localize("devices.setback_auto_off_info", l)}
-              ></rs-info-icon>
-            </rs-list-row>`
-          : nothing
-      }
-    </div>`;
-  }
-
-  /** Direct valve control needs the room sensor; offered when the TRV has number entities. */
-  private _showValveFields(device: DeviceConfig): boolean {
-    if (device.type !== "trv" || !this.selectedTempSensor) return false;
-    return hasDirectValve(device) || this._deviceNumberEntities(device.entity_id).length > 0;
-  }
-
-  private _renderValveGroup(device: DeviceConfig) {
-    const l = this.hass.language;
-    const id = device.entity_id;
-    const numbers = this._deviceNumberEntities(id);
-    const hasValve = hasDirectValve(device);
-    // A recognised pair needs no entity picking: one switch, the pickers stay for anything else
-    const pair = this._detectValvePair(numbers);
-    const idleOpening = device.valve_closing_mode === "idle_opening";
-    // The TRV has one valve position entity and no second value (Bosch BTH-RA pi_heating_demand)
-    const single = device.valve_closing_mode === "single";
-    const asToggle =
-      !!pair &&
-      !idleOpening &&
-      !single &&
-      (!device.valve_opening_entity ||
-        (device.valve_opening_entity === pair[0] && device.valve_closing_entity === pair[1]));
-    const show = this._showValveFields(device);
-    const picker = (value: string, label: string, onChange: (v: string) => void) =>
-      html`<ha-entity-picker
+      <rs-device-settings
         .hass=${this.hass}
-        .includeDomains=${["number"]}
-        .includeEntities=${numbers.length ? numbers : undefined}
-        .value=${value}
-        .label=${label}
-        @value-changed=${(e: CustomEvent) => onChange(e.detail.value as string)}
-      ></ha-entity-picker>`;
-
-    return html`<div class="group">
-      <h4 class="group-title">${localize("devices.group_valve", l)}</h4>
-      ${
-        show && asToggle
-          ? html`<rs-list-row
-              switch
-              wrap
-              .heading=${localize("devices.valve_direct_control", l)}
-              .checked=${hasValve}
-              @toggle-changed=${(e: CustomEvent<boolean>) =>
-                this._onValveToggle(id, e.detail ? pair : null)}
-            >
-              <rs-info-icon
-                slot="end"
-                .text=${localize("devices.valve_direct_info", l)}
-              ></rs-info-icon>
-            </rs-list-row>`
-          : nothing
-      }
-      ${
-        show && !asToggle
-          ? html`<rs-field
-                .info=${localize(single ? "devices.valve_single_info" : "devices.valve_opening_info", l)}
-              >
-                ${picker(
-                  device.valve_opening_entity ?? "",
-                  localize(
-                    single ? "devices.valve_single_entity" : "devices.valve_opening_entity",
-                    l,
-                  ),
-                  (v) => this._onValveOpeningChange(id, v, numbers),
-                )}
-              </rs-field>
-              ${
-                single
-                  ? nothing
-                  : html`<rs-field
-                      .info=${localize(
-                        idleOpening
-                          ? "devices.valve_idle_opening_info"
-                          : "devices.valve_closing_info",
-                        l,
-                      )}
-                    >
-                      ${picker(
-                        device.valve_closing_entity ?? "",
-                        localize(
-                          idleOpening
-                            ? "devices.valve_idle_opening_entity"
-                            : "devices.valve_closing_entity",
-                          l,
-                        ),
-                        (v) => this._onValveClosingChange(id, v),
-                      )}
-                    </rs-field>`
-              }
-              <rs-field
-                .label=${localize("devices.valve_closing_mode", l)}
-                .info=${localize("devices.valve_closing_mode_info", l)}
-              >
-                ${this._choice(
-                  localize("devices.valve_closing_mode", l),
-                  [
-                    {
-                      value: "closing_degree",
-                      label: localize("devices.valve_closing_mode_closing_degree", l),
-                    },
-                    {
-                      value: "idle_opening",
-                      label: localize("devices.valve_closing_mode_idle_opening", l),
-                    },
-                    {
-                      value: "single",
-                      label: localize("devices.valve_closing_mode_single", l),
-                    },
-                  ],
-                  single ? "single" : idleOpening ? "idle_opening" : "closing_degree",
-                  (v) => this._onValveClosingModeChange(id, v),
-                )}
-              </rs-field>`
-          : nothing
-      }
-      ${
-        show && hasValve && single
-          ? html`<rs-list-row
-              switch
-              wrap
-              .heading=${localize("devices.valve_thermostat_off", l)}
-              .checked=${device.valve_thermostat_off ?? false}
-              @toggle-changed=${(e: CustomEvent<boolean>) =>
-                this._onValveThermostatOffChange(id, e.detail)}
-            >
-              <rs-info-icon
-                slot="end"
-                .text=${localize("devices.valve_thermostat_off_info", l)}
-              ></rs-info-icon>
-            </rs-list-row>`
-          : nothing
-      }
-      ${
-        this.valveProtectionEnabled
-          ? html`<rs-list-row
-              switch
-              wrap
-              .heading=${localize("devices.valve_protection_exclude", l)}
-              .checked=${this.valveProtectionExclude.has(id)}
-              @toggle-changed=${(e: CustomEvent<boolean>) =>
-                this._onValveProtectionExcludeToggle(id, e.detail)}
-            >
-              <rs-info-icon
-                slot="end"
-                .text=${localize("devices.valve_protection_exclude_info", l)}
-              ></rs-info-icon>
-            </rs-list-row>`
-          : nothing
-      }
-    </div>`;
-  }
-
-  private _renderCoilDryGroup(device: DeviceConfig) {
-    const l = this.hass.language;
-    const id = device.entity_id;
-    const coilDry = device.coil_dry ?? "inherit";
-    const fanModes = (this.hass.states[id]?.attributes?.fan_modes ?? []) as string[];
-    const modeLabel = (m: string) =>
-      localize(m === "dry" ? "devices.coil_dry_mode_dry" : "devices.coil_dry_mode_fan_only", l);
-    const modeInherit = localize("devices.coil_dry_mode_inherit", l, {
-      value: modeLabel(this.coilDryModeGlobal),
-    });
-    const fanInherit = localize("devices.coil_dry_fan_mode_inherit", l, {
-      value: this._globalFanModeLabel(l, id),
-    });
-    const ownMinutes = (device.coil_dry_minutes ?? 0) > 0;
-    // Nothing runs for this device: its details would only be noise
-    const runs = coilDry === "on" || (coilDry === "inherit" && this.coilDryEnabledGlobal);
-    return html`<div class="group">
-      <h4 class="group-title">
-        ${localize("devices.group_coil_dry", l)}
-        <rs-info-icon .text=${localize("devices.coil_dry_info", l)}></rs-info-icon>
-      </h4>
-      ${this._choice(
-        localize("devices.group_coil_dry", l),
-        [
-          {
-            value: "inherit",
-            label: localize(
-              this.coilDryEnabledGlobal
-                ? "devices.coil_dry_inherit_on"
-                : "devices.coil_dry_inherit_off",
-              l,
-            ),
-          },
-          { value: "on", label: localize("devices.coil_dry_on", l) },
-          { value: "off", label: localize("devices.coil_dry_off", l) },
-        ],
-        coilDry,
-        (v) => this._onCoilDryChange(id, v),
-      )}
-      ${
-        coilDry === "inherit" && !this.coilDryEnabledGlobal
-          ? html`<p class="note">${localize("devices.coil_dry_global_off_hint", l)}</p>`
-          : nothing
-      }
-      ${
-        runs
-          ? html`<rs-field
-                .label=${localize("devices.coil_dry_minutes", l)}
-                .info=${localize("devices.coil_dry_minutes_info", l)}
-              >
-                ${this._choice(
-                  localize("devices.coil_dry_minutes", l),
-                  [
-                    {
-                      value: INHERIT,
-                      label: localize("devices.coil_dry_mode_inherit", l, {
-                        value: formatMinutes(this.coilDryMinutesGlobal, l),
-                      }),
-                    },
-                    { value: "own", label: localize("devices.coil_dry_minutes_own", l) },
-                  ],
-                  ownMinutes ? "own" : INHERIT,
-                  (v) =>
-                    this._onCoilDryMinutesChange(id, v === "own" ? this.coilDryMinutesGlobal : 0),
-                )}
-              </rs-field>
-              ${
-                ownMinutes
-                  ? html`<rs-number-field
-                      .label=${localize("devices.coil_dry_minutes_own", l)}
-                      suffix="min"
-                      .min=${1}
-                      .max=${60}
-                      .value=${device.coil_dry_minutes ?? this.coilDryMinutesGlobal}
-                      @value-changed=${(e: CustomEvent<{ value: number }>) =>
-                        this._onCoilDryMinutesChange(id, e.detail.value)}
-                    ></rs-number-field>`
-                  : nothing
-              }
-              <rs-field
-                .label=${localize("devices.coil_dry_mode", l)}
-                .info=${localize("devices.coil_dry_mode_info", l)}
-              >
-                ${this._choice(
-                  localize("devices.coil_dry_mode", l),
-                  [
-                    { value: INHERIT, label: modeInherit },
-                    { value: "fan_only", label: modeLabel("fan_only") },
-                    { value: "dry", label: modeLabel("dry") },
-                  ],
-                  device.coil_dry_mode || INHERIT,
-                  (v) => this._onCoilDryModeChange(id, fromInherit(v)),
-                )}
-              </rs-field>
-              ${
-                device.coil_dry_mode === "dry"
-                  ? html`<p class="note warn">
-                      <ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
-                      <span>${localize("coil_dry.mode_dry_warning", l)}</span>
-                    </p>`
-                  : nothing
-              }
-              <rs-field .info=${localize("devices.coil_dry_fan_mode_info", l)}>
-                <ha-select
-                  .label=${localize("devices.coil_dry_fan_mode", l)}
-                  .value=${device.coil_dry_fan_mode || INHERIT}
-                  .options=${[
-                    { value: INHERIT, label: fanInherit },
-                    { value: "__keep__", label: localize("devices.coil_dry_fan_mode_keep", l) },
-                    ...fanModes.map((fm) => ({ value: fm, label: this._fanModeLabel(id, fm) })),
-                  ]}
-                  @selected=${(e: Event) =>
-                    this._onCoilDryFanModeChange(id, fromInherit(getSelectValue(e)))}
-                  @closed=${(e: Event) => e.stopPropagation()}
-                  fixedMenuPosition
-                >
-                  <ha-list-item value=${INHERIT}>${fanInherit}</ha-list-item>
-                  <ha-list-item value="__keep__"
-                    >${localize("devices.coil_dry_fan_mode_keep", l)}</ha-list-item
-                  >
-                  ${fanModes.map(
-                    (fm) =>
-                      html`<ha-list-item value=${fm}>${this._fanModeLabel(id, fm)}</ha-list-item>`,
-                  )}
-                </ha-select>
-              </rs-field>`
-          : nothing
-      }
-    </div>`;
-  }
-
-  /** A fan speed as Home Assistant names it for this device ("low" → "Niedrig"). */
-  private _fanModeLabel(entityId: string, mode: string): string {
-    return fanModeLabel(this.hass, mode, this.hass.states[entityId]);
+        .device=${device}
+        .hasSensor=${!!this.selectedTempSensor}
+        .otherHeater=${otherHeater}
+        .valveProtectionEnabled=${this.valveProtectionEnabled}
+        .valveProtectionExcluded=${this.valveProtectionExclude.has(id)}
+        .coilDry=${this.coilDry}
+        @device-patch=${(e: CustomEvent<Partial<DeviceConfig>>) => this._patchDevice(id, e.detail)}
+        @valve-protection-exclude=${(e: CustomEvent<{ excluded: boolean }>) =>
+          this.dispatchEvent(
+            new CustomEvent("valve-protection-exclude-toggle", {
+              detail: { entityId: id, excluded: e.detail.excluded },
+              bubbles: true,
+              composed: true,
+            }),
+          )}
+      ></rs-device-settings>
+      <div class="group last">${this._renderSeveralRooms(id)} ${this._renderRemove(device)}</div>
+    `;
   }
 
   /** Removing drops the device's own settings, so it asks once. */
@@ -1100,20 +737,17 @@ export class RsDeviceSection extends LitElement {
 
   // ---- Event handlers ----
 
-  private _detectClimateType(entityId: string): "thermostat" | "ac" {
-    const state = this.hass.states[entityId];
-    const modes = (state?.attributes?.hvac_modes ?? []) as string[];
-    // Only explicit heat/cool modes count. "auto" is ambiguous (device self-regulates)
-    // and should not influence the initial classification. User can override manually.
-    const canCool = modes.some((m) => ["cool", "heat_cool"].includes(m));
-    if (canCool) return "ac";
-    return "thermostat";
-  }
-
   /** Adds a climate entity with its detected type and opens its settings. */
   private _addDevice(entityId: string) {
     if (this.devices.some((d) => d.entity_id === entityId)) return;
-    const type: DeviceType = this._detectClimateType(entityId) === "thermostat" ? "trv" : "ac";
+    // Another room has it: from here on it is one device for both, with one place for its settings
+    if (otherRoomsOf(entityId, this.rooms, this.area.area_id, String).length) {
+      this._ask("join-shared-device", entityId);
+      return;
+    }
+    // "auto" alone says nothing (the device regulates itself), a fan does not make it an AC here
+    const { sure } = detectHeatMedium(this.hass.states[entityId]?.attributes);
+    const type: DeviceType = sure ? "ac" : "trv";
     this._focusAdded = entityId;
     this._fireDeviceChanged([...this.devices, { entity_id: entityId, type, role: "auto" }]);
     this._selectedForEdit = entityId;
@@ -1127,278 +761,26 @@ export class RsDeviceSection extends LitElement {
     this._fireDeviceChanged(this.devices.filter((d) => d.entity_id !== entityId));
   }
 
-  private _onDeviceTypeChange(entityId: string, deviceType: DeviceType) {
-    const newDevices = this.devices.map((d) => {
-      if (d.entity_id !== entityId) return d;
-      const updated: DeviceConfig = { ...d, type: deviceType };
-      // idle_action="low" is TRV-only; the backend schema rejects it for ACs.
-      // Reset when switching to AC so the next save does not fail.
-      if (deviceType === "ac" && updated.idle_action === "low") {
-        updated.idle_action = "off";
-      }
-      // coil_dry="on" is AC-only (no evaporator coil on a TRV); the backend
-      // schema rejects it. Reset when switching to TRV so the next save does not fail.
-      if (deviceType === "trv" && updated.coil_dry === "on") {
-        updated.coil_dry = "inherit";
-      }
-      // Direct valve control is TRV-only; the backend schema rejects it for ACs.
-      if (deviceType === "ac") {
-        delete updated.valve_opening_entity;
-        delete updated.valve_closing_entity;
-        delete updated.valve_closing_mode;
-        delete updated.valve_thermostat_off;
-      }
-      return updated;
-    });
-    this._fireDeviceChanged(newDevices);
-  }
-
-  private _onValveProtectionExcludeToggle(entityId: string, excluded: boolean) {
-    this.dispatchEvent(
-      new CustomEvent("valve-protection-exclude-toggle", {
-        detail: { entityId, excluded },
-        bubbles: true,
-        composed: true,
-      }),
-    );
-  }
-
-  private _onIdleActionChange(entityId: string, idleAction: string): void {
-    const newDevices = this.devices.map((d) => {
-      if (d.entity_id !== entityId) return d;
-      const updated = { ...d, idle_action: idleAction as "off" | "fan_only" | "setback" | "low" };
-      if (idleAction === "fan_only" && !d.idle_fan_mode) {
-        updated.idle_fan_mode = "low";
-      }
-      return updated;
-    });
-    this._fireDeviceChanged(newDevices);
-  }
-
-  /** Setback distance without an own value, as the backend picks it (device_utils.get_setback_offset). */
-  private _autoSetbackOffset(device: DeviceConfig): number {
-    const direct = device.setpoint_mode === "direct" && !hasDirectValve(device);
-    return device.type === "trv" && direct && this.selectedTempSensor ? 0 : IDLE_SETBACK_OFFSET_C;
-  }
-
-  private _onSetbackOffsetChange(entityId: string, value: number | null): void {
-    this._fireDeviceChanged(
-      this.devices.map((d) => {
-        if (d.entity_id !== entityId) return d;
-        // Emptied: drop the key, so an older release still accepts the device on save
-        const next: DeviceConfig = { ...d };
-        delete next.setback_offset;
-        if (value === null) return next;
-        return {
-          ...next,
-          setback_offset: Math.max(
-            SETBACK_OFFSET_MIN,
-            Math.min(SETBACK_OFFSET_MAX, Math.round(value * 100) / 100),
-          ),
-        };
-      }),
-    );
-  }
-
-  private _onSetbackAutoOffChange(entityId: string, enabled: boolean): void {
-    const newDevices = this.devices.map((d) => {
-      if (d.entity_id !== entityId) return d;
-      const updated = { ...d };
-      if (enabled) updated.setback_auto_off = true;
-      else delete updated.setback_auto_off;
-      return updated;
-    });
-    this._fireDeviceChanged(newDevices);
-  }
-
-  private _onIdleFanModeChange(entityId: string, fanMode: string): void {
-    const newDevices = this.devices.map((d) =>
-      d.entity_id === entityId ? { ...d, idle_fan_mode: fanMode } : d,
-    );
-    this._fireDeviceChanged(newDevices);
-  }
-
-  private _onSetpointModeChange(entityId: string, mode: string): void {
-    const newDevices = this.devices.map((d) =>
-      d.entity_id === entityId ? { ...d, setpoint_mode: mode as "proportional" | "direct" } : d,
-    );
-    this._fireDeviceChanged(newDevices);
-  }
-
-  private _onSetpointOffsetChange(entityId: string, value: number): void {
-    const celsius = Math.max(-10, Math.min(10, Math.round(value * 100) / 100));
-    this._fireDeviceChanged(
-      this.devices.map((d) => (d.entity_id === entityId ? { ...d, setpoint_offset: celsius } : d)),
-    );
-  }
-
-  private _onMaxBoostChange(entityId: string, value: number | null): void {
-    this._fireDeviceChanged(
-      this.devices.map((d) => {
-        if (d.entity_id !== entityId) return d;
-        // Emptied: drop the key, so an older release still accepts the device on save
-        const next: DeviceConfig = { ...d };
-        delete next.max_boost;
-        if (value === null) return next;
-        return {
-          ...next,
-          max_boost: Math.max(
-            MAX_BOOST_MIN,
-            Math.min(MAX_BOOST_MAX, Math.round(value * 100) / 100),
-          ),
-        };
-      }),
-    );
-  }
-
-  /** Global fan mode as shown in the inherit option ("" means keep current). */
-  private _globalFanModeLabel(lang: string, entityId: string): string {
-    return this.coilDryFanModeGlobal === ""
-      ? localize("devices.coil_dry_fan_mode_keep", lang)
-      : this._fanModeLabel(entityId, this.coilDryFanModeGlobal);
-  }
-
-  private _onCoilDryChange(entityId: string, value: string) {
+  /** Undefined removes a key, so a default stays unstored. */
+  private _patchDevice(entityId: string, changes: Partial<DeviceConfig>) {
     this._fireDeviceChanged(
       this.devices.map((d) =>
-        d.entity_id === entityId ? { ...d, coil_dry: value as "inherit" | "on" | "off" } : d,
+        d.entity_id === entityId
+          ? (Object.fromEntries(
+              Object.entries({ ...d, ...changes }).filter(([, v]) => v !== undefined),
+            ) as unknown as DeviceConfig)
+          : d,
       ),
-    );
-  }
-
-  private _onCoilDryMinutesChange(entityId: string, minutes: number) {
-    this._fireDeviceChanged(
-      this.devices.map((d) => (d.entity_id === entityId ? { ...d, coil_dry_minutes: minutes } : d)),
-    );
-  }
-
-  private _onCoilDryModeChange(entityId: string, value: string) {
-    this._fireDeviceChanged(
-      this.devices.map((d) =>
-        d.entity_id === entityId ? { ...d, coil_dry_mode: value as "" | "fan_only" | "dry" } : d,
-      ),
-    );
-  }
-
-  private _onCoilDryFanModeChange(entityId: string, value: string) {
-    this._fireDeviceChanged(
-      this.devices.map((d) => (d.entity_id === entityId ? { ...d, coil_dry_fan_mode: value } : d)),
-    );
-  }
-
-  /** Valve number entities of the TRV's own device (opening/closing degree live there). */
-  private _deviceNumberEntities(entityId: string): string[] {
-    const deviceId = this.hass.entities?.[entityId]?.device_id;
-    if (!deviceId) return [];
-    const numbers = Object.values(this.hass.entities)
-      .filter((e) => e.device_id === deviceId && e.entity_id.startsWith("number."))
-      .map((e) => e.entity_id);
-    // Not every number of a TRV is a valve degree (calibration, external temperature input);
-    // renamed or translated entity ids fall back to all numbers of the device
-    const valve = numbers.filter((eid) =>
-      /valve|opening|closing|heating_demand|ventil|vanne/.test(eid),
-    );
-    return valve.length ? valve : numbers;
-  }
-
-  /** Opening and closing degree of the device, recognised by name (Zigbee2MQTT: *_valve_opening_degree). */
-  private _detectValvePair(numbers: string[]): [string, string] | null {
-    for (const opening of numbers) {
-      if (!opening.includes("opening")) continue;
-      const closing = opening.replace(/opening/g, "closing");
-      if (numbers.includes(closing)) return [opening, closing];
-    }
-    return null;
-  }
-
-  private _onValveToggle(entityId: string, pair: [string, string] | null): void {
-    this._fireDeviceChanged(
-      this.devices.map((d) => {
-        if (d.entity_id !== entityId) return d;
-        const updated = { ...d };
-        delete updated.valve_opening_entity;
-        delete updated.valve_closing_entity;
-        delete updated.valve_closing_mode;
-        delete updated.valve_thermostat_off;
-        if (pair) [updated.valve_opening_entity, updated.valve_closing_entity] = pair;
-        return updated;
-      }),
-    );
-  }
-
-  private _onValveOpeningChange(entityId: string, value: string, deviceNumbers: string[]): void {
-    // The closing degree sits next to the opening degree (Zigbee2MQTT: *_valve_closing_degree)
-    const sibling = value.replace(/opening/g, "closing");
-    const closing = sibling !== value && deviceNumbers.includes(sibling) ? sibling : "";
-    this._fireDeviceChanged(
-      this.devices.map((d) => {
-        if (d.entity_id !== entityId) return d;
-        const updated = { ...d };
-        if (!value) {
-          delete updated.valve_opening_entity;
-          delete updated.valve_closing_entity;
-          delete updated.valve_closing_mode;
-          delete updated.valve_thermostat_off;
-          return updated;
-        }
-        updated.valve_opening_entity = value;
-        if (updated.valve_closing_mode === "single") return updated;
-        if (!updated.valve_closing_entity && closing) updated.valve_closing_entity = closing;
-        return updated;
-      }),
-    );
-  }
-
-  private _onValveClosingChange(entityId: string, value: string): void {
-    this._fireDeviceChanged(
-      this.devices.map((d) => {
-        if (d.entity_id !== entityId) return d;
-        const updated = { ...d };
-        if (value) updated.valve_closing_entity = value;
-        else delete updated.valve_closing_entity;
-        return updated;
-      }),
-    );
-  }
-
-  private _onValveThermostatOffChange(entityId: string, enabled: boolean): void {
-    this._fireDeviceChanged(
-      this.devices.map((d) => {
-        if (d.entity_id !== entityId) return d;
-        const updated = { ...d };
-        // The default stays unstored, so devices of everyone else keep their saved form
-        if (enabled) updated.valve_thermostat_off = true;
-        else delete updated.valve_thermostat_off;
-        return updated;
-      }),
-    );
-  }
-
-  private _onValveClosingModeChange(entityId: string, value: string): void {
-    const current = this.devices.find((d) => d.entity_id === entityId)?.valve_closing_mode;
-    if (value !== "closing_degree" && value !== "idle_opening" && value !== "single") return;
-    if (value === (current ?? "closing_degree")) return;
-    this._fireDeviceChanged(
-      this.devices.map((d) => {
-        if (d.entity_id !== entityId) return d;
-        const updated = { ...d };
-        // The default stays unstored, so devices of everyone else keep their saved form
-        if (value === "closing_degree") delete updated.valve_closing_mode;
-        else updated.valve_closing_mode = value;
-        // A single valve position entity has no second value; only it offers "Thermostat stays off"
-        if (value === "single") delete updated.valve_closing_entity;
-        else delete updated.valve_thermostat_off;
-        return updated;
-      }),
     );
   }
 
   private _onHeatingSystemTypeChange(value: string) {
     this._showBoostHint = true;
-    const newDevices = this.devices.map((d) =>
-      d.type === "trv" ? { ...d, heating_system_type: value } : d,
+    this._fireDeviceChanged(
+      this.devices.map((d) =>
+        d.type === "trv" && !this._isShared(d.entity_id) ? { ...d, heating_system_type: value } : d,
+      ),
     );
-    this._fireDeviceChanged(newDevices);
   }
 
   private _fireDeviceChanged(devices: DeviceConfig[]) {

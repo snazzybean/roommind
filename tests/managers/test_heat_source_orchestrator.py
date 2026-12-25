@@ -59,6 +59,14 @@ def _make_room(
 class TestEvaluateHeatSources:
     """Tests for evaluate_heat_sources()."""
 
+    def test_a_cool_only_ac_is_no_source(self):
+        room = _make_room(acs=["climate.ac_1", "climate.ac_2"])
+        room["devices"][1]["cool_only"] = True
+        plan = evaluate_heat_sources(room, MODE_HEATING, 0.8, 17.0, 21.0, 10.0, "none", _make_hass(["off", "heat"]))
+        assert [c.entity_id for c in plan.commands] == ["climate.trv_1", "climate.ac_2"]
+        room["devices"][2]["cool_only"] = True
+        assert evaluate_heat_sources(room, MODE_HEATING, 0.8, 17.0, 21.0, 10.0, "none", _make_hass()) is None
+
     def test_returns_none_for_non_heating_mode(self):
         """Non-heating modes should not produce a plan."""
         hass = _make_hass(["heat", "cool"])

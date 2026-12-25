@@ -1,0 +1,42 @@
+name: boiler-thermostat-own-room
+extends: boiler-thermostat-room-demand
+description: >
+  The common central heating: the boiler's thermostat hangs in the living room, whose radiator
+  has no valve, and is that room's device. Office and bedroom have radiator valves and are the
+  group's members, the thermostat is its main device as well. The living room gets hot whenever
+  the boiler runs for the others, so it has a say in that (#642); on a fixed setpoint the living
+  room's own commands and the group's fought over the thermostat every cycle.
+house:
+  rooms:
+    wohnzimmer:
+      devices:
+        - {entity_id: climate.kessel, profile: boiler_thermostat}
+        - {entity_id: climate.wz_heizkoerper, profile: generic_trv, initial_mode: heat, initial_target_c: 30}
+      sensors:
+        temperature: {entity_id: sensor.wz_temp}
+    flur:
+      devices: []
+      sensors: {}
+roommind:
+  settings:
+    compressor_groups:
+      - id: kessel
+        name: Kessel
+        members: [climate.bu_trv, climate.sz_trv]
+        master_entity: climate.kessel
+        min_run_minutes: 5
+        min_off_minutes: 5
+        setpoint_source: rooms
+        off_temperature: 10
+  rooms:
+    wohnzimmer:
+      devices: [{entity_id: climate.kessel, type: trv, heating_system_type: radiator}]
+expect-: true
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  # v2.2.1 (on temperature 25): 195 commands/h, living room 65 % in band
+  - {metric: device.commands_per_hour, entity_id: climate.kessel, max: 8}
+  - {metric: comfort.in_band_pct, room: wohnzimmer, min: 70}
+  - {metric: comfort.in_band_pct, room: buero, min: 77}
+  - {metric: comfort.in_band_pct, room: schlafzimmer, min: 87}

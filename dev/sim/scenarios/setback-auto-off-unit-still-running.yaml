@@ -1,0 +1,58 @@
+name: setback-auto-off-unit-still-running
+description: >
+  Winter week with split ACs on "When idle: Setback" without a distance and "Turn off after an
+  hour without demand". The units read the room 0.8 K too cold while they heat, so they go on
+  heating by themselves past the target while RoomMind counts the room as idle. That run went into
+  the hour without demand: the unit was switched off right after it and needed again 10-40 min later
+  (25 of 33 off periods under an hour). Long pauses, here every night, still end in off (#692).
+refs: [692, 255]
+tags: [ac, idle]
+start: 2026-01-12T00:00
+duration: 6d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: temperate}
+house:
+  building: bestand_teilsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    wohnzimmer:
+      floor_area_m2: 24
+      initial: {temperature: 20.0}
+      windows: [{orientation: S, area_m2: 3}]
+      devices: [{entity_id: climate.wz_ac, profile: generic_split_ac, params: {sensor_offset_heat_k: -0.8}}]
+      sensors: {temperature: {entity_id: sensor.wz_temp}}
+    schlafzimmer:
+      floor_area_m2: 16
+      initial: {temperature: 20.0}
+      windows: [{orientation: N, area_m2: 1.5}]
+      devices: [{entity_id: climate.sz_ac, profile: generic_split_ac, params: {sensor_offset_heat_k: -0.8}}]
+      sensors: {temperature: {entity_id: sensor.sz_temp}}
+helpers:
+  schedule:
+    tag: {daily: ["06:30-22:30"]}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+  rooms:
+    wohnzimmer:
+      devices: [{entity_id: climate.wz_ac, type: ac, idle_action: setback, setback_offset: 0, setback_auto_off: true, setpoint_mode: direct}]
+      temperature_sensor: sensor.wz_temp
+      climate_mode: heat_only
+      comfort_temp: 21.0
+      eco_temp: 18.0
+      schedules: [{entity_id: schedule.tag}]
+    schlafzimmer:
+      devices: [{entity_id: climate.sz_ac, type: ac, idle_action: setback, setback_offset: 0, setback_auto_off: true, setpoint_mode: direct}]
+      temperature_sensor: sensor.sz_temp
+      climate_mode: heat_only
+      comfort_temp: 21.0
+      eco_temp: 18.0
+      schedules: [{entity_id: schedule.tag}]
+expect:
+  - {metric: device.shortest_off_min, entity_id: climate.wz_ac, min: 60, label: living room unit never off for less than an hour (7 min before)}
+  - {metric: device.shortest_off_min, entity_id: climate.sz_ac, min: 60, label: bedroom unit never off for less than an hour (7 min before)}
+  - {metric: device.off_h, entity_id: climate.wz_ac, min: 25, label: living room unit still off at night}
+  - {metric: device.off_h, entity_id: climate.sz_ac, min: 25, label: bedroom unit still off at night}
+  - {metric: comfort.in_band_pct, room: wohnzimmer, min: 99}
+  - {metric: comfort.in_band_pct, room: schlafzimmer, min: 99}
+  - {invariant: no_rejected_commands}

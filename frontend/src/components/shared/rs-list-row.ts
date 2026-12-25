@@ -14,6 +14,7 @@ import "./rs-tooltip";
  *   more-info for the entity, named by the shared tooltip.
  * - `selected`: the current entry of a navigation list (`aria-current="page"`, highlighted).
  * - `status`: a small on/off dot before the chevron; decorative, the text must say it too.
+ * - `expanded` (true/false, with `clickable`): the row opens and closes what follows it.
  * - `wrap`: the heading may wrap instead of being cut off; `single-line` cuts the secondary.
  * - Slots: `secondary` (rich second line), `end` (extra controls after the value, outside the
  *   row button).
@@ -39,6 +40,8 @@ export class RsListRow extends LitElement {
   /** Small icon without circle, e.g. for an "add" row. */
   @property({ type: Boolean, attribute: "plain-icon" }) public plainIcon = false;
   @property({ type: Boolean, reflect: true }) public selected = false;
+  /** Undefined = the row expands nothing. */
+  @property({ attribute: false }) public expanded?: boolean;
   @property({ type: String }) public status: "" | "on" | "off" = "";
   @property({ type: Boolean, reflect: true }) public wrap = false;
   @property({ type: Boolean, reflect: true, attribute: "single-line" }) public singleLine = false;
@@ -281,8 +284,18 @@ export class RsListRow extends LitElement {
       ${this.value ? html`<span class="value">${this.value}</span>` : nothing}
       ${this.status ? html`<span class="dot ${this.status}" aria-hidden="true"></span>` : nothing}
       ${
-        this.chevron
-          ? html`<ha-icon class="chev" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>`
+        this.chevron || this.expanded !== undefined
+          ? html`<ha-icon
+              class="chev"
+              icon=${
+                this.expanded === undefined
+                  ? "mdi:chevron-right"
+                  : this.expanded
+                    ? "mdi:chevron-up"
+                    : "mdi:chevron-down"
+              }
+              aria-hidden="true"
+            ></ha-icon>`
           : nothing
       }
     `;
@@ -312,6 +325,7 @@ export class RsListRow extends LitElement {
         class="main"
         ?disabled=${this.disabled}
         aria-current=${this.selected ? "page" : nothing}
+        aria-expanded=${this.expanded === undefined ? nothing : String(this.expanded)}
         @click=${this._onRowClick}
       >
         ${body}
@@ -344,9 +358,9 @@ export class RsListRow extends LitElement {
     ></span>`;
   }
 
-  /** Focuses the row's link or button (keyboard return to a list entry). */
+  /** Focuses the row's link, button or switch (keyboard return to a list entry). */
   override focus(options?: FocusOptions) {
-    const target = this.renderRoot?.querySelector<HTMLElement>("a.main, button.main");
+    const target = this.renderRoot?.querySelector<HTMLElement>("a.main, button.main, ha-switch");
     if (target) target.focus(options);
     else super.focus(options);
   }

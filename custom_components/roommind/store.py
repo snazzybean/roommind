@@ -30,6 +30,8 @@ from .utils.device_utils import (
     get_room_heating_system_type,
     legacy_to_devices,
     migrate_heat_pump_devices,
+    shared_device_entry,
+    with_device_changes,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -360,13 +362,52 @@ class RoomMindStore:
 
     async def async_save_room(self, area_id: str, config: dict) -> dict:
         """Create or update room configuration for an area."""
+        return (await self.async_save_rooms({area_id: config}))[area_id]
+
+    async def async_save_rooms(self, configs: dict[str, dict]) -> dict[str, dict]:
+        """Create or update several rooms at once: nobody sees only some of them changed."""
+        saved = {area_id: self._apply_room(area_id, config) for area_id, config in configs.items()}
+        await self._async_save()
+        return saved
+
+    def _apply_room(self, area_id: str, config: dict) -> dict:
+        before = {d.get("entity_id"): d for d in self._data.get(area_id, {}).get("devices", [])}
         if area_id in self._data:
             room = self._merge_room(area_id, config)
         else:
             room = self._create_room(area_id, config)
             self._data[area_id] = room
-        await self._async_save()
+        if any(key in config for key in ("devices", "thermostats", "acs")):
+            self._align_shared_devices(area_id, room, before)
         return room
+
+    def _align_shared_devices(self, area_id: str, room: dict, before: dict[str | None, dict]) -> None:
+        """One device in several rooms has one set of settings (#276).
+
+        Added to another room it brings the ones it has, changed in one room they change in all.
+        Only what this save changes: the panel sends every device of a room with each change, and
+        a room that merely lists the device must not hand its defaults to the one driving it.
+        """
+        others = [r for a, r in self._data.items() if a != area_id]
+        for i, device in enumerate(room.get("devices", [])):
+            eid = device.get("entity_id")
+            same = [(r, j) for r in others for j, d in enumerate(r.get("devices", [])) if d.get("entity_id") == eid]
+            if not same:
+                continue
+            if eid not in before:
+                other, j = same[0]
+                self._set_device(room, i, shared_device_entry(device, other["devices"][j]))
+                continue
+            for other, j in same:
+                self._set_device(other, j, with_device_changes(other["devices"][j], before[eid], device))
+
+    @staticmethod
+    def _set_device(room: dict, index: int, device: dict) -> None:
+        if room["devices"][index] == device:
+            return
+        room["devices"] = [device if i == index else d for i, d in enumerate(room["devices"])]
+        room["thermostats"], room["acs"] = devices_to_legacy(room["devices"])
+        room["heating_system_type"] = get_room_heating_system_type(room["devices"])
 
     async def async_update_room(self, area_id: str, changes: dict) -> dict:
         """Merge changes into an existing room. Raises KeyError if not found.

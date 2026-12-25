@@ -2392,6 +2392,32 @@ async def test_turn_off_cool_only_cache_fallback_range_device():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mode", "attributes", "expected"),
+    [
+        ("heat", {"hvac_modes": ["heat", "cool"], "temperature": 19.0}, {"temperature": 16.0}),
+        ("cool", {"hvac_modes": ["heat", "cool"], "temperature": 24.0}, {"temperature": 29.0}),
+        (
+            "heat_cool",
+            {"hvac_modes": ["heat_cool"], "target_temp_low": 20.0, "target_temp_high": 24.0},
+            {"target_temp_low": 16.0, "target_temp_high": 29.0},
+        ),
+    ],
+)
+async def test_turn_off_without_off_goes_to_the_limit_that_stops_the_mode_it_is_in(mode, attributes, expected):
+    hass = build_hass()
+    state = MagicMock()
+    state.state = mode
+    state.attributes = {"min_temp": 16.0, "max_temp": 30.0, **attributes}
+    hass.states.get = MagicMock(return_value=state)
+    await async_turn_off_climate(hass, "climate.ac", area_id="living")
+    assert hass.services.async_call.call_args[0][2] == {"entity_id": "climate.ac", **expected}
+    state.attributes.update(expected)
+    await async_turn_off_climate(hass, "climate.ac", area_id="living")
+    assert hass.services.async_call.call_count == 1
+
+
+@pytest.mark.asyncio
 async def test_turn_off_fallback_cache_updated():
     """Turn-off fallback path updates the cache after successful call."""
     hass = build_hass()

@@ -1,0 +1,62 @@
+name: shared-hall-ac-cooling
+description: >
+  One ducted AC in the hallway cools a sunny living room and a north bedroom, without a zone
+  damper (#276). The living room wants cooling long after the bedroom is cool enough: the
+  bedroom must not be cooled far past its target, the living room not left hot.
+refs: [276]
+tags: [shared-device, ac]
+start: 2026-07-06T00:00
+duration: 4d
+location: {latitude: 48.1, longitude: 11.6, time_zone: Europe/Berlin}
+weather: {profile: hot-summer}
+house:
+  building: bestand_teilsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    flur:
+      floor_area_m2: 8
+      exterior_wall_m2: 2
+      initial: {temperature: 25.0}
+      neighbors: {wohnzimmer: open_door, schlafzimmer: closed_door}
+      devices:
+        - entity_id: climate.flur_ac
+          profile: generic_heat_cool_hp
+          cool_capacity_w: 5000
+          heat_capacity_w: 5000
+          serves_rooms: {wohnzimmer: 0.55, schlafzimmer: 0.35}
+    wohnzimmer:
+      floor_area_m2: 30
+      exterior_wall_m2: 20
+      initial: {temperature: 25.5}
+      windows: [{orientation: S, area_m2: 5}]
+      sensors: {temperature: {entity_id: sensor.wohnzimmer_temp}}
+    schlafzimmer:
+      floor_area_m2: 16
+      exterior_wall_m2: 12
+      initial: {temperature: 25.0}
+      windows: [{orientation: N, area_m2: 2}]
+      sensors: {temperature: {entity_id: sensor.schlafzimmer_temp}}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+  rooms:
+    wohnzimmer:
+      devices: [{entity_id: climate.flur_ac, type: ac}]
+      temperature_sensor: sensor.wohnzimmer_temp
+      climate_mode: auto
+      comfort_heat: 21.0
+      comfort_cool: 24.0
+    schlafzimmer:
+      devices: [{entity_id: climate.flur_ac, type: ac}]
+      temperature_sensor: sensor.schlafzimmer_temp
+      climate_mode: cool_only
+      comfort_heat: 21.0
+      comfort_cool: 24.0
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  # Every room on its own: 192 commands/h, 60 starts/day, living room up to 5.7 K too warm.
+  # One decision: 4/h, 38 starts/day, 4.1 K (the bedroom gives way as far as the living room does).
+  - {metric: device.commands_per_hour, entity_id: climate.flur_ac, max: 8}
+  - {metric: device.starts_per_day, entity_id: climate.flur_ac, max: 48}
+  - {metric: device.worst_room_p95_k, entity_id: climate.flur_ac, max: 4.6}

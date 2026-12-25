@@ -25,7 +25,10 @@ export interface PreheatRoom {
 export function preheatSides(room: PreheatRoom): PreheatSides {
   if (!room.startsEarly || room.controlMode !== "mpc" || !room.tempSensor) return "";
   const hasAc = room.devices.some((d) => d.type === "ac");
-  const acHeats = room.heatSourceOrchestration && hasAc && !acHeatingLocked(room);
+  const acHeats =
+    room.heatSourceOrchestration &&
+    room.devices.some((d) => d.type === "ac" && !d.cool_only) &&
+    !acHeatingLocked(room);
   const heat =
     room.climateMode !== "cool_only" &&
     (resolveHeatingSystemType(room.devices) !== "underfloor" || acHeats);

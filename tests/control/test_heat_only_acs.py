@@ -11,13 +11,16 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from custom_components.roommind.const import TargetTemps
 from custom_components.roommind.control.mpc_controller import (
     MPCController,
     ac_heating_excluded,
+    acs_not_heating,
     check_acs_can_heat,
     get_can_heat_cool,
 )
 from custom_components.roommind.control.thermal_model import RoomModelManager
+from custom_components.roommind.managers.heat_source_orchestrator import DeviceCommand, HeatSourcePlan
 
 from .conftest import build_hass, make_room
 
@@ -228,3 +231,99 @@ async def test_idle_ends_a_heating_setback_of_an_ac_barred_from_heating():
     await ctrl.async_apply("idle", 21.0, power_fraction=0.0, current_temp=22.0)
 
     assert {"entity_id": AC, "hvac_mode": "off"} in _calls(hass, AC, "set_hvac_mode")
+
+
+SPLIT = "climate.split"
+
+
+def _cool_only_room(*, thermostats=(TRV,), others=(), **overrides):
+    """The split only cools, the room's other devices heat."""
+    room = make_room(thermostats=list(thermostats), acs=[*others, AC], **overrides)
+    room["devices"][-1]["cool_only"] = True
+    return room
+
+
+def test_a_cool_only_ac_never_counts_as_heater():
+    hass = _hass()
+    room = _cool_only_room(others=[SPLIT])
+    assert acs_not_heating(room, outdoor_heating_max=22.0) == {AC}
+    assert acs_not_heating({**room, "climate_mode": "heat_only"}, outdoor_heating_max=22.0) == {AC, SPLIT}
+    # The other unit reports nothing yet
+    assert not check_acs_can_heat(hass, room, outdoor_heating_max=22.0)
+    # Alone in its room it still only cools
+    alone = _cool_only_room(thermostats=[])
+    assert not check_acs_can_heat(hass, alone, outdoor_heating_max=22.0)
+    assert get_can_heat_cool(alone, acs_can_heat=False) == (False, True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("idle_action", ["off", "setback"])
+async def test_a_cool_only_split_leaves_heating_to_the_furnace(idle_action):
+    hass = _hass(ac_state="heat")
+    states = {
+        SPLIT: _state("off", ["off", "heat"]),
+        AC: hass.states.get(AC),
+    }
+    hass.states.get = MagicMock(side_effect=states.get)
+    room = _cool_only_room(thermostats=[], others=[SPLIT])
+    room["devices"][-1]["idle_action"] = idle_action
+    await _ctrl(hass, room).async_apply("heating", 21.0, power_fraction=1.0, current_temp=18.0)
+
+    assert _heats(hass, SPLIT)
+    assert {"entity_id": AC, "hvac_mode": "off"} in _calls(hass, AC, "set_hvac_mode")
+    assert not _heats(hass, AC)
+
+
+@pytest.mark.asyncio
+async def test_a_cool_only_split_cools():
+    hass = _hass()
+    await _ctrl(hass, _cool_only_room()).async_apply("cooling", 24.0, power_fraction=1.0, current_temp=26.0)
+    assert any(c.get("hvac_mode") == "cool" for c in _calls(hass, AC, "set_hvac_mode"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("group", "cools"), [(None, True), ("cool", True), ("heat", False)])
+async def test_a_cool_only_split_without_room_sensor_waits_in_cool(group, cools):
+    """Its own heat_cool would heat; next to an outdoor unit that heats it stays off."""
+    hass = _hass()
+    ctrl = _ctrl(hass, _cool_only_room(), external=False)
+    ctrl.outdoor_temp = 20.0
+    await ctrl.async_apply(
+        "heating",
+        TargetTemps(heat=21.0, cool=24.0),
+        power_fraction=1.0,
+        current_temp=22.0,
+        compressor_group_modes={AC: group} if group else None,
+    )
+    assert not _heats(hass, AC)
+    modes = [c["hvac_mode"] for c in _calls(hass, AC, "set_hvac_mode")]
+    temps = [c["temperature"] for c in _calls(hass, AC, "set_temperature")]
+    assert (modes == ["cool"], temps == [24.0]) == (cools, cools)
+
+
+@pytest.mark.asyncio
+async def test_orchestrated_heating_leaves_the_cool_only_split_out():
+    hass = _hass(ac_state="heat")
+    room = _cool_only_room(others=[SPLIT], heat_source_orchestration=True)
+    plan = HeatSourcePlan(
+        commands=[
+            DeviceCommand(entity_id=TRV, role="primary", device_type="trv", active=True, power_fraction=1.0, reason="t")
+        ],
+        active_sources="primary",
+        reason="t",
+    )
+    await _ctrl(hass, room).async_apply("heating", 21.0, power_fraction=1.0, current_temp=18.0, heat_source_plan=plan)
+    assert _heats(hass, TRV)
+    assert {"entity_id": AC, "hvac_mode": "off"} in _calls(hass, AC, "set_hvac_mode")
+
+    # Its group still holds the compressor: no off before the min run is over
+    hass.services.async_call.reset_mock()
+    await _ctrl(hass, room).async_apply(
+        "heating",
+        21.0,
+        power_fraction=1.0,
+        current_temp=18.0,
+        heat_source_plan=plan,
+        compressor_forced_on={AC},
+    )
+    assert not _calls(hass, AC, "set_hvac_mode")

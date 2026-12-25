@@ -137,3 +137,13 @@ def test_heat_only_ac_sitting_out_is_no_driven_device(coordinator):
     # A unit still running out its min run delivers all the same.
     states = _states(trv=("heat", "heating"), ac=("heat", "heating"))
     assert _label(coordinator, room, MODE_HEATING, 0.3, states) == 1.0
+
+
+def test_a_split_that_only_cools_is_no_part_of_the_heating_label(coordinator):
+    """Its fan_only idle would halve the label of the furnace that heats."""
+    room = _room("climate.ac_furnace", "climate.ac_split")
+    room["devices"][1]["cool_only"] = True
+    states = _states(ac_furnace=("heat", "heating"), ac_split=("fan_only", "fan"))
+    assert _label(coordinator, room, MODE_HEATING, 0.6, states) == 1.0
+    states = _states(ac_furnace=("off", "off"), ac_split=("cool", "cooling"))
+    assert _label(coordinator, room, MODE_COOLING, 0.6, states) == 1.0

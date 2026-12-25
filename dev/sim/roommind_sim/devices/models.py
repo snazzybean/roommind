@@ -239,20 +239,24 @@ class Trv(SimDevice):
 
 @dataclass
 class Ufh(SimDevice):
-    """Underfloor zone: on/off room thermostat, thermal actuator, screed slab node."""
+    """Underfloor zone: on/off room thermostat, thermal actuator, screed slab node.
+
+    ``serves_rooms`` (a list): a manifold without zone valves. The one thermostat opens the
+    loops of all these rooms, each with a slab of its own.
+    """
 
     model = "ufh"
 
     def __post_init__(self) -> None:
         super().__post_init__()
         self.t_slab: float | None = None
+        self.t_slabs: dict[str, float] = {}  # served rooms besides the home room
         self.actuator = 0.0
         self.calling = False
 
     def _physics(self, dt: float, env: DeviceEnv) -> dict[str, Gains]:
         p = self.spec.params
         z = env.zone
-        area = z.params.floor_area_m2 * float(p.get("coverage", 0.9))
         if self.t_slab is None:
             self.t_slab = z.t_air
         reading = z.t_air + float(p.get("sensor_bias_k", 0.0))
@@ -266,22 +270,36 @@ class Ufh(SimDevice):
             self.calling = False
         self.actuator = approach(self.actuator, 1.0 if self.calling else 0.0, 1.0 / UFH_ACTUATOR_TRAVEL_S, dt)
         supply = env.supply_temp_c if env.supply_temp_c is not None else curve_supply_c(p, env.outdoor.temp_c, 35.0)
-        q_in = self.actuator * float(p.get("flow_w_per_m2k", 8)) * area * max(0.0, supply - self.t_slab)
-        q_up = float(p.get("h_slab_air_w_per_m2k", 10.8)) * area * (self.t_slab - z.t_air)
-        q_down = float(p.get("h_slab_ground_w_per_m2k", 0.5)) * area * (self.t_slab - GROUND_TEMP_C)
-        cap = float(p.get("slab_capacity_kj_k_per_m2", 90)) * 1000 * area
-        self.t_slab += dt * (q_in - q_up - q_down) / cap
+        self.t_slab, q_in, q_up = self._slab_step(dt, z, self.t_slab, supply)
+        gains = {self.room: _gains(q_up, float(p.get("radiant_fraction", 0.6)))}
+        for room in p.get("serves_rooms") or []:
+            zone = env.zones[room]
+            self.t_slabs[room], room_in, room_up = self._slab_step(dt, zone, self.t_slabs.get(room, zone.t_air), supply)
+            gains[room] = _gains(room_up, float(p.get("radiant_fraction", 0.6)))
+            q_in += room_in
+            q_up += room_up
         self.active = self.actuator > 0.5
         self.hvac_action = "off" if self.hvac_mode == "off" else ("heating" if self.active else "idle")
         self.water_draw_w = q_in
         self._account(dt, q_up, 0.0)
-        return {self.room: _gains(q_up, float(p.get("radiant_fraction", 0.6)))}
+        return gains
+
+    def _slab_step(self, dt: float, zone: Any, t_slab: float, supply: float) -> tuple[float, float, float]:
+        """(new slab temperature, heat from the water, heat to the room) of one room's loop."""
+        p = self.spec.params
+        area = zone.params.floor_area_m2 * float(p.get("coverage", 0.9))
+        q_in = self.actuator * float(p.get("flow_w_per_m2k", 8)) * area * max(0.0, supply - t_slab)
+        q_up = float(p.get("h_slab_air_w_per_m2k", 10.8)) * area * (t_slab - zone.t_air)
+        q_down = float(p.get("h_slab_ground_w_per_m2k", 0.5)) * area * (t_slab - GROUND_TEMP_C)
+        cap = float(p.get("slab_capacity_kj_k_per_m2", 90)) * 1000 * area
+        return t_slab + dt * (q_in - q_up - q_down) / cap, q_in, q_up
 
     def _model_state(self) -> dict[str, Any]:
-        return {"t_slab": self.t_slab, "actuator": self.actuator, "calling": self.calling}
+        return {"t_slab": self.t_slab, "t_slabs": self.t_slabs, "actuator": self.actuator, "calling": self.calling}
 
     def _restore_model_state(self, data: dict[str, Any]) -> None:
         self.t_slab = data.get("t_slab")
+        self.t_slabs = dict(data.get("t_slabs") or {})
         self.actuator = data.get("actuator", 0.0)
         self.calling = data.get("calling", False)
 
@@ -497,6 +515,17 @@ class HeatPump(SimDevice):
     ``heat_output_tau_s`` lags the delivered heat behind the burner or compressor: a furnace's
     heat exchanger and ducts warm up after the start, and blower run-on plus duct heat keep
     warming the room for minutes after the stop (#610). 0 (default) delivers at once.
+
+    ``dampers: {room: cover or switch}`` puts a damper in a served room's duct. A closed one
+    still leaks ``damper_leak`` (0.05); the unit's output goes to the open rooms by their shares.
+    ``duct_open`` is the share of the duct area that is open: with too little of it a real unit
+    overheats or ices up.
+
+    ``mix_w_per_k`` (0 = off): the blower draws the return air from all served rooms and hands every
+    room the mixture, this much heat per K between them (air flow x heat capacity, ~400 W/K for an
+    8 kW furnace). Applies while the unit runs and with the fan alone (``fan_only`` or fan mode
+    ``on``, also while the thermostat is off unless ``fan_needs_mode``); ``fan_w`` is what the blower
+    draws, it ends up in the air.
     """
 
     model = "heat_pump"
@@ -508,6 +537,22 @@ class HeatPump(SimDevice):
         self.frost = 0.0
         self.defrost_until = -1e12
         self.lagged_heat_w = 0.0
+        self.duct_open = 1.0
+        self.fan_j = 0.0  # drawn by the blower on its own
+
+    def _room_shares(self, openings: dict[str, float]) -> dict[str, float]:
+        shares = self.spec.room_shares()
+        dampers = self.spec.dampers()
+        if not dampers:
+            return shares
+        leak = float(self.spec.params.get("damper_leak", 0.05))
+        flows = {}
+        for room, share in shares.items():
+            own = [openings.get(e, 1.0) for e in dampers.get(room, [])]
+            flows[room] = share * max(leak, sum(own) / len(own)) if own else share
+        total = sum(shares.values())
+        self.duct_open = sum(flows.values()) / total
+        return {room: flow / self.duct_open for room, flow in flows.items()}
 
     def _physics(self, dt: float, env: DeviceEnv) -> dict[str, Gains]:
         p = self.spec.params
@@ -538,7 +583,6 @@ class HeatPump(SimDevice):
             if self.running_mode is None or mode == "off" or ran >= float(p.get("min_run_s", 300)):
                 self.running_mode = want
                 self.on_since = env.now
-        rooms = [self.room, *(p.get("serves_rooms") or [])]
         heat_w = 0.0
         electric = 0.0
         moisture = 0.0
@@ -564,13 +608,29 @@ class HeatPump(SimDevice):
             heat_w = -q * shr
             moisture = -q * (1 - shr) / LATENT_HEAT
         self.active = self.running_mode is not None
+        fan_alone = not self.active and self.available and (mode == "fan_only" or self.fan_mode == "on")
+        if mode == "off" and p.get("fan_needs_mode"):
+            fan_alone = False
         heating_action = str(p.get("defrost_action", "heating")) if defrosting else "heating"
         self.hvac_action = {"heat": heating_action, "cool": "cooling"}.get(
-            self.running_mode or "", "off" if mode == "off" else "idle"
+            self.running_mode or "", "fan" if fan_alone else "off" if mode == "off" else "idle"
         )
-        self._account(dt, heat_w, electric + (40 if self.active else 3))
-        share = 1 / len(rooms)
-        return {r: Gains(conv_w=heat_w * share, moisture_kg_s=moisture * share) for r in rooms}
+        blowing = self.active or fan_alone
+        fan_w = float(p.get("fan_w", 40)) if blowing else 0.0
+        self.fan_j += fan_w * dt if fan_alone else 0.0
+        self._account(dt, heat_w, electric + (fan_w if blowing else 3))
+        shares = self._room_shares(env.openings)
+        mix = float(p.get("mix_w_per_k", 0.0)) * self.duct_open if blowing else 0.0
+        if mix:
+            heat_w += fan_w
+        supply = sum(share * env.zones[r].t_air for r, share in shares.items()) if mix else 0.0
+        return {
+            r: Gains(
+                conv_w=heat_w * share + (mix * share * (supply - env.zones[r].t_air) if mix else 0.0),
+                moisture_kg_s=moisture * share,
+            )
+            for r, share in shares.items()
+        }
 
     def _model_state(self) -> dict[str, Any]:
         return {
@@ -579,6 +639,7 @@ class HeatPump(SimDevice):
             "frost": self.frost,
             "defrost_until": self.defrost_until,
             "lagged_heat_w": self.lagged_heat_w,
+            "fan_j": self.fan_j,
         }
 
     def _restore_model_state(self, data: dict[str, Any]) -> None:
@@ -587,6 +648,7 @@ class HeatPump(SimDevice):
         self.frost = data.get("frost", 0.0)
         self.defrost_until = data.get("defrost_until", -1e12)
         self.lagged_heat_w = data.get("lagged_heat_w", 0.0)
+        self.fan_j = data.get("fan_j", 0.0)
 
 
 @dataclass
@@ -640,7 +702,13 @@ class Heater(SimDevice):
 @dataclass
 class Boiler(SimDevice):
     """Central heat source. Supplies hot water to the TRV/UFH devices it serves; the
-    burner fires while switched on and someone draws heat."""
+    burner fires while switched on and someone draws heat.
+
+    ``supply_control: thermostat``: a room thermostat that switches the boiler (Tado, Nest,
+    OpenTherm). It reads the air of its room and calls for heat below its setpoint
+    (``hysteresis_k`` either side); with ``modulation_band_k`` the supply follows the gap
+    between setpoint and reading, from ``supply_min_c`` to the heating curve at a gap of one band.
+    """
 
     model = "boiler"
 
@@ -649,6 +717,7 @@ class Boiler(SimDevice):
         self.t_water: float | None = None
         self.load_w = 0.0  # last tick's draw from served devices (set by the world)
         self.demand = 0.0  # last tick's largest valve share of the served devices (set by the world)
+        self.calling = False  # the room thermostat wants heat
 
     def serves(self, entity_id: str) -> bool:
         serves = self.spec.params.get("serves", "all")
@@ -662,29 +731,47 @@ class Boiler(SimDevice):
         if self.t_water is None:
             self.t_water = env.zone.t_air
         on = self.hvac_mode == "heat" and self.available
-        target = self._supply_target(p, env.outdoor.temp_c) if on else env.zone.t_air
+        thermostat = p.get("supply_control") == "thermostat"
+        gap = 0.0
+        if thermostat:
+            gap = self.target_c - env.zone.t_air
+            h = float(p.get("hysteresis_k", 0.2))
+            self.calling = on and (gap > -h if self.calling else gap >= h)
+        fires = self.calling if thermostat else on
+        target = self._supply_target(p, env.outdoor.temp_c, gap) if fires else env.zone.t_air
         warmup = float(p.get("warmup_s", 120))
         self.t_water += (target - self.t_water) * min(1.0, dt / max(warmup, dt))
-        self.sensor_c = round(self.t_water, 1)
-        self.active = on and self.load_w > 50
-        self.hvac_action = "heating" if self.active else ("off" if not on else "idle")
-        self._account(dt, 0.0, self.load_w / float(p.get("efficiency", 0.92)) if self.active else 0.0)
+        self.sensor_c = env.zone.t_air if thermostat else round(self.t_water, 1)
+        self.active = fires and self.load_w > 50
+        heating = self.calling if thermostat else self.active
+        self.hvac_action = "heating" if heating else ("off" if not on else "idle")
+        # A condensing boiler gets more out of the gas the cooler its water is
+        efficiency = float(p.get("efficiency", 0.92)) - float(p.get("efficiency_per_k", 0.0)) * (self.t_water - 50)
+        self._account(dt, 0.0, self.load_w / efficiency if self.active else 0.0)
         return {}
 
-    def _supply_target(self, p: dict[str, Any], t_out: float) -> float:
+    def _supply_target(self, p: dict[str, Any], t_out: float, gap: float) -> float:
         """Heating curve, or with ``supply_control: demand`` (modulating, e.g. OpenTherm) a
-        supply between ``supply_min_c`` and the curve by the most open served valve."""
+        supply between ``supply_min_c`` and the curve by the most open served valve; a
+        modulating room thermostat goes by its own gap instead."""
         curve = curve_supply_c(p, t_out, 60.0)
-        if p.get("supply_control", "curve") != "demand":
+        control = p.get("supply_control", "curve")
+        band = float(p.get("modulation_band_k", 0.0))
+        if control == "thermostat" and band > 0:
+            share = gap / band
+        elif control == "demand":
+            share = self.demand
+        else:
             return curve
         low = min(float(p.get("supply_min_c", 30.0)), curve)
-        return low + (curve - low) * clamp(self.demand, 0.0, 1.0)
+        return low + (curve - low) * clamp(share, 0.0, 1.0)
 
     def _model_state(self) -> dict[str, Any]:
-        return {"t_water": self.t_water}
+        return {"t_water": self.t_water, "calling": self.calling}
 
     def _restore_model_state(self, data: dict[str, Any]) -> None:
         self.t_water = data.get("t_water")
+        self.calling = bool(data.get("calling", False))
 
 
 MODELS: dict[str, type[SimDevice]] = {

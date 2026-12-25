@@ -1,0 +1,38 @@
+name: shared-hall-thermostat
+extends: forced-air-shared-thermostat
+description: >
+  The furnace thermostat hangs in a hallway that is no RoomMind room; living room and bedroom
+  share it (#276). The hall gets little of the heat and has its own idea of warm, so only the
+  setpoint RoomMind sends keeps the furnace going while a room is cold.
+refs: [276, 307]
+house:
+  rooms:
+    kitchen: {devices: []}
+    hall:
+      floor_area_m2: 8
+      exterior_wall_m2: 3
+      initial: {temperature: 20.5}
+      thermal: {base_internal_w_per_m2: 8}
+      neighbors: {living: open_door, bedroom: closed_door}
+      devices:
+        - entity_id: climate.furnace
+          profile: ecobee
+          heat_capacity_w: 5000
+          cool_capacity_w: 5000
+          defrost_interval_s: 0
+          heat_output_tau_s: 120
+          serves_rooms: {living: 0.5, bedroom: 0.4}
+          initial_mode: heat
+      sensors: {temperature: {entity_id: sensor.hall_temp}}
+roommind:
+  rooms:
+    kitchen: {devices: [], climate_control_enabled: false}
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  # Every room on its own: 308 commands/h, living room 20 % in band and up to 2.3 K short. The ducts
+  # give the small bedroom too large a share, so the living room stays a little short either way.
+  - {metric: device.commands_per_hour, entity_id: climate.furnace, max: 18}
+  - {metric: comfort.in_band_pct, room: living, min: 45}
+  - {metric: comfort.in_band_pct, room: bedroom, min: 85}
+  - {metric: device.worst_room_p95_k, entity_id: climate.furnace, max: 2.5}

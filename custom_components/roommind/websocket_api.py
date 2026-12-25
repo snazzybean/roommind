@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
@@ -28,6 +29,8 @@ from .const import (
     MASTER_OFF_MODE_OFF,
     MASTER_OFF_MODES,
     MASTER_OPTION_DEFAULTS,
+    MASTER_SETPOINT_FIXED,
+    MASTER_SETPOINT_SOURCES,
     MAX_CO2_THRESHOLD,
     MAX_HUMIDITY_MAX,
     MAX_HUMIDITY_MIN,
@@ -71,12 +74,14 @@ from .utils.device_utils import (
     DEFAULT_COIL_DRY_MINUTES,
     MAX_BOOST_MAX,
     MAX_BOOST_MIN,
+    ROOM_DEVICE_KEYS,
     SETBACK_OFFSET_MAX,
     SETBACK_OFFSET_MIN,
     SETPOINT_OFFSET_MAX,
     SETPOINT_OFFSET_MIN,
     VALVE_CLOSING_MODES,
     ValveEntities,
+    get_device_by_eid,
     get_valve_entities,
 )
 from .utils.schedule_utils import mask_override_band, next_schedule_change, override_preset_band
@@ -114,6 +119,14 @@ def _number_entity_or_empty(value: object) -> str:
     if not isinstance(value, str) or not value.startswith("number."):
         raise vol.Invalid("must be a number entity")
     return value
+
+
+def _damper_entity(value: object) -> str:
+    """A cover or switch in the duct between the room and a shared device (#276)."""
+    entity_id = cv.entity_domain(["cover", "switch", "input_boolean"])(value)
+    if entity_id.split(".", 1)[1].startswith("roommind_"):
+        raise vol.Invalid("RoomMind entities cannot be used as dampers")
+    return str(entity_id)
 
 
 def _validate_device_valve(device: dict) -> dict:
@@ -358,6 +371,11 @@ def _validate_humidity_control(
             eid = room.get(field)
             if eid and any(other.get(f) == eid for f in role_fields if f != field):
                 return "invalid_entity", f"'{eid}' has another role in another room"
+    everywhere = [room, *(other for other_id, other in rooms.items() if other_id != area_id)]
+    dampers = {e for r in everywhere for d in r.get("devices", []) for e in d.get("damper_entities") or []}
+    taken = {r.get(f) for r in everywhere for f in role_fields} | {e for r in everywhere for e in r.get("covers") or []}
+    if both := sorted(dampers & taken):
+        return "invalid_entity", f"'{both[0]}' cannot be a duct damper and have another role as well"
     for field, wrong_class in _HUMIDITY_DEVICE_FIELDS.items():
         eid = changed.get(field) or ""
         state = hass.states.get(eid) if eid.startswith("humidifier.") else None
@@ -505,6 +523,8 @@ async def websocket_list_rooms(
             # Countdowns in the browser compare against this, not against the device's own clock
             "server_time": time.time(),
             "outdoor_temp": coordinator.outdoor_temp_effective if coordinator else None,
+            # Devices serving several rooms: what they do, for whom, who holds them back (#276)
+            "shared_devices": coordinator.shared_devices_live() if coordinator else [],
             "outdoor_humidity": coordinator.outdoor_humidity if coordinator else None,
             "vacation_active": vacation_active,
             "vacation_temp": settings.get("vacation_temp") if vacation_active else None,
@@ -548,51 +568,61 @@ async def websocket_list_rooms(
 # ---------------------------------------------------------------------------
 
 
+_DEVICE_SCHEMA = vol.Schema(
+    vol.All(
+        {
+            vol.Required("entity_id"): str,
+            vol.Required("type"): vol.In(["trv", "ac"]),
+            vol.Optional("role", default="auto"): vol.In(["primary", "secondary", "auto"]),
+            vol.Optional("heating_system_type", default=""): vol.In(["", "radiator", "underfloor"]),
+            vol.Optional("idle_action", default="off"): vol.In(["off", "fan_only", "setback", "low"]),
+            vol.Optional("idle_fan_mode", default="low"): str,
+            # No default: devices without it keep their stored form (#255)
+            vol.Optional("setback_auto_off"): bool,
+            # No default: missing or None = 2 K, 0 K for a direct TRV with room sensor
+            vol.Optional("setback_offset"): vol.Any(
+                None, vol.All(vol.Coerce(float), vol.Range(min=SETBACK_OFFSET_MIN, max=SETBACK_OFFSET_MAX))
+            ),
+            vol.Optional("setpoint_mode", default="proportional"): vol.In(["proportional", "direct"]),
+            vol.Optional("setpoint_offset", default=0.0): vol.All(
+                vol.Coerce(float), vol.Range(min=SETPOINT_OFFSET_MIN, max=SETPOINT_OFFSET_MAX)
+            ),
+            # No default: missing or None = no own limit (#601)
+            vol.Optional("max_boost"): vol.Any(
+                None, vol.All(vol.Coerce(float), vol.Range(min=MAX_BOOST_MIN, max=MAX_BOOST_MAX))
+            ),
+            vol.Optional("coil_dry", default=COIL_DRY_INHERIT): vol.In(COIL_DRY_OVERRIDES),
+            vol.Optional("coil_dry_minutes", default=0): vol.All(vol.Coerce(int), vol.Range(min=0, max=60)),
+            vol.Optional("coil_dry_mode", default=""): vol.In(["", *COIL_DRY_MODES]),
+            vol.Optional("coil_dry_fan_mode", default=""): str,
+            vol.Optional("valve_opening_entity"): _number_entity_or_empty,
+            vol.Optional("valve_closing_entity"): _number_entity_or_empty,
+            # No default: devices without it keep their stored form (#482)
+            vol.Optional("valve_closing_mode"): vol.In(VALVE_CLOSING_MODES),
+            # The TRV stays off while its valve is held (#537); no default, as above
+            vol.Optional("valve_thermostat_off"): bool,
+            # The fan alone evens out the rooms of a shared device; no default, as above
+            vol.Optional("circulate"): bool,
+            # An AC next to another heat source that never heats; no default, as above
+            vol.Optional("cool_only"): bool,
+            vol.Optional("damper_entities"): vol.All([_damper_entity], vol.Unique()),
+            # Rooms that stay open while the shared device runs, in %; missing = the default
+            vol.Optional("damper_min_open"): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=0, max=100))),
+        },
+        _validate_device_idle_action,
+        _validate_device_coil_dry,
+        _validate_device_valve,
+    )
+)
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "roommind/rooms/save",
         vol.Required("area_id"): str,
         vol.Optional("thermostats"): [str],
         vol.Optional("acs"): [str],
-        vol.Optional("devices"): [
-            vol.All(
-                {
-                    vol.Required("entity_id"): str,
-                    vol.Required("type"): vol.In(["trv", "ac"]),
-                    vol.Optional("role", default="auto"): vol.In(["primary", "secondary", "auto"]),
-                    vol.Optional("heating_system_type", default=""): vol.In(["", "radiator", "underfloor"]),
-                    vol.Optional("idle_action", default="off"): vol.In(["off", "fan_only", "setback", "low"]),
-                    vol.Optional("idle_fan_mode", default="low"): str,
-                    # No default: devices without it keep their stored form (#255)
-                    vol.Optional("setback_auto_off"): bool,
-                    # No default: missing or None = 2 K, 0 K for a direct TRV with room sensor
-                    vol.Optional("setback_offset"): vol.Any(
-                        None, vol.All(vol.Coerce(float), vol.Range(min=SETBACK_OFFSET_MIN, max=SETBACK_OFFSET_MAX))
-                    ),
-                    vol.Optional("setpoint_mode", default="proportional"): vol.In(["proportional", "direct"]),
-                    vol.Optional("setpoint_offset", default=0.0): vol.All(
-                        vol.Coerce(float), vol.Range(min=SETPOINT_OFFSET_MIN, max=SETPOINT_OFFSET_MAX)
-                    ),
-                    # No default: missing or None = no own limit (#601)
-                    vol.Optional("max_boost"): vol.Any(
-                        None, vol.All(vol.Coerce(float), vol.Range(min=MAX_BOOST_MIN, max=MAX_BOOST_MAX))
-                    ),
-                    vol.Optional("coil_dry", default=COIL_DRY_INHERIT): vol.In(COIL_DRY_OVERRIDES),
-                    vol.Optional("coil_dry_minutes", default=0): vol.All(vol.Coerce(int), vol.Range(min=0, max=60)),
-                    vol.Optional("coil_dry_mode", default=""): vol.In(["", *COIL_DRY_MODES]),
-                    vol.Optional("coil_dry_fan_mode", default=""): str,
-                    vol.Optional("valve_opening_entity"): _number_entity_or_empty,
-                    vol.Optional("valve_closing_entity"): _number_entity_or_empty,
-                    # No default: devices without it keep their stored form (#482)
-                    vol.Optional("valve_closing_mode"): vol.In(VALVE_CLOSING_MODES),
-                    # The TRV stays off while its valve is held (#537); no default, as above
-                    vol.Optional("valve_thermostat_off"): bool,
-                },
-                _validate_device_idle_action,
-                _validate_device_coil_dry,
-                _validate_device_valve,
-            )
-        ],
+        vol.Optional("devices"): [_DEVICE_SCHEMA],
         vol.Optional("temperature_sensor"): str,
         vol.Optional("humidity_sensor"): str,
         vol.Optional("occupancy_sensors"): [str],
@@ -710,42 +740,196 @@ async def websocket_save_room(
         connection.send_error(msg["id"], websocket_api.ERR_UNAUTHORIZED, "Only administrators can change this")
         return
 
+    if (room := await _async_apply_room_config(hass, connection, msg["id"], area_id, config)) is not None:
+        connection.send_result(msg["id"], {"room": room})
+
+
+async def _async_apply_room_config(
+    hass: HomeAssistant, connection: ActiveConnection, msg_id: int, area_id: str, config: dict
+) -> dict | None:
+    """Check and store a room change; None after an error was sent."""
+    rooms = await _async_apply_room_configs(hass, connection, msg_id, {area_id: config})
+    return rooms[area_id] if rooms is not None else None
+
+
+def _room_config_error(
+    hass: HomeAssistant, area_id: str, config: dict, rooms: dict[str, dict]
+) -> tuple[str, str] | None:
+    """Why this change of a room cannot be stored, as ``(error code, message)``."""
     # Reject RoomMind's own entities to prevent self-assignment (#86)
-    own_prefix = f"{DOMAIN}_"
-    err = _validate_no_own_entities(config, own_prefix)
-    if err:
-        connection.send_error(msg["id"], "invalid_entity", err)
-        return
-    # Reject duplicate entity_ids in devices[]
-    err = _validate_no_duplicate_devices(config)
-    if err:
-        connection.send_error(msg["id"], "duplicate_entity", err)
-        return
-    humidity_err = _validate_humidity_control(
-        hass, area_id, {**(store.get_room(area_id) or {}), **config}, config, store.get_rooms()
-    )
-    if humidity_err:
-        connection.send_error(msg["id"], *humidity_err)
-        return
+    if err := _validate_no_own_entities(config, f"{DOMAIN}_"):
+        return "invalid_entity", err
+    if err := _validate_no_duplicate_devices(config):
+        return "duplicate_entity", err
+    return _validate_humidity_control(hass, area_id, {**rooms.get(area_id, {}), **config}, config, rooms)
 
-    if ("thermostats" in config or "acs" in config) and "devices" not in config:
-        _LOGGER.warning(
-            "Room save for '%s' uses legacy thermostats/acs fields without devices. "
-            "This is deprecated and will be removed in a future version.",
-            area_id,
-        )
 
-    old_valves = get_valve_entities((store.get_room(area_id) or {}).get("devices", []))
-    room = await store.async_save_room(area_id, config)
-    new_valves = get_valve_entities(room.get("devices", []))
-    await _async_release_dropped_valves(hass, area_id, old_valves, new_valves)
+async def _async_apply_room_configs(
+    hass: HomeAssistant, connection: ActiveConnection, msg_id: int, changes: dict[str, dict]
+) -> dict[str, dict] | None:
+    """Check changes of several rooms, then store all of them; None after an error was sent."""
+    store = hass.data[DOMAIN]["store"]
+    rooms = store.get_rooms()
+    for area_id, config in changes.items():
+        if err := _room_config_error(hass, area_id, config, rooms):
+            connection.send_error(msg_id, *err)
+            return None
+        rooms[area_id] = {**rooms.get(area_id, {}), **config}
+        if ("thermostats" in config or "acs" in config) and "devices" not in config:
+            _LOGGER.warning(
+                "Room save for '%s' uses legacy thermostats/acs fields without devices. "
+                "This is deprecated and will be removed in a future version.",
+                area_id,
+            )
 
-    # Notify coordinator to create/update sensor entities for the room
+    before = {area_id: (store.get_room(area_id) or {}).get("devices", []) for area_id in changes}
+    saved: dict[str, dict] = await store.async_save_rooms(changes)
     coordinator = _get_coordinator(hass)
+    for area_id, room in saved.items():
+        await _async_release_dropped_valves(
+            hass, area_id, get_valve_entities(before[area_id]), get_valve_entities(room.get("devices", []))
+        )
+    # Creates the entities of a new room and refreshes, once for all of them
     if coordinator:
-        await coordinator.async_room_added(room)
+        await coordinator.async_room_added(*saved.values())
+    return saved
 
-    connection.send_result(msg["id"], {"room": room})
+
+# ---------------------------------------------------------------------------
+# One device in several rooms (#276)
+# ---------------------------------------------------------------------------
+
+
+_DEVICE_ROOM_SCHEMA = vol.Schema(
+    {
+        vol.Required("area_id"): str,
+        # None takes the device out of the room
+        vol.Required("device"): vol.Any(None, _DEVICE_SCHEMA),
+        # Only for a room that has none yet
+        vol.Optional("temperature_sensor", default=""): str,
+        vol.Optional("valve_protection_exclude", default=False): bool,
+    }
+)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "roommind/devices/rooms",
+        vol.Required("entity_id"): str,
+        vol.Required("rooms"): vol.All([_DEVICE_ROOM_SCHEMA], vol.Length(min=1)),
+    }
+)
+@websocket_api.async_response
+async def websocket_device_rooms(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Put one device into rooms or take it out of them, all or nothing.
+
+    Unlike rooms/save this leaves the rooms' other devices alone: the caller only knows them as of
+    its last poll. The answer has what was taken out per room, in the form this command takes for
+    an undo.
+    """
+    eid = msg["entity_id"]
+    stored = hass.data[DOMAIN]["store"].get_rooms()
+    changes: dict[str, dict] = {}
+    removed: list[dict] = []
+    for entry in msg["rooms"]:
+        area_id, device = entry["area_id"], entry["device"]
+        if device is not None and device["entity_id"] != eid:
+            connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, "The device is another entity")
+            return
+        if area_id in changes:
+            connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, "A room is listed twice")
+            return
+        room = stored.get(area_id, {})
+        devices = room.get("devices", [])
+        excluded = room.get("valve_protection_exclude", [])
+        present = get_device_by_eid(devices, eid)
+        sensor = entry["temperature_sensor"] if device and not room.get("temperature_sensor") else ""
+        if (device is None) == (present is None):
+            # Already there or gone, as after the same change in another tab
+            if sensor:
+                changes[area_id] = {"temperature_sensor": sensor}
+            continue
+        config: dict = {"devices": [d for d in devices if d.get("entity_id") != eid] + ([device] if device else [])}
+        if eid in excluded or (device and entry["valve_protection_exclude"]):
+            config["valve_protection_exclude"] = [e for e in excluded if e != eid] + (
+                [eid] if device and entry["valve_protection_exclude"] else []
+            )
+        if sensor:
+            config["temperature_sensor"] = sensor
+        changes[area_id] = config
+        if present is not None:
+            removed.append(
+                {
+                    "area_id": area_id,
+                    "device": present,
+                    "valve_protection_exclude": eid in excluded,
+                }
+            )
+    if changes and await _async_apply_room_configs(hass, connection, msg["id"], changes) is None:
+        return
+    connection.send_result(msg["id"], {"changed": list(changes), "removed": removed})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "roommind/devices/update",
+        vol.Required("entity_id"): str,
+        # The room whose entry changes; what belongs to the device goes to its other rooms too
+        vol.Required("area_id"): str,
+        # Fields of the device, None removes one
+        vol.Optional("changes", default=dict): dict,
+        # Kept per room, set here for every room that has the device
+        vol.Optional("valve_protection_exclude"): bool,
+    }
+)
+@websocket_api.async_response
+async def websocket_update_device(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Change fields of a device a room has, merged into what is stored now."""
+    eid, area_id = msg["entity_id"], msg["area_id"]
+    stored = hass.data[DOMAIN]["store"].get_rooms()
+    present = get_device_by_eid(stored.get(area_id, {}).get("devices", []), eid)
+    if present is None:
+        connection.send_error(msg["id"], "not_found", f"Room '{area_id}' does not have '{eid}'")
+        return
+    changes: dict[str, dict] = {}
+    if msg["changes"]:
+        # Written to every room, also where an older release left the rooms with different settings
+        for other_id, room in {area_id: stored[area_id], **stored}.items():
+            devices = room.get("devices", [])
+            if (entry := get_device_by_eid(devices, eid)) is None:
+                continue
+            change = {k: v for k, v in msg["changes"].items() if other_id == area_id or k not in ROOM_DEVICE_KEYS}
+            if not change:
+                continue
+            # One device has one type, what else is allowed depends on it
+            merged = {**entry, "type": present.get("type"), **change, "entity_id": eid}
+            merged = {k: v for k, v in merged.items() if v is not None}
+            try:
+                device = _DEVICE_SCHEMA(merged)
+            except vol.Invalid as err:
+                connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
+                return
+            changes[other_id] = {"devices": [device if d.get("entity_id") == eid else d for d in devices]}
+    if (exclude := msg.get("valve_protection_exclude")) is not None:
+        for other_id, room in stored.items():
+            excluded = room.get("valve_protection_exclude", [])
+            if get_device_by_eid(room.get("devices", []), eid) and (eid in excluded) != exclude:
+                changes.setdefault(other_id, {})["valve_protection_exclude"] = [e for e in excluded if e != eid] + (
+                    [eid] if exclude else []
+                )
+    if changes and await _async_apply_room_configs(hass, connection, msg["id"], changes) is None:
+        return
+    connection.send_result(msg["id"], {"success": True})
 
 
 async def _async_release_dropped_valves(
@@ -1102,6 +1286,7 @@ def _is_roommind_entity(hass: HomeAssistant, entity_id: str) -> bool:
                 vol.Optional("run_on_seconds", default=0): vol.All(
                     vol.Coerce(int), vol.Range(min=0, max=MAX_MASTER_DELAY_S)
                 ),
+                vol.Optional("setpoint_source", default=MASTER_SETPOINT_FIXED): vol.In(MASTER_SETPOINT_SOURCES),
                 vol.Optional("on_temperature", default=None): vol.Any(
                     None,
                     vol.All(vol.Coerce(float), vol.Range(min=MIN_MASTER_TEMPERATURE, max=MAX_MASTER_TEMPERATURE)),
@@ -1434,6 +1619,8 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     """Register all RoomMind WebSocket commands."""
     websocket_api.async_register_command(hass, websocket_list_rooms)
     websocket_api.async_register_command(hass, websocket_save_room)
+    websocket_api.async_register_command(hass, websocket_device_rooms)
+    websocket_api.async_register_command(hass, websocket_update_device)
     websocket_api.async_register_command(hass, websocket_delete_room)
     websocket_api.async_register_command(hass, websocket_override_set)
     websocket_api.async_register_command(hass, websocket_override_clear)
