@@ -63,6 +63,8 @@ class DeviceResponseManager:
         """Compare one device with the last commands sent to it."""
         state = hass.states.get(entity_id)
         if state is None or state.state in ("unavailable", "unknown"):
+            # Home Assistant shows that itself, and the battery hint names it
+            self.forget(entity_id)
             return
         mode, setpoint = commanded_state(entity_id)
         valve_follows, valve = held_valve_state(hass, entity_id)

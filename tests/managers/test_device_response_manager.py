@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
+import pytest
+
 from custom_components.roommind.managers.device_response_manager import (
     FORGET_AFTER_S,
     UNRESPONSIVE_AFTER_S,
@@ -65,4 +69,14 @@ def test_an_unconfirmed_fault_is_forgotten():
 def test_forget_drops_the_device():
     manager = _unresponsive_manager()
     manager.forget(EID)
+    assert not _flagged(manager)
+
+
+@pytest.mark.parametrize("state", [None, "unavailable", "unknown"])
+def test_a_device_that_is_gone_is_no_longer_reported(state):
+    # Home Assistant shows that itself, and the battery hint names it as unreachable
+    manager = _unresponsive_manager()
+    hass = MagicMock()
+    hass.states.get.return_value = None if state is None else MagicMock(state=state)
+    manager.check(hass, EID, now=UNRESPONSIVE_AFTER_S + 30)
     assert not _flagged(manager)

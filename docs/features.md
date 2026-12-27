@@ -134,7 +134,7 @@ Nothing to set up. RoomMind finds the battery of every thermostat and AC in a ro
 
 ### Device not responding
 
-Nothing to set up. A thermostat or AC can keep reporting its temperature while commands no longer reach it, so it never shows as unavailable. RoomMind compares what it last sent (mode, setpoint, valve position) with what the device shows. If they differ for 10 minutes, the room page and its tile show "… does not respond". The hint goes away once the device follows a command again, or after 48 hours without a command that confirms it. A restart of Home Assistant clears it too, and it comes back if the device still does not follow. Devices that serve several rooms are not checked. It is only a hint: RoomMind sends no message and keeps controlling the room as before.
+Nothing to set up. A thermostat or AC can keep reporting its temperature while commands no longer reach it, so it never shows as unavailable. RoomMind compares what it last sent (mode, setpoint, valve position) with what the device shows. If they differ for 10 minutes, the room page and its tile show "… does not respond". The hint goes away once the device follows a command again, once it turns unavailable, or after 48 hours without a command that confirms it. A restart of Home Assistant clears it too, and it comes back if the device still does not follow. Devices that serve several rooms are not checked. It is only a hint: RoomMind sends no message and keeps controlling the room as before.
 
 ### Electricity price
 
