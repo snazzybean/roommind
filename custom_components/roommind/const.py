@@ -493,6 +493,9 @@ DEVICE_SETPOINT_GAP_SECONDS = 300
 SETBACK_CONFIRM_SECONDS = 180
 # A setback send without any device report since is sent again after this long.
 SETBACK_PROBE_RESEND_SECONDS = 600
+# A device whose state turned unknown this recently is still starting (MQTT until its first message): its
+# setback waits for the mode. IR devices stay unknown and get the off after this.
+SETBACK_UNKNOWN_GRACE_SECONDS = 300
 # A resolved target that moved by more than this since the last active command is a deliberate change (°C)
 COMPRESSOR_HOLD_RETARGET_TOLERANCE = 0.05
 # Compressor hold: a heating unit keeps its boost until the room is this far above the heating target
