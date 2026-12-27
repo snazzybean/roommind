@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 
+from homeassistant.components.climate import ClimateEntityFeature
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -465,6 +466,28 @@ def _resolve_idle_setpoint(
     return min_temp if min_temp is not None else fallback_setpoint
 
 
+def _idle_setpoint_key(state: Any, side: str = "heat") -> str:
+    """The attribute an idle setpoint goes to: the *side*'s end of the range for a device without a single target.
+
+    HA rejects ``temperature`` for a device that only supports a target range.
+    """
+    attrs = state.attributes
+    if attrs.get("target_temp_low") is None or attrs.get("target_temp_high") is None:
+        return "temperature"
+    if int(attrs.get("supported_features") or 0) & ClimateEntityFeature.TARGET_TEMPERATURE:
+        return "temperature"
+    return "target_temp_low" if side == "heat" else "target_temp_high"
+
+
+def _idle_setpoint_data(state: Any, key: str, setpoint: float) -> dict[str, float]:
+    """Service data for an idle setpoint; a range keeps its other end unless that would invert it."""
+    if key == "target_temp_low":
+        return {key: setpoint, "target_temp_high": max(setpoint, float(state.attributes["target_temp_high"]))}
+    if key == "target_temp_high":
+        return {"target_temp_low": min(setpoint, float(state.attributes["target_temp_low"])), key: setpoint}
+    return {key: setpoint}
+
+
 async def _send_idle_setpoint(
     hass: HomeAssistant,
     entity_id: str,
@@ -474,7 +497,8 @@ async def _send_idle_setpoint(
     area_id: str = "unknown",
 ) -> None:
     """Lower a device's temperature setpoint during idle. Best-effort."""
-    current = state.attributes.get("temperature")
+    key = _idle_setpoint_key(state)
+    current = state.attributes.get(key)
     if current is not None and round(float(current), 1) == round(setpoint, 1):
         _setpoint_override_warned.discard(entity_id)
         return
@@ -502,8 +526,8 @@ async def _send_idle_setpoint(
     if (
         cached
         and cached.get("service") == "set_temperature"
-        and cached.get("temperature") is not None
-        and round(cached["temperature"], 1) == round(setpoint, 1)
+        and cached.get(key) is not None
+        and round(cached[key], 1) == round(setpoint, 1)
         and current is not None
     ):
         if entity_id not in _setpoint_override_warned:
@@ -518,12 +542,13 @@ async def _send_idle_setpoint(
             )
             _setpoint_override_warned.add(entity_id)
 
-    data = {"entity_id": entity_id, "temperature": setpoint}
+    values = _idle_setpoint_data(state, key, setpoint)
+    data = {"entity_id": entity_id, **values}
     if _backed_off("set_temperature", data):
         return
     try:
         await _send(hass, "set_temperature", data)
-        _remember_command(entity_id, "set_temperature", {"temperature": setpoint})
+        _remember_command(entity_id, "set_temperature", values)
     except Exception:  # noqa: BLE001
         _LOGGER.warning(
             "Area '%s': climate.set_temperature(%.1f) failed on '%s'",
@@ -977,8 +1002,9 @@ async def async_idle_device(
             if max_t is not None:
                 ha_t = min(ha_t, float(max_t))
 
-        current_temp_attr = state.attributes.get("temperature")
         side = "heat" if side_hvac == "heat" else "cool"
+        key = _idle_setpoint_key(state, side)
+        current_temp_attr = state.attributes.get(key)
         probe_start = ha_t
         min_step = 1.0 if hass.config.units.temperature_unit == UnitOfTemperature.FAHRENHEIT else 0.5
         probe_step = max(step, min_step) if step else _learned_setback_step(hass, state.attributes)
@@ -1036,7 +1062,7 @@ async def async_idle_device(
                 await resumed.send()
             last = _last_commands.get(entity_id)
             last_at = _sent_at.get((entity_id, "set_temperature"))
-            tried = last is not None and last.get("service") == "set_temperature" and last.get("temperature") == ha_t
+            tried = last is not None and last.get("service") == "set_temperature" and last.get(key) == ha_t
             # Within half a step: the device rounds the value; a TRV left in auto by its
             # integration keeps the value without the mode, it gets it once
             if (
@@ -1101,7 +1127,7 @@ async def async_idle_device(
         # Cache check (only for devices without reliable state feedback)
         if _should_use_cache(state):
             cached = _last_commands.get(entity_id)
-            if cached and cached.get("service") == "set_temperature" and cached.get("temperature") == ha_t:
+            if cached and cached.get("service") == "set_temperature" and cached.get(key) == ha_t:
                 return True
 
         _LOGGER.debug(
@@ -1111,7 +1137,8 @@ async def async_idle_device(
             targets.heat if side == "heat" else targets.cool,
             ha_t,
         )
-        svc_data: dict[str, Any] = {"entity_id": entity_id, "temperature": ha_t}
+        values = _idle_setpoint_data(state, key, ha_t)
+        svc_data: dict[str, Any] = {"entity_id": entity_id, **values}
         if set_mode:
             svc_data["hvac_mode"] = "heat"
         # Only a boost kept past the target means a device that refuses the setback; a slow head
@@ -1139,7 +1166,7 @@ async def async_idle_device(
         sent_at = _now()
         try:
             await _send(hass, "set_temperature", svc_data)
-            _remember_command(entity_id, "set_temperature", {"temperature": ha_t}, setback=True)
+            _remember_command(entity_id, "set_temperature", values, setback=True)
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning(
                 "Area '%s': climate.set_temperature(%.1f) failed on '%s'",
