@@ -53,6 +53,7 @@ from ..const import (
     PROPORTIONAL_SETPOINT_REPORT_TOLERANCE,
     SETBACK_CONFIRM_SECONDS,
     SETBACK_PROBE_RESEND_SECONDS,
+    SETBACK_UNKNOWN_GRACE_SECONDS,
     VALVE_OVERSHOOT_STOP_K,
     VALVE_PROPORTIONAL_BAND_K,
     TargetTemps,
@@ -409,6 +410,13 @@ def _reported_at(state: Any) -> float | None:
     if not isinstance(reported, datetime):
         return None
     return float(_now() - (dt_util.utcnow() - reported).total_seconds())
+
+
+def _just_turned_unknown(state: Any) -> bool:
+    """True while a device may still report its first state after a start."""
+    if state is None or state.state != "unknown" or not isinstance(state.last_changed, datetime):
+        return False
+    return bool((dt_util.utcnow() - state.last_changed).total_seconds() < SETBACK_UNKNOWN_GRACE_SECONDS)
 
 
 def clear_command_cache() -> None:
@@ -856,7 +864,8 @@ async def async_idle_device(
     "fan_only" -> hvac_mode=fan_only + set_fan_mode(idle_fan_mode)
     "setback"  -> keep current hvac_mode, shift target by the device's setback offset
     "low"      -> lower setpoint to device min_temp, never send set_hvac_mode(off)
-    Falls back to off when the configured action is not applicable.
+    Falls back to off when the configured action is not applicable; a setback first
+    waits a while for a device that is ``unknown`` after a start.
     Returns True when the device is held at its setback target (#509).
 
     ``use_setpoint_offset`` lets the setback keep a direct device's sensor
@@ -950,6 +959,10 @@ async def async_idle_device(
                 side_hvac,
             )
             await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+            return False
+
+        if resumed is None and targets is not None and _just_turned_unknown(state):
+            _LOGGER.debug("Area '%s': setback of '%s' waits for its first state", area_id, entity_id)
             return False
 
         if side_hvac not in ("heat", "cool") or targets is None:
