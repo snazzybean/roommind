@@ -129,7 +129,14 @@ async def test_room_has_full_model_schedule_blocks_and_entities(hass, mock_confi
 @pytest.mark.asyncio
 async def test_history_48h_has_all_columns_and_is_capped(hass, mock_config_entry):
     rows = [
-        {"timestamp": str(i), "room_temp": "20.0", "mode": "idle", "device_setpoint": "21", "occupancy": "True"}
+        {
+            "timestamp": str(i),
+            "room_temp": "20.0",
+            "mode": "idle",
+            "device_setpoint": "21",
+            "occupancy": "True",
+            "model_occupancy": "1.0",
+        }
         for i in range(1500)
     ]
     history = MagicMock()
@@ -142,6 +149,7 @@ async def test_history_48h_has_all_columns_and_is_capped(hass, mock_config_entry
     assert hist[-1]["timestamp"] == "1499"
     assert hist[0]["device_setpoint"] == "21"
     assert "occupancy" not in hist[0]
+    assert "model_occupancy" not in hist[0]
     assert len(result["recent_history"]["room_a"]) == 240  # v1 field unchanged
 
 
