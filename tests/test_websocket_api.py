@@ -3971,7 +3971,8 @@ async def test_list_rooms_forwards_battery_problems(ws_hass, store, connection):
     await _save_room(ws_hass, connection, {"id": 3, "type": "roommind/rooms/save", "area_id": "bad"})
     issue = {"entity_id": "climate.office_trv", "name": "TRV", "state": "low", "level": 12}
     mock_coordinator = MagicMock()
-    mock_coordinator.rooms = {"office": {"battery": [issue]}}
+    dead = {"entity_id": "climate.office_trv", "name": "TRV"}
+    mock_coordinator.rooms = {"office": {"battery": [issue], "unresponsive_devices": [dead]}}
     mock_coordinator.async_request_refresh = AsyncMock()
     ws_hass.data[DOMAIN]["coordinator"] = mock_coordinator
 
@@ -3980,6 +3981,8 @@ async def test_list_rooms_forwards_battery_problems(ws_hass, store, connection):
     rooms = connection.send_result.call_args[0][1]["rooms"]
     assert rooms["office"]["live"]["battery"] == [issue]
     assert rooms["bad"]["live"]["battery"] == []
+    assert rooms["office"]["live"]["unresponsive_devices"] == [dead]
+    assert rooms["bad"]["live"]["unresponsive_devices"] == []
 
 
 @pytest.mark.asyncio
