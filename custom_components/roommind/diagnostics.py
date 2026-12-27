@@ -29,7 +29,7 @@ _ROOM_ENTITY_KEYS = (
 # Exports end up in public issues: no person entities, no timing of occupancy.
 _ROOM_ENTITY_LIST_KEYS = ("window_sensors", "occupancy_sensors", "covers")
 _PRIVATE_DEVICE_CLASSES = ("occupancy", "presence", "motion")
-HISTORY_48H_FIELDS = [f for f in DETAIL_FIELDS if f != "occupancy"]
+HISTORY_48H_FIELDS = [f for f in DETAIL_FIELDS if f not in ("occupancy", "model_occupancy")]
 
 
 def _build_model_info(estimator: Any) -> dict[str, Any]:
