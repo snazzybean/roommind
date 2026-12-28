@@ -87,7 +87,7 @@
       "fields": {
         "source": {
           "name": "Fonte di riscaldamento",
-          "description": "Automatica ignora temporaneamente una fonte forzata dalla programmazione. AC e termosifoni non ripiegano mai sull'altra fonte."
+          "description": "Auto ignora temporaneamente una fonte forzata dalla programmazione. AC e termosifoni non ripiegano mai sull'altra fonte."
         },
         "duration": {
           "name": "Durata",
@@ -121,7 +121,7 @@
     },
     "heat_source_mode": {
       "options": {
-        "auto": "Automatica",
+        "auto": "Auto",
         "ac": "Solo AC",
         "radiators": "Solo termosifoni"
       }
