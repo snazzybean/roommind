@@ -2021,6 +2021,8 @@ class MPCController:
         q_occupancy: float = 0.0,
         q_rebound: float | None = None,
         previous_heat_sources: str = "none",
+        forced_heat_source: str | None = None,
+        heat_source_origin: str = "default",
         head_offsets: HeadOffsetTracker | RoomHeadOffsets | None = None,
         price_level: str | None = None,
         planning_temp: float | None = None,
@@ -2074,6 +2076,8 @@ class MPCController:
         # Heating system whose run rules apply this cycle (see _resolve_run_system)
         self._run_system = heating_system_type
         self._previous_heat_sources = previous_heat_sources
+        self._forced_heat_source = forced_heat_source
+        self._heat_source_origin = heat_source_origin
         self._mode_on_since = mode_on_since
         self._idle_since = idle_since
         self._shading_factor = shading_factor
@@ -2307,13 +2311,15 @@ class MPCController:
         and falls back to the running sources when it has no answer.
         """
         system = self._heating_system_type
-        if (
-            system
-            and self.room_config.get("heat_source_orchestration", False)
-            and self.has_external_sensor
-            and self.thermostats
-            and self.acs
-            and not ac_heating_excluded(self.room_config, outdoor_heating_max=self.outdoor_heating_max)
+        if system and (
+            self._forced_heat_source is not None
+            or (
+                self.room_config.get("heat_source_orchestration", False)
+                and self.has_external_sensor
+                and self.thermostats
+                and self.acs
+                and not ac_heating_excluded(self.room_config, outdoor_heating_max=self.outdoor_heating_max)
+            )
         ):
             plan = evaluate_heat_sources(
                 room_config=self.room_config,
@@ -2325,12 +2331,17 @@ class MPCController:
                 previous_active_sources=self._previous_heat_sources,
                 hass=self.hass,
                 price_level=self.price_level,
+                forced_source=self._forced_heat_source,
+                source_origin=self._heat_source_origin,
             )
-            sources = (
-                plan.active_sources
-                if plan is not None and plan.active_sources != "none"
-                else self._previous_heat_sources
-            )
+            if self._forced_heat_source is not None:
+                sources = plan.active_sources if plan is not None else "none"
+            else:
+                sources = (
+                    plan.active_sources
+                    if plan is not None and plan.active_sources != "none"
+                    else self._previous_heat_sources
+                )
             if sources == "secondary":
                 system = ""
         self._run_system = system

@@ -20,7 +20,7 @@ export class RsScheduleCreate extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ type: String }) public defaultName = "";
   /** A cover schedule offers cover templates (positions) instead of the heating ones. */
-  @property({ type: String }) public kind: "climate" | "cover" = "climate";
+  @property({ type: String }) public kind: "climate" | "cover" | "heat_source" = "climate";
   /** Without its own border, e.g. inside a dialog. */
   @property({ type: Boolean, reflect: true }) public plain = false;
 
@@ -86,6 +86,7 @@ export class RsScheduleCreate extends LitElement {
   }
 
   private _templates() {
+    if (this.kind === "heat_source") return [];
     return this.kind === "cover" ? COVER_TEMPLATES : TEMPLATES;
   }
 

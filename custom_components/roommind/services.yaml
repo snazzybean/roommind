@@ -42,3 +42,38 @@ set_override:
     until_next_change:
       selector:
         boolean:
+
+set_heat_source_override:
+  target:
+    entity:
+      integration: roommind
+      domain: climate
+  fields:
+    source:
+      required: true
+      selector:
+        select:
+          translation_key: heat_source_mode
+          options:
+            - auto
+            - ac
+            - radiators
+    duration:
+      example: "01:30:00"
+      selector:
+        duration:
+    until:
+      selector:
+        datetime:
+    until_next_change:
+      selector:
+        boolean:
+    permanent:
+      selector:
+        boolean:
+
+clear_heat_source_override:
+  target:
+    entity:
+      integration: roommind
+      domain: climate

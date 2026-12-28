@@ -132,7 +132,7 @@ def _build_entity_states(hass: HomeAssistant, config: dict) -> dict[str, dict[st
     ids: list[str] = [config.get(k, "") for k in _ROOM_ENTITY_KEYS]
     for key in _ROOM_ENTITY_LIST_KEYS:
         ids.extend(config.get(key) or [])
-    for key in ("schedules", "cover_schedules"):
+    for key in ("schedules", "cover_schedules", "heat_source_schedules"):
         ids.extend(s.get("entity_id", "") for s in config.get(key) or [])
     now = time.time()
     result: dict[str, dict[str, Any]] = {}
@@ -329,6 +329,18 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
             if cached is not None:
                 live_diag["cached_temp"] = cached[0]
                 live_diag["cached_temp_age_s"] = round(time.monotonic() - cached[1])
+            for key in (
+                "heat_source_mode",
+                "heat_source_mode_origin",
+                "heat_source_override",
+                "heat_source_override_until",
+                "heat_source_schedule_index",
+                "heat_source_next_change",
+                "heat_source_waiting",
+                "heat_source_reason",
+                "heat_source_configuration_warning",
+            ):
+                live_diag[key] = live.get(key)
 
         # Residual heat state
         if coordinator:
