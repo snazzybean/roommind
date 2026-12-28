@@ -1407,7 +1407,13 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             rs.setdefault("shared_idle_devices", []).append(eid)
         if only_shared:
             rs["commanded_mode"] = decision.mode if served else MODE_IDLE
-        if share.has_sensor and (only_shared or rs["mode"] == MODE_IDLE) and not self._only_feeds(eid, share.room):
+        own_trv = any(e not in share.votes for e in get_trv_eids(share.room.get("devices", [])))
+        if (
+            share.has_sensor
+            and (only_shared or rs["mode"] == MODE_IDLE)
+            and not self._only_feeds(eid, share.room)
+            and not (running == MODE_HEATING and own_trv)
+        ):
             rs["mode"] = running
             power = decision.power_fraction if decision.mode != MODE_IDLE else MIN_POWER_FRACTION
             rs["heating_power"] = round(power * 100) if running != MODE_IDLE else 0
