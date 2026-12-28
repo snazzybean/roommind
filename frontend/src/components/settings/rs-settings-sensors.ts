@@ -6,7 +6,7 @@ import { RsSettingsBase } from "./rs-settings-base";
 import { customElement, property } from "lit/decorators.js";
 import type { HomeAssistant, HassEntity } from "../../types";
 import { localize } from "../../utils/localize";
-import { tempUnit } from "../../utils/temperature";
+import { entityTempToDisplay, tempUnit } from "../../utils/temperature";
 import { formatNumber, formatPercent } from "../../utils/format";
 import "../shared/rs-info-icon";
 import "../shared/rs-field";
@@ -32,18 +32,21 @@ export class RsSettingsSensors extends RsSettingsBase {
     const state = this.hass.states[entityId];
     if (!state || state.state === "unavailable" || state.state === "unknown") return null;
     const val = parseFloat(state.state);
-    return isNaN(val) ? null : Math.round(val * 10) / 10;
+    return isNaN(val) ? null : val;
+  }
+
+  private _getTempValue(entityId: string): number | null {
+    const val = this._getSensorValue(entityId);
+    return val === null ? null : entityTempToDisplay(val, this.hass.states[entityId], this.hass);
   }
 
   render() {
     const l = this.hass.language;
-    const outdoorTemp = this.outdoorTempSensor
-      ? this._getSensorValue(this.outdoorTempSensor)
-      : null;
+    const outdoorTemp = this.outdoorTempSensor ? this._getTempValue(this.outdoorTempSensor) : null;
     const outdoorHumidity = this.outdoorHumiditySensor
       ? this._getSensorValue(this.outdoorHumiditySensor)
       : null;
-    const flowTemp = this.flowTempSensor ? this._getSensorValue(this.flowTempSensor) : null;
+    const flowTemp = this.flowTempSensor ? this._getTempValue(this.flowTempSensor) : null;
 
     return html`
       <div class="settings-section first">

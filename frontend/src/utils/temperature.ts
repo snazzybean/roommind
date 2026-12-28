@@ -1,5 +1,5 @@
 import { formatNumber } from "./format";
-import { HomeAssistant } from "../types";
+import { HassEntity, HomeAssistant } from "../types";
 
 export function usesFahrenheit(hass: HomeAssistant): boolean {
   return hass.config?.unit_system?.temperature === "°F";
@@ -15,6 +15,21 @@ export function toDisplay(celsius: number, hass: HomeAssistant): number {
 
 export function toCelsius(display: number, hass: HomeAssistant): number {
   return usesFahrenheit(hass) ? ((display - 32) * 5) / 9 : display;
+}
+
+/**
+ * A reading of *entity* in Home Assistant's unit. A sensor can report in a unit of its own
+ * (a °F sensor in a °C setup); same rule as the backend (ha_temp_to_celsius). Climate
+ * attributes carry no unit and are already in Home Assistant's.
+ */
+export function entityTempToDisplay(
+  value: number,
+  entity: HassEntity | undefined,
+  hass: HomeAssistant,
+): number {
+  const unit = entity?.attributes?.unit_of_measurement as string | undefined;
+  if (!unit || unit === tempUnit(hass)) return value;
+  return toDisplay(unit === "°F" ? ((value - 32) * 5) / 9 : value, hass);
 }
 
 export function toDisplayDelta(celsiusDelta: number, hass: HomeAssistant): number {
