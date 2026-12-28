@@ -106,8 +106,8 @@ async def test_a_unit_taking_no_setback_short_of_the_target_is_turned_off(clock)
     await _idle(hass)
     clock[0] += C + 1
     assert not await _idle(hass)
-    # the third value is the off path's own min_temp before "off"
-    assert [d["temperature"] for d in _sent(hass)] == [16.0, 17.0, 16.0]
+    # turning the AC off does not park it on min_temp; that temperature is not its idle action
+    assert [d["temperature"] for d in _sent(hass)] == [16.0, 17.0]
     assert _sent(hass, "set_hvac_mode")[-1]["hvac_mode"] == "off"
 
     # comfort 20 still idles at a setback of 18

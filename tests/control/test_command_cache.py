@@ -148,13 +148,13 @@ async def test_cached_command_is_reasserted_once_after_the_ttl():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("state", "expected_frames"), [("unknown", 2), (None, 1)])
+@pytest.mark.parametrize(("state", "expected_frames"), [("unknown", 1), (None, 1)])
 async def test_off_is_sent_once_for_a_device_without_state_however_long_it_idles(state, expected_frames):
     """Idle overnight: `off` is deduplicated for good, as before the cache got a TTL.
 
     A repeated `off` would beep an IR unit every 30 min and switch off a unit that
-    was turned on by its remote.  An unknown state also gets the min_temp setpoint
-    ahead of `off` once, a missing state object does not.
+    was turned on by its remote.  The AC idle action is off, so the min_temp frame
+    is not sent ahead of `off`.
     """
     hass = build_hass()
     hass.states.get = MagicMock(return_value=_state(state) if state else None)

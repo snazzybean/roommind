@@ -358,7 +358,7 @@ class AcDryManager:
             # #36: nothing is sent while control is off, only the dry RoomMind started goes off once
             if in_dry:
                 command_backoff.forget(eid)
-                await async_turn_off_climate(self.hass, eid, area_id=area_id)
+                await async_turn_off_climate(self.hass, eid, area_id=area_id, park_setpoint=False)
             return False
         if (
             restore
@@ -441,7 +441,7 @@ class AcDryManager:
                     area_id=st.area_id,
                 )
             else:
-                await async_turn_off_climate(self.hass, eid, area_id=st.area_id)
+                await async_turn_off_climate(self.hass, eid, area_id=st.area_id, park_setpoint=False)
 
     def remove_room(self, area_id: str) -> None:
         """Forget the room's timers; its running units stay, so async_release_unconfigured hands back the ones no room has."""

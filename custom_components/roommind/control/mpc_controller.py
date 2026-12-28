@@ -27,6 +27,8 @@ from ..const import (
     BOOST_CAP_FALLBACK_STEP,
     CLIMATE_MODE_COOL_ONLY,
     CLIMATE_MODE_HEAT_ONLY,
+    CLOUD_AC_COMMAND_HOLD_SECONDS,
+    CLOUD_AC_PLATFORMS,
     COMMAND_CACHE_REASSERT_SECONDS,
     COMPRESSOR_HOLD_RETARGET_TOLERANCE,
     CONTROL_MODE_BANGBANG,
@@ -66,6 +68,7 @@ from ..managers.setback_limit_tracker import WAIT as SETBACK_WAIT
 from ..managers.setback_limit_tracker import SetbackLimits
 from ..utils.device_utils import (
     DEFAULT_IDLE_SETBACK_OFFSET,
+    DEVICE_TYPE_AC,
     DEVICE_TYPE_TRV,
     IDLE_ACTION_FAN_ONLY,
     IDLE_ACTION_LOW,
@@ -306,6 +309,87 @@ def _should_use_cache(state: Any) -> bool:
     return state.state in ("unavailable", "unknown")
 
 
+def _climate_platform(hass: HomeAssistant, entity_id: str) -> str | None:
+    """Integration that owns *entity_id*, or None when the registry has no entry."""
+    from homeassistant.helpers import entity_registry as er
+
+    try:
+        entry = er.async_get(hass).async_get(entity_id)
+    except (KeyError, AttributeError, TypeError):
+        return None
+    platform = getattr(entry, "platform", None)
+    return platform if isinstance(platform, str) else None
+
+
+def _is_cloud_ac(hass: HomeAssistant, entity_id: str) -> bool:
+    """Cloud AC whose every command beeps and whose status arrives late (LG ThinQ)."""
+    return _climate_platform(hass, entity_id) in CLOUD_AC_PLATFORMS
+
+
+def _temps_match(current: Any, desired: Any) -> bool:
+    try:
+        return round(float(current), 1) == round(float(desired), 1)
+    except (TypeError, ValueError):
+        return False
+
+
+def _cloud_command_matches(state: Any, service: str, data: dict) -> bool:
+    """True when the cloud AC already reports the command that was sent."""
+    if state is None or state.state in ("unavailable", "unknown"):
+        return False
+    if service == "set_hvac_mode":
+        return bool(state.state == data.get("hvac_mode"))
+    if service == "set_fan_mode":
+        return bool(state.attributes.get("fan_mode") == data.get("fan_mode"))
+    if service != "set_temperature":
+        return False
+    desired_mode = data.get("hvac_mode")
+    if desired_mode and state.state != desired_mode:
+        return False
+    if "target_temp_low" in data:
+        return _temps_match(state.attributes.get("target_temp_low"), data.get("target_temp_low")) and _temps_match(
+            state.attributes.get("target_temp_high"), data.get("target_temp_high")
+        )
+    return _temps_match(state.attributes.get("temperature"), data.get("temperature"))
+
+
+def _same_cloud_command(cached: dict[str, Any], service: str, data: dict) -> bool:
+    """True when *cached* is the same cloud command as *data*."""
+    if service == "set_hvac_mode":
+        return cached.get("hvac_mode") == data.get("hvac_mode")
+    if service == "set_fan_mode":
+        return cached.get("fan_mode") == data.get("fan_mode")
+    if service != "set_temperature":
+        return False
+    if data.get("hvac_mode") and cached.get("hvac_mode") not in (None, data.get("hvac_mode")):
+        return False
+    if "target_temp_low" in data:
+        return _temps_match(cached.get("target_temp_low"), data.get("target_temp_low")) and _temps_match(
+            cached.get("target_temp_high"), data.get("target_temp_high")
+        )
+    return _temps_match(cached.get("temperature"), data.get("temperature"))
+
+
+def _cloud_command_settling(hass: HomeAssistant, entity_id: str, service: str, data: dict) -> bool:
+    """True when this same command was sent and the cloud has not shown the new status yet.
+
+    LG ThinQ keeps reporting the previous mode or setpoint for a while after a
+    successful call. Treating that lag as "the device ignored us" sends the
+    command again, and the unit beeps on every call.
+    """
+    if not _is_cloud_ac(hass, entity_id):
+        return False
+    sent = _sent_at.get((entity_id, service))
+    if sent is None or _now() - sent >= CLOUD_AC_COMMAND_HOLD_SECONDS:
+        return False
+    cached = _cached_command(entity_id, service)
+    if cached is None:
+        cached = _last_by_service.get((entity_id, service))
+    if cached is None or not _same_cloud_command(cached, service, data):
+        return False
+    return not _cloud_command_matches(hass.states.get(entity_id), service, data)
+
+
 def match_fan_mode(state: Any, desired: str) -> str | None:
     """The device's own name for fan mode *desired*, or None if it has none.
 
@@ -520,6 +604,8 @@ async def _send_idle_setpoint(
     data = {"entity_id": entity_id, "temperature": setpoint}
     if _backed_off("set_temperature", data):
         return
+    if _cloud_command_settling(hass, entity_id, "set_temperature", data):
+        return
     try:
         await _send(hass, "set_temperature", data)
         _remember_command(entity_id, "set_temperature", {"temperature": setpoint})
@@ -536,6 +622,8 @@ async def _send_idle_setpoint(
 async def _send_off(hass: HomeAssistant, entity_id: str, *, area_id: str) -> bool:
     data = {"entity_id": entity_id, "hvac_mode": "off"}
     if _backed_off("set_hvac_mode", data):
+        return False
+    if _cloud_command_settling(hass, entity_id, "set_hvac_mode", data):
         return False
     try:
         await _send(hass, "set_hvac_mode", data)
@@ -640,6 +728,7 @@ async def async_turn_off_climate(
     *,
     area_id: str = "unknown",
     fallback_setpoint: float | None = None,
+    park_setpoint: bool = True,
 ) -> None:
     """Turn off a climate entity, falling back to min_temp for heat-only devices.
 
@@ -684,6 +773,9 @@ async def async_turn_off_climate(
             cached = _last_commands.get(entity_id)
             if cached and cached.get("service") == "set_hvac_mode" and cached.get("hvac_mode") == "off":
                 return
+        # Cloud status still shows the previous mode after RoomMind switched the unit off
+        if _cloud_command_settling(hass, entity_id, "set_hvac_mode", {"entity_id": entity_id, "hvac_mode": "off"}):
+            return
         # Defense-in-depth: lower setpoint to min_temp BEFORE sending "off".
         # Some devices (e.g. Wavin AHC9000) claim "off" support but only
         # process temperature changes when in "heat" mode.  Sending the setpoint
@@ -692,10 +784,12 @@ async def async_turn_off_climate(
         # the cooling side: min_temp there is the hardest cooling demand, so the
         # unit would ramp up for the seconds before "off" arrives (#388). "heat_cool" and
         # "auto" count when the device can cool; a TRV in them (own schedule) keeps the frame.
+        # An AC whose idle action is "off" skips the frame too: its idle temperature is the
+        # setback action, and "off" means the unit stops without a second setpoint.
         on_cooling_side = state is not None and (
             state.state in _COOLING_SIDE_STATES or (state.state in _COOLING_CAPABLE_STATES and "cool" in hvac_modes)
         )
-        if state and effective_setpoint is not None and not on_cooling_side:
+        if state and effective_setpoint is not None and not on_cooling_side and park_setpoint:
             await _send_idle_setpoint(hass, entity_id, state, effective_setpoint, area_id=area_id)
 
         if await _send_off(hass, entity_id, area_id=area_id):
@@ -868,6 +962,9 @@ async def async_idle_device(
     idle_action, idle_fan_mode = get_idle_action(devices, entity_id)
     if force_off and idle_action != IDLE_ACTION_LOW:
         idle_action = IDLE_ACTION_OFF
+    device = get_device_by_eid(devices, entity_id)
+    # AC idle temperature is the setback action. "Turn off" stops the unit without min_temp.
+    park_setpoint = device is None or device.get("type") != DEVICE_TYPE_AC
 
     # Fallback low setpoint (in HA display units) for devices where min_temp
     # is not effective (e.g. Wavin Sentio with min_temp=0 or high min_temp).
@@ -885,7 +982,9 @@ async def async_idle_device(
             return False
         if state.state == "cool":
             # min_temp is the hardest cooling demand here, and no battery valve cools
-            await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+            await async_turn_off_climate(
+                hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp, park_setpoint=park_setpoint
+            )
             return False
         effective_setpoint = _resolve_idle_setpoint(
             state,
@@ -923,7 +1022,9 @@ async def async_idle_device(
                 entity_id,
                 side_hvac,
             )
-            await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+            await async_turn_off_climate(
+                hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp, park_setpoint=park_setpoint
+            )
             return False
 
         if side_hvac not in ("heat", "cool") or targets is None:
@@ -934,7 +1035,9 @@ async def async_idle_device(
                 current_hvac,
                 targets,
             )
-            await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+            await async_turn_off_climate(
+                hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp, park_setpoint=park_setpoint
+            )
             return False
 
         # Direct devices keep their sensor offset (#369), but only where the active
@@ -950,7 +1053,9 @@ async def async_idle_device(
             device_target = targets.cool + sensor_offset + head_offset
             setback_temp = device_target + offset
         else:
-            await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+            await async_turn_off_climate(
+                hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp, park_setpoint=park_setpoint
+            )
             return False
 
         # Convert to HA units FIRST, then clamp to device min/max
@@ -1014,7 +1119,9 @@ async def async_idle_device(
                     entity_id,
                     side,
                 )
-                await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+                await async_turn_off_climate(
+                    hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp, park_setpoint=park_setpoint
+                )
                 return False
             if resumed is not None:
                 await resumed.send()
@@ -1028,7 +1135,9 @@ async def async_idle_device(
             learned = setback_limits.limit(entity_id, side) if window_open and not is_trv else None
             if learned is not None:
                 if learned > last_allowed + 1e-6 if side == "heat" else learned < last_allowed - 1e-6:
-                    await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+                    await async_turn_off_climate(
+                        hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp, park_setpoint=park_setpoint
+                    )
                     return False
                 ha_t = max(ha_t, learned) if side == "heat" else min(ha_t, learned)
             if resumed is not None:
@@ -1075,7 +1184,9 @@ async def async_idle_device(
                         entity_id,
                         current_temp_attr,
                     )
-                    await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+                    await async_turn_off_climate(
+                        hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp, park_setpoint=park_setpoint
+                    )
                     return False
                 if _now() - last_at < SETBACK_PROBE_RESEND_SECONDS:
                     # Sent already; a device that rounds or reports late shows another value for a while
@@ -1171,7 +1282,9 @@ async def async_idle_device(
 
     # --- OFF branch ---  (fan_only too while the compressor group heats, #533)
     if idle_action != IDLE_ACTION_FAN_ONLY or "fan_only" in release_setback:
-        await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+        await async_turn_off_climate(
+            hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp, park_setpoint=park_setpoint
+        )
         return False
 
     state = hass.states.get(entity_id)
@@ -1183,7 +1296,9 @@ async def async_idle_device(
             area_id,
             entity_id,
         )
-        await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+        await async_turn_off_climate(
+            hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp, park_setpoint=park_setpoint
+        )
         return False
 
     # A fan mode the device does not have is left alone, like an empty idle_fan_mode:
@@ -1220,6 +1335,8 @@ async def async_idle_device(
     fan_only = {"entity_id": entity_id, "hvac_mode": "fan_only"}
     if _backed_off("set_hvac_mode", fan_only):
         return False
+    if _cloud_command_settling(hass, entity_id, "set_hvac_mode", fan_only):
+        return False
     try:
         await _send(hass, "set_hvac_mode", fan_only)
         _remember_command(entity_id, "set_hvac_mode", {"hvac_mode": "fan_only"})
@@ -1235,7 +1352,11 @@ async def async_idle_device(
         )
         return False
 
-    if fan_mode is not None and not _backed_off("set_fan_mode", speed):
+    if (
+        fan_mode is not None
+        and not _backed_off("set_fan_mode", speed)
+        and not _cloud_command_settling(hass, entity_id, "set_fan_mode", speed)
+    ):
         try:
             await _send(hass, "set_fan_mode", speed)
             _note_applied(entity_id, "set_fan_mode", {"fan_mode": fan_mode})
@@ -4328,6 +4449,28 @@ class MPCController:
                 self._area_id,
                 eid,
                 PROPORTIONAL_SETPOINT_DWELL_SECONDS,
+            )
+            return _CALL_SKIPPED
+
+        # A setpoint sent while the mode command is still unreported turns a cloud AC on again
+        if (
+            not skip
+            and eid
+            and service == "set_temperature"
+            and data.get("hvac_mode")
+            and _cloud_command_settling(
+                self.hass, eid, "set_hvac_mode", {"entity_id": eid, "hvac_mode": data["hvac_mode"]}
+            )
+        ):
+            return _CALL_SKIPPED
+
+        # Cloud AC: the previous status is still showing, so the same command is not a retry yet
+        if not skip and eid and _cloud_command_settling(self.hass, eid, service, data):
+            _LOGGER.debug(
+                "Area '%s': '%s' still shows the status from before %s, waiting for the cloud",
+                self._area_id,
+                eid,
+                service,
             )
             return _CALL_SKIPPED
 
