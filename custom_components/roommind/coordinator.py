@@ -742,6 +742,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                             "co2": rs.get("co2"),
                             **self._model_inputs.get(area_id, {}),
                             "flow_temp": flow_temp if self._shows_flow_temp(room_config) else None,
+                            "active_heat_sources": rs.get("active_heat_sources") or "",
                         },
                     )
                 except Exception:  # noqa: BLE001

@@ -1,7 +1,7 @@
 /**
  * Pure functions to build ECharts series and options for analytics charts.
  */
-import type { AnalyticsDataPoint } from "../types";
+import type { AnalyticsDataPoint, PredictionContrib } from "../types";
 import { localize, type TranslationKey } from "./localize";
 import { tempUnit, toDisplay, toDisplayDelta } from "./temperature";
 import { formatNumber, formatPercent } from "./format";
@@ -13,6 +13,49 @@ import { REASON_LABELS, TARGET_REASON_GROUPS, targetReasons } from "./target-rea
 import { MAX_SAMPLE_GAP_MS } from "./analytics-spans";
 
 const FORECAST_MS = 3 * 3600_000;
+const CONTRIB_THRESHOLD = 0.005;
+
+function formatContribRate(value: number, hass: HomeAssistant): string {
+  const shown = toDisplayDelta(value, hass);
+  const sign = shown >= 0 ? "+" : "";
+  return `${sign}${shown.toFixed(2)}\u00A0${tempUnit(hass)}/h`;
+}
+
+const HEAT_SOURCE_LABELS: Record<string, TranslationKey> = {
+  primary: "hero.heat_source_primary",
+  secondary: "hero.heat_source_secondary",
+  both: "hero.heat_source_both",
+};
+
+/** History and forecast tooltip: which source heated, when the room orchestrates more than one. */
+export function heatingPeriodLabel(point: AnalyticsDataPoint, language: string): string {
+  const key = point.active_heat_sources ? HEAT_SOURCE_LABELS[point.active_heat_sources] : undefined;
+  return localize(key ?? "analytics.heating_period", language);
+}
+
+/** Forecast tooltip: outdoor / HVAC / solar / occupancy / residual rates. */
+export function formatPredictionContribTooltip(
+  contrib: PredictionContrib,
+  language: string,
+  hass: HomeAssistant,
+): string {
+  const l = language;
+  const lines: string[] = [];
+  const push = (label: string, value: number | undefined) => {
+    if (value == null || Math.abs(value) < CONTRIB_THRESHOLD) return;
+    lines.push(`${label}: ${formatContribRate(value, hass)}`);
+  };
+  push(localize("analytics.envelope", l), contrib.envelope);
+  push(localize("analytics.heating_period", l), contrib.hvac_heat);
+  push(localize("analytics.heating_ac", l), contrib.hvac_heat_ac);
+  push(localize("analytics.cooling_period", l), contrib.hvac_cool);
+  push(localize("analytics.solar_gain", l), contrib.solar);
+  push(localize("analytics.occupancy_gain", l), contrib.occupancy);
+  push(localize("analytics.residual_heat", l), contrib.residual);
+  if (lines.length === 0) return "";
+  return `<div style="border-top:1px solid rgba(128,128,128,0.3);margin-top:4px;padding-top:4px;opacity:0.75">${lines.join("<br/>")}</div>`;
+}
+
 const HUMIDITY_COLOR = "rgb(233, 30, 99)";
 const CHART_HEIGHT = 300;
 const MAIN_PLOT_HEIGHT = 252;
@@ -518,8 +561,10 @@ export function buildChartSeries(
     });
   }
 
+  // Past + forecast so predicted heating/cooling shows on the strip too
+  const eventPoints = [...points, ...(forecast ?? [])];
   const band = (on: (p: AnalyticsDataPoint) => boolean) =>
-    stretch(points, (p) => (on(p) ? 999 : null));
+    stretch(eventPoints, (p) => (on(p) ? 999 : null));
   const heatingBandData = band((p) => p.mode === "heating");
   const coolingBandData = band((p) => p.mode === "cooling");
   const windowBandData = band((p) => p.window_open);
@@ -891,10 +936,11 @@ export function buildChartOptions(
           // The device setpoint has its own row (legend entry "device setpoint")
           if (closest.mode === "heating") {
             const hp = closest.heating_power;
+            const heatLabel = heatingPeriodLabel(closest, l);
             if (hp != null && hp > 0 && hp < 100) {
-              parts.push(`${localize("analytics.heating_period", l)} ${formatPercent(hp, hass)}`);
+              parts.push(`${heatLabel} ${formatPercent(hp, hass)}`);
             } else {
-              parts.push(localize("analytics.heating_period", l));
+              parts.push(heatLabel);
             }
           } else if (closest.mode === "cooling") {
             parts.push(localize("analytics.cooling_period", l));
@@ -906,6 +952,9 @@ export function buildChartOptions(
           if (closest.blind_position != null) {
             // Home Assistant's position (100 = open), as on the room page
             markup += `<div style="opacity:0.75">${localize("analytics.blind_position", l)} ${formatPercent(closest.blind_position, hass)}</div>`;
+          }
+          if (closest.pred_contrib) {
+            markup += formatPredictionContribTooltip(closest.pred_contrib, l, hass);
           }
         }
         // HA 2026.6's ha-chart-base pipes the tooltip formatter result through

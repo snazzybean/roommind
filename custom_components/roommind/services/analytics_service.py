@@ -144,6 +144,7 @@ def _csv_to_points(rows: list[dict]) -> list[dict]:
                 "co2": _safe_float(row.get("co2", "")),
                 **{f: _safe_float(row.get(f, "")) for f in MODEL_INPUT_FIELDS},
                 "flow_temp": _safe_float(row.get("flow_temp", "")),
+                "active_heat_sources": row.get("active_heat_sources") or None,
             }
         )
     return result
@@ -469,6 +470,7 @@ async def build_analytics_data(
     )
 
     pred_temps: list[float | None] = list()
+    step_meta: list[dict] = []
     prediction_enabled = settings.get("prediction_enabled", True)
     if prediction_enabled and target_forecast and coordinator:
         mgr = coordinator._model_manager
@@ -572,6 +574,12 @@ async def build_analytics_data(
                             coordinator.outdoor_temp_effective is not None
                             or bool(coordinator._weather_manager._outdoor_forecast)
                         ),
+                        hass=hass,
+                        previous_active_sources=coordinator._heat_source_states.get(area_id),
+                        price_level=coordinator._price_level_for(room_config)
+                        if room_config.get("heat_source_price_aware")
+                        else None,
+                        step_meta=step_meta,
                     ),
                 )
 
@@ -580,6 +588,8 @@ async def build_analytics_data(
     grid = 300  # 5 minutes
     for i, tf in enumerate(target_forecast):
         snapped = round(tf["ts"] / grid) * grid
+        meta = step_meta[i] if i < len(step_meta) else {}
+        sim_mode = meta.get("mode") or "forecast"
         forecast.append(
             {
                 "ts": snapped,
@@ -588,10 +598,14 @@ async def build_analytics_data(
                 "target_temp": tf["target_temp"],
                 "heat_target": tf["heat_target"],
                 "cool_target": tf["cool_target"],
-                "mode": "forecast",
+                # Predicted HVAC mode (heating/cooling/idle); "forecast" when simulation skipped
+                "mode": sim_mode if pred_temps else "forecast",
                 "predicted_temp": pred_temps[i] if i < len(pred_temps) else None,
                 "window_open": False,
                 "device_setpoint": None,
+                "active_heat_sources": meta.get("active_heat_sources"),
+                "heating_power": meta.get("heating_power"),
+                "pred_contrib": meta.get("pred_contrib"),
             }
         )
 

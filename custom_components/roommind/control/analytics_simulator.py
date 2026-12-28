@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from functools import partial
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from ..const import (
     APPROACH_RATE_MIN,
@@ -19,6 +19,7 @@ from ..const import (
     MODE_IDLE,
     is_override_active,
 )
+from ..managers.heat_source_orchestrator import evaluate_heat_sources
 from ..utils.device_utils import get_ac_eids, get_trv_eids
 from .mpc_controller import (
     HARD_OVERSHOOT_CEILING,
@@ -56,6 +57,149 @@ from .thermal_model import RCModel, ThermalEKF
 
 if TYPE_CHECKING:
     from ..managers.solar_sensor_manager import RoomSolar
+
+
+def _sim_heat_sources(
+    room_config: dict,
+    mode: str,
+    power_fraction: float,
+    T: float,
+    target: float | None,
+    T_out: float | None,
+    previous: str,
+    hass: Any | None,
+    price_level: str | None,
+) -> str | None:
+    """Which source the orchestrator would pick this step; None when not orchestrated."""
+    if hass is None or not room_config.get("heat_source_orchestration"):
+        return None
+    if mode != MODE_HEATING:
+        return None
+    plan = evaluate_heat_sources(
+        room_config=room_config,
+        mode=mode,
+        power_fraction=power_fraction,
+        current_temp=T,
+        target_temp=target,
+        outdoor_temp=T_out,
+        previous_active_sources=previous or "none",
+        hass=hass,
+        price_level=price_level,
+    )
+    return plan.active_sources if plan else None
+
+
+def _append_step(
+    step_meta: list[dict] | None,
+    temp: float,
+    mode: str,
+    sources: str | None,
+    contrib: dict[str, float] | None = None,
+    heating_power: float | None = None,
+) -> None:
+    if step_meta is not None:
+        step_meta.append(
+            {
+                "temp": temp,
+                "mode": mode,
+                "active_heat_sources": sources,
+                "pred_contrib": contrib,
+                "heating_power": heating_power,
+            }
+        )
+
+
+def _rate_per_hour(t0: float, t1: float, dt_minutes: float) -> float:
+    """Temperature change rate in °C/h over a step."""
+    if dt_minutes <= 0:
+        return 0.0
+    return (t1 - t0) * (60.0 / dt_minutes)
+
+
+def compute_step_contributions(
+    model: RCModel,
+    *,
+    t_room: float,
+    t_outdoor: float,
+    q_active: float,
+    dt_minutes: float,
+    q_solar: float = 0.0,
+    q_residual: float = 0.0,
+    q_occupancy: float = 0.0,
+    window_k: float | None = None,
+) -> dict[str, float]:
+    """Decompose one prediction step into °C/h factor contributions for the tooltip.
+
+    Incremental ``RCModel.predict`` / ``predict_window_open`` probes so outdoor
+    exchange, solar, occupancy, residual heat and HVAC sum to the step rate.
+    """
+    if window_k is not None:
+        t_env = model.predict_window_open(t_room, t_outdoor, window_k, dt_minutes)
+        return {"envelope": round(_rate_per_hour(t_room, t_env, dt_minutes), 3)}
+
+    t_env = model.predict(t_room, t_outdoor, 0.0, dt_minutes)
+    envelope = _rate_per_hour(t_room, t_env, dt_minutes)
+
+    t_solar = model.predict(t_room, t_outdoor, 0.0, dt_minutes, q_solar=q_solar)
+    solar = _rate_per_hour(t_env, t_solar, dt_minutes)
+
+    t_occ = model.predict(t_room, t_outdoor, 0.0, dt_minutes, q_solar=q_solar, q_occupancy=q_occupancy)
+    occupancy = _rate_per_hour(t_solar, t_occ, dt_minutes)
+
+    q_res = q_residual if q_active == 0.0 and q_residual > 0 else 0.0
+    t_res = model.predict(
+        t_room,
+        t_outdoor,
+        0.0,
+        dt_minutes,
+        q_solar=q_solar,
+        q_occupancy=q_occupancy,
+        q_residual=q_res,
+    )
+    residual = _rate_per_hour(t_occ, t_res, dt_minutes) if q_res > 0 else 0.0
+    t_before_hvac = t_res if q_res > 0 else t_occ
+
+    t_final = model.predict(
+        t_room,
+        t_outdoor,
+        q_active,
+        dt_minutes,
+        q_solar=q_solar,
+        q_occupancy=q_occupancy,
+        q_residual=q_res if q_active == 0.0 else 0.0,
+    )
+    hvac = _rate_per_hour(t_before_hvac, t_final, dt_minutes)
+
+    out: dict[str, float] = {"envelope": round(envelope, 3)}
+    if q_active > 0:
+        out["hvac_heat"] = round(hvac, 3)
+    elif q_active < 0:
+        out["hvac_cool"] = round(hvac, 3)
+    if abs(solar) >= 1e-4:
+        out["solar"] = round(solar, 3)
+    if abs(occupancy) >= 1e-4:
+        out["occupancy"] = round(occupancy, 3)
+    if abs(residual) >= 1e-4:
+        out["residual"] = round(residual, 3)
+    return out
+
+
+def _relabel_heating_contrib(contrib: dict[str, float], sources: str | None) -> dict[str, float]:
+    """Split ``hvac_heat`` into radiators vs AC for the forecast tooltip."""
+    hvac = contrib.get("hvac_heat")
+    if hvac is None or not sources or sources in ("none", "primary"):
+        return contrib
+    out = dict(contrib)
+    del out["hvac_heat"]
+    if sources == "secondary":
+        out["hvac_heat_ac"] = hvac
+    elif sources == "both":
+        # Equal split for the tooltip when both run (exact PF share is not on the plan here)
+        out["hvac_heat"] = round(hvac * 0.5, 3)
+        out["hvac_heat_ac"] = round(hvac * 0.5, 3)
+    else:
+        out["hvac_heat"] = hvac
+    return out
 
 
 def build_forecast_outdoor_series(
@@ -190,6 +334,10 @@ def simulate_prediction(
     q_rebound: float | None = None,
     run_system: str | None = None,
     outdoor_known: bool = True,
+    hass: Any | None = None,
+    previous_active_sources: str | None = None,
+    price_level: str | None = None,
+    step_meta: list[dict] | None = None,
 ) -> list[float]:
     """Simulate temperature prediction for the analytics chart.
 
@@ -201,7 +349,9 @@ def simulate_prediction(
     # Run rules follow the system actually heating (AC alone in a UFH room, as in the controller)
     rules = heating_system_type if run_system is None else run_system
     if window_open:
-        return _simulate_window_open(model, estimator, target_forecast, outdoor_series, current_temp)
+        return _simulate_window_open(
+            model, estimator, target_forecast, outdoor_series, current_temp, step_meta=step_meta
+        )
 
     if mpc_active:
         return _simulate_mpc(
@@ -225,6 +375,10 @@ def simulate_prediction(
             q_rebound=q_rebound,
             run_system=rules,
             outdoor_known=outdoor_known,
+            hass=hass,
+            previous_active_sources=previous_active_sources,
+            price_level=price_level,
+            step_meta=step_meta,
         )
 
     return _simulate_bangbang(
@@ -249,6 +403,10 @@ def simulate_prediction(
         run_system=rules,
         capped=is_mpc_enabled(settings) and not is_slow_heat(get_min_run_blocks(rules, PLAN_DT_MINUTES)),
         compressor_groups=settings.get("compressor_groups", []),
+        hass=hass,
+        previous_active_sources=previous_active_sources,
+        price_level=price_level,
+        step_meta=step_meta,
     )
 
 
@@ -269,15 +427,28 @@ def _simulate_window_open(
     target_forecast: list[dict],
     outdoor_series: list[float],
     current_temp: float,
+    *,
+    step_meta: list[dict] | None = None,
 ) -> list[float]:
     """Simulate with window open — HVAC paused, pure heat exchange."""
     k_win = estimator.k_window
     T = current_temp
     pred_temps: list[float] = []
     for i, _tf in enumerate(target_forecast):
+        contrib = None
+        if step_meta is not None:
+            contrib = compute_step_contributions(
+                model,
+                t_room=T,
+                t_outdoor=outdoor_series[i],
+                q_active=0.0,
+                dt_minutes=5.0,
+                window_k=k_win,
+            )
         T = model.predict_window_open(T, outdoor_series[i], k_win, 5.0)
         T = max(5.0, min(40.0, T))
         pred_temps.append(round(T, 2))
+        _append_step(step_meta, round(T, 2), MODE_IDLE, None, contrib)
     return pred_temps
 
 
@@ -372,6 +543,10 @@ def _simulate_mpc(
     q_rebound: float | None = None,
     run_system: str | None = None,
     outdoor_known: bool = True,
+    hass: Any | None = None,
+    previous_active_sources: str | None = None,
+    price_level: str | None = None,
+    step_meta: list[dict] | None = None,
 ) -> list[float]:
     """Rolling-horizon MPC simulation matching the real controller.
 
@@ -433,6 +608,7 @@ def _simulate_mpc(
     # Seed with real residual state
     current_q_residual = q_residual
     charge = q_rebound
+    sources_prev = previous_active_sources or "none"
     pred_temps: list[float] = []
 
     for i in range(len(target_forecast)):
@@ -562,13 +738,33 @@ def _simulate_mpc(
             Q = -(pf * model.Q_cool)
         else:
             Q = 0.0
+        q_res_step = current_q_residual if Q == 0.0 else 0.0
+        heat_target = h_tgt if h_tgt is not None else tgt
+        sources = _sim_heat_sources(room_config, action, pf, T, heat_target, T_out, sources_prev, hass, price_level)
+        if sources:
+            sources_prev = sources
+        contrib = None
+        if step_meta is not None:
+            contrib = _relabel_heating_contrib(
+                compute_step_contributions(
+                    model,
+                    t_room=T,
+                    t_outdoor=T_out,
+                    q_active=Q,
+                    dt_minutes=PLAN_DT_MINUTES,
+                    q_solar=qs,
+                    q_residual=q_res_step,
+                    q_occupancy=q_occupancy,
+                ),
+                sources,
+            )
         T_new = model.predict(
             T,
             T_out,
             Q,
             PLAN_DT_MINUTES,
             q_solar=qs,
-            q_residual=current_q_residual if Q == 0.0 else 0.0,
+            q_residual=q_res_step,
             q_occupancy=q_occupancy,
             q_rebound=None if charge is None or Q != 0.0 else mean_rebound(charge, 0.0, PLAN_DT_MINUTES),
         )
@@ -603,6 +799,14 @@ def _simulate_mpc(
         prev_action = action
 
         pred_temps.append(round(T, 2))
+        _append_step(
+            step_meta,
+            round(T, 2),
+            action,
+            sources,
+            contrib,
+            heating_power=round(pf * 100) if action == MODE_HEATING else 0,
+        )
 
     return pred_temps
 
@@ -638,6 +842,10 @@ def _simulate_bangbang(
     run_system: str | None = None,
     capped: bool = True,
     compressor_groups: list[dict] | None = None,
+    hass: Any | None = None,
+    previous_active_sources: str | None = None,
+    price_level: str | None = None,
+    step_meta: list[dict] | None = None,
 ) -> list[float]:
     """Bang-bang fallback simulation with mode stickiness + idle rate cap.
 
@@ -664,6 +872,7 @@ def _simulate_bangbang(
     sim_was_heating = False
     current_q_residual = q_residual
     charge = q_rebound
+    sources_prev = previous_active_sources or "none"
     pred_temps: list[float] = []
 
     for i, tf in enumerate(target_forecast):
@@ -704,13 +913,43 @@ def _simulate_bangbang(
             Q = 0.0
 
         qs = solar_series[i] if solar_series and i < len(solar_series) else 0.0
+        q_res_step = current_q_residual if Q == 0.0 else 0.0
+        heat_target = h_tgt if h_tgt is not None else tgt
+        sources = _sim_heat_sources(
+            room_config,
+            sim_mode,
+            1.0 if sim_mode == MODE_HEATING else 0.0,
+            T,
+            heat_target,
+            outdoor_series[i],
+            sources_prev,
+            hass,
+            price_level,
+        )
+        if sources:
+            sources_prev = sources
+        contrib = None
+        if step_meta is not None:
+            contrib = _relabel_heating_contrib(
+                compute_step_contributions(
+                    model,
+                    t_room=T,
+                    t_outdoor=outdoor_series[i],
+                    q_active=Q,
+                    dt_minutes=5.0,
+                    q_solar=qs,
+                    q_residual=q_res_step,
+                    q_occupancy=q_occupancy,
+                ),
+                sources,
+            )
         T_new = model.predict(
             T,
             outdoor_series[i],
             Q,
             5.0,
             q_solar=qs,
-            q_residual=current_q_residual if Q == 0.0 else 0.0,
+            q_residual=q_res_step,
             q_occupancy=q_occupancy,
             q_rebound=None if charge is None or Q != 0.0 else mean_rebound(charge, 0.0, 5.0),
         )
@@ -746,5 +985,13 @@ def _simulate_bangbang(
                 )
 
         pred_temps.append(round(T, 2))
+        _append_step(
+            step_meta,
+            round(T, 2),
+            sim_mode,
+            sources,
+            contrib,
+            heating_power=100 if sim_mode == MODE_HEATING else 0,
+        )
 
     return pred_temps
