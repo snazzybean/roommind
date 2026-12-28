@@ -4,10 +4,12 @@ import fr from "../locales/fr.json";
 import it from "../locales/it.json";
 import es from "../locales/es.json";
 import pl from "../locales/pl.json";
+import cs from "../locales/cs.json";
+import sk from "../locales/sk.json";
 
 export type TranslationKey = keyof typeof en;
 
-const translations: Record<string, Record<string, string>> = { en, de, fr, it, es, pl };
+const translations: Record<string, Record<string, string>> = { en, de, fr, it, es, pl, cs, sk };
 
 /**
  * HA profile language once the frontend is connected, else the browser language. For

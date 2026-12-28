@@ -7,8 +7,10 @@ per-device home/away filtering and persistent-notification fallback.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
+from pathlib import Path
 
 from homeassistant.components.persistent_notification import (
     async_create,
@@ -16,12 +18,91 @@ from homeassistant.components.persistent_notification import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.translation import async_get_translations
+
+from ..const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
 NOTIF_PREFIX = "roommind_mold_"
 # Per target; a phone push that hangs must not hold back the others or the fallback
 NOTIFY_TIMEOUT_S = 15
+_TRANSLATIONS_DIR = Path(__file__).resolve().parents[1] / "translations"
+_NOTIFICATION_ERRORS = (KeyError, ValueError, IndexError, TypeError)
+
+
+def _language(hass: HomeAssistant) -> str:
+    """System language without a region, English when the config has none."""
+    raw = getattr(getattr(hass, "config", None), "language", None)
+    if isinstance(raw, str) and raw:
+        return raw.split("-", 1)[0]
+    return "en"
+
+
+def _common_from_file(language: str) -> dict[str, str]:
+    """Notification strings from the integration catalog, empty when the file has none."""
+    path = _TRANSLATIONS_DIR / f"{language}.json"
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    common = data.get("common", {})
+    if not isinstance(common, dict):
+        return {}
+    return {key: value for key, value in common.items() if isinstance(value, str)}
+
+
+async def _common_strings(hass: HomeAssistant, language: str) -> dict[str, str]:
+    """HA translations for *language*, or the catalog file when HA has none."""
+    prefix = f"component.{DOMAIN}.common."
+    try:
+        loaded = await async_get_translations(hass, language, "common", [DOMAIN])
+    except Exception:  # noqa: BLE001
+        loaded = {}
+    flat = {
+        key[len(prefix) :]: value
+        for key, value in loaded.items()
+        if isinstance(key, str) and key.startswith(prefix) and isinstance(value, str)
+    }
+    return flat or _common_from_file(language)
+
+
+def _format_notification(
+    common: dict[str, str], notification: str, *, critical: bool, values: dict[str, str | float | None]
+) -> tuple[str, str]:
+    """Title and message from one catalog. Raises when a key or format is unusable."""
+    missing = common["notification_not_configured"]
+    params = {key: missing if value is None else value for key, value in values.items()}
+    title_key = f"notification_{notification}_critical_title" if critical else f"notification_{notification}_title"
+    title = common[title_key]
+    message = common[f"notification_{notification}_message"].format(**params)
+    if not isinstance(title, str) or not isinstance(message, str):
+        raise TypeError(notification)
+    return title, message
+
+
+async def async_notification_text(
+    hass: HomeAssistant, notification: str, *, critical: bool = False, **values: str | float | None
+) -> tuple[str, str]:
+    """Return a notification title and message in the system language.
+
+    A catalog that cannot be formatted falls back to English, so a bad placeholder
+    cannot stop the update cycle.
+    """
+    language = _language(hass)
+    try:
+        return _format_notification(
+            await _common_strings(hass, language), notification, critical=critical, values=values
+        )
+    except _NOTIFICATION_ERRORS:
+        if language == "en":
+            raise
+    try:
+        return _format_notification(await _common_strings(hass, "en"), notification, critical=critical, values=values)
+    except _NOTIFICATION_ERRORS:
+        return _format_notification(_common_from_file("en"), notification, critical=critical, values=values)
 
 
 class NotificationThrottler:

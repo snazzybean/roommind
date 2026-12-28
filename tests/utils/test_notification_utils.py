@@ -15,9 +15,77 @@ from homeassistant.components.notify.const import NOTIFY_SERVICE_SCHEMA
 from custom_components.roommind.utils.notification_utils import (
     NotificationThrottler,
     async_clear_mold_notification,
+    async_notification_text,
     async_send_mold_notification,
     dismiss_mold_notification,
 )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("language", "expected_title", "missing"),
+    [
+        ("cs", "RoomMind: chybí venkovní teplota", "(nenastaveno)"),
+        ("cs-CZ", "RoomMind: chybí venkovní teplota", "(nenastaveno)"),
+        ("sk", "RoomMind: chýba vonkajšia teplota", "(nenastavené)"),
+        ("sk-SK", "RoomMind: chýba vonkajšia teplota", "(nenastavené)"),
+        ("de", "RoomMind: no outdoor temperature", "(not configured)"),
+    ],
+)
+async def test_notification_uses_system_language(hass, language, expected_title, missing):
+    """Translate the title and format both configured and missing sources."""
+    hass.config.language = language
+
+    title, message = await async_notification_text(hass, "outdoor_unavailable", sensor="sensor.outdoor", weather=None)
+
+    assert title == expected_title
+    assert "`sensor.outdoor`" in message
+    assert f"`{missing}`" in message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("language", "expected_title"),
+    [
+        ("cs", "RoomMind: kritické riziko plísně"),
+        ("sk", "RoomMind: kritické riziko plesní"),
+        ("en", "RoomMind: critical mold risk"),
+    ],
+)
+async def test_critical_mold_notification_keeps_severity(hass, language, expected_title):
+    hass.config.language = language
+
+    title, message = await async_notification_text(
+        hass, "mold_risk", critical=True, area="Test", room_humidity=70, surface_humidity=80
+    )
+
+    assert title == expected_title
+    assert all(value in message for value in ("Test", "70", "80"))
+
+
+@pytest.mark.asyncio
+async def test_notification_falls_back_to_english_when_a_format_is_broken(hass, monkeypatch):
+    """A translation with a bad format code must not raise into the update cycle."""
+    hass.config.language = "cs"
+
+    async def broken(_hass, language):
+        if language == "cs":
+            return {
+                "notification_not_configured": "(nenastaveno)",
+                "notification_outdoor_unavailable_title": "RoomMind: chybí venkovní teplota",
+                "notification_outdoor_unavailable_message": "Vadný formát {sensor:.0f}",
+            }
+        from custom_components.roommind.utils.notification_utils import _common_from_file
+
+        return _common_from_file("en")
+
+    monkeypatch.setattr("custom_components.roommind.utils.notification_utils._common_strings", broken)
+
+    title, message = await async_notification_text(hass, "outdoor_unavailable", sensor="sensor.outdoor", weather=None)
+
+    assert title == "RoomMind: no outdoor temperature"
+    assert "`sensor.outdoor`" in message
+
 
 # --- NotificationThrottler ---
 
