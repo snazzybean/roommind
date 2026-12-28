@@ -83,11 +83,11 @@
     },
     "set_heat_source_override": {
       "name": "Set heat source override",
-      "description": "Temporarily forces automatic selection, AC-only or radiators-only, independently of the temperature override.",
+      "description": "Temporarily forces Auto, AC-only or radiators-only, independently of the temperature override.",
       "fields": {
         "source": {
           "name": "Heat source",
-          "description": "Automatic temporarily bypasses a forced source schedule. AC and radiators never fall back to the other source."
+          "description": "Auto temporarily bypasses a forced source schedule. AC and radiators never fall back to the other source."
         },
         "duration": {
           "name": "Duration",
@@ -121,7 +121,7 @@
     },
     "heat_source_mode": {
       "options": {
-        "auto": "Automatic",
+        "auto": "Auto",
         "ac": "AC only",
         "radiators": "Radiators only"
       }

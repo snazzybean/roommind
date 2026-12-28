@@ -121,7 +121,7 @@
     },
     "heat_source_mode": {
       "options": {
-        "auto": "Automática",
+        "auto": "Auto",
         "ac": "Solo AC",
         "radiators": "Solo radiadores"
       }

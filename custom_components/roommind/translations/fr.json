@@ -83,11 +83,11 @@
     },
     "set_heat_source_override": {
       "name": "Définir la dérogation de source de chaleur",
-      "description": "Force temporairement le mode automatique, climatisation seule ou radiateurs seuls, indépendamment de la dérogation de température.",
+      "description": "Force temporairement le mode Auto, climatisation seule ou radiateurs seuls, indépendamment de la dérogation de température.",
       "fields": {
         "source": {
           "name": "Source de chaleur",
-          "description": "Automatique ignore temporairement une source forcée par le programme. Aucun repli sur l'autre source."
+          "description": "Auto ignore temporairement une source forcée par le programme. Aucun repli sur l'autre source."
         },
         "duration": {
           "name": "Durée",
@@ -121,7 +121,7 @@
     },
     "heat_source_mode": {
       "options": {
-        "auto": "Automatique",
+        "auto": "Auto",
         "ac": "Climatisation seule",
         "radiators": "Radiateurs seuls"
       }

@@ -83,11 +83,11 @@
     },
     "set_heat_source_override": {
       "name": "Ustaw nadpisanie źródła ciepła",
-      "description": "Tymczasowo wymusza tryb automatyczny, tylko klimatyzację lub tylko grzejniki, niezależnie od nadpisania temperatury.",
+      "description": "Tymczasowo wymusza tryb Auto, tylko klimatyzację lub tylko grzejniki, niezależnie od nadpisania temperatury.",
       "fields": {
         "source": {
           "name": "Źródło ciepła",
-          "description": "Automatyczny tymczasowo pomija źródło wymuszone przez harmonogram. Brak przełączenia na drugie źródło."
+          "description": "Auto tymczasowo pomija źródło wymuszone przez harmonogram. Brak przełączenia na drugie źródło."
         },
         "duration": {
           "name": "Czas trwania",
@@ -121,7 +121,7 @@
     },
     "heat_source_mode": {
       "options": {
-        "auto": "Automatycznie",
+        "auto": "Auto",
         "ac": "Tylko klimatyzacja",
         "radiators": "Tylko grzejniki"
       }

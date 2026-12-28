@@ -83,11 +83,11 @@
     },
     "set_heat_source_override": {
       "name": "Override der Wärmequelle festlegen",
-      "description": "Erzwingt zeitweise Automatik, nur Klimaanlage oder nur Heizkörper, unabhängig vom Temperatur-Override.",
+      "description": "Erzwingt zeitweise Auto, nur Klimaanlage oder nur Heizkörper, unabhängig vom Temperatur-Override.",
       "fields": {
         "source": {
           "name": "Wärmequelle",
-          "description": "Automatik umgeht zeitweise einen erzwungenen Plan. Die gewählte Quelle wechselt nicht zur anderen."
+          "description": "Auto umgeht zeitweise einen erzwungenen Plan. Die gewählte Quelle wechselt nicht zur anderen."
         },
         "duration": {
           "name": "Dauer",
@@ -121,7 +121,7 @@
     },
     "heat_source_mode": {
       "options": {
-        "auto": "Automatisch",
+        "auto": "Auto",
         "ac": "Nur Klimaanlage",
         "radiators": "Nur Heizkörper"
       }
