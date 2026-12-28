@@ -83,7 +83,7 @@
     },
     "set_heat_source_override": {
       "name": "Imposta override fonte di riscaldamento",
-      "description": "Forza temporaneamente la scelta automatica, Solo AC o Solo termosifoni, indipendentemente dall'override della temperatura.",
+      "description": "Forza temporaneamente la scelta Auto, Solo AC o Solo termosifoni, indipendentemente dall'override della temperatura.",
       "fields": {
         "source": {
           "name": "Fonte di riscaldamento",

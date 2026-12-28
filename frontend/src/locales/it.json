@@ -1362,7 +1362,7 @@
   "schedules.heat_sources_in": "Fonti: {rooms}",
   "schedules.heat_sources_title": "Programmazioni fonti",
   "schedules.kind_heat_source": "Fonti",
-  "schedule_editor.delete_effect_source_none": "Senza una programmazione fonti queste stanze tornano alla scelta automatica: {rooms}",
+  "schedule_editor.delete_effect_source_none": "Senza una programmazione fonti queste stanze tornano alla scelta Auto: {rooms}",
   "heat_source.schedule_empty": "Nessun programma fonti · Auto predefinita",
   "heat_source.add_schedule": "Aggiungi una programmazione fonti",
   "heat_source.schedule_selector": "Selettore programma",
