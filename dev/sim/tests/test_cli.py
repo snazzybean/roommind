@@ -75,7 +75,7 @@ def test_until_cuts_the_scenario_and_says_what_it_skipped():
     assert [t.args["label"] for t in scn.timeline] == ["early", "inside"]
     assert scn.expect == [{"invariant": "target_never_empty"}, {"check": "outdoor < 30", "at": "+1d"}]
     # What HA loads from scenario.json is the cut scenario
-    loaded = load_scenario_dict(cli._scenario_json(scn))
+    loaded = load_scenario_dict(cli.scenario_json(scn))
     assert [t.args["label"] for t in loaded.timeline] == ["early", "inside"]
     assert loaded.expect == scn.expect
 

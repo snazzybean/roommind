@@ -15,9 +15,11 @@ from typing import Any
 import yaml
 
 from . import instance as inst_mod
-from .haconfig import write_ha_config
+from . import reuse
+from .boot import PROFILE_ENV
 from .instance import Instance
-from .paths import DEFAULT_HA_VERSION, REPO_ROOT, SIM_ROOT, roommind_src, simhome_src, source_info, venv_python
+from .paths import DEFAULT_HA_VERSION, REPO_ROOT, SIM_ROOT, roommind_src, source_info, venv_dir, venv_python
+from .prepare import prepare, scenario_json
 from .scenario import Scenario, ScenarioError, load_scenario, load_scenario_dict
 from .scenario.timespec import format_offset, parse_at, parse_duration
 
@@ -53,18 +55,6 @@ def _overrides(pairs: list[str]) -> dict[str, Any]:
     return out
 
 
-def _scenario_json(scn: Scenario) -> dict[str, Any]:
-    data = dict(scn.raw)
-    data["name"] = scn.name
-    data["start"] = scn.start
-    data["duration"] = scn.duration
-    weather = dict(data.get("weather") or {})
-    if weather.get("csv") and scn.source_path:
-        weather["csv"] = str((scn.source_path.parent / weather["csv"]).resolve())
-        data["weather"] = weather
-    return data
-
-
 def _cut_to(scn: Scenario, duration: float) -> dict[str, Any]:
     """Shorten *scn* for ``run --until``: actions after the end go, so do the expectations that need the whole run.
 
@@ -87,61 +77,12 @@ def _cut_to(scn: Scenario, duration: float) -> dict[str, Any]:
     scn.expect = [e for e in scn.expect if keep(e)]
     scn.raw["expect"] = [e for e in scn.raw.get("expect") or [] if keep(e)]
     scn.duration = duration
-    load_scenario_dict(_scenario_json(scn))  # the shortened scenario must still load in HA
+    load_scenario_dict(scenario_json(scn))  # the shortened scenario must still load in HA
     return {
         "of_s": full,
         "skipped_actions": skipped_actions,
         "skipped_expectations": skipped_expectations,
     }
-
-
-def _prepare(
-    inst: Instance,
-    scn: Scenario,
-    port: int,
-    recorder: bool,
-    rm_src: Path | None = None,
-    ha_version: str = DEFAULT_HA_VERSION,
-) -> None:
-    inst.create_dirs()
-    inst.scenario_path.write_text(json.dumps(_scenario_json(scn), indent=2, default=str))
-    cidrs = ["127.0.0.1/32", "::1/128"]
-    if cidr := inst_mod.lan_cidr():
-        cidrs.append(cidr)
-    write_ha_config(
-        inst.config_dir,
-        scn,
-        instance=inst.name,
-        port=port,
-        roommind_src=rm_src or roommind_src(),
-        simhome_src=simhome_src(),
-        trusted_cidrs=cidrs,
-        recorder=recorder,
-        ha_version=ha_version,
-    )
-    _apply_seed(inst, scn)
-
-
-def _apply_seed(inst: Instance, scn: Scenario) -> None:
-    """Imported setups: pre-load RoomMind's EKF state and history before the first start."""
-    seed = scn.raw.get("seed_data") or {}
-    storage = inst.config_dir / ".storage"
-    target = storage / "roommind"
-    if seed.get("thermal_data") and not target.exists():
-        thermal = json.loads(Path(seed["thermal_data"]).read_text())
-        payload = {
-            "version": 1,
-            "minor_version": 1,
-            "key": "roommind",
-            "data": {"rooms": {}, "settings": {}, "thermal_data": thermal},
-        }
-        target.write_text(json.dumps(payload))
-    if seed.get("history_dir"):
-        dest = storage / "roommind_history"
-        dest.mkdir(parents=True, exist_ok=True)
-        for csv_file in Path(seed["history_dir"]).glob("*.csv"):
-            if not (dest / csv_file.name).exists():
-                (dest / csv_file.name).write_bytes(csv_file.read_bytes())
 
 
 def _python(version: str) -> Path:
@@ -218,10 +159,20 @@ def cmd_run(args: argparse.Namespace) -> int:
             partial = _cut_to(scn, until)
         scn.duration = until
     _check_frontend() if args.ui else None
+    py = _python(args.ha)
+    rm_src = roommind_src(override=args.roommind_src)
+    stamp = reuse.stamp(rm_src, scenario_json(scn))
+    key = reuse.run_key(scenario_json(scn), args.ha, venv_dir(args.ha), args.recorder)
+    code = reuse.fingerprint(rm_src)
+    if not (args.fresh or args.profile or args.keep or args.ui):
+        old, why = reuse.find(scn.name, key, code)
+        if old:
+            return _run_from(old, scn, key, code, source_info(rm_src), partial)
+        if not args.quiet:
+            print(f"simulating: {why}")
     inst = Instance.run(scn.name)
     port = inst_mod.allocate_port(inst.name, batch=True)
-    rm_src = roommind_src(override=args.roommind_src)
-    _prepare(inst, scn, port, args.recorder, rm_src, args.ha)
+    prepare(inst, scn, port, args.recorder, rm_src, args.ha)
     src = source_info(rm_src)
     inst.write_meta(
         name=inst.name,
@@ -232,28 +183,26 @@ def cmd_run(args: argparse.Namespace) -> int:
         scenario=scn.name,
         created=time.time(),
     )
-    py = _python(args.ha)
     max_real = parse_duration(args.max_real)
     print(f"run {inst.dir.name}: {scn.name}, {format_offset(scn.duration)} simulated", flush=True)
     if partial:
         inst.write_meta(partial=partial)
-        print(
-            f"  partial run, scenario is {format_offset(partial['of_s'])}: skipped "
-            f"{partial['skipped_actions']} timeline action(s) and {partial['skipped_expectations']} "
-            "expectation(s), the result is not the scenario's",
-            flush=True,
-        )
+        _print_partial(partial)
     print(f"  RoomMind {src.get('git', '?')} ({src['path']})", flush=True)
     t0 = time.time()
+    env = inst_mod.boot_env()
+    if args.profile:
+        env[PROFILE_ENV] = str(inst.dir / "profile.txt")
     with (inst.logs_dir / "boot.log").open("ab") as log:
         proc = subprocess.Popen(
             inst_mod.boot_command(inst, py, ["--until", "end", "--then", "stop"]),
-            env=inst_mod.boot_env(),
+            env=env,
             cwd=SIM_ROOT,
             stdout=log,
             stderr=subprocess.STDOUT,
         )
         inst.write_meta(pid=proc.pid, launcher="foreground")
+        aborted = False
         last = ""
         last_change = time.time()
         while proc.poll() is None:
@@ -266,6 +215,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             elif time.time() - last_change > args.stall_timeout or time.time() - t0 > max_real:
                 why = "no progress" if time.time() - last_change > args.stall_timeout else "--max-real reached"
                 print(f"\n{why} after {time.time() - t0:.0f}s real, killing the run", file=sys.stderr)
+                aborted = True
                 proc.terminate()
                 try:
                     proc.wait(30)
@@ -275,20 +225,77 @@ def cmd_run(args: argparse.Namespace) -> int:
     print()
     inst_mod.release_port(inst.name)
     real = time.time() - t0
-    code = proc.returncode
-    inst.write_meta(finished=time.time(), exit_code=code, real_seconds=round(real, 1))
-    if code != 0:
-        print(f"HA exited with {code}; see {inst.logs_dir}/boot.log and home-assistant.log", file=sys.stderr)
+    exit_code = proc.returncode
+    inst.write_meta(finished=time.time(), exit_code=exit_code, real_seconds=round(real, 1))
+    if exit_code != 0:
+        print(f"HA exited with {exit_code}; see {inst.logs_dir}/boot.log and home-assistant.log", file=sys.stderr)
     from .analysis import evaluate_run
 
     summary = evaluate_run(inst.dir)
     _print_summary(summary, real)
     if not args.keep:
         _shrink_run(inst)
+    if reuse.stamp(rm_src, scenario_json(scn)) != stamp:
+        print("WARNING: RoomMind or the simulator changed during this run, the result may mix both", file=sys.stderr)
+    elif exit_code == 0 and not aborted and _reached_end(inst, scn) and not summary.get("broken"):
+        reuse.write_record(inst.dir, key, code)
+        inst.write_meta(reuse_key=key)
     housekeeping()
     print(f"report: {inst.dir / 'report.html'}")
-    if code != 0:
+    if exit_code != 0:
         return 3
+    return 0 if summary.get("passed", True) else 1
+
+
+def _reached_end(inst: Instance, scn: Scenario) -> bool:
+    """False when something else stopped HA early; it exits with 0 then as well."""
+    return float(json.loads((inst.state_dir / "clock.json").read_text())["mono"]) >= scn.duration
+
+
+def _print_partial(partial: dict[str, Any]) -> None:
+    print(
+        f"  partial run, scenario is {format_offset(partial['of_s'])}: skipped "
+        f"{partial['skipped_actions']} timeline action(s) and {partial['skipped_expectations']} "
+        "expectation(s), the result is not the scenario's",
+        flush=True,
+    )
+
+
+def _run_from(
+    old: Path,
+    scn: Scenario,
+    key: str,
+    code: dict[str, Any],
+    source: dict[str, str],
+    partial: dict[str, Any] | None,
+) -> int:
+    """A run whose outcome is known: takes the timeline of *old* and evaluates it with today's expectations."""
+    from .analysis import evaluate_run
+
+    before = Instance(old.name, old).meta()
+    inst = Instance.run(scn.name)
+    print(f"run {inst.dir.name}: {scn.name}, {format_offset(scn.duration)} simulated", flush=True)
+    print(f"  reused from {old.name}: nothing this scenario runs has changed (--fresh simulates it again)")
+    if partial:
+        _print_partial(partial)
+    reuse.adopt(old, inst.dir, key, code)
+    inst.scenario_path.write_text(json.dumps(scenario_json(scn), indent=2, default=str))
+    inst.write_meta(
+        **{k: before[k] for k in ("ha_version", "real_seconds", "exit_code") if k in before},
+        name=inst.name,
+        kind="run",
+        source=source,
+        scenario=scn.name,
+        created=time.time(),
+        finished=time.time(),
+        reused_from=old.name,
+        reuse_key=key,
+        **({"partial": partial} if partial else {}),
+    )
+    summary = evaluate_run(inst.dir)
+    _print_summary(summary, 0.0)
+    housekeeping()
+    print(f"report: {inst.dir / 'report.html'}")
     return 0 if summary.get("passed", True) else 1
 
 
@@ -337,6 +344,8 @@ def _suite_run_args(args: argparse.Namespace) -> list[str]:
     extra = ["--roommind-src", args.roommind_src] if args.roommind_src else []
     if args.ha != DEFAULT_HA_VERSION:
         extra += ["--ha", args.ha]
+    if args.fresh:
+        extra.append("--fresh")
     return extra
 
 
@@ -375,6 +384,7 @@ def cmd_suite(args: argparse.Namespace) -> int:
 
     print(f"suite: {len(names)} scenario(s), {args.jobs} parallel")
     results = [(name, "INVALID", f"YAML: {err}", 0.0) for name, err in invalid]
+    reused = 0
     for name, status, detail, _secs in results:
         print(f"  {status:7} {name:40}      -  {detail}", flush=True)
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
@@ -386,44 +396,64 @@ def cmd_suite(args: argparse.Namespace) -> int:
             if summary.get("unexpected_pass"):
                 status = "XPASS"
             results.append((name, status, run_dir, secs))
-            print(f"  {status:7} {name:40} {secs:6.0f}s  {run_dir}", flush=True)
+            known = bool(Instance(run_dir, inst_mod.sim_home() / "runs" / run_dir).meta().get("reused_from"))
+            reused += known
+            print(f"  {status:7} {name:40} {'reused' if known else f'{secs:.0f}s':>7}  {run_dir}", flush=True)
     bad = [r for r in results if r[1] in ("FAIL", "INVALID", "BROKEN") or r[1].startswith("EXIT")]
-    print(f"suite: {len(results) - len(bad)}/{len(results)} ok")
+    print(f"suite: {len(results) - len(bad)}/{len(results)} ok, {len(results) - reused} simulated, {reused} reused")
     return 1 if bad else 0
 
 
 KEEP_RUN_DAYS = 3
+KEEP_REUSABLE_DAYS = 30
 MAX_RUNS_BYTES = 2 * 1024**3
 
 
-def _dir_size(path: Path) -> int:
-    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file() and not f.is_symlink())
+def _dir_size(path: Path, shared: bool = True) -> int:
+    """Bytes on disk below *path*; ``shared=False`` leaves out files other runs link to (reused timelines)."""
+    seen = {}
+    for file in path.rglob("*"):
+        if file.is_file() and not file.is_symlink():
+            stat = file.stat()
+            if shared or stat.st_nlink == 1:
+                seen[stat.st_ino] = stat.st_size
+    return sum(seen.values())
 
 
 def housekeeping() -> None:
     """Runs after every batch run so the disk cannot fill up unattended.
 
     Deletes finished runs older than KEEP_RUN_DAYS, then the oldest finished runs while
-    all runs together exceed MAX_RUNS_BYTES. Running runs and runs younger than 6 h stay.
+    all runs together exceed MAX_RUNS_BYTES. Running runs and runs younger than 6 h stay,
+    the newest run of every setup for KEEP_REUSABLE_DAYS (it can save simulating it again).
     """
     runs_dir = inst_mod.sim_home() / "runs"
     if not runs_dir.is_dir():
         return
     now = time.time()
     finished = []
+    newest: dict[str, Path] = {}
     for run in sorted(p for p in runs_dir.iterdir() if p.is_dir()):
         meta = Instance(run.name, run).meta()
+        if meta.get("reuse_key"):
+            newest[meta["reuse_key"]] = run
         running = bool(meta.get("pid")) and "finished" not in meta and inst_mod._pid_alive(int(meta["pid"]))
         if not running and now - run.stat().st_mtime > 6 * 3600:
             finished.append(run)
-    for run in [r for r in finished if now - r.stat().st_mtime > KEEP_RUN_DAYS * 86400]:
+    reusable = set(newest.values())
+
+    def expired(run: Path) -> bool:
+        days = KEEP_REUSABLE_DAYS if run in reusable else KEEP_RUN_DAYS
+        return now - run.stat().st_mtime > days * 86400
+
+    for run in [r for r in finished if expired(r)]:
         subprocess.run(["rm", "-rf", str(run)], check=False)
         finished.remove(run)
     total = _dir_size(runs_dir)
-    for run in finished:
+    for run in sorted(finished, key=lambda r: r in reusable):
         if total <= MAX_RUNS_BYTES:
             break
-        size = _dir_size(run)
+        size = _dir_size(run, shared=False)
         subprocess.run(["rm", "-rf", str(run)], check=False)
         total -= size
     for inst in inst_mod.list_instances():
@@ -480,7 +510,7 @@ def cmd_up(args: argparse.Namespace) -> int:
     if rm_src == REPO_ROOT / "custom_components" / "roommind":
         _check_frontend()
     port = inst_mod.allocate_port(args.name)
-    _prepare(inst, scn, port, args.recorder, rm_src, args.ha)
+    prepare(inst, scn, port, args.recorder, rm_src, args.ha)
     inst.write_meta(
         name=args.name, kind="live", port=port, ha_version=args.ha, source=source_info(rm_src), scenario=scn.name
     )
@@ -763,6 +793,10 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--ui", action="store_true", help="build the frontend first (to open the run with sim up --from-run)"
     )
+    run.add_argument(
+        "--profile", action="store_true", help="sample where the HA process spends its CPU time (profile.txt)"
+    )
+    run.add_argument("--fresh", action="store_true", help="simulate even if an earlier run has the same outcome")
     run.add_argument("-q", "--quiet", action="store_true")
     run.add_argument(
         "--stall-timeout",
@@ -855,6 +889,7 @@ def _parser() -> argparse.ArgumentParser:
     suite.add_argument("-j", "--jobs", type=int, default=3)
     suite.add_argument("--roommind-src")
     suite.add_argument("--ha", default=DEFAULT_HA_VERSION)
+    suite.add_argument("--fresh", action="store_true", help="simulate every scenario, reuse no earlier run")
     suite.set_defaults(func=cmd_suite)
 
     prune = sub.add_parser("prune", help="delete old runs and screenshots")

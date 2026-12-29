@@ -39,8 +39,8 @@ never in the repository.
 
 | Command | Purpose |
 |---|---|
-| `sim run <scenario> [--set k=v] [--until 3d] [--roommind-src v1.7.7]` | Fresh instance, turbo to the end, evaluate. Exit 0 pass / 1 fail / 2 invalid scenario / 3 HA crashed |
-| `sim suite [-j N] [--tag t] [--roommind-src ref] [--ha version]` | All scenarios in `scenarios/` |
+| `sim run <scenario> [--set k=v] [--until 3d] [--roommind-src v1.7.7] [--fresh] [--profile]` | Fresh instance, turbo to the end, evaluate; takes the result of an earlier run if nothing the scenario runs has changed ([Reused runs](#reused-runs)). Exit 0 pass / 1 fail / 2 invalid scenario / 3 HA crashed. `--profile` samples the HA process and writes `profile.txt` (CPU time per function) |
+| `sim suite [-j N] [--tag t] [--roommind-src ref] [--ha version] [--fresh]` | All scenarios in `scenarios/`, reusing runs the same way |
 | `sim compare <run-a> <run-b> [--timeline]` | Metric diff, e.g. a git ref against your working tree; `--timeline` also checks record by record (determinism) |
 | `sim report [run]` | Re-evaluate a run (`last` by default) |
 | `sim up [name] --scenario X [--catch-up] [--speed 60] [--paused] [--from-run R] [--ttl 2h]` | Live instance with UI, reachable on the LAN without password (trusted networks) |
@@ -62,6 +62,30 @@ and earlier checks stay. The run says what it skipped, carries `partial` in its 
 once into `$ROOMMIND_SIM_HOME/src/`. Called through a symlink from inside a git
 worktree, `bin/sim` switches to that worktree's own copy, so parallel worktrees always
 test their own code.
+
+## Reused runs
+
+Runs are deterministic, so simulating the same thing twice only heats the room. Every run notes
+which RoomMind functions it entered and what the code looked like (`reuse.json.gz` in the run
+directory). `sim run` and `sim suite` look for an earlier run with the same resolved scenario,
+simulator, HA version and packages, and take its timeline when the RoomMind code differs only in
+functions that run never entered: up to the first call of a changed function both runs are the
+same, and that call never comes. A fix in the cover code therefore simulates the scenarios with
+covers and reuses the rest; a change in the optimizer simulates nearly all of them.
+
+- Comments, docstrings and moved lines are no change. What runs at import (constants, schemas,
+  class bodies, decorators), non-Python files, removed functions and anything HA finds by name
+  (`async_*` functions, methods added to entity classes or their mixins, new platform files)
+  counts for every run that imported the file.
+- A reused run gets its own run directory (timeline as hard links) and is evaluated again, so
+  changed expectations, invariants and metrics apply at once. It says `reused from <run>`, the
+  suite prints `reused` instead of a time, `meta.json` has `reused_from`.
+- `--fresh` simulates anyway, for example to check determinism. `--profile`, `--keep` and `--ui`
+  imply it. Without `--fresh` a `sim compare` of two code states can show two identical timelines
+  because the scenario never reaches the change: choose one that does.
+- Never reused: a run during which a file of RoomMind or the simulator was written (prints a
+  warning), one that was stopped before its end, one with a restart that took too long to be
+  reproducible.
 
 ## Scenarios
 
@@ -294,7 +318,8 @@ runs one simulated day twice.
 - Batch runs abort after `--max-real` (default 2 h) or when the simulated clock stops
   moving for 5 minutes.
 - After every batch run, finished runs older than 3 days are deleted, then the oldest
-  finished runs while all runs exceed 2 GB; screenshots older than 3 days go too.
+  finished runs while all runs exceed 2 GB; screenshots older than 3 days go too. The newest
+  run of each setup stays for 30 days, for reuse.
   Running runs and runs younger than 6 hours are never touched.
 
 ## CPU cap

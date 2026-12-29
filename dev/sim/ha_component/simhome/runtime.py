@@ -37,6 +37,7 @@ _MIN_STEP_S = 1e-6
 
 
 MODEL_TRACE_INTERVAL_S = 300.0
+_JSON_TYPES = (str, int, float, bool, type(None), list, dict)
 
 
 def _sig(v: float) -> float:
@@ -394,7 +395,7 @@ async def _run_at(rt: SimRuntime, item: Any, _now: Any) -> None:
 
 
 def _jsonable(value: Any) -> bool:
-    return isinstance(value, str | int | float | bool | type(None) | list | dict)
+    return isinstance(value, _JSON_TYPES)
 
 
 def _append_lines(folder: Path, buffers: dict[str, list[str]]) -> None:

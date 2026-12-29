@@ -12,15 +12,21 @@ import os
 import random
 import signal
 import sys
+from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
+from types import CodeType, FrameType
 
 from . import clock as clockmod
+from .reuse import CALLED_FILE, NOT_REPRODUCIBLE, called_names
 
 RESTART_EXIT_CODE = 100
 # Virtual downtime of an in-run restart in turbo. The shutdown itself runs in real time,
 # so a fixed value keeps the restart point (and everything after it) reproducible.
 RESTART_DOWNTIME_S = 5.0
 STATE_FILE = "clock.json"
+PROFILE_ENV = "ROOMMIND_SIM_PROFILE"
+PROFILE_INTERVAL_S = 0.005
 _THEN = {
     "realtime": (clockmod.SCALED, 1.0),
     "pause": (clockmod.PAUSED, 1.0),
@@ -80,9 +86,15 @@ def main(argv: list[str] | None = None) -> int:
         "--log-rotate-days",
         "1",
     ]
-    exit_code = ha_main.main()
+    entered = _record_entered()
+    exit_code = _profiled(ha_main.main) if os.environ.get(PROFILE_ENV) else ha_main.main()
     state = clk.state()
     plan_file = state_file.with_name("clock_plan.json")
+    # A restart continues in a new process, so the list grows over all of them
+    called_file = state_file.with_name(CALLED_FILE)
+    called = called_names(frozenset(entered))
+    if called_file.is_file():
+        called |= set(_read_raw(called_file).split("\n"))
     if plan_file.is_file():
         # simhome switched to real time for the shutdown; continue with the plan it saved.
         plan = json.loads(_read_raw(plan_file))
@@ -90,14 +102,69 @@ def main(argv: list[str] | None = None) -> int:
             state[key] = plan.get(key)
         if plan.get("mode") == clockmod.TURBO:
             state["mono"] = turbo_resume_mono(float(plan["mono"]), float(state["mono"]))
+            if state["mono"] != float(plan["mono"]) + RESTART_DOWNTIME_S:
+                called.add(NOT_REPRODUCIBLE)
         os.unlink(plan_file)
     _write_raw(state_file, json.dumps(state))
+    _write_raw(called_file, "\n".join(sorted(called)))
     if exit_code == RESTART_EXIT_CODE:
         os.execv(
             sys.executable,
             [sys.executable, "-m", "roommind_sim.boot", "--instance-dir", str(inst_dir), "--resumed"],
         )
     return exit_code
+
+
+def _record_entered() -> set[tuple[str, str]]:
+    """(file, function) of all Python code entered from now on. Each function reports once, so this costs nothing."""
+    entered: set[tuple[str, str]] = set()
+    mon = sys.monitoring
+
+    def on_start(code: CodeType, _offset: int) -> object:
+        entered.add((code.co_filename, code.co_qualname))
+        return mon.DISABLE
+
+    mon.use_tool_id(mon.COVERAGE_ID, "roommind_sim")
+    mon.register_callback(mon.COVERAGE_ID, mon.events.PY_START, on_start)
+    mon.set_events(mon.COVERAGE_ID, mon.events.PY_START)
+    return entered
+
+
+def _profiled(func: Callable[[], int]) -> int:
+    """Run *func* and write where its CPU time goes to ``$ROOMMIND_SIM_PROFILE``.
+
+    Samples the main thread's stack every ``PROFILE_INTERVAL_S`` of CPU time. cProfile charges
+    every call: it made RoomMind's many small functions look several times slower than they are.
+    """
+    own: Counter[str] = Counter()
+    total: Counter[str] = Counter()
+    samples = 0
+
+    def sample(_signum: int, frame: FrameType | None) -> None:
+        nonlocal samples
+        samples += 1
+        seen = set()
+        while frame is not None:
+            code = frame.f_code
+            name = f"{'/'.join(code.co_filename.split('/')[-3:])}:{code.co_firstlineno} {code.co_qualname}"
+            if not seen:
+                own[name] += 1
+            if name not in seen:
+                seen.add(name)
+                total[name] += 1
+            frame = frame.f_back
+
+    signal.signal(signal.SIGPROF, sample)
+    signal.setitimer(signal.ITIMER_PROF, PROFILE_INTERVAL_S, PROFILE_INTERVAL_S)
+    try:
+        return func()
+    finally:
+        signal.setitimer(signal.ITIMER_PROF, 0)
+        lines = [f"{samples} samples, {samples * PROFILE_INTERVAL_S:.1f} s CPU"]
+        for title, counts in (("own time", own), ("with callees", total)):
+            lines += ["", title]
+            lines += [f"{100 * n / max(samples, 1):6.1f} %  {name}" for name, n in counts.most_common(80)]
+        _write_raw(Path(os.environ[PROFILE_ENV]), "\n".join(lines) + "\n")
 
 
 def turbo_resume_mono(stopped_at: float, after_shutdown: float) -> float:
@@ -193,7 +260,9 @@ def _write_raw(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
     try:
-        os.write(fd, text.encode())
+        view = memoryview(text.encode())
+        while view:
+            view = view[os.write(fd, view) :]
     finally:
         os.close(fd)
 

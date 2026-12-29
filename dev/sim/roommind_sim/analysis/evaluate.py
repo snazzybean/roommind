@@ -58,6 +58,7 @@ def evaluate_run(run_dir: Path, write_report: bool = True) -> dict[str, Any]:
         "expectations": results,
         "warnings": warnings,
         "passed": not failed,
+        "broken": bool(broken),
         "xfailed": len(xfailed),
         "unexpected_pass": xpassed,
         "partial": run.meta.get("partial"),
