@@ -17,7 +17,7 @@
 | custom\_components/roommind/control/residual\_heat.py              |       65 |        1 |     98% |        85 |
 | custom\_components/roommind/control/solar.py                       |       83 |        1 |     99% |        75 |
 | custom\_components/roommind/control/thermal\_model.py              |      586 |        2 |     99% | 553, 1372 |
-| custom\_components/roommind/coordinator.py                         |     2553 |       57 |     98% |375-376, 1262, 1340-1342, 1349-1350, 1381-1382, 1416, 1422-1425, 1473, 1479-1480, 1538, 1622-1623, 2463, 2465, 3195, 3268, 3305-3306, 3357, 3576, 3819-3822, 4468, 4477, 4514, 4521, 4527, 4767, 4772-4777, 4781, 4809, 5041, 5077-5078, 5119, 5209, 5311, 5459-5460, 5479, 5545-5546, 5565-5570, 5587-5588 |
+| custom\_components/roommind/coordinator.py                         |     2554 |       57 |     98% |375-376, 1262, 1340-1342, 1349-1350, 1381-1382, 1422, 1428-1431, 1479, 1485-1486, 1544, 1628-1629, 2469, 2471, 3201, 3274, 3311-3312, 3363, 3582, 3825-3828, 4474, 4483, 4520, 4527, 4533, 4773, 4778-4783, 4787, 4815, 5047, 5083-5084, 5125, 5215, 5317, 5465-5466, 5485, 5551-5552, 5571-5576, 5593-5594 |
 | custom\_components/roommind/deprecation.py                         |       56 |        0 |    100% |           |
 | custom\_components/roommind/diagnostics.py                         |      270 |        0 |    100% |           |
 | custom\_components/roommind/managers/\_\_init\_\_.py               |        0 |        0 |    100% |           |
@@ -70,7 +70,7 @@
 | custom\_components/roommind/utils/sensor\_utils.py                 |       45 |        1 |     98% |        31 |
 | custom\_components/roommind/utils/temp\_utils.py                   |       26 |        0 |    100% |           |
 | custom\_components/roommind/websocket\_api.py                      |      509 |        6 |     99% |908, 911, 929, 1050, 1319-1324 |
-| **TOTAL**                                                          | **15598** |  **279** | **98%** |           |
+| **TOTAL**                                                          | **15599** |  **279** | **98%** |           |
 
 
 ## Setup coverage badge
