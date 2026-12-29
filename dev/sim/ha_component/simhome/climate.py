@@ -68,7 +68,9 @@ class SimClimate(SimEntity, ClimateEntity):
         self._attr_hvac_modes = [HVACMode(m) for m in dev.hvac_modes]
         self._attr_target_temperature_step = dev.step_size
         features = ClimateEntityFeature.TARGET_TEMPERATURE
-        if dev.range_setpoint:
+        if dev.range_only:
+            features = ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+        elif dev.range_setpoint:
             features |= ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
         if dev.fan_modes:
             features |= ClimateEntityFeature.FAN_MODE

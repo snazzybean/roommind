@@ -60,3 +60,24 @@ async def test_explicit_shutdown_does_not_wait():
     hass, _ = _hass(age=36)
     await async_idle_device(hass, EID, DEVICES, targets=COMFORT, force_off=True)
     assert _sent(hass)[-1] == ("set_hvac_mode", "off")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("why", [{"window_open": True}, {"release_setback": frozenset({"cool"})}])
+async def test_open_window_or_compressor_group_does_not_wait(why):
+    hass, _ = _hass(age=36)
+    await async_idle_device(hass, EID, DEVICES, targets=COMFORT, **why)
+    assert _sent(hass)[-1] == ("set_hvac_mode", "off")
+
+
+@pytest.mark.asyncio
+async def test_off_is_sent_once_an_unavailable_device_is_back_without_a_mode():
+    """Home Assistant drops a call to an unavailable device without an error."""
+    hass, state = _hass(age=SETBACK_UNKNOWN_GRACE_SECONDS + 1)
+    state.state = "unavailable"
+    await async_idle_device(hass, EID, DEVICES, targets=COMFORT)
+    assert _sent(hass) == []
+
+    state.state = "unknown"
+    await async_idle_device(hass, EID, DEVICES, targets=COMFORT)
+    assert _sent(hass)[-1] == ("set_hvac_mode", "off")

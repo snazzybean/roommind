@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from homeassistant.components.climate import ClimateEntityFeature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.util import dt as dt_util
 
 from custom_components.roommind.const import TargetTemps
@@ -54,7 +55,7 @@ def _calls(hass):
 async def test_heating_idle_goes_to_the_low_end(action, low):
     hass, state = _hass()
     await async_idle_device(hass, EID, _device(action), targets=HEAT)
-    assert _sent(hass) == [("set_temperature", {"target_temp_low": low, "target_temp_high": 40.0})]
+    assert _sent(hass) == [("set_temperature", {"target_temp_low": low, "target_temp_high": 39.5})]
 
     # Once the device shows it, nothing is sent again
     state.attributes["target_temp_low"] = low
@@ -90,7 +91,7 @@ async def test_setpoint_before_off_goes_to_the_low_end():
     hass, _ = _hass()
     await async_idle_device(hass, EID, _device("off"), targets=HEAT)
     assert _sent(hass) == [
-        ("set_temperature", {"target_temp_low": 4.0, "target_temp_high": 40.0}),
+        ("set_temperature", {"target_temp_low": 4.0, "target_temp_high": 39.5}),
         ("set_hvac_mode", {"hvac_mode": "off"}),
     ]
 
@@ -100,3 +101,35 @@ async def test_device_that_also_takes_a_single_target_is_unchanged():
     hass, _ = _hass(features=RANGE | SINGLE)
     await async_idle_device(hass, EID, _device(), targets=HEAT)
     assert _sent(hass) == [("set_temperature", {"temperature": 19.0})]
+
+
+@pytest.mark.asyncio
+async def test_range_not_shown_yet_gets_the_device_limit_as_other_end():
+    """A single ``temperature`` would be rejected here as well."""
+    hass, _ = _hass(low=None, high=None)
+    assert await async_idle_device(hass, EID, _device(), targets=HEAT)
+    assert _sent(hass) == [("set_temperature", {"target_temp_low": 19.0, "target_temp_high": 39.5})]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mode", "limits", "sent"),
+    [
+        ("heat", {"max_temp": None}, {"target_temp_low": 19.0, "target_temp_high": 19.0}),
+        ("cool", {}, {"target_temp_low": 4.0, "target_temp_high": 26.0}),
+        ("cool", {"min_temp": None}, {"target_temp_low": 26.0, "target_temp_high": 26.0}),
+    ],
+)
+async def test_other_end_without_a_shown_value(mode, limits, sent):
+    hass, _ = _hass(mode, low=None, high=None, hvac_modes=["off", mode], **limits)
+    assert await async_idle_device(hass, EID, _device(kind="ac"), targets=TargetTemps(heat=21.0, cool=24.0))
+    assert _sent(hass) == [("set_temperature", sent)]
+
+
+@pytest.mark.asyncio
+async def test_whole_degree_fahrenheit_range_gets_a_whole_degree_setback():
+    """66.2 would read back as 66 and count as a limit of the device."""
+    hass, _ = _hass(low=72.0, high=104.0, min_temp=39.0, max_temp=104.0)
+    hass.config.units.temperature_unit = UnitOfTemperature.FAHRENHEIT
+    assert await async_idle_device(hass, EID, _device(kind="ac"), targets=HEAT)
+    assert _sent(hass)[0][1]["target_temp_low"] == 66.0

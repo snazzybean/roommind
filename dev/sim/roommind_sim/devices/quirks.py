@@ -554,3 +554,37 @@ class HeatFlagBoost(Quirk):
 
     def restore(self, data):  # noqa: ANN001, ANN201
         self.until, self.kept = data.get("until"), data.get("kept")
+
+
+@register("late_first_state")
+class LateFirstState(Quirk):
+    """Push integration (MQTT) after a restart of HA: unavailable, then unknown without values until
+    the device's first message (#714, #715). Not at the start of the scenario."""
+
+    def __init__(self, params: dict[str, Any]) -> None:
+        super().__init__(params)
+        self.first_boot: float | None = None
+
+    def state_override(self, dev, now):  # noqa: ANN001, ANN201
+        if not dev.boot_time:
+            return None
+        if self.first_boot is None:
+            self.first_boot = dev.boot_time
+        if dev.boot_time == self.first_boot:
+            return None
+        age = now - dev.boot_time
+        if age < float(self.p.get("unavailable_s", 0)):
+            return "unavailable"
+        return "unknown" if age < float(self.p.get("unknown_s", 60)) else None
+
+    def transform_attributes(self, dev, attrs, now):  # noqa: ANN001, ANN201
+        if self.state_override(dev, now) is None:
+            return attrs
+        hidden = ("temperature", "target_temp_low", "target_temp_high", "current_temperature", "hvac_action")
+        return {k: None if k in hidden else v for k, v in attrs.items()}
+
+    def snapshot(self):  # noqa: ANN201
+        return {"first_boot": self.first_boot}
+
+    def restore(self, data):  # noqa: ANN001, ANN201
+        self.first_boot = data.get("first_boot")

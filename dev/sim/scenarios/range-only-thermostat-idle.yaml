@@ -1,0 +1,98 @@
+name: range-only-thermostat-idle
+description: >
+  Heating-only thermostats that take a target range but no single target; HA rejects
+  "temperature" for them (#714). The rooms start above their target, so every idle action
+  has to lower the low end: setback, low and the setpoint sent before off. HA restarts after
+  30 minutes, the devices are unavailable and then unknown for a while without a range shown.
+refs: [714, 715]
+start: 2026-01-12T00:00
+duration: 6h
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: temperate}
+house:
+  building: bestand_teilsaniert
+  outdoor: {sensors: {temperature: sensor.outdoor}}
+  rooms:
+    living:
+      floor_area_m2: 12
+      initial: {temperature: 21.0}
+      sensors: {temperature: {entity_id: sensor.living_temp}}
+      devices:
+        - entity_id: climate.living
+          profile: generic_trv
+          capabilities: {range_only: true, min_temp: 4, max_temp: 40}
+          params: {initial_mode: heat, initial_target_c: 22.5, initial_low_c: 22.5, initial_high_c: 40}
+          quirks: [{type: late_first_state, unavailable_s: 20, unknown_s: 75}]
+    kitchen:
+      floor_area_m2: 12
+      initial: {temperature: 21.0}
+      sensors: {temperature: {entity_id: sensor.kitchen_temp}}
+      devices:
+        - entity_id: climate.kitchen
+          profile: generic_trv
+          capabilities: {range_only: true, min_temp: 4, max_temp: 40}
+          params: {initial_mode: heat, initial_target_c: 22.5, initial_low_c: 22.5, initial_high_c: 40}
+          quirks: [{type: late_first_state, unavailable_s: 20, unknown_s: 75}]
+    bath:
+      floor_area_m2: 12
+      initial: {temperature: 21.0}
+      sensors: {temperature: {entity_id: sensor.bath_temp}}
+      devices:
+        - entity_id: climate.bath
+          profile: generic_trv
+          capabilities: {range_only: true, min_temp: 4, max_temp: 40}
+          params: {initial_mode: heat, initial_target_c: 22.5, initial_low_c: 22.5, initial_high_c: 40}
+          quirks: [{type: late_first_state, unavailable_s: 20, unknown_s: 75}]
+    study:
+      floor_area_m2: 12
+      initial: {temperature: 21.0}
+      sensors: {temperature: {entity_id: sensor.study_temp}}
+      devices:
+        - entity_id: climate.study
+          profile: generic_trv
+          capabilities: {range_only: true, min_temp: 4, max_temp: 40}
+          params: {initial_mode: heat, initial_target_c: 22.5, initial_low_c: 22.5, initial_high_c: 40}
+          quirks: [{type: late_first_state, unavailable_s: 20, unknown_s: 75}]
+roommind:
+  settings: {outdoor_temp_sensor: sensor.outdoor}
+  rooms:
+    living:
+      devices: [{entity_id: climate.living, type: trv, idle_action: "setback"}]
+      temperature_sensor: sensor.living_temp
+      climate_mode: heat_only
+      comfort_temp: 20.0
+      follow_device_setpoint: true
+    kitchen:
+      devices: [{entity_id: climate.kitchen, type: trv, idle_action: "low"}]
+      temperature_sensor: sensor.kitchen_temp
+      climate_mode: heat_only
+      comfort_temp: 20.0
+      follow_device_setpoint: true
+    bath:
+      devices: [{entity_id: climate.bath, type: trv, idle_action: "off"}]
+      temperature_sensor: sensor.bath_temp
+      climate_mode: heat_only
+      comfort_temp: 20.0
+      follow_device_setpoint: true
+    study:
+      devices: [{entity_id: climate.study, type: ac, idle_action: "setback"}]
+      temperature_sensor: sensor.study_temp
+      climate_mode: heat_only
+      comfort_temp: 20.0
+      follow_device_setpoint: true
+timeline:
+  - {at: "+0d00h30m", do: ha.restart}
+expect:
+  - {invariant: no_rejected_commands}
+  - {invariant: no_failed_device_calls}
+  - {check: "dev('climate.living').low <= 20", at: "+0d00h20m", label: setback on the low end}
+  - {check: "dev('climate.study').low <= 20", at: "+0d00h20m", label: setback on the low end as AC}
+  - {check: "dev('climate.kitchen').low == 4", at: "+0d00h20m", label: low on the low end}
+  - {check: "dev('climate.bath').mode == 'off' and dev('climate.bath').low == 4", at: "+0d00h20m", label: off after the lowered setpoint}
+  - {check: "dev('climate.living').mode == 'heat' and dev('climate.living').low <= 20", at: "+0d00h45m", label: setback kept over the restart}
+  - {check: "dev('climate.study').mode == 'heat' and dev('climate.study').low <= 20", at: "+0d00h45m", label: AC setback kept over the restart}
+  - {check: "dev('climate.kitchen').mode == 'heat' and dev('climate.kitchen').low == 4", at: "+0d00h45m", label: low kept over the restart}
+  - {check: "not room.living.override_active and not room.kitchen.override_active and not room.bath.override_active and not room.study.override_active", at: "+0d00h50m", label: own sends are no turn at the device}
+  - {check: "not room.living.override_active and not room.kitchen.override_active and not room.bath.override_active and not room.study.override_active", at: "+0d01h50m", label: own sends are no turn at the device}
+  - {check: "not room.living.override_active and not room.kitchen.override_active and not room.bath.override_active and not room.study.override_active", at: "+0d03h50m", label: own sends are no turn at the device}
+  - {check: "not room.living.override_active and not room.kitchen.override_active and not room.bath.override_active and not room.study.override_active", at: "+0d05h50m", label: own sends are no turn at the device}

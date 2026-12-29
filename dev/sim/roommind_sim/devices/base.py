@@ -83,7 +83,9 @@ class SimDevice:
         step = caps.get("target_temp_step", 0.5 if self.unit == "C" else 1.0)
         # null: the integration reports no step (ZHA), HA then shows no target_temp_step
         self.step_size = float(step) if step is not None else None
-        self.range_setpoint = bool(caps.get("range_setpoint", False))
+        # Only a target range, no single target: HA rejects ``temperature`` in every mode (#714)
+        self.range_only = bool(caps.get("range_only", False))
+        self.range_setpoint = self.range_only or bool(caps.get("range_setpoint", False))
         # [min, max] the integration reports while off (HomeKit falls back to HA's 7..35 °C, #544)
         off_limits = caps.get("off_limits")
         self.off_limits = (float(off_limits[0]), float(off_limits[1])) if off_limits else None
@@ -147,7 +149,7 @@ class SimDevice:
             "target_temp_step": self.step_size,
             "unit": self.unit,
         }
-        if self.range_setpoint and self.hvac_mode in ("heat_cool", "auto"):
+        if self.range_only or (self.range_setpoint and self.hvac_mode in ("heat_cool", "auto")):
             attrs["temperature"] = None
             attrs["target_temp_low"] = self.target_low
             attrs["target_temp_high"] = self.target_high
@@ -203,10 +205,14 @@ class SimDevice:
                 if not self.range_setpoint:
                     return CommandResult(False, "range_not_supported")
                 self.target_low = self._snap(float(data["target_temp_low"]))
+                if self.range_only and self.hvac_mode != "cool":
+                    self.target = self.target_low
             if data.get("target_temp_high") is not None:
                 if not self.range_setpoint:
                     return CommandResult(False, "range_not_supported")
                 self.target_high = self._snap(float(data["target_temp_high"]))
+                if self.range_only and self.hvac_mode == "cool":
+                    self.target = self.target_high
         elif service == "set_fan_mode":
             if data.get("fan_mode") not in self.fan_modes:
                 return CommandResult(False, "invalid_fan_mode")

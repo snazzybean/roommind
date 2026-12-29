@@ -479,21 +479,32 @@ def _idle_setpoint_key(state: Any, side: str = "heat") -> str:
 
     HA rejects ``temperature`` for a device that only supports a target range.
     """
-    attrs = state.attributes
-    if attrs.get("target_temp_low") is None or attrs.get("target_temp_high") is None:
-        return "temperature"
-    if int(attrs.get("supported_features") or 0) & ClimateEntityFeature.TARGET_TEMPERATURE:
+    features = int(state.attributes.get("supported_features") or 0)
+    if (
+        features & ClimateEntityFeature.TARGET_TEMPERATURE
+        or not features & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+    ):
         return "temperature"
     return "target_temp_low" if side == "heat" else "target_temp_high"
 
 
-def _idle_setpoint_data(state: Any, key: str, setpoint: float) -> dict[str, float]:
-    """Service data for an idle setpoint; a range keeps its other end unless that would invert it."""
-    if key == "target_temp_low":
-        return {key: setpoint, "target_temp_high": max(setpoint, float(state.attributes["target_temp_high"]))}
-    if key == "target_temp_high":
-        return {"target_temp_low": min(setpoint, float(state.attributes["target_temp_low"])), key: setpoint}
-    return {key: setpoint}
+def _idle_setpoint_data(hass: HomeAssistant, state: Any, key: str, setpoint: float) -> dict[str, float]:
+    """Service data for an idle setpoint; a range keeps its other end unless that would invert it.
+
+    The other end not shown yet (after a start) is the device's own limit.
+    """
+    if key == "temperature":
+        return {key: setpoint}
+    other, limit, outer = (
+        ("target_temp_high", "max_temp", max) if key == "target_temp_low" else ("target_temp_low", "min_temp", min)
+    )
+    value = state.attributes.get(other)
+    if value is None:
+        value = state.attributes.get(limit)
+    if value is None:
+        value = setpoint
+    kept = below_max_temp(hass, state, {other: float(value)})[other]
+    return {key: setpoint, other: outer(setpoint, kept)}
 
 
 async def _send_idle_setpoint(
@@ -550,7 +561,7 @@ async def _send_idle_setpoint(
             )
             _setpoint_override_warned.add(entity_id)
 
-    values = _idle_setpoint_data(state, key, setpoint)
+    values = _idle_setpoint_data(hass, state, key, setpoint)
     data = {"entity_id": entity_id, **values}
     if _backed_off("set_temperature", data):
         return
@@ -682,6 +693,10 @@ async def async_turn_off_climate(
     the valve.  While the device cools, max_temp is used, a range opens to both limits.
     """
     state = hass.states.get(entity_id)
+    if state is not None and state.state == "unavailable":
+        # HA drops the call without an error: remembered as sent, a device that comes back
+        # without reporting a mode (IR) would never get its off
+        return
     hvac_modes: list[str] = (state.attributes.get("hvac_modes") or []) if state else []
 
     # Normal path: "off" is supported (or modes unknown → assume supported)
@@ -961,7 +976,9 @@ async def async_idle_device(
             await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
             return False
 
-        if resumed is None and targets is not None and _just_turned_unknown(state):
+        # Not with a window open or against the compressor group: off right away then
+        may_wait = resumed is None and targets is not None and not window_open and not release_setback
+        if may_wait and _just_turned_unknown(state):
             _LOGGER.debug("Area '%s': setback of '%s' waits for its first state", area_id, entity_id)
             return False
 
@@ -1005,9 +1022,13 @@ async def async_idle_device(
             ha_t = max(ha_t, float(min_t))
         if max_t is not None:
             ha_t = min(ha_t, float(max_t))
-        step = _resolve_step(hass, state.attributes)
+        side = "heat" if side_hvac == "heat" else "cool"
+        key = _idle_setpoint_key(state, side)
+        current_temp_attr = state.attributes.get(key)
+        step_attrs = {**state.attributes, "temperature": current_temp_attr}
+        step = _resolve_step(hass, step_attrs)
         if step is None and head_offset:
-            step = _learned_setback_step(hass, state.attributes)
+            step = _learned_setback_step(hass, step_attrs)
         if step is not None:
             ha_t = _snap_to_step(ha_t, step)
             if min_t is not None:
@@ -1015,12 +1036,9 @@ async def async_idle_device(
             if max_t is not None:
                 ha_t = min(ha_t, float(max_t))
 
-        side = "heat" if side_hvac == "heat" else "cool"
-        key = _idle_setpoint_key(state, side)
-        current_temp_attr = state.attributes.get(key)
         probe_start = ha_t
         min_step = 1.0 if hass.config.units.temperature_unit == UnitOfTemperature.FAHRENHEIT else 0.5
-        probe_step = max(step, min_step) if step else _learned_setback_step(hass, state.attributes)
+        probe_step = max(step, min_step) if step else _learned_setback_step(hass, step_attrs)
         target_ha = celsius_to_ha_temp(hass, device_target)
         # Under an open window a device's own value counts only down to the normal setback
         own_bound = (
@@ -1150,7 +1168,7 @@ async def async_idle_device(
             targets.heat if side == "heat" else targets.cool,
             ha_t,
         )
-        values = _idle_setpoint_data(state, key, ha_t)
+        values = _idle_setpoint_data(hass, state, key, ha_t)
         svc_data: dict[str, Any] = {"entity_id": entity_id, **values}
         if set_mode:
             svc_data["hvac_mode"] = "heat"

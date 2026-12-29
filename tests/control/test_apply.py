@@ -2270,7 +2270,7 @@ async def test_turn_off_ir_device_second_call_skipped_via_cache():
     """
     hass = build_hass()
     state = MagicMock()
-    state.state = "unavailable"
+    state.state = "unknown"
     state.attributes = {"hvac_modes": ["heat", "off"], "min_temp": 5.0, "temperature": None}
     hass.states.get = MagicMock(return_value=state)
 
@@ -2317,7 +2317,7 @@ async def test_turn_off_heat_only_cache_fallback_single_setpoint():
     """Heat-only TRV without 'off': cache prevents redundant min_temp fallback (IR device)."""
     hass = build_hass()
     state = MagicMock()
-    state.state = "unavailable"
+    state.state = "unknown"
     state.attributes = {
         "hvac_modes": ["heat"],
         "min_temp": 5.0,
@@ -2342,7 +2342,7 @@ async def test_turn_off_cool_only_cache_fallback_single_setpoint():
     """Cool-only device without 'off': cache prevents redundant max_temp fallback (IR device)."""
     hass = build_hass()
     state = MagicMock()
-    state.state = "unavailable"
+    state.state = "unknown"
     state.attributes = {
         "hvac_modes": ["cool"],
         "min_temp": 16.0,
@@ -2370,7 +2370,7 @@ async def test_turn_off_cool_only_cache_fallback_range_device():
     """
     hass = build_hass()
     state = MagicMock()
-    state.state = "unavailable"
+    state.state = "unknown"
     state.attributes = {
         "hvac_modes": ["cool"],
         "min_temp": 16.0,

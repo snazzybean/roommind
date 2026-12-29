@@ -1,0 +1,93 @@
+name: setback-restart-unknown
+description: >
+  HA restarts while radiator valves idle in setback. Two show unknown until their first message,
+  as MQTT does: they stay in heat (#715). Two never report a state again, like an infrared
+  device: those are switched off after 5 minutes, also when they were unavailable first.
+refs: [715]
+start: 2026-01-12T00:00
+duration: 6h
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: temperate}
+house:
+  building: bestand_teilsaniert
+  outdoor: {sensors: {temperature: sensor.outdoor}}
+  rooms:
+    living:
+      floor_area_m2: 12
+      initial: {temperature: 21.0}
+      sensors: {temperature: {entity_id: sensor.living_temp}}
+      devices:
+        - entity_id: climate.living
+          profile: generic_trv
+          params: {initial_mode: heat, initial_target_c: 22.5}
+          quirks: [{type: late_first_state, unknown_s: 60}]
+    kitchen:
+      floor_area_m2: 12
+      initial: {temperature: 21.0}
+      sensors: {temperature: {entity_id: sensor.kitchen_temp}}
+      devices:
+        - entity_id: climate.kitchen
+          profile: generic_trv
+          params: {initial_mode: heat, initial_target_c: 22.5}
+          quirks: [{type: late_first_state, unavailable_s: 20, unknown_s: 75}]
+    study:
+      floor_area_m2: 12
+      initial: {temperature: 21.0}
+      sensors: {temperature: {entity_id: sensor.study_temp}}
+      devices:
+        - entity_id: climate.study
+          profile: generic_trv
+          params: {initial_mode: heat, initial_target_c: 22.5}
+          quirks: [{type: late_first_state, unknown_s: 86400}]
+    bath:
+      floor_area_m2: 12
+      initial: {temperature: 21.0}
+      sensors: {temperature: {entity_id: sensor.bath_temp}}
+      devices:
+        - entity_id: climate.bath
+          profile: generic_trv
+          params: {initial_mode: heat, initial_target_c: 22.5}
+          quirks: [{type: late_first_state, unavailable_s: 20, unknown_s: 86400}]
+roommind:
+  settings: {outdoor_temp_sensor: sensor.outdoor}
+  rooms:
+    living:
+      devices: [{entity_id: climate.living, type: trv, idle_action: "setback"}]
+      temperature_sensor: sensor.living_temp
+      climate_mode: heat_only
+      comfort_temp: 20.0
+      follow_device_setpoint: true
+    kitchen:
+      devices: [{entity_id: climate.kitchen, type: trv, idle_action: "setback"}]
+      temperature_sensor: sensor.kitchen_temp
+      climate_mode: heat_only
+      comfort_temp: 20.0
+      follow_device_setpoint: true
+    study:
+      devices: [{entity_id: climate.study, type: trv, idle_action: "setback"}]
+      temperature_sensor: sensor.study_temp
+      climate_mode: heat_only
+      comfort_temp: 20.0
+      follow_device_setpoint: true
+    bath:
+      devices: [{entity_id: climate.bath, type: trv, idle_action: "setback"}]
+      temperature_sensor: sensor.bath_temp
+      climate_mode: heat_only
+      comfort_temp: 20.0
+      follow_device_setpoint: true
+timeline:
+  - {at: "+0d00h30m", do: ha.restart}
+expect:
+  - {invariant: no_rejected_commands}
+  - {check: "dev('climate.living').mode == 'heat'", at: "+0d00h29m", label: living in setback before the restart}
+  - {check: "dev('climate.living').mode == 'heat'", at: "+0d00h34m", label: living 4 min after the restart}
+  - {check: "dev('climate.living').mode == 'heat'", at: "+0d00h45m", label: living 15 min after the restart}
+  - {check: "dev('climate.kitchen').mode == 'heat'", at: "+0d00h29m", label: kitchen in setback before the restart}
+  - {check: "dev('climate.kitchen').mode == 'heat'", at: "+0d00h34m", label: kitchen 4 min after the restart}
+  - {check: "dev('climate.kitchen').mode == 'heat'", at: "+0d00h45m", label: kitchen 15 min after the restart}
+  - {check: "dev('climate.study').mode == 'heat'", at: "+0d00h29m", label: study in setback before the restart}
+  - {check: "dev('climate.study').mode == 'heat'", at: "+0d00h34m", label: study 4 min after the restart}
+  - {check: "dev('climate.study').mode == 'off'", at: "+0d00h45m", label: study 15 min after the restart}
+  - {check: "dev('climate.bath').mode == 'heat'", at: "+0d00h29m", label: bath in setback before the restart}
+  - {check: "dev('climate.bath').mode == 'heat'", at: "+0d00h34m", label: bath 4 min after the restart}
+  - {check: "dev('climate.bath').mode == 'off'", at: "+0d00h45m", label: bath 15 min after the restart}
