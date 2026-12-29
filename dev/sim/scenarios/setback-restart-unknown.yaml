@@ -47,7 +47,7 @@ house:
         - entity_id: climate.bath
           profile: generic_trv
           params: {initial_mode: heat, initial_target_c: 22.5}
-          quirks: [{type: late_first_state, unavailable_s: 20, unknown_s: 86400}]
+          quirks: [{type: late_first_state, unavailable_s: 90, unknown_s: 86400}]
 roommind:
   settings: {outdoor_temp_sensor: sensor.outdoor}
   rooms:

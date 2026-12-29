@@ -133,3 +133,11 @@ async def test_whole_degree_fahrenheit_range_gets_a_whole_degree_setback():
     hass.config.units.temperature_unit = UnitOfTemperature.FAHRENHEIT
     assert await async_idle_device(hass, EID, _device(kind="ac"), targets=HEAT)
     assert _sent(hass)[0][1]["target_temp_low"] == 66.0
+
+
+@pytest.mark.asyncio
+async def test_other_end_below_the_device_minimum_is_lifted():
+    """HA rejects the whole call otherwise."""
+    hass, _ = _hass("cool", low=4.0, high=22.0, min_temp=16.0, hvac_modes=["off", "cool"])
+    assert await async_idle_device(hass, EID, _device(kind="ac"), targets=TargetTemps(heat=None, cool=24.0))
+    assert _sent(hass) == [("set_temperature", {"target_temp_low": 16.0, "target_temp_high": 26.0})]

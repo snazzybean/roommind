@@ -242,12 +242,11 @@ async def test_fan_only_with_an_unsupported_fan_mode_is_not_resent_every_cycle()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("state_name", ["unknown", "unavailable"])
-async def test_fan_only_without_state_feedback_sends_mode_and_speed_once(state_name):
+async def test_fan_only_without_state_feedback_sends_mode_and_speed_once():
     """An IR unit without state gets fan_only and its speed once, not both again every cycle."""
     clear_command_cache()
     hass = build_hass()
-    devices = _fan_only_ac(hass, state_name, ["Auto", "Low", "High"], fan_mode="Auto")
+    devices = _fan_only_ac(hass, "unknown", ["Auto", "Low", "High"], fan_mode="Auto")
     for _ in range(5):
         await async_idle_device(hass, "climate.ac1", devices, area_id="living_room")
     sent = [(c[0][1], c[0][2]) for c in hass.services.async_call.call_args_list]

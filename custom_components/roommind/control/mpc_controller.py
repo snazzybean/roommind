@@ -504,6 +504,8 @@ def _idle_setpoint_data(hass: HomeAssistant, state: Any, key: str, setpoint: flo
     if value is None:
         value = setpoint
     kept = below_max_temp(hass, state, {other: float(value)})[other]
+    if state.attributes.get("min_temp") is not None:
+        kept = max(kept, float(state.attributes["min_temp"]))
     return {key: setpoint, other: outer(setpoint, kept)}
 
 
@@ -976,8 +978,9 @@ async def async_idle_device(
             await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
             return False
 
-        # Not with a window open or against the compressor group: off right away then
-        may_wait = resumed is None and targets is not None and not window_open and not release_setback
+        # Not with a window open or when it may sit in a mode it must not stay in: off right away then
+        released = release_setback.intersection(state.attributes.get("hvac_modes") or [] if state else [])
+        may_wait = resumed is None and targets is not None and not window_open and not released
         if may_wait and _just_turned_unknown(state):
             _LOGGER.debug("Area '%s': setback of '%s' waits for its first state", area_id, entity_id)
             return False
@@ -1234,6 +1237,8 @@ async def async_idle_device(
         return False
 
     state = hass.states.get(entity_id)
+    if state is not None and state.state == "unavailable":
+        return False  # as in async_turn_off_climate
     hvac_modes: list[str] = (state.attributes.get("hvac_modes") or []) if state else []
 
     if "fan_only" not in hvac_modes:

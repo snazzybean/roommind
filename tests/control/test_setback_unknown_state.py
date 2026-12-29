@@ -63,7 +63,7 @@ async def test_explicit_shutdown_does_not_wait():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("why", [{"window_open": True}, {"release_setback": frozenset({"cool"})}])
+@pytest.mark.parametrize("why", [{"window_open": True}, {"release_setback": frozenset({"heat"})}])
 async def test_open_window_or_compressor_group_does_not_wait(why):
     hass, _ = _hass(age=36)
     await async_idle_device(hass, EID, DEVICES, targets=COMFORT, **why)
@@ -81,3 +81,24 @@ async def test_off_is_sent_once_an_unavailable_device_is_back_without_a_mode():
     state.state = "unknown"
     await async_idle_device(hass, EID, DEVICES, targets=COMFORT)
     assert _sent(hass)[-1] == ("set_hvac_mode", "off")
+
+
+@pytest.mark.asyncio
+async def test_a_released_mode_the_device_does_not_have_changes_nothing():
+    hass, _ = _hass(age=36)
+    await async_idle_device(hass, EID, DEVICES, targets=COMFORT, release_setback=frozenset({"cool"}))
+    assert _sent(hass) == []
+
+
+@pytest.mark.asyncio
+async def test_fan_only_is_sent_once_an_unavailable_device_is_back_without_a_mode():
+    hass, state = _hass(age=36)
+    state.attributes["hvac_modes"] = ["off", "cool", "fan_only"]
+    devices = [{**DEVICES[0], "type": "ac", "idle_action": "fan_only"}]
+    state.state = "unavailable"
+    await async_idle_device(hass, EID, devices, targets=COMFORT)
+    assert _sent(hass) == []
+
+    state.state = "unknown"
+    await async_idle_device(hass, EID, devices, targets=COMFORT)
+    assert _sent(hass) == [("set_hvac_mode", "fan_only")]
