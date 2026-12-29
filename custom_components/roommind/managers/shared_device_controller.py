@@ -194,17 +194,19 @@ def _comfort_limit(room: dict, target: float | None, other: float | None, *, hea
 
     ``other``: its target on the far side of the band, None in a one-sided room. Not at an eco
     target: nobody asked for a cold bedroom while the living room heats, only for no heating of
-    its own. Such a room counts from its comfort temperatures, one-sided a little past them.
+    its own. Such a room counts from its comfort temperatures: one-sided a little past them, with
+    a comfort band narrower than two tolerances up to that width (#728), else the band's far end.
     """
     comfort_heat, comfort_cool = _comfort(room)
+    spare = min(max(2 * SHARED_SETBACK_TOLERANCE_K - (comfort_cool - comfort_heat), 0.0), SHARED_SETBACK_TOLERANCE_K)
     if heating:
         if other is not None:
-            return max(min(other, comfort_cool), target if target is not None else other)
+            return max(min(other, comfort_cool + spare), target if target is not None else other)
         if target is None:
             return None
         return comfort_heat + SHARED_SETBACK_TOLERANCE_K if target < comfort_heat else target
     if other is not None:
-        return min(max(other, comfort_heat), target if target is not None else other)
+        return min(max(other, comfort_heat - spare), target if target is not None else other)
     if target is None:
         return None
     return comfort_cool - SHARED_SETBACK_TOLERANCE_K if target > comfort_cool else target

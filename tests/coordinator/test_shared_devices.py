@@ -513,12 +513,24 @@ async def test_an_eco_room_in_auto_counts_from_its_comfort(hass, mock_config_ent
     assert (house.states[FURNACE].state == "heat") is running
 
 
-async def test_an_eco_room_in_auto_is_not_cooled_down_to_its_eco_heat_target(hass, mock_config_entry):
+@pytest.mark.parametrize(("bedroom", "running"), [(19.5, True), (18.5, False)])
+async def test_an_eco_room_in_auto_is_not_cooled_down_to_its_eco_heat_target(hass, mock_config_entry, bedroom, running):
     rooms = [room("bedroom", climate_mode="auto", **ECO), room("living", climate_mode="auto")]
-    house = House(hass, mock_config_entry, rooms, bedroom=18.5, living=26.0)
+    house = House(hass, mock_config_entry, rooms, bedroom=bedroom, living=26.0)
     house.states["sensor.outdoor_temp"].state = "30.0"
     await house.cycle()
-    assert house.states[FURNACE].state == "off"
+    assert (house.states[FURNACE].state == "cool") is running
+
+
+@pytest.mark.parametrize(("eco", "running"), [({}, False), ({"override_heat": 18.3, "override_cool": 21.7}, True)])
+async def test_a_warm_room_inside_its_eco_band_lets_the_others_heat(hass, mock_config_entry, eco, running):
+    """Set to eco, a room must stop holding the device back (#728)."""
+    band = {"comfort_heat": 19.5, "comfort_cool": 20.5, "eco_heat": 18.3, "eco_cool": 21.7}
+    kitchen = room("kitchen", climate_mode="auto", **band, **({**ECO, **eco} if eco else {}))
+    hall = room("hall", climate_mode="auto", comfort_heat=19.5, comfort_cool=22.0)
+    house = House(hass, mock_config_entry, [kitchen, hall], kitchen=21.2, hall=18.9)
+    await house.cycle()
+    assert (house.states[FURNACE].state == "heat") is running
 
 
 async def test_the_radiator_heats_when_the_others_keep_the_shared_ac_off(hass, mock_config_entry):

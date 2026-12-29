@@ -1,0 +1,32 @@
+name: forced-air-shared-auto-eco
+extends: forced-air-shared-thermostat
+description: >
+  One furnace, all rooms in auto (#728). The kitchen has a narrow comfort band, runs warm from
+  its own gains and is on eco all day. It is past its comfort cool target but inside its eco
+  band, so it must not keep the furnace off while the living room and the bedroom are cold.
+refs: [276, 728]
+duration: 4d
+helpers:
+  schedule:
+    evening_plan: {daily: ["18:00-22:00"]}
+roommind:
+  rooms:
+    kitchen:
+      climate_mode: auto
+      comfort_heat: 19.5
+      comfort_cool: 20.5
+      eco_heat: 18.3
+      eco_cool: 21.7
+      schedules: [{entity_id: schedule.evening_plan}]
+    living: {climate_mode: auto, comfort_heat: 21.0, comfort_cool: 24.0}
+    bedroom: {climate_mode: auto, comfort_heat: 21.0, comfort_cool: 24.0}
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  - {metric: device.commands_per_hour, entity_id: climate.furnace, max: 15}
+  # v2.3.0 held the furnace back from the kitchen's comfort cool target on: living room 91.8 % in
+  # band, bedroom 135 Kh too cold. Counting 1 K past it like a heat-only room: 98.5 %, 101 Kh,
+  # kitchen up to 26.2 instead of 25.7 °C.
+  - {metric: comfort.in_band_pct, room: living, min: 96}
+  - {metric: comfort.undershoot_kh, room: bedroom, max: 115}
+  - {metric: room.temp_max, room: kitchen, max: 26.7}
