@@ -995,3 +995,38 @@ async def test_a_room_with_its_own_trv_still_shows_cooling_from_shared_ac(hass, 
     assert house.states[FURNACE].state == "cool"
     assert live["kitchen"]["mode"] == MODE_COOLING
     assert live["bedroom"]["mode"] == MODE_COOLING
+
+
+VALVE_ROOM = [device(TRV, "trv"), device()]
+
+
+@pytest.mark.parametrize(
+    ("bedroom", "reached"),
+    [
+        ({"devices": VALVE_ROOM}, False),
+        # The unit blows into the room, or is a second source next to the radiator
+        ({"devices": [device(TRV, "trv"), device(damper_entities=["cover.bedroom"])]}, True),
+        ({"devices": VALVE_ROOM, "heat_source_orchestration": True}, True),
+    ],
+)
+async def test_heat_for_others_reaches_a_room_only_past_its_own_valve(hass, mock_config_entry, bedroom, reached):
+    """Shown and learned alike: behind a closed radiator valve the shared run is none (#722)."""
+    rooms = [room("kitchen"), room("bedroom", climate_mode="auto", **bedroom)]
+    house = House(hass, mock_config_entry, rooms, kitchen=19.0, bedroom=22.0)
+    house.vent("cover.bedroom", 100)
+    house.stuck.add("cover.bedroom")
+    await house.cycle()
+    live = await house.cycle()
+    assert house.states[FURNACE].state == "heat"
+    expected = MODE_HEATING if reached else MODE_IDLE
+    assert live["bedroom"]["mode"] == expected
+    assert house.coordinator.previous_delivered_mode("bedroom") == expected
+
+
+@pytest.mark.parametrize(("modes", "running"), [(["off", "heat"], True), (["off", "heat", "cool"], False)])
+async def test_a_warm_room_with_a_closed_valve_does_not_hold_the_boiler_back(hass, mock_config_entry, modes, running):
+    rooms = [room("kitchen"), room("bedroom", devices=VALVE_ROOM)]
+    house = House(hass, mock_config_entry, rooms, kitchen=20.0, bedroom=24.0)
+    house.states[FURNACE].attributes["hvac_modes"] = modes
+    await house.cycle()
+    assert (house.states[FURNACE].state == "heat") is running

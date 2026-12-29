@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import partial
@@ -1175,17 +1175,34 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return room
         return {**room, "devices": [d for d in room.get("devices", []) if d.get("entity_id") not in eids]}
 
-    def _shared_vote(self, eid: str, *, room: dict, **kwargs: Any) -> RoomVote:
-        vote = room_vote(eid, room=room, **kwargs)
+    def _shared_vote(self, eid: str, shared: Collection[str], *, room: dict, can_cool: bool, **kwargs: Any) -> RoomVote:
+        vote = room_vote(eid, room=room, can_cool=can_cool, **kwargs)
         if self._only_feeds(eid, room):
             # Its own valve ends the heat, however long the boiler runs for the others, and asks through the group
             return replace(vote, mode=MODE_IDLE, too_warm=None, too_cold=None, self_regulated=False)
+        if not can_cool and self._heats_through_own_valve(eid, room, shared):
+            # A boiler cannot overheat a room whose valve is closed; a unit that also cools may blow into it
+            return replace(vote, too_warm=None)
         return vote
 
     def _only_feeds(self, eid: str, room: dict) -> bool:
         """The room's thermostat runs the boiler, but the heat comes through a group unit of the room."""
         group = self._compressor_manager.get_groups().get(self._fed_masters.get(eid, ""))
         return group is not None and bool(set(group.members) & set(get_all_entity_ids(room.get("devices", []))))
+
+    @staticmethod
+    def _heats_through_own_valve(eid: str, room: dict, shared: Collection[str]) -> bool:
+        """Closed radiator valves of its own keep the heat of a shared boiler out (#722).
+
+        Not with a damper (the device blows into the room), nor when the room chooses between
+        its heat sources: there the radiator is a second one next to the ducts.
+        """
+        devices = room.get("devices", [])
+        return (
+            any(e not in shared for e in get_trv_eids(devices))
+            and not get_dampers(devices, eid)
+            and not room.get("heat_source_orchestration", False)
+        )
 
     def _shared_coil_drying(self, eids: frozenset[str]) -> bool:
         return any(o.coil_dry.skip_ekf_training for eid in eids if (o := self._shared.outcomes.get(eid)))
@@ -1407,12 +1424,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             rs.setdefault("shared_idle_devices", []).append(eid)
         if only_shared:
             rs["commanded_mode"] = decision.mode if served else MODE_IDLE
-        own_trv = any(e not in share.votes for e in get_trv_eids(share.room.get("devices", [])))
         if (
             share.has_sensor
             and (only_shared or rs["mode"] == MODE_IDLE)
             and not self._only_feeds(eid, share.room)
-            and not (running == MODE_HEATING and own_trv)
+            and not (running == MODE_HEATING and self._heats_through_own_valve(eid, share.room, set(share.votes)))
         ):
             rs["mode"] = running
             power = decision.power_fraction if decision.mode != MODE_IDLE else MIN_POWER_FRACTION
@@ -2135,6 +2151,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 votes={
                     eid: self._shared_vote(
                         eid,
+                        shared_eids,
                         room=room,
                         controller=controller,
                         mode=mode,
@@ -2287,6 +2304,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         delivered_mode = MODE_IDLE if supply_withheld else mode
         feeding_eids = frozenset(eid for eid in shared_eids if not self._only_feeds(eid, room))
         shared_mode = self._shared.delivered(room, feeding_eids) if feeding_eids else None
+        if shared_mode == MODE_HEATING and all(
+            self._heats_through_own_valve(eid, room, shared_eids) for eid in feeding_eids
+        ):
+            shared_mode = MODE_IDLE
         if shared_eids:
             if delivered_mode == MODE_IDLE or not own_room["devices"]:
                 delivered_mode = shared_mode or MODE_IDLE

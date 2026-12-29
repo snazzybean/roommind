@@ -1,0 +1,66 @@
+name: shared-thermostat-trv-rooms
+description: >
+  Central heating with one room thermostat that switches the boiler and is a device of every
+  room, next to each room's own radiator valve (#722). While it runs for the living room, the
+  bedroom's valve is closed: no heat arrives there, so the bedroom must show idle and its model
+  must not learn a heating run from it.
+refs: [276, 722]
+tags: [trv, shared-device, boiler]
+start: 2026-01-12T00:00
+duration: 4d
+location: {latitude: 52.5, longitude: 13.4, time_zone: Europe/Berlin}
+weather: {profile: temperate}
+house:
+  building: bestand_teilsaniert
+  outdoor: {sensors: {temperature: sensor.aussen_temp}}
+  rooms:
+    wohnzimmer:
+      floor_area_m2: 26
+      initial: {temperature: 19.0}
+      neighbors: {schlafzimmer: closed_door}
+      devices:
+        - {entity_id: climate.kessel, profile: boiler_thermostat}
+        - {entity_id: climate.wz_trv, profile: generic_trv}
+      sensors: {temperature: {entity_id: sensor.wz_temp}}
+    schlafzimmer:
+      floor_area_m2: 14
+      initial: {temperature: 18.0}
+      devices: [{entity_id: climate.sz_trv, profile: generic_trv}]
+      sensors: {temperature: {entity_id: sensor.sz_temp}}
+helpers:
+  schedule:
+    plan_wohnen: {daily: ["06:00-22:00@21"]}
+    plan_schlafen: {daily: ["20:30-23:00@19"]}
+roommind:
+  settings:
+    outdoor_temp_sensor: sensor.aussen_temp
+  rooms:
+    wohnzimmer:
+      devices:
+        - {entity_id: climate.kessel, type: trv, heating_system_type: radiator}
+        - {entity_id: climate.wz_trv, type: trv, heating_system_type: radiator}
+      temperature_sensor: sensor.wz_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_wohnen}]
+      comfort_temp: 21.0
+      eco_temp: 17.0
+    schlafzimmer:
+      devices:
+        - {entity_id: climate.kessel, type: trv, heating_system_type: radiator}
+        - {entity_id: climate.sz_trv, type: trv, heating_system_type: radiator}
+      temperature_sensor: sensor.sz_temp
+      climate_mode: heat_only
+      schedules: [{entity_id: schedule.plan_schlafen}]
+      comfort_temp: 19.0
+      eco_temp: 16.0
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  # v2.3.0 showed and learned the boiler's runs for the living room as heating of the bedroom:
+  # learned rate 4.4 times the true one, 69 short runs of its valve instead of 26, 36 Kh too warm
+  # instead of 3.
+  - {check: "room.schlafzimmer.mode == 'idle'", at: "+3d06h30m", label: closed valve shows idle}
+  - {metric: device.starts_per_day, entity_id: climate.sz_trv, max: 10}
+  - {metric: comfort.heat_overshoot_kh, room: schlafzimmer, max: 10}
+  - {metric: comfort.in_band_pct, room: schlafzimmer, min: 95}
+  - {metric: comfort.in_band_pct, room: wohnzimmer, min: 90}
