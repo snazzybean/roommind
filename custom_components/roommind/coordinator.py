@@ -22,7 +22,6 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     AC_COOLING_BOOST_TARGET,
-    AC_HEATING_BOOST_TARGET,
     CLIMATE_MODE_COOL_ONLY,
     CLIMATE_MODE_HEAT_ONLY,
     COMPRESSOR_STATE_SETTLE_SECONDS,
@@ -92,6 +91,8 @@ from .control.mpc_controller import (
     MPCController,
     ac_boost_delta,
     ac_boost_limit,
+    ac_heating_boost,
+    ac_setpoint_in_head_frame,
     acs_not_heating,
     async_idle_device,
     boost_cap_ha,
@@ -3205,11 +3206,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 return _within_device_range(sp, None, device_max_temp, boost_caps[0])
             return _within_device_range(sp, None, ac_device_max_temp, boost_caps[1])
         if cmd.device_type == "thermostat":
-            boost = device_max_temp if device_max_temp is not None else HEATING_BOOST_TARGET
+            boost = device_max = device_max_temp if device_max_temp is not None else HEATING_BOOST_TARGET
             cap = boost_caps[0]
         else:
-            boost = ac_device_max_temp if ac_device_max_temp is not None else AC_HEATING_BOOST_TARGET
+            boost = ac_heating_boost(ac_device_max_temp)
             cap = boost_caps[1]
+            device_max = ac_device_max_temp if ac_device_max_temp is not None else boost
         sp = round(current_temp + cmd.power_fraction * (boost - current_temp), 1)
         sp = max(target_temp, sp)
         sp = min(boost, sp)
@@ -3218,8 +3220,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         shift = 0.0
         if cmd.device_type == "ac" and head_offsets:
             shift = head_offsets.get(cmd.entity_id, 0.0)
-            sp = min(boost, round(sp + shift, 1))
-        return _within_boost_cap(sp, cap, target_temp + shift, boost)
+            sp = min(device_max, round(ac_setpoint_in_head_frame(sp, shift, target_temp), 1))
+        return _within_boost_cap(sp, cap, target_temp + shift, device_max)
 
     @staticmethod
     def _compute_device_setpoint(
@@ -3261,7 +3263,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if has_thermostats:
                 boost = device_max_temp if device_max_temp is not None else HEATING_BOOST_TARGET
             else:
-                boost = ac_device_max_temp if ac_device_max_temp is not None else AC_HEATING_BOOST_TARGET
+                boost = ac_heating_boost(ac_device_max_temp)
             if not has_thermostats and not has_acs:
                 return None
             sp = round(current_temp + power_fraction * (boost - current_temp), 1)
@@ -3271,8 +3273,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 return _within_boost_cap(sp, boost_caps[0], target_temp, boost)
             if ac_boost is not None:
                 sp = min(sp, target_temp + ac_boost)
-            sp = min(boost, round(sp + head_offset, 1))
-            return _within_boost_cap(sp, boost_caps[1], target_temp + head_offset, boost)
+            device_max = ac_device_max_temp if ac_device_max_temp is not None else boost
+            sp = min(device_max, round(ac_setpoint_in_head_frame(sp, head_offset, target_temp), 1))
+            return _within_boost_cap(sp, boost_caps[1], target_temp + head_offset, device_max)
 
         if mode == MODE_COOLING and has_acs:
             boost = device_min_temp if device_min_temp is not None else AC_COOLING_BOOST_TARGET

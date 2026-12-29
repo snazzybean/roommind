@@ -2,6 +2,8 @@ name: dyson-boost-cap
 description: >
   Dyson Hot+Cool (hass-dyson) as heater with a proportional setpoint. The integration
   validates 274..310 K and rejects its own max_temp of 37 °C; the boost must stay below (#396).
+  Here with 33 °C and 274..306 K: RoomMind sends nothing above 35 °C anyway since #717, so 37
+  would no longer test the device's own limit.
 refs: [396]
 tags: [heater, setpoint]
 start: 2026-01-12T00:00
@@ -16,7 +18,11 @@ house:
       floor_area_m2: 12
       initial: {temperature: 16.0}
       windows: [{orientation: E, area_m2: 1.5}]
-      devices: [{entity_id: climate.dyson, profile: dyson_hp}]
+      devices:
+        - entity_id: climate.dyson
+          profile: dyson_hp
+          capabilities: {max_temp: 33}
+          quirks: [{type: reject_values, kelvin_range: [274, 306], message: "temperature out of range (274-306 K)"}]
       sensors: {temperature: {entity_id: sensor.az_temp}}
 roommind:
   settings:
@@ -29,5 +35,6 @@ roommind:
       climate_mode: heat_only
       comfort_temp: 21.0
 expect:
+  - {metric: device.heat_setpoint_max, entity_id: climate.dyson, min: 32, max: 32.5, label: full power right below max_temp}
   - {invariant: no_rejected_commands}
   - {invariant: setpoints_within_device_range}

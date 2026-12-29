@@ -20,6 +20,7 @@ from ..const import (
     AC_BOOST_DELTA_MAX,
     AC_BOOST_DELTA_MIN,
     AC_COOLING_BOOST_TARGET,
+    AC_HEATING_BOOST_MAX,
     AC_HEATING_BOOST_TARGET,
     APPROACH_RATE_MIN,
     BANGBANG_COOL_HYSTERESIS,
@@ -1279,6 +1280,16 @@ def ac_boost_delta(comfort_weight: float) -> float:
         AC_BOOST_DELTA_MAX,
         AC_BOOST_DELTA_MIN + (AC_BOOST_DELTA_MAX - AC_BOOST_DELTA_MIN) * comfort_weight / DEFAULT_COMFORT_WEIGHT,
     )
+
+
+def ac_heating_boost(device_max: float | None) -> float:
+    """Heating setpoint of an AC or thermostat at full power, from the max_temp it reports (°C)."""
+    return AC_HEATING_BOOST_TARGET if device_max is None else min(device_max, AC_HEATING_BOOST_MAX)
+
+
+def ac_setpoint_in_head_frame(setpoint: float, shift: float, target: float) -> float:
+    """A heating setpoint moved by the learned offset of the unit's own sensor: past 35 °C only as far as the target is."""
+    return min(setpoint + shift, max(AC_HEATING_BOOST_MAX, target + shift))
 
 
 def ac_boost_limit(slider_delta: float, max_boost: float | None) -> float:
@@ -2968,7 +2979,7 @@ class MPCController:
 
         # Dynamic boost: use device-reported limits, fall back to constants
         trv_heat_boost = heating_boost_target if heating_boost_target is not None else HEATING_BOOST_TARGET
-        ac_heat_boost = ac_heating_boost_target if ac_heating_boost_target is not None else AC_HEATING_BOOST_TARGET
+        ac_heat_boost = ac_heating_boost(ac_heating_boost_target)
         ac_cool_boost = cooling_boost_target if cooling_boost_target is not None else AC_COOLING_BOOST_TARGET
 
         can_heat, can_cool = self._get_can_heat_cool()
@@ -3232,7 +3243,10 @@ class MPCController:
                             t = effective_target
                         shift = self._head_offset(cmd.entity_id, "heat")
                         ha_t = self._heating_setpoint_ha(
-                            cmd.entity_id, t + shift, effective_target + shift, direct_target
+                            cmd.entity_id,
+                            ac_setpoint_in_head_frame(t, shift, effective_target),
+                            effective_target + shift,
+                            direct_target,
                         )
                         ac_state = self.hass.states.get(cmd.entity_id)
                         ac_modes = _effective_ac_modes(ac_state)
@@ -3361,7 +3375,9 @@ class MPCController:
                     continue
                 shift = self._head_offset(eid, "heat")
                 t = min(ac_heat_target, effective_target + self._ac_boost_for(eid))
-                ha_t = self._heating_setpoint_ha(eid, t + shift, effective_target + shift, direct_target)
+                ha_t = self._heating_setpoint_ha(
+                    eid, ac_setpoint_in_head_frame(t, shift, effective_target), effective_target + shift, direct_target
+                )
                 ac_state = self.hass.states.get(eid)
                 ac_modes = _effective_ac_modes(ac_state)
                 if "heat" in ac_modes:

@@ -519,12 +519,14 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
     ``duct_open_min``: smallest open share of the ducts while it runs (units with ``dampers``).
     ``at_max_h``: the device's own setpoint sits at its max_temp (an integration's boost
     preset, #562); RoomMind's proportional boost stays a step below it.
+    ``heat_setpoint_max``: the highest setpoint the device had in heat (°C).
     ``off_h``/``fan_only_h``: hours the device itself sits in that mode.
     ``shortest_off_min``: shortest time it was off between two other modes.
     """
     cmds = [c for c in run.commands if c["entity_id"] == eid]
     lost_h = 0.0
     at_max_h = 0.0
+    heat_setpoint_max: float | None = None
     mode_h = {"off": 0.0, "fan_only": 0.0}
     offs: list[float] = []
     off_since: float | None = None
@@ -532,6 +534,10 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
     spec = next(d for d in run.scenario.all_devices() if d.entity_id == eid)
     numbers = set(spec.valve_numbers().values())
     unit_f = str(spec.capabilities.get("unit", "C")).upper() == "F"
+
+    def to_c(value: float) -> float:
+        return (value - 32.0) * 5.0 / 9.0 if unit_f else value
+
     max_temp = spec.capabilities.get("max_temp")
     sent_temps = [
         (c["t"], float(c["data"]["temperature"]))
@@ -566,9 +572,10 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
             elif d.get("mode") != "off" and off_since is not None:
                 offs.append(s["t"] - off_since)
                 off_since = None
+            if d.get("mode") == "heat" and d.get("target") is not None:
+                heat_setpoint_max = max(heat_setpoint_max or -99.0, to_c(float(d["target"])))
             if sent_i >= 0 and d.get("mode") == "heat" and d.get("target") is not None:
                 room_t = s["rooms"][spec.room]["t_air"]
-                to_c = (lambda v: (v - 32.0) * 5.0 / 9.0) if unit_f else (lambda v: v)
                 if to_c(sent_temps[sent_i][1]) > room_t and to_c(float(d["target"])) <= room_t:
                     lost_h += dt_h
             if d.get("target") is not None and max_temp is not None and float(d["target"]) >= max_temp:
@@ -611,6 +618,7 @@ def _device_metrics(run: RunData, eid: str, duration_h: float) -> dict[str, Any]
         "valve_commands_per_hour": round(len(valve_cmds) / duration_h, 2) if numbers else None,
         "setpoint_lost_h": round(lost_h, 2),
         "at_max_h": round(at_max_h, 2),
+        "heat_setpoint_max": round(heat_setpoint_max, 1) if heat_setpoint_max is not None else None,
         "off_h": round(mode_h["off"], 2),
         "shortest_off_min": round(min(offs) / 60, 1) if offs else None,
         "fan_only_h": round(mode_h["fan_only"], 2),

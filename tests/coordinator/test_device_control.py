@@ -41,6 +41,32 @@ class TestComputeDeviceSetpoint:
         result = coordinator._compute_device_setpoint("heating", 0.5, 20.0, 21.0, True)
         assert result == 25.0
 
+    @pytest.mark.parametrize(
+        ("power", "offset", "shown"), [(1.0, 0.0, 35.0), (0.2, 0.0, 23.0), (1.0, 4.0, 35.0), (1.0, -2.0, 33.0)]
+    )
+    def test_a_thermostat_up_to_50_shows_what_it_is_sent(self, hass, mock_config_entry, power, offset, shown):
+        """The device's own cap (49.5) stays out of it: the setpoint never gets there (#717)."""
+        coordinator = _create_coordinator(hass, mock_config_entry)
+        plain = coordinator._compute_device_setpoint(
+            "heating",
+            power,
+            20.0,
+            21.0,
+            True,
+            ac_device_max_temp=50.0,
+            has_thermostats=False,
+            has_acs=True,
+            head_offset=offset,
+            boost_caps=(None, 49.5),
+        )
+        plan = MagicMock(
+            commands=[MagicMock(entity_id="climate.a", device_type="ac", active=True, power_fraction=power)]
+        )
+        orchestrated = coordinator._compute_device_setpoint_orchestrated(
+            plan, 20.0, 21.0, None, 50.0, head_offsets={"climate.a": offset}, boost_caps=(None, 49.5)
+        )
+        assert (plain, orchestrated) == (shown, shown)
+
     def test_heating_floor_at_target(self, hass, mock_config_entry):
         coordinator = _create_coordinator(hass, mock_config_entry)
         # power_fraction=0.01, current=20, target=21

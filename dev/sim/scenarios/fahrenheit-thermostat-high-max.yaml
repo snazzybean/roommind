@@ -1,0 +1,20 @@
+name: fahrenheit-thermostat-high-max
+extends: fahrenheit-ecobee
+description: >
+  Furnace thermostat that reports max_temp 122 °F. The proportional setpoint ran from the room
+  temperature up to that value: 121 °F at full power, and a room 1 °F too cold already got a
+  setpoint far above it, which sends a two-stage furnace to the high stage (#717).
+refs: [717]
+house:
+  rooms:
+    living_room:
+      devices: [{entity_id: climate.ecobee, profile: zwave_thermostat_f, heat_capacity_w: 6000, cool_capacity_w: 5000}]
+roommind:
+  rooms:
+    living_room:
+      devices: [{entity_id: climate.ecobee, type: ac}]
+expect:
+  - {invariant: no_failed_device_calls}
+  - {invariant: no_rejected_commands}
+  - {metric: device.heat_setpoint_max, entity_id: climate.ecobee, max: 35}
+  - {metric: comfort.in_band_pct, room: living_room, min: 85}

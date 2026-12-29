@@ -447,6 +447,28 @@ async def test_dynamic_cooling_boost_none_fallback():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("power", "device", "setpoint"),
+    [(1.0, {}, 35.0), (0.2, {}, 23.0), (1.0, {"max_boost": 3.0}, 24.0), (1.0, {"setpoint_mode": "direct"}, 21.0)],
+)
+async def test_a_wall_thermostat_is_never_set_to_its_50_degrees(power, device, setpoint):
+    """max_temp 122 °F: full power sent 121 °F and small demands landed far above the target (#717)."""
+    hass = build_hass()
+    state = MagicMock()
+    state.state = "off"
+    state.attributes = {"hvac_modes": ["heat", "cool", "off"], "temperature": 20.5, "max_temp": 50.0}
+    hass.states.get = MagicMock(return_value=state)
+    room = make_room(thermostats=[], acs=["climate.ac"])
+    room["devices"] = [{"entity_id": "climate.ac", "type": "ac", "role": "auto", **device}]
+    ctrl = MPCController(
+        hass, room, model_manager=RoomModelManager(), outdoor_temp=5.0, settings={}, has_external_sensor=True
+    )
+    await ctrl.async_apply("heating", 21.0, power_fraction=power, current_temp=20.0, ac_heating_boost_target=50.0)
+    sent = [c[0][2]["temperature"] for c in hass.services.async_call.call_args_list if c[0][1] == "set_temperature"]
+    assert sent == [setpoint]
+
+
+@pytest.mark.asyncio
 async def test_dynamic_ac_heating_boost():
     """AC in heating mode uses ac_heating_boost_target instead of default 30."""
     hass = build_hass()

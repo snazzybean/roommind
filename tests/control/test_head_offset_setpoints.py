@@ -184,3 +184,16 @@ async def test_setback_with_offset_snaps_to_half_degrees_without_a_step():
         _tracker(idle=1.6), MODE_IDLE, TargetTemps(heat=None, cool=24.0), state=state, room=room, current_temp=23.5
     )
     assert sent == [27.5]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("target", "offset", "setpoint"),
+    [(21.0, 4.0, 35.0), (21.0, -2.0, 33.0), (33.0, 4.0, 37.0)],
+)
+async def test_the_offset_does_not_lift_a_full_power_setpoint_past_35(target, offset, setpoint):
+    """Only as far as the room target itself needs it in the unit's frame (#717)."""
+    state = _ac_state("heat", max_temp=50.0)
+    kwargs = {"power_fraction": 1.0, "current_temp": target - 1.0, "ac_heating_boost_target": 50.0}
+    sent = await _apply(_tracker(heat=offset), MODE_HEATING, TargetTemps(heat=target, cool=None), state=state, **kwargs)
+    assert sent == [setpoint]
