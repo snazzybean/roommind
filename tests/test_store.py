@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from unittest.mock import AsyncMock
 
 import pytest
@@ -754,3 +755,17 @@ async def test_migration_override_temp_on_load(store):
     assert "override_temp" not in room
     assert room["override_heat"] == 21.0
     assert room["override_cool"] == 24.0
+
+
+async def test_reads_are_independent_copies(store):
+    """Callers change what they read; nested data and unusual types must not reach the stored room."""
+    when = datetime(2026, 1, 1)
+    devices = [{"entity_id": "climate.a", "type": "trv"}]
+    store._data["r"] = {"thermostats": ["climate.a"], "devices": devices, "at": when, "pair": (1, [2])}
+    room = store.get_room("r")
+    assert (room["at"], room["pair"]) == (when, (1, [2]))
+    room["devices"][0]["entity_id"] = "climate.b"
+    room["pair"][1].append(3)
+    store.get_rooms()["r"]["devices"].clear()
+    assert store._data["r"]["devices"][0]["entity_id"] == "climate.a"
+    assert store._data["r"]["pair"] == (1, [2])

@@ -6,7 +6,9 @@ import logging
 import math
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime, tzinfo
+from datetime import time as dt_time
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
@@ -43,17 +45,22 @@ from .price_utils import PriceSignal, apply_price_shift
 _LOGGER = logging.getLogger(__name__)
 
 
+# A plan asks for every block's time once per schedule; in a cycle the same times come up several times
+@lru_cache(maxsize=512)
+def _local_day_time(ts: float, tz: tzinfo) -> tuple[str, dt_time]:
+    """Weekday name and local time of day at *ts*."""
+    local = datetime.fromtimestamp(ts, tz=tz)
+    return _WEEKDAYS[local.weekday()], local.time()
+
+
 def find_active_block(schedule_blocks: dict, ts: float) -> dict[str, Any] | None:
     """Find the schedule block active at the given timestamp.
 
     Returns the block's ``data`` dict, or None if no block matches.
     Caller must check ``schedule_blocks is None`` before calling.
     """
-    dt = dt_util.as_local(datetime.fromtimestamp(ts, tz=UTC))
-    day_name = _WEEKDAYS[dt.weekday()]
-    current_time = dt.time()
-    day_blocks = schedule_blocks.get(day_name, [])
-    for block in day_blocks:
+    day_name, current_time = _local_day_time(ts, dt_util.get_default_time_zone())
+    for block in schedule_blocks.get(day_name, []):
         from_raw = block.get("from", "00:00:00")
         to_raw = block.get("to", "00:00:00")
         from_time = from_raw if hasattr(from_raw, "hour") else datetime.strptime(str(from_raw), "%H:%M:%S").time()
@@ -752,6 +759,8 @@ def make_target_resolver(
     schedule_off_action = settings.get("schedule_off_action", "eco")
     presence_clears_override = presence_override_mode(settings) == PRESENCE_OVERRIDE_PAUSE
     climate_mode = room.get("climate_mode", "auto")
+    away_level = presence_away and presence_away_action == "away"
+    override_off = is_override_off(room)
 
     converter: Callable[[float], float] | None = None
     if hass is not None:
@@ -781,8 +790,8 @@ def make_target_resolver(
             room_vacant=room_vacant,
             away_heat=room.get("away_heat"),
             away_cool=room.get("away_cool"),
-            override_off=is_override_off(room),
-            shift_at_home=at_home_price_shift(ts, room, settings, price_signal),
+            override_off=override_off,
+            shift_at_home=at_home_price_shift(ts, room, settings, price_signal) if away_level else None,
         )
         if targets.heat is None and targets.cool is None:
             return targets

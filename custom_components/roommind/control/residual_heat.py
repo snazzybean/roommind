@@ -57,25 +57,39 @@ def compute_residual_heat(
         Residual heat fraction in [0, initial_fraction * scale].  Returns 0.0 for unknown or empty
         system types (backwards-compatible default).
     """
+    q = (
+        stored_heat_fraction(elapsed_minutes, system_type, heating_duration_minutes, scale, tau_minutes)
+        * last_power_fraction
+    )
+    return q if q >= RESIDUAL_HEAT_CUTOFF else 0.0
+
+
+def stored_heat_fraction(
+    elapsed_minutes: float,
+    system_type: str,
+    heating_duration_minutes: float = 0.0,
+    scale: float = 1.0,
+    tau_minutes: float | None = None,
+) -> float:
+    """``compute_residual_heat`` of a full-power run without the cutoff; the run's power fraction scales it."""
+    tau = residual_tau(system_type, tau_minutes)
+    if elapsed_minutes < 0 or tau <= 0:
+        return 0.0
+    return charged_heat(system_type, heating_duration_minutes, scale) * math.exp(-elapsed_minutes / tau)
+
+
+def charged_heat(system_type: str, heating_duration_minutes: float, scale: float = 1.0) -> float:
+    """Residual heat fraction right after a full-power run of *heating_duration_minutes*, no cutoff."""
     profile = HEATING_SYSTEM_PROFILES.get(system_type)
-    if not profile or elapsed_minutes < 0:
+    if not profile:
         return 0.0
-
-    initial = profile["initial_fraction"]
-    tau_charge = profile.get("tau_charge_minutes", profile["tau_minutes"])
-    tau = profile["tau_minutes"] if tau_minutes is None else tau_minutes
-
-    if tau <= 0:
-        return 0.0
-
     # Charge fraction: how much energy the thermal mass absorbed
+    tau_charge = profile.get("tau_charge_minutes", profile["tau_minutes"])
     if heating_duration_minutes > 0 and tau_charge > 0:
         charge_fraction = 1.0 - math.exp(-heating_duration_minutes / tau_charge)
     else:
         charge_fraction = 1.0  # assume fully charged if duration unknown
-
-    q = initial * scale * charge_fraction * math.exp(-elapsed_minutes / tau) * last_power_fraction
-    return q if q >= RESIDUAL_HEAT_CUTOFF else 0.0
+    return float(profile["initial_fraction"] * scale * charge_fraction)
 
 
 def build_residual_series(

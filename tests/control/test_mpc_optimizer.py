@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 import math
+import random
 
 import pytest
 
 from custom_components.roommind.const import MIN_POWER_FRACTION, MODE_COOLING, MODE_HEATING
-from custom_components.roommind.control.mpc_optimizer import MPCOptimizer, MPCPlan
+from custom_components.roommind.control.mpc_optimizer import (
+    MPCOptimizer,
+    MPCPlan,
+    _Forecast,
+    _Rollout,
+    _strictest_after,
+)
+from custom_components.roommind.control.residual_heat import mean_rebound
 from custom_components.roommind.control.thermal_model import RCModel
 
 
@@ -523,6 +531,24 @@ def test_min_run_forced_idle_outdoor_gate_mid_run():
 # ---------------------------------------------------------------------------
 
 
+def _first_block_cost(opt, action, T_room, outdoor, heat, cool, residual=()):
+    """Cost of *action* in block 0 of a plan over constant weather and targets."""
+    forecast = _Forecast(opt.model, 5.0, [outdoor] * 30, [], [], residual, None)
+    return opt._evaluate_action(
+        action,
+        0,
+        T_room,
+        heat,
+        cool,
+        [heat] * 30,
+        [cool] * 30,
+        5.0,
+        forecast=forecast,
+        residual=forecast.residual,
+        idle_eq=forecast.idle,
+    )
+
+
 def _ufh_optimizer(**overrides):
     """Construct an optimizer with UFH heat-only profile settings.
 
@@ -562,17 +588,6 @@ def test_ufh_afterglow_visible_in_cost():
     lookahead. Only the heating_system_type-based synthesis gate differs.
     """
     model = RCModel(C=200.0, U=50.0, Q_heat=300.0, Q_cool=1500.0)
-    shared = {
-        "T_room": 20.0,
-        "T_outdoor": 5.0,
-        "heat_target": 20.0,
-        "cool_target": 20.0,
-        "future_T_outdoor": [5.0] * 30,
-        "future_heat_targets": [20.0] * 30,
-        "future_cool_targets": [20.0] * 30,
-        "dt_minutes": 5.0,
-    }
-
     opt_ufh = MPCOptimizer(
         model=model,
         can_cool=False,
@@ -593,8 +608,8 @@ def test_ufh_afterglow_visible_in_cost():
     opt_ufh._lookahead_blocks = 24
     opt_empty._lookahead_blocks = 24
 
-    cost_ufh = opt_ufh._evaluate_action("heating", **shared)
-    cost_empty = opt_empty._evaluate_action("heating", **shared)
+    cost_ufh = _first_block_cost(opt_ufh, "heating", 20.0, 5.0, 20.0, 20.0)
+    cost_empty = _first_block_cost(opt_empty, "heating", 20.0, 5.0, 20.0, 20.0)
 
     assert cost_ufh < cost_empty, (
         f"UFH heating cost {cost_ufh} should be lower than empty-type {cost_empty} "
@@ -648,18 +663,9 @@ def test_cooling_lookahead_no_afterglow_synthesis():
         cool_target_series=[22.0] * 30,
         dt_minutes=5,
     )
-    shared = {
-        "T_room": 25.0,
-        "T_outdoor": 28.0,
-        "heat_target": 22.0,
-        "cool_target": 22.0,
-        "future_T_outdoor": [28.0] * 30,
-        "future_heat_targets": [22.0] * 30,
-        "future_cool_targets": [22.0] * 30,
-        "dt_minutes": 5.0,
-    }
-    cost_with_residual = opt._evaluate_action("cooling", **shared, future_residual=[0.5] * 30)
-    cost_without_residual = opt._evaluate_action("cooling", **shared, future_residual=[0.0] * 30)
+    cooling = (opt, "cooling", 25.0, 28.0, 22.0, 22.0)
+    cost_with_residual = _first_block_cost(*cooling, residual=[0.5] * 30)
+    cost_without_residual = _first_block_cost(*cooling, residual=[0.0] * 30)
     assert cost_with_residual != cost_without_residual
 
 
@@ -831,11 +837,11 @@ def test_candidates_are_judged_over_their_own_min_run():
     ufh = MPCOptimizer(model, min_run_blocks=6)
     for opt in (split, ac_only, ufh):
         opt._lookahead_blocks = 6
-    cool_args = (MODE_COOLING, 25.0, 30.0, 21.0, 24.0, [30.0] * 12, [21.0] * 12, [24.0] * 12, 5.0)
-    heat_args = (MODE_HEATING, 20.0, 5.0, 21.0, 24.0, [5.0] * 12, [21.0] * 12, [24.0] * 12, 5.0)
-    assert split._evaluate_action(*cool_args) == ac_only._evaluate_action(*cool_args)
-    assert split._evaluate_action(*cool_args) != ufh._evaluate_action(*cool_args)
-    assert split._evaluate_action(*heat_args) == ufh._evaluate_action(*heat_args)
+    cool = (MODE_COOLING, 25.0, 30.0, 21.0, 24.0)
+    heat = (MODE_HEATING, 20.0, 5.0, 21.0, 24.0)
+    assert _first_block_cost(split, *cool) == _first_block_cost(ac_only, *cool)
+    assert _first_block_cost(split, *cool) != _first_block_cost(ufh, *cool)
+    assert _first_block_cost(split, *heat) == _first_block_cost(ufh, *heat)
 
 
 def test_cooling_min_run_defaults_to_the_heating_one():
@@ -1035,3 +1041,53 @@ def test_room_below_temp_min_still_heats():
 def test_clamp_unchanged_for_rooms_inside_the_bounds():
     opt = MPCOptimizer(RCModel(C=1.0, U=0.15, Q_heat=3.0, Q_cool=4.0))
     assert opt._temp_bounds(21.0) == (opt.temp_min, opt.temp_max)
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_forecast_steps_match_the_model_to_the_last_bit(seed):
+    """The plan's shortcut for many futures must stay the same prediction as ``RCModel.predict``."""
+    rng = random.Random(seed)
+    model = RCModel(
+        C=1.0,
+        U=rng.uniform(0.01, 0.4),
+        Q_heat=rng.uniform(0.5, 12),
+        Q_cool=rng.uniform(0.5, 12),
+        Q_solar=rng.uniform(0, 3),
+        Q_occupancy=rng.uniform(0, 0.5),
+    )
+    n = 24
+    outdoor = [rng.uniform(-15, 35) for _ in range(n)]
+    solar = [rng.choice([0.0, rng.random()]) for _ in range(n - 4)]
+    occupancy = [rng.choice([0.0, 1.0]) for _ in range(n)]
+    residual = [rng.choice([0.0, rng.random()]) for _ in range(n - 8)]
+    charge = rng.choice([None, rng.uniform(-1, 1)])
+    forecast = _Forecast(model, 5.0, outdoor, solar, occupancy, residual, charge)
+
+    for Q in (0.0, model.Q_heat, -0.3 * model.Q_cool):
+        equilibria = forecast.powered(0, n, Q) if Q else forecast.idle
+        start = rng.uniform(15, 28)
+        rollout = _Rollout(start, forecast.decay, 1.0, 5.0, 40.0)
+        T, cost = start, 0.0
+        for j in range(n):
+            T = model.predict(
+                T,
+                outdoor[j],
+                Q,
+                5.0,
+                q_solar=solar[j] if j < len(solar) else 0.0,
+                q_residual=residual[j] if Q == 0.0 and j < len(residual) else 0.0,
+                q_occupancy=occupancy[j],
+                q_rebound=mean_rebound(forecast.charge[j], 0.0, 5.0) if forecast.charge and Q == 0.0 else None,
+            )
+            T = max(5.0, min(T, 40.0))
+            cost += (T - 21.0) ** 2 if T < 21.0 else (T - 24.0) ** 2 if T > 24.0 else 0.0
+            rollout.advance(equilibria[j : j + 1], [21.0], [24.0])
+            assert rollout.T == T
+        assert rollout.cost == cost
+
+
+def test_strictest_after_is_the_hardest_goal_still_to_come():
+    goal = [20.0, 22.0, 19.0, 21.0]
+    assert _strictest_after(goal, 4, heating=True) == [22.0, 21.0, 21.0, -math.inf]
+    assert _strictest_after(goal, 4, heating=False) == [19.0, 19.0, 21.0, math.inf]
+    assert _strictest_after(goal, 2, heating=True) == [22.0, 21.0]
