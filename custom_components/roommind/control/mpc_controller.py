@@ -1861,6 +1861,7 @@ def decide_mpc_action(
     area_id: str | None = None,
     valve_demand: Callable[[float], float] | None = None,
     heat_resting: bool = False,
+    held_target: float | None = None,
 ) -> tuple[str, float]:
     """Apply the controller's rules to the optimizer's first block.
 
@@ -1874,11 +1875,20 @@ def decide_mpc_action(
     ``heat_resting`` holds back a new heating run while the min off time set by the user
     is running (``heat_must_rest``): the optimizer weighs a run in progress and a new one
     differently and could stop and restart within two cycles without a change in the room.
+    ``held_target`` is what a heating run within the user's min run time aims at: it goes
+    on whatever the target is by now (everybody left, setback), see ``in_set_min_run``.
 
     Order: hard ceiling, model guard, then the switching hysteresis.
     """
     near_heat = heat_target_series[:guard_blocks]
     near_cool = cool_target_series[:guard_blocks]
+
+    if held_target is not None and can_heat and previous_mode == MODE_HEATING and action != MODE_COOLING:
+        if valve_demand is not None:
+            return MODE_HEATING, max(valve_demand(held_target), MIN_POWER_FRACTION)
+        if action != MODE_HEATING:
+            power_fraction = continuation_power(MODE_HEATING, held_target)
+        return MODE_HEATING, power_fraction
 
     # Hard ceiling: force idle when significantly past target, regardless
     # of model predictions or min-run window.  Prevents runaway
@@ -2121,6 +2131,7 @@ class MPCController:
         mode_on_since: float | None = None,
         idle_since: float | None = None,
         heat_stopped_at: float | None = None,
+        heat_run_target: float | None = None,
         shading_factor: float = 1.0,
         q_occupancy: float = 0.0,
         q_rebound: float | None = None,
@@ -2182,6 +2193,8 @@ class MPCController:
         self._idle_since = idle_since
         # End of the last heating run; None without one since the start of Home Assistant
         self._heat_stopped_at = heat_stopped_at
+        # What the heating run in progress started for (heat_aim)
+        self._heat_run_target = heat_run_target
         # Until when the min off time holds back a run the room would start now, for the live display
         self.heat_rest_until: float | None = None
         self._shading_factor = shading_factor
@@ -2338,11 +2351,22 @@ class MPCController:
             check_acs_can_heat(self.hass, self.room_config, outdoor_heating_max=self.outdoor_heating_max),
         )
 
-    def _in_set_min_run(self, current_temp: float, target: float) -> bool:
-        """Whether the heating run in progress is within the min run set for the thermostats."""
+    def _held_run_target(self, current_temp: float, target: float) -> float | None:
+        """What a heating run within the min run set for the thermostats aims at, None without one.
+
+        Never below the target the run started for: a target that drops right after the start
+        (everybody left, setback) does not cut the run to a few minutes.
+        """
         if self.previous_mode != MODE_HEATING or self._mode_on_since is None:
-            return False
-        return in_set_min_run(time.time() - self._mode_on_since, self._heat_run_limits()[0], current_temp, target)
+            return None
+        if self._heat_run_target is not None:
+            target = max(target, self._heat_run_target)
+        held = in_set_min_run(time.time() - self._mode_on_since, self._heat_run_limits()[0], current_temp, target)
+        return target if held else None
+
+    def heat_aim(self, targets: TargetTemps) -> float | None:
+        """The heat target a run decided now aims at, with a warmer one it heats ahead for."""
+        return max((t for t in (targets.heat, self._lead_heat) if t is not None), default=None)
 
     def _heat_rest_end(self, current_temp: float, target: float) -> float | None:
         """When the min off time set for the thermostats ends (timestamp), None while heating may start."""
@@ -2659,6 +2683,9 @@ class MPCController:
             self._lead_cool = min(lead_cool) if lead_cool else None
             outdoor_now = outdoor_series[0]
             rest_until = self._heat_rest_end(current_temp, near_heat[0])
+            held_target = (
+                self._held_run_target(current_temp, max(near_heat[:guard_blocks])) if targets.heat is not None else None
+            )
             action = decide_mpc_action(
                 plan.get_current_action(),
                 plan.get_current_power_fraction(),
@@ -2669,9 +2696,7 @@ class MPCController:
                 slow_heat=slow_heat,
                 previous_mode=self.previous_mode,
                 heat_in_min_run=(
-                    self._within_min_run(MODE_HEATING)
-                    or self._in_set_min_run(current_temp, max(near_heat[:guard_blocks]))
-                    or self._direct_unit_running(MODE_HEATING, current_temp, targets)
+                    self._within_min_run(MODE_HEATING) or self._direct_unit_running(MODE_HEATING, current_temp, targets)
                 ),
                 cool_in_min_run=(
                     self._within_min_run(MODE_COOLING) or self._direct_unit_running(MODE_COOLING, current_temp, targets)
@@ -2689,6 +2714,7 @@ class MPCController:
                     partial(self._valve_demand, model, current_temp, outdoor_now) if self._valve_modulating else None
                 ),
                 heat_resting=rest_until is not None,
+                held_target=held_target,
             )
             held_back = action[0] == MODE_IDLE and plan.get_current_action() == MODE_HEATING
             self.heat_rest_until = rest_until if held_back else None
@@ -2704,6 +2730,9 @@ class MPCController:
             if lead_system == run_system:
                 break
             run_system = lead_system
+        if action[0] == MODE_HEATING and held_target is not None:
+            # Direct devices get this target too, else they end the run themselves
+            self._lead_heat = held_target
         self.preheat = (
             self._preheat_display(
                 action[0],
@@ -2825,10 +2854,11 @@ class MPCController:
         capped = self._mpc_enabled and not is_slow_heat(get_min_run_blocks(self._run_system, PLAN_DT_MINUTES))
         ceiling = HARD_OVERSHOOT_CEILING if capped else math.inf
         if self.previous_mode == MODE_HEATING and can_heat and heat_target is not None:
+            self._lead_heat = self._held_run_target(current_temp, heat_target)
             if (
                 current_temp < heat_target
                 or (self._within_min_run(MODE_HEATING) and current_temp < heat_target + ceiling)
-                or self._in_set_min_run(current_temp, heat_target)
+                or self._lead_heat is not None
                 or self._direct_unit_running(MODE_HEATING, current_temp, targets)
             ):
                 return MODE_HEATING

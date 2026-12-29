@@ -503,6 +503,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._idle_since: dict[str, float] = {}
         # End of each room's last heating run, for the min off time of its thermostats
         self._heat_stopped_at: dict[str, float] = {}
+        # Target each room's heating run in progress started for, for their min run time
+        self._heat_run_target: dict[str, float] = {}
         # Devices whose hvac_action is real, not the mode repeated (runs_by_itself, #692)
         self._reports_idle: set[str] = set()
         # Power of each room's last heating/cooling tick; a compressor hold keeps that run's setpoint (#452)
@@ -1953,6 +1955,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             mode_on_since=self._mode_on_since.get(area_id),
             idle_since=self._idle_since.get(area_id),
             heat_stopped_at=self._heat_stopped_at.get(area_id),
+            heat_run_target=self._heat_run_target.get(area_id),
             has_external_sensor=has_external_sensor,
             target_resolver=target_resolver,
             schedule_target_resolver=schedule_target_resolver,
@@ -2593,6 +2596,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 )
             except Exception:  # noqa: BLE001
                 mpc_active = False
+
+        if mode != MODE_HEATING:
+            self._heat_run_target.pop(area_id, None)
+        elif self._previous_modes.get(area_id) != MODE_HEATING and (aim := controller.heat_aim(targets)) is not None:
+            self._heat_run_target[area_id] = aim
 
         display_mode, display_pf = await self._observe_and_train(
             area_id=area_id,
@@ -4420,6 +4428,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._mode_on_since.pop(area_id, None)
         self._idle_since.pop(area_id, None)
         self._heat_stopped_at.pop(area_id, None)
+        self._heat_run_target.pop(area_id, None)
         self._last_run_pf.pop(area_id, None)
         self._mode_seeded.discard(area_id)
         self._outdoor_pause_shown.pop(area_id, None)

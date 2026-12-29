@@ -169,7 +169,7 @@
   "devices.underfloor_delay_hint": "Fußbodenheizung reagiert langsam. Pausieren erst nach mindestens 5 Minuten offenem Fenster.",
   "devices.heating_system_type_boost_hint": "Hat sich die Heizungsart geändert, unter Einstellungen › Lernen beim Raum „Schneller neu lernen“ wählen.",
   "devices.min_run_minutes": "Mindestheizzeit",
-  "devices.min_run_minutes_info": "Einmal gestartet, heizen die Thermostate mindestens so lange, auch wenn RoomMind früher stoppen würde. Bei offenem Fenster, beim Ausschalten und 1 °C über dem Ziel stoppt RoomMind trotzdem sofort. 0: RoomMind entscheidet.",
+  "devices.min_run_minutes_info": "Einmal gestartet, heizen die Thermostate mindestens so lange, auch wenn RoomMind früher stoppen würde. Bei offenem Fenster, beim Ausschalten und 1 °C über dem Ziel, für das der Lauf begann, stoppt RoomMind trotzdem sofort. Sinkt das Ziel zwischendurch, z. B. weil alle gegangen sind, läuft er zu Ende. 0: RoomMind entscheidet.",
   "devices.min_off_minutes": "Mindestpause zwischen Heizläufen",
   "devices.min_off_minutes_info": "Nach einem Lauf startet das Heizen erst nach dieser Zeit wieder. Schützt einen Kessel vor häufigen Starts. Fällt der Raum mehr als 0,5 °C unter das Ziel, wird sofort geheizt. 0: keine Pause.",
   "devices.idle_action": "Im Leerlauf",

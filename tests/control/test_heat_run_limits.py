@@ -36,7 +36,7 @@ def _room(min_run=0, min_off=0, system="radiator", **overrides) -> dict:
 
 
 def _controller(monkeypatch, room, now=START, settings=None, **kwargs) -> MPCController:
-    monkeypatch.setattr(mc, "time", types.SimpleNamespace(time=lambda: now))
+    monkeypatch.setattr(mc, "time", types.SimpleNamespace(time=lambda: now, monotonic=lambda: now))
     manager = kwargs.pop("manager", None) or RoomModelManager()
     return MPCController(
         build_hass(),
@@ -159,16 +159,56 @@ async def test_min_run_time(monkeypatch, control_mode, temp, minutes, expected):
     assert mode == expected
 
 
-def test_a_run_ends_at_once_when_the_target_drops(monkeypatch):
+@pytest.mark.parametrize(
+    ("minutes", "run_target", "temp", "expected"),
+    [
+        (2, 22.5, 22.3, MODE_HEATING),  # everybody left 2 min after the start
+        (11, 22.5, 22.3, MODE_IDLE),  # min run over
+        (2, 22.5, 23.6, MODE_IDLE),  # 1 °C past what the run started for
+        (2, None, 22.3, MODE_IDLE),  # start unknown (after a restart): the target now counts
+    ],
+)
+@pytest.mark.parametrize("control_mode", ["mpc", "bangbang"])
+async def test_a_dropping_target_does_not_cut_the_min_run(
+    monkeypatch, control_mode, minutes, run_target, temp, expected
+):
+    if control_mode == "bangbang" and minutes == 2:
+        expected = MODE_HEATING  # Simple mode's own 10 min run has no ceiling
+    room = _room(min_run=10)
+    room["devices"][0]["setpoint_mode"] = "direct"
     ctrl = _controller(
         monkeypatch,
-        _room(min_run=30),
+        room,
+        settings={"control_mode": control_mode},
+        previous_mode=MODE_HEATING,
+        mode_on_since=START - minutes * 60,
+        heat_run_target=run_target,
+        heating_system_type="radiator",
+        heat_run=(float(minutes), 1.0),
+    )
+    if control_mode == "mpc":
+        mode, pf = ctrl._evaluate_mpc(temp, ECO)
+    else:
+        mode, pf = await ctrl.async_evaluate(temp, ECO)
+    assert mode == expected
+    if expected == MODE_HEATING and run_target is not None and temp < run_target:
+        # A direct thermostat would end the run itself at the lower target
+        await ctrl.async_apply(mode, ECO, power_fraction=pf, current_temp=temp)
+        calls = [c.args for c in ctrl.hass.services.async_call.call_args_list]
+        assert 22.5 in [data.get("temperature") for _, service, data, *_ in calls if service == "set_temperature"]
+
+
+async def test_no_heat_target_ends_the_min_run(monkeypatch):
+    ctrl = _controller(
+        monkeypatch,
+        _room(min_run=10),
+        settings={"control_mode": "bangbang"},
         previous_mode=MODE_HEATING,
         mode_on_since=START - 60,
+        heat_run_target=22.5,
         heating_system_type="radiator",
-        heat_run=(1.0, 1.0),
     )
-    assert ctrl._evaluate_mpc(21.5, TargetTemps(heat=17.0, cool=27.0))[0] == MODE_IDLE
+    assert (await ctrl.async_evaluate(22.3, TargetTemps(heat=None, cool=None)))[0] == MODE_IDLE
 
 
 def test_limits_do_not_apply_while_an_ac_heats_along():
@@ -210,3 +250,10 @@ def test_simple_mode_prediction_keeps_the_min_run_time():
     assert long[4] < long[3]
     # Unknown start: past its min run, like the controller's
     assert _bangbang(_room(min_run=30), 21.0, previous_mode=MODE_HEATING)[0] < 21.0
+
+
+def test_simple_mode_prediction_keeps_the_run_after_the_target_dropped():
+    run = {"previous_mode": MODE_HEATING, "mode_elapsed_minutes": 0.0}
+    held = _bangbang(_room(min_run=15), 22.4, heat_run_target=22.5, **run)
+    assert held[2] > held[1] > held[0] > 22.4
+    assert held[3] < held[2]

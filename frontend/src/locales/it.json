@@ -169,7 +169,7 @@
   "devices.underfloor_delay_hint": "Il riscaldamento a pavimento reagisce lentamente. Mettere in pausa solo dopo almeno 5 minuti di finestra aperta.",
   "devices.heating_system_type_boost_hint": "Se il tipo di riscaldamento è cambiato, scegli «Riapprendi più in fretta» per la stanza in Impostazioni › Apprendimento.",
   "devices.min_run_minutes": "Tempo minimo di riscaldamento",
-  "devices.min_run_minutes_info": "Una volta avviati, i termostati riscaldano almeno per questo tempo, anche se RoomMind si fermerebbe prima. RoomMind si ferma comunque subito con una finestra aperta, allo spegnimento e a 1 °C sopra l'obiettivo. 0: decide RoomMind.",
+  "devices.min_run_minutes_info": "Una volta avviati, i termostati riscaldano almeno per questo tempo, anche se RoomMind si fermerebbe prima. RoomMind si ferma comunque subito con una finestra aperta, allo spegnimento e a 1 °C sopra l'obiettivo iniziale. Se l'obiettivo scende nel frattempo, ad es. perché tutti sono usciti, il ciclo non si interrompe. 0: decide RoomMind.",
   "devices.min_off_minutes": "Pausa minima tra i cicli di riscaldamento",
   "devices.min_off_minutes_info": "Dopo un ciclo, il riscaldamento riparte solo dopo questo tempo. Protegge la caldaia da avvii frequenti. Se la stanza scende di oltre 0,5 °C sotto l'obiettivo, riscalda subito. 0: nessuna pausa.",
   "devices.idle_action": "Quando è a riposo",

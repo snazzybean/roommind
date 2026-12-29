@@ -169,7 +169,7 @@
   "devices.underfloor_delay_hint": "Le chauffage au sol réagit lentement. Ne mettre en pause qu'après au moins 5 minutes de fenêtre ouverte.",
   "devices.heating_system_type_boost_hint": "Si le type de chauffage a changé, choisissez « Réapprendre plus vite » pour la pièce sous Réglages › Apprentissage.",
   "devices.min_run_minutes": "Durée minimale de chauffe",
-  "devices.min_run_minutes_info": "Une fois lancés, les thermostats chauffent au moins aussi longtemps, même si RoomMind s'arrêterait plus tôt. RoomMind s'arrête tout de même aussitôt si une fenêtre est ouverte, à l'extinction et à 1 °C au-dessus de la consigne. 0 : RoomMind décide.",
+  "devices.min_run_minutes_info": "Une fois lancés, les thermostats chauffent au moins aussi longtemps, même si RoomMind s'arrêterait plus tôt. RoomMind s'arrête tout de même aussitôt si une fenêtre est ouverte, à l'extinction et à 1 °C au-dessus de la consigne de départ. Une consigne qui baisse entre-temps, par ex. parce que tout le monde est parti, n'arrête pas la chauffe. 0 : RoomMind décide.",
   "devices.min_off_minutes": "Pause minimale entre deux chauffes",
   "devices.min_off_minutes_info": "Après une chauffe, le chauffage ne redémarre qu'après ce délai. Protège une chaudière des démarrages fréquents. Si la pièce descend à plus de 0,5 °C sous la consigne, elle chauffe aussitôt. 0 : pas de pause.",
   "devices.idle_action": "Au repos",

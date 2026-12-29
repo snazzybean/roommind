@@ -570,6 +570,7 @@ async def build_analytics_data(
                         previous_mode=sim_prev_mode,
                         mode_elapsed_minutes=sim_mode_elapsed,
                         heat_off_minutes=sim_heat_off,
+                        heat_run_target=coordinator._heat_run_target.get(area_id),
                         # AC heating alone in an orchestrated UFH room runs on AC rules
                         run_system=("" if coordinator._heat_source_states.get(area_id) == "secondary" else system_type),
                         outdoor_known=(

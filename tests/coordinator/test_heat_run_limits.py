@@ -47,3 +47,13 @@ async def test_end_of_a_run_is_noted_once(coordinator):
     assert first == 1_800_000_000.0
     await coordinator._async_update_data()
     assert coordinator._heat_stopped_at[AREA] == first
+
+
+async def test_the_target_a_run_started_for_is_kept_until_it_ends(coordinator):
+    coordinator._mode_seeded.add(AREA)
+    await coordinator._async_update_data()
+    assert coordinator._heat_run_target[AREA] == 21.0
+    coordinator._mode_on_since[AREA] -= 601
+    coordinator.hass.states.get = MagicMock(side_effect=make_mock_states_get(temp="23.0", outdoor_temp="5.0"))
+    await coordinator._async_update_data()
+    assert AREA not in coordinator._heat_run_target

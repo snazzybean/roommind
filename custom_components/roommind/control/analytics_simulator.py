@@ -195,6 +195,7 @@ def simulate_prediction(
     run_system: str | None = None,
     outdoor_known: bool = True,
     heat_off_minutes: float | None = None,
+    heat_run_target: float | None = None,
 ) -> list[float]:
     """Simulate temperature prediction for the analytics chart.
 
@@ -231,6 +232,7 @@ def simulate_prediction(
             run_system=rules,
             outdoor_known=outdoor_known,
             heat_off_minutes=heat_off_minutes,
+            heat_run_target=heat_run_target,
         )
 
     return _simulate_bangbang(
@@ -256,6 +258,7 @@ def simulate_prediction(
         capped=is_mpc_enabled(settings) and not is_slow_heat(get_min_run_blocks(rules, PLAN_DT_MINUTES)),
         compressor_groups=settings.get("compressor_groups", []),
         heat_off_minutes=heat_off_minutes,
+        heat_run_target=heat_run_target,
     )
 
 
@@ -380,6 +383,7 @@ def _simulate_mpc(
     run_system: str | None = None,
     outdoor_known: bool = True,
     heat_off_minutes: float | None = None,
+    heat_run_target: float | None = None,
 ) -> list[float]:
     """Rolling-horizon MPC simulation matching the real controller.
 
@@ -540,6 +544,10 @@ def _simulate_mpc(
             in_run = run_seconds is not None
             near_heat, near_cool = visible_heat_cool(heat_series, cool_series, lead_blocks, slow_heat=slow_heat)
             guard_blocks = max(SAFETY_GUARD_MIN_BLOCKS, min_run, plan.lookahead_blocks, plan.preheat_blocks + 1)
+            aim = max(near_heat[:guard_blocks])
+            run_aim = aim if heat_run_target is None else max(aim, heat_run_target)
+            held = h_tgt is not None and prev_action == MODE_HEATING
+            held = held and in_set_min_run(run_seconds, set_min_run, T, run_aim)
             action, pf = decide_mpc_action(
                 plan.get_current_action(),
                 plan.get_current_power_fraction(),
@@ -551,10 +559,7 @@ def _simulate_mpc(
                 previous_mode=prev_action,
                 heat_in_min_run=in_run
                 and prev_action == MODE_HEATING
-                and (
-                    cast(float, run_seconds) < min_run * block_seconds
-                    or in_set_min_run(run_seconds, set_min_run, T, max(near_heat[:guard_blocks]))
-                ),
+                and cast(float, run_seconds) < min_run * block_seconds,
                 cool_in_min_run=in_run
                 and prev_action == MODE_COOLING
                 and cast(float, run_seconds) < cool_min_run * block_seconds,
@@ -571,7 +576,12 @@ def _simulate_mpc(
                     else None
                 ),
                 heat_resting=heat_must_rest(off_seconds, set_min_off, T, near_heat[0]),
+                held_target=run_aim if held else None,
             )
+            if action != MODE_HEATING:
+                heat_run_target = None
+            elif prev_action != MODE_HEATING:
+                heat_run_target = aim
         if action == MODE_HEATING:
             Q = pf * model.Q_heat
         elif action == MODE_COOLING:
@@ -665,6 +675,7 @@ def _simulate_bangbang(
     capped: bool = True,
     compressor_groups: list[dict] | None = None,
     heat_off_minutes: float | None = None,
+    heat_run_target: float | None = None,
 ) -> list[float]:
     """Bang-bang fallback simulation with mode stickiness + idle rate cap.
 
@@ -718,7 +729,9 @@ def _simulate_bangbang(
         elif (
             sim_mode == MODE_HEATING
             and h_tgt is not None
-            and in_set_min_run(blocks_in_mode * PLAN_DT_MINUTES * 60.0, set_min_run, T, h_tgt)
+            and in_set_min_run(
+                blocks_in_mode * PLAN_DT_MINUTES * 60.0, set_min_run, T, max(h_tgt, heat_run_target or h_tgt)
+            )
         ):
             pass  # the min run set for the thermostats
         elif sim_mode == MODE_HEATING:
@@ -739,6 +752,10 @@ def _simulate_bangbang(
                 blocks_in_mode = 0
 
         off_seconds = _heat_off_seconds(off_seconds, mode_before, sim_mode)
+        if sim_mode != MODE_HEATING:
+            heat_run_target = None
+        elif mode_before != MODE_HEATING:
+            heat_run_target = h_tgt
         if sim_mode == MODE_HEATING:
             Q = model.Q_heat
         elif sim_mode == MODE_COOLING:
