@@ -4723,3 +4723,22 @@ async def test_max_boost_schema_optional_and_range():
     for bad in (1.5, 15.5):
         with pytest.raises(vol.Invalid):
             _validate({"entity_id": "climate.ac", "type": "ac", "max_boost": bad})
+
+
+async def test_heat_run_limits_schema_optional_and_range():
+    """min_run_minutes and min_off_minutes have no default and go up to an hour."""
+    import voluptuous as vol
+
+    schema = websocket_save_room._ws_schema
+
+    def _validate(device):
+        return schema({"type": "roommind/rooms/save", "id": 1, "area_id": "lr", "devices": [device]})["devices"][0]
+
+    trv = {"entity_id": "climate.trv", "type": "trv"}
+    for key in ("min_run_minutes", "min_off_minutes"):
+        assert key not in _validate(trv)
+        assert _validate({**trv, key: None})[key] is None
+        assert _validate({**trv, key: 10.0})[key] == 10
+        for bad in (-1, 61):
+            with pytest.raises(vol.Invalid):
+                _validate({**trv, key: bad})

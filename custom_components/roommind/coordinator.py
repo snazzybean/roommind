@@ -501,6 +501,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._mode_on_since: dict[str, float] = {}
         # When the room last went idle; a setback device stays on for a while after it (#255)
         self._idle_since: dict[str, float] = {}
+        # End of each room's last heating run, for the min off time of its thermostats
+        self._heat_stopped_at: dict[str, float] = {}
         # Devices whose hvac_action is real, not the mode repeated (runs_by_itself, #692)
         self._reports_idle: set[str] = set()
         # Power of each room's last heating/cooling tick; a compressor hold keeps that run's setpoint (#452)
@@ -1950,6 +1952,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             previous_mode=self._previous_modes.get(area_id, MODE_IDLE),
             mode_on_since=self._mode_on_since.get(area_id),
             idle_since=self._idle_since.get(area_id),
+            heat_stopped_at=self._heat_stopped_at.get(area_id),
             has_external_sensor=has_external_sensor,
             target_resolver=target_resolver,
             schedule_target_resolver=schedule_target_resolver,
@@ -2429,6 +2432,16 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             compressor_protection_reason = None
             compressor_protection_until = None
         humidity_control["ac_dry_entities"] = sorted(ac_dry.drying_eids)
+        if (
+            controller.heat_rest_until is not None
+            and compressor_protection_reason is None
+            and mode == MODE_IDLE
+            and climate_active
+            and not (window_open or waiting_for_data or force_off)
+        ):
+            # The thermostats' own min off time, shown like the one of a compressor group
+            compressor_protection_reason = "min_off"
+            compressor_protection_until = controller.heat_rest_until
 
         switch_off = area_id in self._rooms_to_switch_off and self._take_room_switch_off(area_id, climate_active)
         if switch_off:
@@ -2970,6 +2983,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._mode_on_since[area_id] = time.time()
         elif mode == MODE_IDLE:
             self._mode_on_since.pop(area_id, None)
+        if _prev_mode == MODE_HEATING and mode != MODE_HEATING:
+            self._heat_stopped_at[area_id] = time.time()
         if mode == MODE_IDLE and any(
             get_setback_auto_off(room["devices"], eid) and runs_by_itself(self.hass, eid, self._reports_idle)
             for eid in {*setback_eids, *(compressor_held or ())}
@@ -4404,6 +4419,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._entity_areas.discard(area_id)
         self._mode_on_since.pop(area_id, None)
         self._idle_since.pop(area_id, None)
+        self._heat_stopped_at.pop(area_id, None)
         self._last_run_pf.pop(area_id, None)
         self._mode_seeded.discard(area_id)
         self._outdoor_pause_shown.pop(area_id, None)

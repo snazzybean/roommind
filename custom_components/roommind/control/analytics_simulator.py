@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from functools import partial
 from typing import TYPE_CHECKING, cast
@@ -29,7 +30,10 @@ from .mpc_controller import (
     fill_missing_targets,
     gentle_power,
     get_can_heat_cool,
+    heat_must_rest,
+    heat_run_limits,
     heat_start_hysteresis,
+    in_set_min_run,
     is_mpc_enabled,
     is_slow_heat,
     is_valve_modulating,
@@ -190,6 +194,7 @@ def simulate_prediction(
     q_rebound: float | None = None,
     run_system: str | None = None,
     outdoor_known: bool = True,
+    heat_off_minutes: float | None = None,
 ) -> list[float]:
     """Simulate temperature prediction for the analytics chart.
 
@@ -225,6 +230,7 @@ def simulate_prediction(
             q_rebound=q_rebound,
             run_system=rules,
             outdoor_known=outdoor_known,
+            heat_off_minutes=heat_off_minutes,
         )
 
     return _simulate_bangbang(
@@ -249,6 +255,7 @@ def simulate_prediction(
         run_system=rules,
         capped=is_mpc_enabled(settings) and not is_slow_heat(get_min_run_blocks(rules, PLAN_DT_MINUTES)),
         compressor_groups=settings.get("compressor_groups", []),
+        heat_off_minutes=heat_off_minutes,
     )
 
 
@@ -372,6 +379,7 @@ def _simulate_mpc(
     q_rebound: float | None = None,
     run_system: str | None = None,
     outdoor_known: bool = True,
+    heat_off_minutes: float | None = None,
 ) -> list[float]:
     """Rolling-horizon MPC simulation matching the real controller.
 
@@ -416,6 +424,9 @@ def _simulate_mpc(
     has_trvs = bool(get_trv_eids(room_config.get("devices", [])))
     heat_hysteresis = heat_start_hysteresis(acs_can_heat, has_trvs)
     block_seconds = PLAN_DT_MINUTES * 60
+    set_min_run, set_min_off = heat_run_limits(room_config.get("devices", []), acs_can_heat)
+    # Seconds since the last heating run ended (None = heating, or no known run)
+    off_seconds = None if heat_off_minutes is None else heat_off_minutes * 60
 
     T = current_temp
     prev_action = previous_mode
@@ -528,18 +539,22 @@ def _simulate_mpc(
             )
             in_run = run_seconds is not None
             near_heat, near_cool = visible_heat_cool(heat_series, cool_series, lead_blocks, slow_heat=slow_heat)
+            guard_blocks = max(SAFETY_GUARD_MIN_BLOCKS, min_run, plan.lookahead_blocks, plan.preheat_blocks + 1)
             action, pf = decide_mpc_action(
                 plan.get_current_action(),
                 plan.get_current_power_fraction(),
                 T,
                 near_heat,
                 near_cool,
-                guard_blocks=max(SAFETY_GUARD_MIN_BLOCKS, min_run, plan.lookahead_blocks, plan.preheat_blocks + 1),
+                guard_blocks=guard_blocks,
                 slow_heat=slow_heat,
                 previous_mode=prev_action,
                 heat_in_min_run=in_run
                 and prev_action == MODE_HEATING
-                and cast(float, run_seconds) < min_run * block_seconds,
+                and (
+                    cast(float, run_seconds) < min_run * block_seconds
+                    or in_set_min_run(run_seconds, set_min_run, T, max(near_heat[:guard_blocks]))
+                ),
                 cool_in_min_run=in_run
                 and prev_action == MODE_COOLING
                 and cast(float, run_seconds) < cool_min_run * block_seconds,
@@ -555,6 +570,7 @@ def _simulate_mpc(
                     if valve_modulating
                     else None
                 ),
+                heat_resting=heat_must_rest(off_seconds, set_min_off, T, near_heat[0]),
             )
         if action == MODE_HEATING:
             Q = pf * model.Q_heat
@@ -600,11 +616,21 @@ def _simulate_mpc(
             run_seconds = block_seconds
         else:
             run_seconds += block_seconds
+        off_seconds = _heat_off_seconds(off_seconds, prev_action, action)
         prev_action = action
 
         pred_temps.append(round(T, 2))
 
     return pred_temps
+
+
+def _heat_off_seconds(off_seconds: float | None, before: str, now: str) -> float | None:
+    """Seconds since the last heating run ended, after a simulated block in mode *now*."""
+    if now == MODE_HEATING:
+        return None
+    if before == MODE_HEATING:
+        return PLAN_DT_MINUTES * 60.0
+    return None if off_seconds is None else off_seconds + PLAN_DT_MINUTES * 60.0
 
 
 def _past_ceiling(mode: str, T: float, heat: float | None, cool: float | None, capped: bool) -> bool:
@@ -638,6 +664,7 @@ def _simulate_bangbang(
     run_system: str | None = None,
     capped: bool = True,
     compressor_groups: list[dict] | None = None,
+    heat_off_minutes: float | None = None,
 ) -> list[float]:
     """Bang-bang fallback simulation with mode stickiness + idle rate cap.
 
@@ -654,10 +681,17 @@ def _simulate_bangbang(
     # Cooling always runs on an AC, also in a UFH room
     cool_min_run = get_min_run_blocks("", PLAN_DT_MINUTES)
 
+    set_min_run, set_min_off = heat_run_limits(room_config.get("devices", []), acs_can_heat)
+    off_seconds = None if heat_off_minutes is None else heat_off_minutes * 60
+
     T = current_temp
     sim_mode = previous_mode
     # A run without a known start counts as past its min run, like the controller's
-    blocks_in_mode = int(mode_elapsed_minutes // PLAN_DT_MINUTES) if mode_elapsed_minutes is not None else min_run
+    blocks_in_mode = (
+        int(mode_elapsed_minutes // PLAN_DT_MINUTES)
+        if mode_elapsed_minutes is not None
+        else max(min_run, math.ceil(set_min_run / 60 / PLAN_DT_MINUTES))
+    )
     # Track residual heat through simulated mode transitions
     sim_residual_elapsed = 0.0
     sim_heating_blocks = 0
@@ -670,6 +704,7 @@ def _simulate_bangbang(
         tgt = tf["target_temp"]
         h_tgt = tf.get("heat_target", tgt)
         c_tgt = tf.get("cool_target", tgt)
+        mode_before = sim_mode
         if h_tgt is None and c_tgt is None:
             # Force idle when both targets are None (devices turned off)
             sim_mode = MODE_IDLE
@@ -680,6 +715,12 @@ def _simulate_bangbang(
             and not _past_ceiling(sim_mode, T, h_tgt, c_tgt, capped)
         ):
             pass  # honour minimum run time, up to the hard ceiling like the controller
+        elif (
+            sim_mode == MODE_HEATING
+            and h_tgt is not None
+            and in_set_min_run(blocks_in_mode * PLAN_DT_MINUTES * 60.0, set_min_run, T, h_tgt)
+        ):
+            pass  # the min run set for the thermostats
         elif sim_mode == MODE_HEATING:
             if h_tgt is None or T >= h_tgt:
                 sim_mode = MODE_IDLE
@@ -690,12 +731,14 @@ def _simulate_bangbang(
                 blocks_in_mode = 0
         else:
             if has_heat and h_tgt is not None and T < h_tgt - BANGBANG_HEAT_HYSTERESIS:
-                sim_mode = MODE_HEATING
-                blocks_in_mode = 0
+                if not heat_must_rest(off_seconds, set_min_off, T, h_tgt):
+                    sim_mode = MODE_HEATING
+                    blocks_in_mode = 0
             elif has_cool and c_tgt is not None and T > c_tgt + BANGBANG_COOL_HYSTERESIS:
                 sim_mode = MODE_COOLING
                 blocks_in_mode = 0
 
+        off_seconds = _heat_off_seconds(off_seconds, mode_before, sim_mode)
         if sim_mode == MODE_HEATING:
             Q = model.Q_heat
         elif sim_mode == MODE_COOLING:
