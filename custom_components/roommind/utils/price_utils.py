@@ -12,7 +12,7 @@ forecast alike.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -65,6 +65,8 @@ PRICE_LOOKAHEAD_H = 6
 # Without a forecast: rank the current price against what was seen in this window
 HISTORY_WINDOW_S = 7 * 86400
 MIN_HISTORY_HOURS = 12
+# Numbers below this (2001) are not timestamps
+MIN_EPOCH_S = 1e9
 
 
 @dataclass(frozen=True)
@@ -126,6 +128,11 @@ def parse_price_forecast(attributes: Mapping[str, Any]) -> list[PriceSlot]:
             if start is None or price is None:
                 continue
             raw.append((start, _timestamp(_first(item, END_KEYS)), price))
+    return _to_slots(raw)
+
+
+def _to_slots(raw: Iterable[tuple[float, float | None, float]]) -> list[PriceSlot]:
+    """Sorted intervals; one without an end lasts until the next."""
     by_start: dict[float, tuple[float | None, float]] = {}
     for start, end, price in raw:
         by_start[start] = (end, price)
@@ -137,6 +144,55 @@ def parse_price_forecast(attributes: Mapping[str, Any]) -> list[PriceSlot]:
             end = starts[i + 1] if i + 1 < len(starts) else start + _typical_length(starts)
         slots.append(PriceSlot(start, end, price))
     return slots
+
+
+def _price_rows(value: Any) -> Iterator[tuple[float, float | None, float]]:
+    """Every (start, end, price) in a value: items as mappings, ``[start, end, price]`` or
+    ``[start, price]``, or prices by start time; flat or grouped, e.g. per day."""
+    entries: Iterable[Any]
+    if isinstance(value, Mapping):
+        entries = [v if isinstance(v, (Mapping, list, tuple)) else (k, v) for k, v in value.items()]
+    elif isinstance(value, (list, tuple)):
+        entries = value
+    else:
+        return
+    for entry in entries:
+        start = end = price = None
+        if isinstance(entry, Mapping):
+            start, end = _first(entry, START_KEYS), _first(entry, END_KEYS)
+            price = _first(entry, PRICE_KEYS)
+        elif isinstance(entry, (list, tuple)) and len(entry) in (2, 3):
+            start, price = entry[0], entry[-1]
+            end = entry[1] if len(entry) == 3 else None
+        start_ts, number = _timestamp(start), _number(price)
+        # Two plain numbers are not a time and a price
+        if start_ts is not None and number is not None and start_ts >= MIN_EPOCH_S:
+            yield start_ts, _timestamp(end), number
+        else:
+            yield from _price_rows(entry)
+
+
+def find_price_forecast(attributes: Mapping[str, Any], now: float) -> list[PriceSlot]:
+    """Price intervals under attribute names RoomMind does not know, recognised by their shape.
+
+    Only a list that can be ranked counts: intervals of at most an hour that cover ``now`` and
+    MIN_HISTORY_HOURS without a gap. A list cut short or of past days would give wrong levels,
+    ranking the current price against its history is better then.
+    """
+    found = sorted((list(_price_rows(value)) for value in attributes.values()), key=len, reverse=True)
+    rows: dict[float, tuple[float, float | None, float]] = {}
+    for candidate in found:
+        # Today and tomorrow add up; the same hours again are a selection or another tariff
+        if not any(row[0] in rows for row in candidate):
+            rows.update((row[0], row) for row in candidate)
+    slots = _to_slots(rows.values())
+    if not slots or not any(slot.start <= now < slot.end for slot in slots):
+        return []
+    if any(slot.end - slot.start > SLOT_S for slot in slots):
+        return []
+    if any(b.start > a.end for a, b in zip(slots, slots[1:], strict=False)):
+        return []
+    return slots if slots[-1].end - slots[0].start >= MIN_HISTORY_HOURS * SLOT_S else []
 
 
 def _typical_length(starts: list[float]) -> float:
@@ -303,7 +359,7 @@ def signal_from_state(
         return PriceSignal(current_level=LEVEL_CHEAP if state == "on" else LEVEL_NORMAL, now=now)
     else:
         current = _number(state)
-    slots = hourly(parse_price_forecast(attributes))
+    slots = hourly(parse_price_forecast(attributes) or find_price_forecast(attributes, now))
     if slots:
         thresholds = price_thresholds([s.price for s in slots])
         signal = PriceSignal(current_price=current, slots=slots, thresholds=thresholds, now=now)
