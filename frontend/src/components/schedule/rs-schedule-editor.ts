@@ -1351,7 +1351,7 @@ export class RsScheduleEditor extends LitElement {
       .preheatSides=${preheatSides}
       .comfortWeight=${this.comfortWeight}
       .roomPreheats=${modeRooms
-        .filter((r) => roomPreheatSides(r, this.controlMode))
+        .filter((r) => roomPreheatSides(r, this.controlMode, this.outdoorHeatingMax))
         .map((r) => roomPreheat(r.preheat_enabled ?? true, r.preheat_max_minutes))}
       .gateOnly=${this._cover && users.length > 0 && users.every((u) => u.coverMode === "gate")}
       @block-position=${this._onFormPosition}
