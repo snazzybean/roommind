@@ -463,7 +463,7 @@ def _simulate_mpc(
             heat_series = [h for h, _ in filled]
             cool_series = [c for _, c in filled]
             schedule_series = _schedule_series(window, T)
-            # Schedule blocks with their own ``preheat`` (see make_preheat_lead_resolver)
+            # Blocks with their own ``preheat`` or a room lead limit (see make_preheat_lead_resolver)
             block_leads = window and "preheat_lead" in window[0]
             room_preheat = room_config.get("preheat_enabled", True)
             lead_blocks: list[int | None] | None = None

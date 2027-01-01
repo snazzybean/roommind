@@ -20,6 +20,7 @@ import "./rs-schedule-settings";
 import type { ScheduleCardPart } from "./rs-schedule-settings";
 import "./room-detail/rs-target-temps";
 import "./room-detail/rs-price-shift";
+import "./room-detail/rs-room-preheat";
 import "./rs-device-section";
 import type { CoilDryGlobal } from "./rs-device-settings";
 import "./rs-sensor-section";
@@ -147,6 +148,7 @@ const ROOM_FIELDS: [string, RoomFieldSync][] = [
   ["room_fan_mode", plain("_roomFanMode", (c) => c?.room_fan_mode ?? "both")],
   ["ac_dry_enabled", plain("_acDryEnabled", (c) => c?.ac_dry_enabled ?? true)],
   ["preheat_enabled", plain("_preheatEnabled", (c) => c?.preheat_enabled ?? true)],
+  ["preheat_max_minutes", plain("_preheatMaxMinutes", (c) => c?.preheat_max_minutes ?? null)],
   ["mold_enabled", plain("_moldEnabled", (c) => c?.mold_enabled ?? true)],
   [
     "mold_prevention_intensity",
@@ -296,6 +298,8 @@ export class RsRoomDetail extends LitElement {
   @property({ type: Boolean }) public valveProtectionEnabled = false;
   @property({ type: String }) public controlMode: "mpc" | "bangbang" = "mpc";
   @property({ attribute: false }) public coilDry!: CoilDryGlobal;
+  /** Priority slider (settings): limits the pre-heat lead below its default. */
+  @property({ type: Number }) public comfortWeight = 70;
   @property({ attribute: false }) public outdoorTemp: number | null = null;
   /** Global "No heating above" in °C. */
   @property({ type: Number }) public outdoorHeatingMax = 22;
@@ -311,6 +315,8 @@ export class RsRoomDetail extends LitElement {
   @state() private _selectedOccupancySensors: Set<string> = new Set();
   @state() private _occupancyEcoEnabled = false;
   @state() private _preheatEnabled = true;
+  /** The room's own lead limit while pre-heating is on; null = none. */
+  @state() private _preheatMaxMinutes: number | null = null;
   @state() private _followDeviceSetpoint = false;
   @state() private _overrideDurationMode: OverrideDurationMode = "schedule";
   @state() private _overrideDurationMinutes = 120;
@@ -755,6 +761,7 @@ export class RsRoomDetail extends LitElement {
           .climateMode=${this._climateMode}
           .scheduleTempWarnings=${live?.schedule_temp_warnings ?? []}
           .preheatEnabled=${this._preheatEnabled}
+          .preheatMaxMinutes=${this._preheatMaxMinutes}
           .followDeviceSetpoint=${this._followDeviceSetpoint}
           .overrideDurationMode=${this._overrideDurationMode}
           .overrideDurationMinutes=${this._overrideDurationMinutes}
@@ -1052,6 +1059,22 @@ export class RsRoomDetail extends LitElement {
             .shiftCool=${this.config?.live?.price_shift_cool ?? 0}
             @price-shift-changed=${this._onPriceShiftChanged}
           ></rs-price-shift>
+        </rs-edit-dialog>`;
+      case "preheat":
+        return html`<rs-edit-dialog
+          open
+          icon="mdi:timer-sand"
+          .heading=${localize("schedule.preheat_limit_label", lang)}
+          .error=${this._error}
+          @rs-dialog-closed=${this._closeEdit}
+        >
+          <rs-room-preheat
+            .hass=${this.hass}
+            .minutes=${this._preheatMaxMinutes}
+            .intro=${localize("schedule.preheat_limit_intro", lang)}
+            .comfortWeight=${this.comfortWeight}
+            @preheat-limit-changed=${this._onPreheatLimitChanged}
+          ></rs-room-preheat>
         </rs-edit-dialog>`;
       case "manual":
         return html`<rs-edit-dialog
@@ -1411,8 +1434,14 @@ export class RsRoomDetail extends LitElement {
     });
   }
 
+  /** The switch keeps the minutes: turned on again, the room's limit comes back. */
   private _onPreheatChanged(e: CustomEvent<{ value: boolean }>) {
     this._preheatEnabled = e.detail.value;
+    this._autoSave();
+  }
+
+  private _onPreheatLimitChanged(e: CustomEvent<{ value: number | null }>) {
+    this._preheatMaxMinutes = e.detail.value;
     this._autoSave();
   }
 
