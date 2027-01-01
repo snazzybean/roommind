@@ -169,15 +169,16 @@ export class RsSettingsReset extends RsSettingsBase {
 
       .reset-row {
         display: flex;
+        flex-wrap: wrap;
         justify-content: space-between;
         align-items: center;
-        gap: 16px;
+        gap: 12px 16px;
       }
       .reset-text {
         display: flex;
         flex-direction: column;
         gap: 4px;
-        flex: 1;
+        flex: 1 1 280px;
         min-width: 0;
       }
       .label {
@@ -194,14 +195,6 @@ export class RsSettingsReset extends RsSettingsBase {
       .reset-room-row ha-select {
         flex: 1 1 200px;
         min-width: 0;
-      }
-
-      @container (max-width: 520px) {
-        .reset-row {
-          flex-direction: column;
-          align-items: flex-start;
-          gap: 12px;
-        }
       }
     `,
   ];

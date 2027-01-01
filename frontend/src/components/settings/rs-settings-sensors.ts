@@ -175,6 +175,10 @@ export class RsSettingsSensors extends RsSettingsBase {
   static styles = [
     RsSettingsBase.settingsBaseStyles,
     css`
+      :host {
+        container-type: inline-size;
+      }
+
       .sensor-grid {
         display: grid;
         grid-template-columns: 1fr 1fr;
