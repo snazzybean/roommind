@@ -61,6 +61,8 @@ def _closed_loop(
 
     prev = previous_mode
     on_since = START - elapsed_minutes * 60 if previous_mode != MODE_IDLE and elapsed_minutes is not None else None
+    stopped_at: float | None = None
+    run_target: float | None = None
     T = T0
     temps: list[float] = []
     # Residual heat bookkeeping as the prediction does it (the coordinator's tracker
@@ -84,6 +86,8 @@ def _closed_loop(
             settings=settings or {},
             previous_mode=prev,
             mode_on_since=on_since,
+            heat_stopped_at=stopped_at,
+            heat_run_target=run_target,
             has_external_sensor=True,
             heating_system_type=heating_system_type,
             q_residual=q_residual,
@@ -105,6 +109,12 @@ def _closed_loop(
             since_stop += 5.0
             if heating_system_type and was_heating:
                 q_residual = compute_residual_heat(since_stop, heating_system_type, 1.0, heating_blocks * 5.0)
+        if prev == MODE_HEATING and mode != MODE_HEATING:
+            stopped_at = clock["now"]
+        if mode == MODE_HEATING and prev != MODE_HEATING:
+            run_target = ctrl.heat_aim(resolver(clock["now"]))
+        elif mode != MODE_HEATING:
+            run_target = None
         if mode != MODE_IDLE and prev != mode:
             on_since = clock["now"]
         elif mode == MODE_IDLE:
@@ -360,3 +370,38 @@ def test_prediction_follows_the_controller_before_a_block(monkeypatch, preheat, 
     assert predicted == pytest.approx(real, abs=0.02)
     if not preheat:
         assert max(real[: later_at - 1]) <= 17.5  # v2.1.0: 17.72 three steps before the block
+
+
+@pytest.mark.parametrize(
+    ("limits", "T0"),
+    [({"min_run_minutes": 30}, 21.05), ({"min_off_minutes": 45}, 21.15)],
+)
+def test_prediction_follows_the_thermostats_run_limits(monkeypatch, limits, T0):
+    kwargs = {
+        "T0": T0,
+        "targets": TargetTemps(heat=21.0, cool=24.0),
+        "outdoor": 5.0,
+        "previous_mode": MODE_HEATING,
+        "elapsed_minutes": 15.0,
+    }
+    plain = make_room(climate_mode="heat_only")
+    room = make_room(climate_mode="heat_only")
+    room["devices"][0].update(limits)
+    line = _prediction(RADIATOR, room, **kwargs)
+    assert line == _closed_loop(monkeypatch, RADIATOR, room, **kwargs)
+    assert line != _prediction(RADIATOR, plain, **kwargs)
+
+
+def test_prediction_keeps_a_min_run_past_a_dropping_target(monkeypatch):
+    kwargs = {
+        "T0": 20.8,
+        "targets": TargetTemps(heat=21.0, cool=24.0),
+        "later": TargetTemps(heat=17.0, cool=27.0),
+        "later_at": 2,
+        "outdoor": 5.0,
+    }
+    room = make_room(climate_mode="heat_only")
+    room["devices"][0]["min_run_minutes"] = 30
+    line = _prediction(TRV, room, **kwargs)
+    assert line == _closed_loop(monkeypatch, TRV, room, **kwargs)
+    assert line != _prediction(TRV, make_room(climate_mode="heat_only"), **kwargs)

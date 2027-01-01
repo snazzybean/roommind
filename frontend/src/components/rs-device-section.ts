@@ -27,6 +27,7 @@ import { tokens } from "../styles/tokens";
 import { inputStyles } from "../styles/input-styles";
 import { formStyles } from "../styles/form-styles";
 import type { CoilDryGlobal } from "./rs-device-settings";
+import { numberRow } from "./shared/number-row";
 import "./rs-device-settings";
 import "./shared/rs-confirm-dialog";
 import "./shared/rs-info-icon";
@@ -38,6 +39,17 @@ const NARROW_PX = 600;
 
 /** `_returnFocus` value: focus the first entry of the device list (after a removal). */
 const LIST_FOCUS = "\u0000list";
+
+type RunLimit = "min_run_minutes" | "min_off_minutes";
+const RUN_LIMITS: RunLimit[] = ["min_run_minutes", "min_off_minutes"];
+// Mirrors HEAT_RUN_LIMIT_MAX_MINUTES in utils/device_utils.py
+const RUN_LIMIT_MAX = 60;
+
+/** Undefined removes a key, so a default stays unstored. */
+const patched = (device: DeviceConfig, changes: Partial<DeviceConfig>): DeviceConfig =>
+  Object.fromEntries(
+    Object.entries({ ...device, ...changes }).filter(([, v]) => v !== undefined),
+  ) as unknown as DeviceConfig;
 
 /**
  * The room's climate devices: view rows and the devices dialog. A device of several rooms is
@@ -647,7 +659,44 @@ export class RsDeviceSection extends LitElement {
           ? html`<p class="note">${localize("devices.heating_system_type_boost_hint", l)}</p>`
           : nothing
       }
+      ${this._hasRunLimits() ? RUN_LIMITS.map((key) => this._renderRunLimit(key)) : nothing}
     </section>`;
+  }
+
+  /**
+   * The run limits need RoomMind's own switching (room sensor) and thermostats that heat alone:
+   * underfloor heating has its own run rules, an AC its compressor protection.
+   */
+  private _hasRunLimits(): boolean {
+    return (
+      !!this.selectedTempSensor &&
+      this._heatingSystemType !== "underfloor" &&
+      !this.devices.some((d) => d.type !== "trv" && heatsRoom(d, this.hass))
+    );
+  }
+
+  private _renderRunLimit(key: RunLimit) {
+    const l = this.hass.language;
+    return numberRow({
+      hass: this.hass,
+      label: localize(`devices.${key}`, l),
+      info: localize(`devices.${key}_info`, l),
+      unit: localize("compressor.min_run_suffix", l),
+      min: 0,
+      max: RUN_LIMIT_MAX,
+      value: Math.max(0, ...this._ownThermostats().map((d) => d[key] ?? 0)),
+      onChange: (value) => this._patchThermostats({ [key]: value || undefined }),
+    });
+  }
+
+  private _ownThermostats(): DeviceConfig[] {
+    return this.devices.filter((d) => d.type === "trv" && !this._isShared(d.entity_id));
+  }
+
+  /** One value for all TRVs of the room; undefined removes the key. */
+  private _patchThermostats(changes: Partial<DeviceConfig>) {
+    const own = new Set(this._ownThermostats());
+    this._fireDeviceChanged(this.devices.map((d) => (own.has(d) ? patched(d, changes) : d)));
   }
 
   private _renderDeviceDetail(device: DeviceConfig) {
@@ -761,16 +810,9 @@ export class RsDeviceSection extends LitElement {
     this._fireDeviceChanged(this.devices.filter((d) => d.entity_id !== entityId));
   }
 
-  /** Undefined removes a key, so a default stays unstored. */
   private _patchDevice(entityId: string, changes: Partial<DeviceConfig>) {
     this._fireDeviceChanged(
-      this.devices.map((d) =>
-        d.entity_id === entityId
-          ? (Object.fromEntries(
-              Object.entries({ ...d, ...changes }).filter(([, v]) => v !== undefined),
-            ) as unknown as DeviceConfig)
-          : d,
-      ),
+      this.devices.map((d) => (d.entity_id === entityId ? patched(d, changes) : d)),
     );
   }
 

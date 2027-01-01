@@ -70,6 +70,8 @@ def _build_device_states(hass: HomeAssistant, devices: list[dict]) -> list[dict[
             "setpoint_offset": dev.get("setpoint_offset", 0.0),
             "max_boost": dev.get("max_boost"),
             "setback_offset": dev.get("setback_offset"),
+            "min_run_minutes": dev.get("min_run_minutes"),
+            "min_off_minutes": dev.get("min_off_minutes"),
             "coil_dry": dev.get("coil_dry", "inherit"),
             "coil_dry_minutes": dev.get("coil_dry_minutes", 0),
             "coil_dry_mode": dev.get("coil_dry_mode", ""),

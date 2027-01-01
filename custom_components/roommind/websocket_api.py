@@ -72,6 +72,7 @@ from .utils.device_utils import (
     DEFAULT_COIL_DRY_FAN_MODE,
     DEFAULT_COIL_DRY_MIN_COOLING_MINUTES,
     DEFAULT_COIL_DRY_MINUTES,
+    HEAT_RUN_LIMIT_MAX_MINUTES,
     MAX_BOOST_MAX,
     MAX_BOOST_MIN,
     ROOM_DEVICE_KEYS,
@@ -567,6 +568,8 @@ async def websocket_list_rooms(
 # ---------------------------------------------------------------------------
 
 
+_heat_run_limit = vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=0, max=HEAT_RUN_LIMIT_MAX_MINUTES)))
+
 _DEVICE_SCHEMA = vol.Schema(
     vol.All(
         {
@@ -590,6 +593,9 @@ _DEVICE_SCHEMA = vol.Schema(
             vol.Optional("max_boost"): vol.Any(
                 None, vol.All(vol.Coerce(float), vol.Range(min=MAX_BOOST_MIN, max=MAX_BOOST_MAX))
             ),
+            # No default: missing or None = automatic
+            vol.Optional("min_run_minutes"): _heat_run_limit,
+            vol.Optional("min_off_minutes"): _heat_run_limit,
             vol.Optional("coil_dry", default=COIL_DRY_INHERIT): vol.In(COIL_DRY_OVERRIDES),
             vol.Optional("coil_dry_minutes", default=0): vol.All(vol.Coerce(int), vol.Range(min=0, max=60)),
             vol.Optional("coil_dry_mode", default=""): vol.In(["", *COIL_DRY_MODES]),

@@ -54,6 +54,8 @@ SETPOINT_OFFSET_STEP = 0.5
 # 2 K the unit stops on its own sensor before the room reaches the target (sim).
 MAX_BOOST_MIN = 2.0
 MAX_BOOST_MAX = 15.0
+# Range of the thermostats' own ``min_run_minutes`` and ``min_off_minutes``, 0 = automatic
+HEAT_RUN_LIMIT_MAX_MINUTES = 60
 
 # --- Coil dry (evaporator anti-odour run) ---
 # These live here, not in const.py, because get_coil_dry_config() resolves them
@@ -445,6 +447,26 @@ def get_max_boosts(devices: list[dict]) -> dict[str, float]:
     """Return {entity_id: max_boost} for the ACs that have one."""
     boosts = {d["entity_id"]: get_max_boost(d) for d in devices if d.get("entity_id")}
     return {eid: b for eid, b in boosts.items() if b is not None}
+
+
+def get_heat_run_limits(devices: list[dict]) -> tuple[int, int]:
+    """(min run, min off) in minutes the room's thermostats set for heating; 0 = RoomMind's own rule.
+
+    The longest value counts. Underfloor heating has its own, longer run rules and takes none.
+    """
+
+    def longest(key: str) -> int:
+        minutes = 0
+        for device in devices:
+            if not is_trv_type(device) or device.get("heating_system_type") == "underfloor":
+                continue
+            try:
+                minutes = max(minutes, int(device.get(key) or 0))
+            except (TypeError, ValueError, OverflowError):
+                continue
+        return min(minutes, HEAT_RUN_LIMIT_MAX_MINUTES)
+
+    return longest("min_run_minutes"), longest("min_off_minutes")
 
 
 def valve_keeps_thermostat_off(device: dict) -> bool:

@@ -537,6 +537,9 @@ async def build_analytics_data(
                 mode_on_since = coordinator._mode_on_since.get(area_id)
                 sim_mode_elapsed = (time.time() - mode_on_since) / 60.0 if mode_on_since is not None else None
 
+                heat_stopped_at = coordinator._heat_stopped_at.get(area_id)
+                sim_heat_off = (time.time() - heat_stopped_at) / 60.0 if heat_stopped_at is not None else None
+
                 pred_temps = cast(
                     list[float | None],
                     simulate_prediction(
@@ -566,6 +569,8 @@ async def build_analytics_data(
                         q_rebound=coordinator._rebound_tracker.get_charge(area_id),
                         previous_mode=sim_prev_mode,
                         mode_elapsed_minutes=sim_mode_elapsed,
+                        heat_off_minutes=sim_heat_off,
+                        heat_run_target=coordinator._heat_run_target.get(area_id),
                         # AC heating alone in an orchestrated UFH room runs on AC rules
                         run_system=("" if coordinator._heat_source_states.get(area_id) == "secondary" else system_type),
                         outdoor_known=(

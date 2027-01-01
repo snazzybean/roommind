@@ -154,6 +154,8 @@ export interface DeviceConfig {
   setpoint_offset?: number; // °C added to the room target in direct mode, default 0
   setback_offset?: number | null; // °C from the target while idle in setback, unset = 2 (0 for a direct TRV with room sensor)
   max_boost?: number | null; // °C a proportional AC may be set past the target, unset/null = no own limit (#601)
+  min_run_minutes?: number | null; // thermostats: heat at least this long, unset/0 = automatic
+  min_off_minutes?: number | null; // thermostats: pause at least this long between heating runs, unset/0 = none
   coil_dry?: "inherit" | "on" | "off"; // default "inherit"
   coil_dry_minutes?: number; // 0 = inherit global
   coil_dry_mode?: "" | "fan_only" | "dry"; // "" = inherit global
