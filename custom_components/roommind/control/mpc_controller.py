@@ -184,6 +184,13 @@ def _now() -> float:
     return time.monotonic()
 
 
+def commanded_state(entity_id: str) -> tuple[str | None, float | None]:
+    """The hvac mode and single setpoint last sent to a device, None where nothing was sent."""
+    mode = _last_by_service.get((entity_id, "set_hvac_mode"), {}).get("hvac_mode")
+    setpoint = _last_by_service.get((entity_id, "set_temperature"), {}).get("temperature")
+    return mode, setpoint
+
+
 def _backed_off(service: str, data: dict) -> bool:
     """Whether this command has to wait after a failed one (#626)."""
     return command_backoff.waiting(data["entity_id"], service, data, _now())

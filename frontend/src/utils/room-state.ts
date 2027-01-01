@@ -185,7 +185,8 @@ export type RoomHintId =
   | "learning_paused"
   | "mpc_learning"
   | "room_fan"
-  | "battery";
+  | "battery"
+  | "unresponsive";
 
 export interface RoomHint {
   id: RoomHintId;
@@ -256,6 +257,23 @@ export function roomHints(
   if (humidity) hints.push(humidity);
   const battery = batteryHint(live, ctx.language);
   if (battery) hints.push(battery);
+  const [silent, ...others] = live.unresponsive_devices ?? [];
+  if (silent) {
+    hints.push({
+      id: "unresponsive",
+      icon: "mdi:access-point-off",
+      severity: "warn",
+      key: "card.hint.unresponsive",
+      params: {
+        device: others.length
+          ? localize("card.hint.battery_more", ctx.language, {
+              device: silent.name,
+              count: others.length,
+            })
+          : silent.name,
+      },
+    });
+  }
   if (kind !== "controlled") return hints;
 
   if (live.window_open) {

@@ -355,6 +355,25 @@ describe("roomHints battery (#229)", () => {
   });
 });
 
+describe("roomHints device not responding", () => {
+  const trv = (name: string) => ({ entity_id: `climate.${name}`, name });
+
+  test("names the device", () => {
+    const hint = roomHints(room({ unresponsive_devices: [trv("HE WZ")] }), "controlled", ctx).find(
+      (h) => h.id === "unresponsive",
+    )!;
+    expect(hint.severity).toBe("warn");
+    expect(hintText(hint, "de")).toBe("HE WZ reagiert nicht");
+  });
+
+  test("no hint while every device follows", () => {
+    for (const live of [{}, { unresponsive_devices: [] }]) {
+      const ids = roomHints(room(live), "controlled", ctx).map((h) => h.id);
+      expect(ids).not.toContain("unresponsive");
+    }
+  });
+});
+
 describe("roomHints off held after a device was switched off (#637)", () => {
   test("shows the off as an override with its end", () => {
     const hints = roomHints(

@@ -107,6 +107,19 @@ def held_off_opening(climate_eid: str) -> float | None:
     return held.pct / 100.0 if held is not None and held.thermostat_off else None
 
 
+def held_valve_state(hass: HomeAssistant, climate_eid: str) -> tuple[bool | None, float | None]:
+    """Whether the degree entities show the held position, and the opening entity's reading.
+
+    None for the first without a held position or while an entity has no usable state.
+    """
+    held = _valve_sent.get(climate_eid)
+    if held is None or not held.closing_eid:
+        # A single position entity (#537): the TRV's own controller takes the valve back by itself
+        return None, None
+    shown = _degrees_shown(hass, held)
+    return None if None in shown else all(shown), _current(hass, held.opening_eid)
+
+
 def clear_valve_cache() -> None:
     """Forget sent positions (tests, integration setup)."""
     global _stopped  # noqa: PLW0603

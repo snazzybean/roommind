@@ -90,6 +90,8 @@ export interface RoomLiveData {
   room_fan_active?: boolean;
   /** Devices with a low or empty battery, worst first (#229). */
   battery?: BatteryIssue[];
+  /** Devices that do not take commands. */
+  unresponsive_devices?: { entity_id: string; name: string }[];
   mold_risk_level: "ok" | "warning" | "critical";
   mold_surface_rh: number | null;
   mold_surface_temp: number | null;
