@@ -27,6 +27,7 @@ from ..utils.mold_utils import calculate_mold_risk, mold_prevention_delta
 from ..utils.notification_utils import (
     NotificationThrottler,
     async_clear_mold_notification,
+    async_notification_text,
     async_send_mold_notification,
     dismiss_mold_notification,
 )
@@ -183,17 +184,21 @@ class MoldManager:
                     remind_after=max(cooldown, MOLD_NOTIFY_REMIND_HOURS * 3600),
                 ):
                     targets = settings.get("mold_notification_targets", [])
+                    title, message = await async_notification_text(
+                        self.hass,
+                        "mold_risk",
+                        critical=severity == 2,
+                        area=area_name,
+                        room_humidity=current_humidity,
+                        surface_humidity=surface_rh,
+                    )
                     task = await async_send_mold_notification(
                         self.hass,
                         area_id,
                         area_name,
                         targets,
-                        message=(
-                            f"Mold risk in {area_name}: "
-                            f"{current_humidity:.0f}% humidity in the room, "
-                            f"about {surface_rh:.0f}% at the coldest spot of the wall"
-                        ),
-                        title="RoomMind: critical mold risk" if severity == 2 else "RoomMind: mold risk",
+                        message=message,
+                        title=title,
                         tag_suffix="risk",
                     )
                     if task is not None:
@@ -293,17 +298,20 @@ class MoldManager:
             )
         ):
             targets = settings.get("mold_prevention_notify_targets", [])
+            title, message = await async_notification_text(
+                self.hass,
+                "mold_prevention",
+                area=area_name,
+                delta=celsius_delta_to_ha_fn(result.prevention_delta),
+                unit=ha_temp_unit_str_fn(),
+            )
             task = await async_send_mold_notification(
                 self.hass,
                 area_id,
                 area_name,
                 targets,
-                message=(
-                    f"Mold prevention in {area_name}: "
-                    f"heating target raised by "
-                    f"{celsius_delta_to_ha_fn(result.prevention_delta):.0f}{ha_temp_unit_str_fn()}"
-                ),
-                title="RoomMind: mold prevention",
+                message=message,
+                title=title,
                 tag_suffix="prevention",
             )
             if task is not None:

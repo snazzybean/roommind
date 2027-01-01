@@ -1,0 +1,103 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "RoomMind",
+        "description": "Nastavte RoomMind pro řízení klimatu v místnostech. Místnosti pak nastavíte v panelu RoomMind v postranním panelu."
+      }
+    },
+    "abort": {
+      "already_configured": "RoomMind je již nakonfigurován."
+    }
+  },
+  "issues": {
+    "restart_required": {
+      "title": "Vyžadován restart",
+      "fix_flow": {
+        "step": {
+          "confirm_restart": {
+            "title": "Restartovat Home Assistant?",
+            "description": "RoomMind {version} je nainstalován, ale Home Assistant stále běží se starou verzí. Aktualizace se dokončí po restartu."
+          }
+        }
+      }
+    },
+    "deprecated_entities": {
+      "title": "Entity RoomMind k nahrazení",
+      "description": "Každá místnost má nyní jednu entitu climate (`climate.roommind_` plus ID místnosti), která místnost zobrazuje i ovládá: cílovou teplotu, předvolby komfort/eco, režim a to, co RoomMind právě dělá. Staré entity jednotlivých místností zatím fungují dál, ale v některé budoucí verzi budou odstraněny. Tyto entity jsou stále přímo použity v automatizacích nebo skriptech:\n\n{entities}\n\nCo použít místo nich:\n- senzor cílové teploty → cílová teplota entity climate\n- senzor režimu → její `hvac_action`\n- entita přepsání → `climate.set_temperature` nebo předvolba na entitě climate (platí do další změny rozvrhu, předvolba Rozvrh (`none`) se vrátí k rozvrhu)\n\nToto upozornění zmizí, jakmile je už nic nepoužívá (kontroluje se při spuštění Home Assistant)."
+    }
+  },
+  "entity": {
+    "climate": {
+      "room": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "none": "Rozvrh",
+              "manual": "Ručně"
+            }
+          }
+        }
+      }
+    },
+    "binary_sensor": {
+      "air_quality": {
+        "name": "{room} – špatná kvalita vzduchu"
+      }
+    }
+  },
+  "services": {
+    "set_override": {
+      "name": "Nastavit dočasnou teplotu",
+      "description": "Nastaví v místnosti RoomMind teplotu nebo předvolbu na zvolenou dobu. Bez obojího ponechá současné cíle, takže umí také prodloužit nebo zkrátit už nastavenou dočasnou teplotu.",
+      "fields": {
+        "preset": {
+          "name": "Předvolba",
+          "description": "Cíle komfort nebo eco dané místnosti. Nechte prázdné, pokud chcete nastavit teploty nebo ponechat současné cíle."
+        },
+        "temperature": {
+          "name": "Teplota",
+          "description": "Cíl v režimu Jen topení nebo Jen chlazení. V režimu Auto nastaví cíl topení."
+        },
+        "target_temp_low": {
+          "name": "Topit na",
+          "description": "Cíl topení v režimu Auto."
+        },
+        "target_temp_high": {
+          "name": "Chladit nad",
+          "description": "Cíl chlazení v režimu Auto."
+        },
+        "duration": {
+          "name": "Doba",
+          "description": "Jak dlouho dočasná teplota platí."
+        },
+        "until": {
+          "name": "Do",
+          "description": "Kdy dočasná teplota skončí."
+        },
+        "until_next_change": {
+          "name": "Do další změny rozvrhu",
+          "description": "Platí do nejbližší změny aktivního rozvrhu. Bez rozvrhu platí, dokud se nezmění; rozvrh, který nejde přečíst, ji ukončí po 6 hodinách."
+        }
+      }
+    }
+  },
+  "selector": {
+    "override_preset": {
+      "options": {
+        "comfort": "Komfort",
+        "eco": "Eco"
+      }
+    }
+  },
+  "common": {
+    "notification_not_configured": "(nenastaveno)",
+    "notification_outdoor_unavailable_title": "RoomMind: chybí venkovní teplota",
+    "notification_outdoor_unavailable_message": "RoomMind nemá venkovní teplotu, proto je učení ve všech místnostech pozastavené, dokud teplota znovu nedorazí.\n\n• Venkovní čidlo: `{sensor}`\n• Entita počasí: `{weather}`\n\nZkontrolujte, že čidlo hlásí hodnoty, nebo v RoomMind nastavte předpověď počasí v Nastavení › Čidla a zdroje dat.",
+    "notification_mold_risk_title": "RoomMind: riziko plísně",
+    "notification_mold_risk_critical_title": "RoomMind: kritické riziko plísně",
+    "notification_mold_risk_message": "Riziko plísně v místnosti {area}: vlhkost {room_humidity:.0f} % v místnosti, na nejchladnějším místě stěny asi {surface_humidity:.0f} %",
+    "notification_mold_prevention_title": "RoomMind: prevence plísně",
+    "notification_mold_prevention_message": "Prevence plísně v místnosti {area}: cíl topení zvýšen o {delta:.0f}{unit}"
+  }
+}
