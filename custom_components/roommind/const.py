@@ -215,6 +215,11 @@ PROPORTIONAL_SETPOINT_REPORT_TOLERANCE = (
 # (Zigbee TRV heating for hours behind an optimistic "off"); sent again only to devices seen to drop a run's
 # hvac_action after an off, so integrations whose hvac_action ignores the mode get nothing extra
 OFF_CONFIRM_SECONDS = 300  # Time a device may keep reporting the run after the off before it is sent again
+# LG ThinQ reports the new mode minutes after the command. The same command is not
+# sent again just because that status has not arrived yet; each API call beeps.
+# The hold does not wait inside the control cycle, so other rooms keep their turn.
+CLOUD_AC_PLATFORMS = frozenset({"lg_thinq"})
+CLOUD_AC_COMMAND_HOLD_SECONDS = 300  # Same cloud command stays unsent while the old status is still showing
 OFF_RESEND_INTERVAL_SECONDS = 600  # Minimum time between two sends of the same lost off
 OFF_RESEND_MAX = 3  # Sends per off before RoomMind gives up and leaves a warning
 # A climate command that failed goes out again after this wait, doubled with each further failure up to the
