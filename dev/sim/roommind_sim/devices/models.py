@@ -704,6 +704,15 @@ class Boiler(SimDevice):
     """Central heat source. Supplies hot water to the TRV/UFH devices it serves; the
     burner fires while switched on and someone draws heat.
 
+    With ``water_capacity_kj_k`` the boiler keeps an energy balance of its own water and
+    heat exchanger: a modulating burner (``burner_w``; below ``burner_min_w`` it overshoots
+    by ``cycle_hysteresis_k``, stops and waits ``burner_anti_cycle_s`` before it fires again),
+    heat stored in the exchanger that reaches the water after the burner stops
+    (``afterheat_kj``), a pump that runs on for ``pump_run_on_s`` after the burner (no
+    flow to the radiators once it stops) and a safety limit ``overheat_c`` whose trips
+    are counted (overheat protection, valves closed under a hot boiler). Without it the
+    supply just follows its warm-up, as before.
+
     ``supply_control: thermostat``: a room thermostat that switches the boiler (Tado, Nest,
     OpenTherm). It reads the air of its room and calls for heat below its setpoint
     (``hysteresis_k`` either side); with ``modulation_band_k`` the supply follows the gap
@@ -718,13 +727,26 @@ class Boiler(SimDevice):
         self.load_w = 0.0  # last tick's draw from served devices (set by the world)
         self.demand = 0.0  # last tick's largest valve share of the served devices (set by the world)
         self.calling = False  # the room thermostat wants heat
+        self.firing_w = 0.0
+        self.pumping = False
+        self.overheat_trips = 0
+        self.t_water_max: float | None = None
+        self._afterheat_j = 0.0
+        self._pump_until = 0.0
+        self._tripped = False
+        self._burning = False
+        self._burner_off_at = float("-inf")
 
     def serves(self, entity_id: str) -> bool:
         serves = self.spec.params.get("serves", "all")
         return serves == "all" or entity_id in (serves or [])
 
     def supply_temp(self, room_temp: float) -> float:
-        return self.t_water if self.t_water is not None else room_temp
+        if self.t_water is None:
+            return room_temp
+        if self.spec.params.get("water_capacity_kj_k") is not None and not self.pumping:
+            return room_temp  # pump stopped: no flow, the radiators get nothing
+        return self.t_water
 
     def _physics(self, dt: float, env: DeviceEnv) -> dict[str, Gains]:
         p = self.spec.params
@@ -740,14 +762,61 @@ class Boiler(SimDevice):
         fires = self.calling if thermostat else on
         target = self._supply_target(p, env.outdoor.temp_c, gap) if fires else env.zone.t_air
         warmup = float(p.get("warmup_s", 120))
-        self.t_water += (target - self.t_water) * min(1.0, dt / max(warmup, dt))
-        self.sensor_c = env.zone.t_air if thermostat else round(self.t_water, 1)
-        self.active = fires and self.load_w > 50
+        if p.get("water_capacity_kj_k") is None:
+            self.t_water += (target - self.t_water) * min(1.0, dt / max(warmup, dt))
+            self.sensor_c = env.zone.t_air if thermostat else round(self.t_water, 1)
+            self.active = fires and self.load_w > 50
+            heating = self.calling if thermostat else self.active
+            self.hvac_action = "heating" if heating else ("off" if not on else "idle")
+            # A condensing boiler gets more out of the gas the cooler its water is
+            efficiency = float(p.get("efficiency", 0.92)) - float(p.get("efficiency_per_k", 0.0)) * (self.t_water - 50)
+            self._account(dt, 0.0, self.load_w / efficiency if self.active else 0.0)
+            return {}
+        capacity = float(p["water_capacity_kj_k"]) * 1000
+        firing = 0.0
+        hysteresis = float(p.get("cycle_hysteresis_k", 5))
+        if fires:
+            want = self.load_w + capacity * (target - self.t_water) / max(warmup, dt)
+            if self._burning and self.t_water >= target + hysteresis:
+                # Below its minimum load the water overshoots: the burner stops
+                self._burning = False
+                self._burner_off_at = env.now
+            elif (
+                not self._burning
+                and self.t_water < target - hysteresis
+                and env.now - self._burner_off_at >= float(p.get("burner_anti_cycle_s", 180))
+            ):
+                self._burning = True
+            if self._burning:
+                firing = clamp(want, float(p.get("burner_min_w", 3500)), float(p.get("burner_w", 18000)))
+        elif self._burning:
+            self._burning = False
+            self._burner_off_at = env.now
+        # The hot exchanger holds heat in proportion to the burner load and hands it to the
+        # water with its own time constant: taken from the flame while it charges, given back
+        # after a stop (energy is kept, a cycling burner gets no heat for free)
+        charge_target = float(p.get("afterheat_kj", 0.0)) * 1000 * firing / float(p.get("burner_w", 18000))
+        moved = (charge_target - self._afterheat_j) * min(1.0, dt / float(p.get("afterheat_tau_s", 60)))
+        self._afterheat_j += moved
+        release = -moved
+        self.firing_w = firing
+        if fires or firing > 0:
+            self._pump_until = env.now + float(p.get("pump_run_on_s", 180))
+        self.pumping = fires or env.now < self._pump_until
+        draw = self.load_w if self.pumping else 0.0
+        self.t_water += (firing * dt + release - draw * dt) / capacity
+        self.t_water_max = self.t_water if self.t_water_max is None else max(self.t_water_max, self.t_water)
+        limit = float(p.get("overheat_c", 95))
+        if self.t_water >= limit and not self._tripped:
+            self.overheat_trips += 1
+            self._tripped = True
+        elif self.t_water < limit - 10:
+            self._tripped = False
+        self.active = firing > 0
         heating = self.calling if thermostat else self.active
         self.hvac_action = "heating" if heating else ("off" if not on else "idle")
-        # A condensing boiler gets more out of the gas the cooler its water is
-        efficiency = float(p.get("efficiency", 0.92)) - float(p.get("efficiency_per_k", 0.0)) * (self.t_water - 50)
-        self._account(dt, 0.0, self.load_w / efficiency if self.active else 0.0)
+        self._account(dt, 0.0, firing / float(p.get("efficiency", 0.92)))
+        self.sensor_c = env.zone.t_air if thermostat else round(self.t_water, 1)
         return {}
 
     def _supply_target(self, p: dict[str, Any], t_out: float, gap: float) -> float:
@@ -767,11 +836,29 @@ class Boiler(SimDevice):
         return low + (curve - low) * clamp(share, 0.0, 1.0)
 
     def _model_state(self) -> dict[str, Any]:
-        return {"t_water": self.t_water, "calling": self.calling}
+        return {
+            "t_water": self.t_water,
+            "calling": self.calling,
+            "firing_w": self.firing_w,
+            "afterheat_j": self._afterheat_j,
+            "pump_until": self._pump_until,
+            "overheat_trips": self.overheat_trips,
+            "t_water_max": self.t_water_max,
+            "burning": self._burning,
+            "burner_off_at": self._burner_off_at if self._burner_off_at != float("-inf") else None,
+        }
 
     def _restore_model_state(self, data: dict[str, Any]) -> None:
         self.t_water = data.get("t_water")
         self.calling = bool(data.get("calling", False))
+        self.firing_w = data.get("firing_w", 0.0)
+        self._afterheat_j = data.get("afterheat_j", 0.0)
+        self._pump_until = data.get("pump_until", 0.0)
+        self.overheat_trips = data.get("overheat_trips", 0)
+        self.t_water_max = data.get("t_water_max")
+        self._burning = data.get("burning", False)
+        off_at = data.get("burner_off_at")
+        self._burner_off_at = float("-inf") if off_at is None else off_at
 
 
 MODELS: dict[str, type[SimDevice]] = {

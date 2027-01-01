@@ -105,6 +105,9 @@ export interface RoomLiveData {
   /** An outdoor limit holds back the side the room needs now (#269); °C. */
   outdoor_pause?: { mode: "heating" | "cooling"; outdoor: number; limit: number } | null;
   mold_prevention_delta: number;
+  /** Valves held open after an overheat-protected boiler stop; until (Unix s) null while the boiler still runs. */
+  overheat_hold_active?: boolean;
+  overheat_hold_until?: number | null;
   blind_position: number | null;
   cover_auto_paused: boolean;
   cover_override_until?: number | null;
@@ -229,6 +232,10 @@ export interface CompressorGroup {
   off_temperature?: number | null;
   /** "off": switch the thermostat off, "temperature": keep its heat mode at the off temperature. */
   off_mode?: MasterOffMode;
+  /** Boiler: when the last rooms stop, the main device switches off at once (replaces the run-on)
+   * and their valves stay open for overheat_hold_seconds. */
+  overheat_protection?: boolean;
+  overheat_hold_seconds?: number;
 }
 
 export type RoomFanMode = "heat" | "cool" | "both";
