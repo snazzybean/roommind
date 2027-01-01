@@ -23,8 +23,6 @@ export class RsSettingsBase extends LitElement {
     css`
       :host {
         display: block;
-        /* layout follows the panel's own width, not the viewport (list beside it on wide screens) */
-        container-type: inline-size;
       }
 
       /* Round HA's MDC-based inputs to match the rest of the design */
