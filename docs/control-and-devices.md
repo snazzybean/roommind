@@ -181,7 +181,7 @@ Some TRVs let Home Assistant set the valve opening itself through `number` entit
 
 To use it, open the TRV in the room's device list and switch on `Direct valve control`. RoomMind finds the opening and closing degree entities of the device itself. Only if it cannot recognise them (for example after renaming the entities), you pick both by hand instead of the switch. The option is only shown in rooms with an external room sensor, for TRVs whose device has `number` entities.
 
-The SONOFF TRV-ZBT (gen2) names its two values differently in Zigbee2MQTT: `heating_valve_position` and `idle_valve_position`. Its second value is not a closing degree but the valve opening while the TRV does not heat. Pick `heating_valve_position` as the opening degree and `idle_valve_position` as the second value, then set `Second value is` to `Opening while idle`. Left at `Closing degree`, the valve stays open whenever the room needs no heat.
+The SONOFF TRV-ZBT (gen2) names its two values differently in Zigbee2MQTT: `heating_valve_position` and `idle_valve_position`. Its second value is not a closing degree but the valve opening while the TRV does not heat. RoomMind recognises this pair too: the `Direct valve control` switch fills in both entities and sets `Second value is` to `Opening while idle`. If you pick them by hand (renamed entities), take `heating_valve_position` as the opening degree and `idle_valve_position` as the second value and set `Second value is` to `Opening while idle`. Left at `Closing degree`, the valve stays open whenever the room needs no heat.
 
 How it behaves (TRVs with one valve position entity differ in how a position is held and handed back, see [below](#trvs-with-a-single-valve-position-entity)):
 

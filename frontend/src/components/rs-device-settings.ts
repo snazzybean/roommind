@@ -69,6 +69,33 @@ function typePatch(type: DeviceType, device: DeviceConfig): Partial<DeviceConfig
 const clamped = (value: number | null, min: number, max: number): number | undefined =>
   value === null ? undefined : Math.max(min, Math.min(max, Math.round(value * 100) / 100));
 
+/**
+ * Entity pairs recognised by name: the part of the opening entity, the part its sibling has instead,
+ * and what the sibling then is. Zigbee2MQTT: *_valve_opening_degree and *_valve_closing_degree
+ * (SONOFF TRVZB), *_heating_valve_position and *_idle_valve_position (SONOFF TRV-ZBT).
+ */
+const VALVE_PAIRS = [
+  { opening: "opening", second: "closing", mode: undefined },
+  { opening: "heating_valve", second: "idle_valve", mode: "idle_opening" as const },
+];
+
+interface ValvePair {
+  opening: string;
+  second: string;
+  mode: "idle_opening" | undefined;
+}
+
+function detectValvePair(numbers: string[]): ValvePair | null {
+  for (const names of VALVE_PAIRS) {
+    for (const opening of numbers) {
+      if (!opening.includes(names.opening)) continue;
+      const second = opening.replaceAll(names.opening, names.second);
+      if (numbers.includes(second)) return { opening, second, mode: names.mode };
+    }
+  }
+  return null;
+}
+
 type IdleAction = NonNullable<DeviceConfig["idle_action"]>;
 
 /** The global coil drying settings, for the "as in the settings" options. */
@@ -375,16 +402,18 @@ export class RsDeviceSettings extends LitElement {
     const numbers = this._deviceNumberEntities(id);
     const hasValve = hasDirectValve(device);
     // A recognised pair needs no entity picking: one switch, the pickers stay for anything else
-    const pair = this._detectValvePair(numbers);
+    const pair = detectValvePair(numbers);
     const idleOpening = device.valve_closing_mode === "idle_opening";
     // The TRV has one valve position entity and no second value (Bosch BTH-RA pi_heating_demand)
     const single = device.valve_closing_mode === "single";
     const asToggle =
       !!pair &&
-      !idleOpening &&
       !single &&
+      (pair.mode === "idle_opening" || !idleOpening) &&
       (!device.valve_opening_entity ||
-        (device.valve_opening_entity === pair[0] && device.valve_closing_entity === pair[1]));
+        (device.valve_opening_entity === pair.opening &&
+          device.valve_closing_entity === pair.second &&
+          device.valve_closing_mode === pair.mode));
     const show = this._showValveFields();
     const picker = (value: string, label: string, onChange: (v: string) => void) =>
       html`<ha-entity-picker
@@ -664,16 +693,6 @@ export class RsDeviceSettings extends LitElement {
     return valve.length ? valve : numbers;
   }
 
-  /** Opening and closing degree of the device, recognised by name (Zigbee2MQTT: *_valve_opening_degree). */
-  private _detectValvePair(numbers: string[]): [string, string] | null {
-    for (const opening of numbers) {
-      if (!opening.includes("opening")) continue;
-      const closing = opening.replace(/opening/g, "closing");
-      if (numbers.includes(closing)) return [opening, closing];
-    }
-    return null;
-  }
-
   // ---- Changes ----
 
   private _patch(changes: Partial<DeviceConfig>) {
@@ -746,10 +765,16 @@ export class RsDeviceSettings extends LitElement {
     this._patch({ coil_dry_fan_mode: value });
   }
 
-  private _onValveToggle(pair: [string, string] | null): void {
+  private _onValveToggle(pair: ValvePair | null): void {
     this._patch({
       ...NO_VALVE,
-      ...(pair ? { valve_opening_entity: pair[0], valve_closing_entity: pair[1] } : {}),
+      ...(pair
+        ? {
+            valve_opening_entity: pair.opening,
+            valve_closing_entity: pair.second,
+            valve_closing_mode: pair.mode,
+          }
+        : {}),
     });
   }
 
@@ -759,14 +784,20 @@ export class RsDeviceSettings extends LitElement {
       return;
     }
     const { device } = this;
-    // The closing degree sits next to the opening degree (Zigbee2MQTT: *_valve_closing_degree)
-    const sibling = value.replace(/opening/g, "closing");
-    const closing = sibling !== value && deviceNumbers.includes(sibling) ? sibling : "";
-    const takesClosing =
-      device.valve_closing_mode !== "single" && !device.valve_closing_entity && !!closing;
+    // The second entity sits next to the opening one and says which kind it is
+    const pair = detectValvePair([value, ...deviceNumbers.filter((eid) => eid !== value)]);
+    const takesSecond =
+      device.valve_closing_mode !== "single" &&
+      !device.valve_closing_entity &&
+      pair?.opening === value;
     this._patch({
       valve_opening_entity: value,
-      ...(takesClosing ? { valve_closing_entity: closing } : {}),
+      ...(takesSecond
+        ? {
+            valve_closing_entity: pair.second,
+            ...(pair.mode ? { valve_closing_mode: pair.mode } : {}),
+          }
+        : {}),
     });
   }
 
