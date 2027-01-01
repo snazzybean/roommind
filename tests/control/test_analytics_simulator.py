@@ -7,12 +7,14 @@ import time
 import pytest
 
 from custom_components.roommind.control.analytics_simulator import (
+    _relabel_heating_contrib,
     _simulate_bangbang,
     _simulate_mpc,
     _simulate_window_open,
     build_forecast_outdoor_series,
     build_forecast_solar_series,
     compute_observed_idle_rate,
+    compute_step_contributions,
     simulate_prediction,
 )
 from custom_components.roommind.control.thermal_model import RCModel, ThermalEKF
@@ -1118,3 +1120,60 @@ def test_prediction_knows_when_acs_heat_alone(monkeypatch, devices, expected):
         acs_can_heat=True,
     )
     assert seen["ac_heats_alone"] is expected
+
+
+def test_step_contributions_name_the_heating_and_the_window():
+    """A heating step reports HVAC heat; an open window reports only the outdoor exchange."""
+    model = RCModel(C=1.0, U=0.5, Q_heat=50.0, Q_cool=50.0, Q_solar=0.0)
+    heating = compute_step_contributions(model, t_room=18.0, t_outdoor=5.0, q_active=50.0, dt_minutes=5.0)
+    assert heating["hvac_heat"] > 0
+    assert heating["envelope"] < 0
+    window = compute_step_contributions(model, t_room=20.0, t_outdoor=5.0, q_active=0.0, dt_minutes=5.0, window_k=2.0)
+    assert set(window) == {"envelope"}
+    assert window["envelope"] < 0
+
+
+@pytest.mark.parametrize(
+    ("sources", "expected"),
+    [
+        (None, {"hvac_heat": 1.2}),
+        ("primary", {"hvac_heat": 1.2}),
+        ("secondary", {"hvac_heat_ac": 1.2}),
+        ("both", {"hvac_heat": 0.6, "hvac_heat_ac": 0.6}),
+    ],
+)
+def test_heating_contribution_follows_the_orchestrated_source(sources, expected):
+    relabeled = _relabel_heating_contrib({"envelope": -0.2, "hvac_heat": 1.2}, sources)
+    assert {k: relabeled[k] for k in expected} == expected
+    assert "hvac_heat" not in relabeled or "hvac_heat" in expected
+    assert "hvac_heat_ac" not in relabeled or "hvac_heat_ac" in expected
+
+
+def test_prediction_steps_record_mode_and_the_rate_breakdown():
+    """The chart reads mode and pred_contrib from the same steps as the predicted temperature."""
+    model = RCModel(C=1.0, U=0.5, Q_heat=50.0, Q_cool=50.0, Q_solar=0.0)
+    room_config = {
+        "thermostats": ["climate.trv"],
+        "acs": [],
+        "devices": [{"entity_id": "climate.trv", "type": "trv", "role": "auto", "heating_system_type": ""}],
+        "climate_mode": "auto",
+    }
+    meta: list[dict] = []
+    temps = simulate_prediction(
+        model=model,
+        estimator=ThermalEKF(),
+        target_forecast=[{"target_temp": 21.0}] * 5,
+        outdoor_series=[5.0] * 5,
+        current_temp=18.0,
+        window_open=False,
+        mpc_active=False,
+        room_config=room_config,
+        settings={},
+        all_points=[],
+        step_meta=meta,
+    )
+    assert len(meta) == len(temps) == 5
+    assert meta[0]["mode"] == "heating"
+    assert meta[0]["heating_power"] == 100
+    assert meta[0]["pred_contrib"]["hvac_heat"] > 0
+    assert meta[0]["active_heat_sources"] is None

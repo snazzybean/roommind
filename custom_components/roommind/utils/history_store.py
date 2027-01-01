@@ -49,6 +49,8 @@ DETAIL_FIELDS = [
     *MODEL_INPUT_FIELDS,
     # Boiler flow temperature (global sensor), display only (#251)
     "flow_temp",
+    # Orchestrated heating: primary, secondary, both, or none. Empty when the room has one source.
+    "active_heat_sources",
 ]
 START_FIELDS = {MODE_HEATING: "heat_starts", MODE_COOLING: "cool_starts"}
 DETAIL_MAX_AGE = 48 * 3600  # 48 hours
@@ -143,6 +145,7 @@ class HistoryStore:
                     "co2": data.get("co2", ""),
                     **{field: data.get(field, "") for field in MODEL_INPUT_FIELDS},
                     "flow_temp": data.get("flow_temp", ""),
+                    "active_heat_sources": data.get("active_heat_sources") or "",
                     **{key: int(mode == run and previous != run) for run, key in START_FIELDS.items()},
                 }
             )
@@ -270,6 +273,8 @@ class HistoryStore:
                 "device_setpoint": bucket[0].get("device_setpoint", ""),
                 "target_reason": bucket[0].get("target_reason", ""),
                 "price_level": bucket[0].get("price_level", ""),
+                # Same rule as mode: the bucket keeps the source of its first row
+                "active_heat_sources": bucket[0].get("active_heat_sources", ""),
             }
             for field in (
                 "room_temp",

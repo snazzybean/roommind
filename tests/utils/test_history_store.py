@@ -651,8 +651,8 @@ def test_co2_column_is_recorded_and_downsampled(history_dir):
 
 
 def test_flow_temp_column_is_recorded_and_downsampled(history_dir):
-    """Boiler flow temperature for the analytics panel (#251), last column; empty without sensor."""
-    assert DETAIL_FIELDS[-1] == "flow_temp"
+    """Boiler flow temperature for the analytics panel (#251); empty without sensor."""
+    assert "flow_temp" in DETAIL_FIELDS
     store = HistoryStore(history_dir)
     store.record("room_a", {"mode": "heating", "flow_temp": 45.0}, 1000)
     store.record("room_a", {"mode": "heating", "flow_temp": 55.0}, 1060)
@@ -661,6 +661,18 @@ def test_flow_temp_column_is_recorded_and_downsampled(history_dir):
     assert store._downsample(store.read_detail("room_a"), bucket_seconds=300)[0]["flow_temp"] == 50.0
     assert store.read_detail("room_b")[0]["flow_temp"] == ""
     assert store._downsample(store.read_detail("room_b"), bucket_seconds=300)[0]["flow_temp"] == ""
+
+
+def test_active_heat_sources_are_recorded_and_kept_with_the_bucket_mode(history_dir):
+    """Which source heated is a label, like mode: the 5-minute bucket keeps its first row."""
+    assert DETAIL_FIELDS[-1] == "active_heat_sources"
+    store = HistoryStore(history_dir)
+    store.record("room_a", {"mode": "heating", "active_heat_sources": "secondary"}, 1000)
+    store.record("room_a", {"mode": "heating", "active_heat_sources": "both"}, 1060)
+    store.record("room_b", {"mode": "heating"}, 1000)
+    assert store.read_detail("room_a")[0]["active_heat_sources"] == "secondary"
+    assert store._downsample(store.read_detail("room_a"), bucket_seconds=300)[0]["active_heat_sources"] == "secondary"
+    assert store.read_detail("room_b")[0]["active_heat_sources"] == ""
 
 
 def test_record_marks_the_rows_where_a_run_starts(history_dir):

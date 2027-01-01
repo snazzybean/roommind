@@ -1621,6 +1621,8 @@ def test_csv_to_points_normal():
     assert (bucket["room_temp_max"], bucket["room_temp_min"]) == (21.9, 21.1)
     assert p["flow_temp"] is None
     assert _csv_to_points([{**rows[0], "flow_temp": "48.5"}])[0]["flow_temp"] == 48.5
+    assert p["active_heat_sources"] is None
+    assert _csv_to_points([{**rows[0], "active_heat_sources": "both"}])[0]["active_heat_sources"] == "both"
 
 
 def test_csv_to_points_window_open_true():

@@ -601,6 +601,79 @@ class TestBuildAnalyticsData:
             # Forecast should still have entries but predicted_temp = None
             assert len(result["forecast"]) == 1
             assert result["forecast"][0]["predicted_temp"] is None
+            assert result["forecast"][0]["mode"] == "forecast"
+
+    @pytest.mark.asyncio
+    async def test_forecast_points_carry_the_simulated_heating_step(self):
+        """A simulated forecast point keeps the predicted mode, source, and rate breakdown."""
+        hass = MagicMock()
+        hass.config.latitude = 48.0
+        hass.config.longitude = 11.0
+        store = MagicMock()
+        store.get_settings.return_value = {"prediction_enabled": True}
+        store.get_room.return_value = {"temperature_sensor": "sensor.temp"}
+
+        from custom_components.roommind.control.thermal_model import ThermalEKF
+
+        est = ThermalEKF()
+        mgr = MagicMock()
+        mgr._estimators = {"living_room": est}
+        mgr.get_model.return_value = est.get_model()
+        coordinator = MagicMock()
+        coordinator._model_manager = mgr
+        coordinator.outdoor_temp = 10.0
+        coordinator.outdoor_temp_effective = 10.0
+        coordinator.rooms = {"living_room": {}}
+        coordinator._weather_manager._outdoor_forecast = []
+        coordinator._residual_tracker._off_since = {}
+        coordinator._window_manager._paused = {}
+        coordinator._heat_source_states = {"living_room": "secondary"}
+
+        async def mock_executor(fn, *args, **kwargs):
+            return fn(*args, **kwargs)
+
+        hass.async_add_executor_job = mock_executor
+        history_store = MagicMock()
+        history_store.read_detail.return_value = [
+            {"timestamp": "2000", "room_temp": "18.0", "outdoor_temp": "5", "target_temp": "21", "mode": "heating"}
+        ]
+        history_store.read_history.return_value = []
+        coordinator._history_store = history_store
+
+        def fake_sim(**kwargs):
+            kwargs["step_meta"].append(
+                {
+                    "mode": "heating",
+                    "active_heat_sources": "secondary",
+                    "heating_power": 100,
+                    "pred_contrib": {"envelope": -0.2, "hvac_heat_ac": 0.8},
+                }
+            )
+            return [18.4]
+
+        now = time.time()
+        with (
+            patch(
+                "custom_components.roommind.services.analytics_service._compute_target_forecast",
+                new_callable=AsyncMock,
+                return_value=[{"ts": now, "target_temp": 21.0, "heat_target": 21.0, "cool_target": 24.0}],
+            ),
+            patch("custom_components.roommind.services.analytics_service.check_acs_can_heat", return_value=False),
+            patch("custom_components.roommind.services.analytics_service.is_mpc_active", return_value=False),
+            patch(
+                "custom_components.roommind.control.analytics_simulator.simulate_prediction",
+                side_effect=fake_sim,
+            ) as mock_sim,
+        ):
+            result = await build_analytics_data(hass, "living_room", "12h", store, coordinator)
+
+        assert mock_sim.call_args.kwargs["previous_active_sources"] == "secondary"
+        point = result["forecast"][0]
+        assert point["mode"] == "heating"
+        assert point["active_heat_sources"] == "secondary"
+        assert point["heating_power"] == 100
+        assert point["pred_contrib"]["hvac_heat_ac"] == 0.8
+        assert point["predicted_temp"] == 18.4
 
     @pytest.mark.asyncio
     async def test_residual_heat_state_passed_to_simulation(self):

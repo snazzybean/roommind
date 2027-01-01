@@ -257,6 +257,42 @@ class TestHeatSourceOrchestration:
         room_state = data["rooms"]["living_room_abc12345"]
         assert room_state["active_heat_sources"] is None
 
+    @pytest.mark.asyncio
+    async def test_history_records_which_source_heated(self, hass, mock_config_entry):
+        """Orchestrated heating writes the source into the history row."""
+        from custom_components.roommind.const import HISTORY_WRITE_CYCLES
+        from custom_components.roommind.managers.heat_source_orchestrator import HeatSourcePlan
+
+        store = _make_store_mock({"living_room_abc12345": self.ROOM_WITH_BOTH})
+        hass.data = {"roommind": {"store": store}}
+        ac_state = MagicMock()
+        ac_state.state = "off"
+        ac_state.attributes = {"hvac_modes": ["heat", "cool", "off"], "min_temp": 16, "max_temp": 30}
+        base_mock = make_mock_states_get(temp="18.0")
+
+        def custom_get(eid):
+            if eid == "climate.living_room_ac":
+                return ac_state
+            return base_mock(eid)
+
+        hass.states.get = MagicMock(side_effect=custom_get)
+        hass.services.async_call = AsyncMock()
+        fake_plan = HeatSourcePlan(commands=[], active_sources="secondary", reason="test")
+
+        with patch(
+            "custom_components.roommind.coordinator.evaluate_heat_sources",
+            return_value=fake_plan,
+        ):
+            coordinator = _create_coordinator(hass, mock_config_entry)
+            history = MagicMock()
+            coordinator._history_store = history
+            coordinator._history_write_count = HISTORY_WRITE_CYCLES - 1
+            await coordinator._async_update_data()
+
+        records = [c for c in hass.async_add_executor_job.call_args_list if c[0] and c[0][0] is history.record]
+        assert len(records) == 1
+        assert records[0][0][2]["active_heat_sources"] == "secondary"
+
     # -------------------------------------------------------------------
     # Compressor group protection integration tests
     # -------------------------------------------------------------------

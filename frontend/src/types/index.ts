@@ -460,6 +460,17 @@ export interface HassEntity {
   last_updated?: string;
 }
 
+/** Per-step °C/h factors that explain a forecast temperature change. */
+export interface PredictionContrib {
+  envelope?: number;
+  hvac_heat?: number;
+  hvac_heat_ac?: number;
+  hvac_cool?: number;
+  solar?: number;
+  occupancy?: number;
+  residual?: number;
+}
+
 export interface AnalyticsDataPoint {
   ts: number;
   room_temp: number | null;
@@ -469,6 +480,10 @@ export interface AnalyticsDataPoint {
   predicted_temp: number | null;
   window_open: boolean;
   heating_power: number | null;
+  /** Orchestrated heating: "primary" | "secondary" | "both" | "none". */
+  active_heat_sources?: string | null;
+  /** Forecast only: why the predicted temperature moves (°C/h). */
+  pred_contrib?: PredictionContrib | null;
   solar_irradiance: number | null;
   blind_position?: number | null;
   cover_reason?: string;
