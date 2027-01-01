@@ -1,0 +1,93 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "RoomMind",
+        "description": "Konfiguratu RoomMind gelen klima-kontrolerako. Gelak ondoren konfiguratuko dituzu, alboko barrako RoomMind panelean."
+      }
+    },
+    "abort": {
+      "already_configured": "RoomMind dagoeneko konfiguratuta dago."
+    }
+  },
+  "issues": {
+    "restart_required": {
+      "title": "Berrabiarazi behar da",
+      "fix_flow": {
+        "step": {
+          "confirm_restart": {
+            "title": "Home Assistant berrabiarazi?",
+            "description": "RoomMind {version} instalatuta dago, baina Home Assistant bertsio zaharrarekin dabil oraindik. Eguneraketa berrabiarazi ondoren amaitzen da."
+          }
+        }
+      }
+    },
+    "deprecated_entities": {
+      "title": "Ordeztu beharreko RoomMind entitateak",
+      "description": "Gela bakoitzak klima-entitate bakarra du (`climate.roommind_` eta gelaren IDa), eta horrek gelaren egoera erakusten eta kontrolatzen du: helburuko tenperatura, erosotasun/eco aurrezarpenak, modua eta RoomMindek une honetan zer egiten ari den. Gela bakoitzeko entitate zaharrek oraingoz funtzionatzen jarraitzen dute, baina etorkizuneko bertsio batean kenduko dira. Automatizazioek edo scriptek zuzenean erreferentziatzen dituzte oraindik:\n\n{entities}\n\nZer erabili haien ordez:\n- helburuko tenperaturaren sentsorea → klima-entitatearen helburuko tenperatura\n- moduaren sentsorea → haren `hvac_action`\n- aldi baterako aldaketaren entitatea → `climate.set_temperature` edo klima-entitateko aurrezarpen bat (balioa gelaren Eskuzko aldaketak atalean ezarritakoaren arabera mantentzen da, lehenespenez hurrengo programa-aldaketara arte; Programa (`none`) aurrezarpenak programara itzultzen du)\n\nAbisu hau desagertuko da ezerk erabiltzen ez dituenean (Home Assistant abiatzean egiaztatzen da)."
+    }
+  },
+  "entity": {
+    "climate": {
+      "room": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "none": "Programa",
+              "manual": "Eskuzkoa"
+            }
+          }
+        }
+      }
+    },
+    "binary_sensor": {
+      "air_quality": {
+        "name": "{room}: airearen kalitate txarra"
+      }
+    }
+  },
+  "services": {
+    "set_override": {
+      "name": "Ezarri aldi baterako tenperatura",
+      "description": "Tenperatura bat edo aurrezarpen bat ezartzen du RoomMind gela batean, aukeratzen duzun denboran. Bietako bat ere gabe, uneko helburuak mantentzen ditu; beraz, ezarrita dagoen aldi baterako tenperatura luzatzeko edo laburtzeko ere erabil daiteke.",
+      "fields": {
+        "preset": {
+          "name": "Aurrezarpena",
+          "description": "Gelaren erosotasun edo eco helburuak. Utzi hutsik tenperaturak ezartzeko edo uneko helburuak mantentzeko."
+        },
+        "temperature": {
+          "name": "Tenperatura",
+          "description": "Helburua Beroa soilik edo Hotza soilik moduan. Automatikoan, berotzeko helburua ezartzen du."
+        },
+        "target_temp_low": {
+          "name": "Berotu tenperatura horretara arte",
+          "description": "Berotzeko helburua Automatikoan."
+        },
+        "target_temp_high": {
+          "name": "Hoztu hortik gora",
+          "description": "Hozteko helburua Automatikoan."
+        },
+        "duration": {
+          "name": "Iraupena",
+          "description": "Aldi baterako tenperaturak zenbat denboran balio duen."
+        },
+        "until": {
+          "name": "Noiz arte",
+          "description": "Aldi baterako tenperatura noiz amaitzen den."
+        },
+        "until_next_change": {
+          "name": "Hurrengo programa-aldaketara arte",
+          "description": "Aktibo dagoen programa hurrengoz aldatu arte aplikatzen da. Programarik ez badago, aldatu arte aplikatzen da; programa irakurri ezin bada, 6 ordu igaro ondoren amaitzen da."
+        }
+      }
+    }
+  },
+  "selector": {
+    "override_preset": {
+      "options": {
+        "comfort": "Erosotasuna",
+        "eco": "Eco"
+      }
+    }
+  }
+}
