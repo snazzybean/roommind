@@ -17,6 +17,7 @@ from custom_components.roommind.utils.price_utils import (
     PriceSlot,
     _quantile,
     apply_price_shift,
+    find_price_forecast,
     hourly,
     hourly_history,
     level_of,
@@ -61,6 +62,71 @@ def test_parse_merges_today_and_tomorrow_and_skips_junk():
         "unrelated": [{"start": DAY.isoformat(), "value": 99}],
     }
     assert parse_price_forecast(attrs) == [PriceSlot(T0, T0 + 3600, 10.0)]
+
+
+def _hours(pattern=PATTERN, first=0):
+    return [(DAY + timedelta(hours=first + i), DAY + timedelta(hours=first + i + 1), p) for i, p in enumerate(pattern)]
+
+
+def _iso(rows):
+    return [[start.isoformat(), end.isoformat(), price] for start, end, price in rows]
+
+
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        {"schedule_days": {"today": {"date": "2026-11-09", "status": "complete", "intervals": _iso(_hours())}}},
+        {"tariff": _iso(_hours())},
+        {"tariff": [[start.isoformat(), price] for start, _, price in _hours()]},
+        {"tariff": {start.isoformat(): price for start, _, price in _hours()}},
+        {"tariff": [{"from": start, "till": end, "price": price} for start, end, price in _hours()]},
+        {"prices": {"today": [{"time": start.timestamp(), "price": price} for start, _, price in _hours()]}},
+    ],
+)
+def test_finds_a_forecast_by_its_shape(attributes):
+    signal = signal_from_state("sensor", "20", {"unit_of_measurement": "EUR/kWh", **attributes}, T0 + 3 * 3600)
+    assert [s.price for s in signal.slots] == PATTERN
+    assert signal.current_level == LEVEL_CHEAP
+
+
+def test_a_found_forecast_joins_days_and_skips_a_selection():
+    attributes = {
+        "cheapest": [[DAY.isoformat(), (DAY + timedelta(hours=1)).isoformat(), 1]],
+        "vandaag": _iso(_hours()),
+        "morgen": _iso(_hours(first=24)),
+    }
+    assert [s.price for s in find_price_forecast(attributes, T0)] == PATTERN * 2
+
+
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        {},
+        {"tariff": None},
+        {"tariff": {"today": {"intervals": "x"}, "tomorrow": [[1], [1, 2], "x"]}},
+        # Cut short
+        {"tariff": _iso(_hours(PATTERN[:10]))},
+        # A gap
+        {"tariff": _iso(_hours(PATTERN[:8]) + _hours(PATTERN[:8], first=10))},
+        # Yesterday
+        {"tariff": _iso(_hours(first=-24))},
+        # Prices per day
+        {"tariff": {(DAY + timedelta(days=d)).isoformat(): 20 + d for d in range(-6, 1)}},
+        # Lists of times and prices side by side
+        {"prices_today": {"start": [DAY.isoformat()], "value": [20], "truncated": True}},
+    ],
+)
+def test_what_cannot_be_ranked_is_no_forecast(attributes):
+    assert find_price_forecast(attributes, T0) == []
+    history = [(T0 - (24 - h) * 3600, float(p)) for h, p in enumerate(PATTERN)]
+    signal = signal_from_state("sensor", "38", attributes, T0, history)
+    assert not signal.has_forecast
+    assert signal.current_level == LEVEL_EXPENSIVE
+
+
+def test_a_known_attribute_goes_before_a_found_one():
+    attributes = {**_nordpool(), "other": _iso(_hours([99] * 24, first=24))}
+    assert [s.price for s in signal_from_state("sensor", "20", attributes, T0).slots] == PATTERN
 
 
 def test_quarter_hours_become_hourly_means():
