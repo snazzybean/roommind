@@ -31,6 +31,8 @@ import math
 import time
 
 from ..const import (
+    HEATING_SYSTEM_PROFILES,
+    HEATING_SYSTEM_RADIATOR,
     RESIDUAL_SCALE_EMA_ALPHA,
     RESIDUAL_SCALE_MAX,
     RESIDUAL_SCALE_MIN,
@@ -386,8 +388,11 @@ class ThermalEKF:
         self._initialized: bool = False
         self._k_window: float = self._K_WINDOW_DEFAULT
         self._k_window_n: int = 0
-        # Learned multiplier on the heating system's residual heat profile (ResidualHeatLearner)
-        self._residual_scale: float = 1.0
+        # Learned residual heat (ResidualHeatLearner): what the radiator gives off right after a
+        # full stop minus what the room loses, K/h (see residual_scale). None until the first
+        # sample (profile's). And the mean indoor-outdoor difference of those samples, K.
+        self._residual_net: float | None = None
+        self._residual_delta_t: float = 0.0
         self._residual_scale_n: int = 0
         # Learned afterglow decay time in minutes, None until the first sample (profile's)
         self._residual_tau: float | None = None
@@ -554,22 +559,42 @@ class ThermalEKF:
 
     @property
     def residual_scale(self) -> float:
-        """Learned multiplier on the heating system's residual heat profile."""
-        return self._residual_scale
+        """Learned multiplier on the heating system's residual heat profile, for the current model.
 
-    def update_residual_scale(self, sample: float) -> None:
+        A sample is the rise beyond the model's heat loss (alpha), relative to its heating rate
+        (beta_h), and both wander: a night of idling can lower alpha to a fifth, a long warm-up
+        raises beta_h. A multiplier learned with the old values then expects too much heat and
+        stops the morning run short of the target. So what is kept is the net rate after a stop
+        (afterglow minus loss), and the multiplier that gives it follows from alpha and beta_h now.
+        """
+        if self._residual_net is None:
+            return 1.0
+        afterglow = self._residual_net + self._x[1] * self._residual_delta_t
+        return max(RESIDUAL_SCALE_MIN, min(RESIDUAL_SCALE_MAX, afterglow / self._residual_unit()))
+
+    def _residual_unit(self) -> float:
+        """Afterglow right after a full stop at scale 1, K/h."""
+        return HEATING_SYSTEM_PROFILES[HEATING_SYSTEM_RADIATOR]["initial_fraction"] * self._x[2]
+
+    def update_residual_scale(self, sample: float, delta_t: float = 0.0) -> None:
         """Fold one observed residual scale (``ResidualHeatLearner``) into the learned one.
 
         The profile counts as ``RESIDUAL_SCALE_PRIOR_WEIGHT`` earlier samples, so the first
         samples move the scale by their share of the evidence (a running mean with the
         profile), then by ``RESIDUAL_SCALE_EMA_ALPHA``. A single run disturbed by something
         the model does not know (a shower, an oven) moves it little.
+
+        *delta_t* is the indoor-outdoor difference [K] of the sample: the loss it was measured
+        against, see ``residual_scale``.
         """
         if not math.isfinite(sample):
             return
         sample = max(RESIDUAL_SCALE_MIN, min(RESIDUAL_SCALE_MAX, sample))
         alpha = max(RESIDUAL_SCALE_EMA_ALPHA, 1.0 / (RESIDUAL_SCALE_PRIOR_WEIGHT + self._residual_scale_n + 1))
-        self._residual_scale += alpha * (sample - self._residual_scale)
+        unit = self._residual_unit()
+        net = unit if self._residual_net is None else self._residual_net
+        self._residual_net = net + alpha * (sample * unit - self._x[1] * delta_t - net)
+        self._residual_delta_t += alpha * (delta_t - self._residual_delta_t)
         self._residual_scale_n += 1
 
     @property
@@ -592,7 +617,8 @@ class ThermalEKF:
         alpha = max(RESIDUAL_SCALE_EMA_ALPHA, 1.0 / (RESIDUAL_SCALE_PRIOR_WEIGHT + self._residual_tau_n + 1))
         new = math.exp(math.log(old) + alpha * (math.log(sample) - math.log(old)))
         new = max(RESIDUAL_TAU_MIN, min(RESIDUAL_TAU_MAX, new))
-        self._residual_scale = max(RESIDUAL_SCALE_MIN, min(RESIDUAL_SCALE_MAX, self._residual_scale * old / new))
+        scale = max(RESIDUAL_SCALE_MIN, min(RESIDUAL_SCALE_MAX, self.residual_scale * old / new))
+        self._residual_net = scale * self._residual_unit() - self._x[1] * self._residual_delta_t
         self._residual_tau = new
         self._residual_tau_n += 1
 
@@ -1070,7 +1096,10 @@ class ThermalEKF:
             "initialized": self._initialized,
             "k_window": self._k_window,
             "k_window_n": self._k_window_n,
-            "residual_scale": self._residual_scale,
+            # residual_scale: for an older release, which has no residual_net
+            "residual_scale": self.residual_scale,
+            "residual_net": self._residual_net,
+            "residual_delta_t": self._residual_delta_t,
             "residual_scale_n": self._residual_scale_n,
             "residual_tau": self._residual_tau,
             "residual_tau_n": self._residual_tau_n,
@@ -1138,8 +1167,15 @@ class ThermalEKF:
         ekf._initialized = data.get("initialized", ekf._n_updates > 0)
         ekf._k_window = data.get("k_window", cls._K_WINDOW_DEFAULT)
         ekf._k_window_n = data.get("k_window_n", 0)
-        ekf._residual_scale = data.get("residual_scale", 1.0)
         ekf._residual_scale_n = data.get("residual_scale_n", 0)
+        residual_net = data.get("residual_net")
+        if isinstance(residual_net, (int, float)):
+            ekf._residual_net = float(residual_net)
+            ekf._residual_delta_t = float(data.get("residual_delta_t", 0.0))
+        elif ekf._residual_scale_n > 0:
+            # Stored as a multiplier before; the model it was learned with is unknown, so it
+            # starts from the current one and the next runs correct it
+            ekf._residual_net = data.get("residual_scale", 1.0) * ekf._residual_unit()
         ekf._residual_tau = data.get("residual_tau")
         ekf._residual_tau_n = data.get("residual_tau_n", 0)
         history = data.get("confidence_history")
@@ -1377,9 +1413,9 @@ class RoomModelManager:
             return 1.0
         return self._estimators[area_id].residual_scale
 
-    def update_residual_scale(self, area_id: str, sample: float) -> None:
+    def update_residual_scale(self, area_id: str, sample: float, delta_t: float = 0.0) -> None:
         """Fold one observed residual scale into *area_id*'s learned one."""
-        self.get_estimator(area_id).update_residual_scale(sample)
+        self.get_estimator(area_id).update_residual_scale(sample, delta_t)
 
     def get_residual_tau(self, area_id: str) -> float | None:
         """Learned afterglow decay time of *area_id* in minutes, None while the profile's applies."""
