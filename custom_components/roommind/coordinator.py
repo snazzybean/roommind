@@ -2343,10 +2343,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             ),
             tau_minutes=residual_tau_learned,
         )
-        if sample is not None:
+        if sample is not None and current_temp_raw is not None and self.outdoor_temp_effective is not None:
             # The scale sample is measured against the current decay time; a new decay time
             # then rescales it so the learned total heat stays (update_residual_tau)
-            self._model_manager.update_residual_scale(area_id, sample)
+            self._model_manager.update_residual_scale(area_id, sample, current_temp_raw - self.outdoor_temp_effective)
             tau_sample = self._residual_learner.take_tau_sample(area_id)
             if tau_sample is not None:
                 self._model_manager.update_residual_tau(area_id, tau_sample, residual_tau(system_type))

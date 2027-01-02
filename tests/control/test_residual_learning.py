@@ -18,7 +18,11 @@ from custom_components.roommind.const import (
 )
 from custom_components.roommind.control.mpc_controller import MPCController
 from custom_components.roommind.control.mpc_optimizer import MPCOptimizer
-from custom_components.roommind.control.residual_heat import build_residual_series, compute_residual_heat
+from custom_components.roommind.control.residual_heat import (
+    afterglow_rise_k,
+    build_residual_series,
+    compute_residual_heat,
+)
 from custom_components.roommind.control.thermal_model import RCModel, RoomModelManager, ThermalEKF
 from custom_components.roommind.managers.residual_heat_tracker import ResidualHeatLearner, ResidualHeatTracker
 
@@ -95,8 +99,91 @@ def test_scale_survives_persistence_and_old_data_defaults():
     assert restored.get_residual_scale("bath") == pytest.approx(2.5)
     assert restored.get_residual_scale("unknown") == 1.0
     old = mgr.to_dict()["bath"]
-    del old["residual_scale"], old["residual_scale_n"]
+    del old["residual_scale"], old["residual_net"], old["residual_scale_n"]
     assert ThermalEKF.from_dict(old).residual_scale == 1.0
+
+
+def _afterglow_k(ekf: ThermalEKF) -> float:
+    return afterglow_rise_k("radiator", ekf.get_model().Q_heat, 60.0, ekf.residual_scale, ekf.residual_tau)
+
+
+def test_learned_afterglow_does_not_grow_with_the_heating_rate():
+    """A gas boiler room: daytime runs learn beta_h ~0.45, a 90-min morning warm-up ends at ~1.1."""
+    ekf = ThermalEKF()
+    ekf._x[2] = 0.45
+    for _ in range(30):
+        ekf.update_residual_scale(5.0)
+    learned = _afterglow_k(ekf)
+    ekf._x[2] = 1.1
+    assert _afterglow_k(ekf) == pytest.approx(learned)
+    assert ekf.residual_scale == pytest.approx(5.0 * 0.45 / 1.1, rel=0.01)
+    # The same measured rise, seen with the higher beta_h, is a smaller sample and changes nothing
+    ekf.update_residual_scale(ekf.residual_scale)
+    assert _afterglow_k(ekf) == pytest.approx(learned)
+
+
+def test_learned_afterglow_follows_the_heat_loss_it_was_measured_against():
+    """The same boiler room: by day alpha is ~0.035, after a night of idling 0.007 (16 K outdoors).
+
+    A sample is the rise beyond the modelled loss. With a smaller loss, the same net warming
+    after a stop needs less stored heat.
+    """
+    ekf = ThermalEKF()
+    ekf._x[1], ekf._x[2] = 0.035, 1.0
+    for _ in range(30):
+        ekf.update_residual_scale(4.0, 16.0)
+
+    def net_rate() -> float:
+        return compute_residual_heat(0.0, "radiator", scale=ekf.residual_scale) * ekf._x[2] - ekf._x[1] * 16.0
+
+    by_day = net_rate()
+    assert ekf.residual_scale == pytest.approx(4.0, abs=0.02)
+    ekf._x[1], ekf._x[2] = 0.007, 1.2
+    assert net_rate() == pytest.approx(by_day, abs=1e-3)
+    assert ekf.residual_scale < 2.5
+    # A model that loses more than before expects more stored heat, and storage keeps all of it
+    ekf._x[1] = 0.05
+    assert net_rate() == pytest.approx(by_day, abs=1e-3)
+    assert ThermalEKF.from_dict(ekf.to_dict()).residual_scale == pytest.approx(ekf.residual_scale)
+
+
+def test_learned_scale_is_never_negative():
+    ekf = ThermalEKF()
+    ekf._x[1], ekf._x[2] = 0.05, 1.0
+    for _ in range(30):
+        ekf.update_residual_scale(0.5, 20.0)
+    ekf._x[1] = 0.005
+    assert ekf.residual_scale == 0.0
+
+
+def test_residual_scale_stays_capped_when_the_heating_rate_drops():
+    ekf = ThermalEKF()
+    ekf._x[2] = 2.0
+    for _ in range(30):
+        ekf.update_residual_scale(10.0)
+    ekf._x[2] = 0.2
+    assert ekf.residual_scale == RESIDUAL_SCALE_MAX
+
+
+def test_unlearned_scale_is_the_profile_at_any_heating_rate():
+    ekf = ThermalEKF()
+    ekf._x[2] = 0.3
+    assert ekf.residual_scale == 1.0
+    ekf._x[2] = 5.0
+    assert ekf.residual_scale == 1.0
+    assert ThermalEKF.from_dict(ekf.to_dict()).residual_scale == 1.0
+
+
+def test_scale_stored_by_an_older_release_is_kept():
+    ekf = ThermalEKF()
+    ekf._x[2] = 0.5
+    ekf.update_residual_scale(4.0)
+    old = ekf.to_dict()
+    del old["residual_net"]
+    restored = ThermalEKF.from_dict(old)
+    assert restored.residual_scale == pytest.approx(2.0)
+    restored._x[2] = 1.0
+    assert restored.residual_scale == pytest.approx(1.0)
 
 
 # ---------------------------------------------------------------------------
